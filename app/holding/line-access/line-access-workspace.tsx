@@ -57,6 +57,9 @@ export function LineAccessWorkspace({
               <p className="font-semibold">{channel.channel_code} · {WORKSPACE_THEMES[channel.workspace_key].label}</p>
               <p className="text-slate-500">OA {channel.oa_basic_id ?? "—"} · LIFF {channel.liff_id ?? "—"}</p>
               <p className="mt-2 break-all font-mono text-xs">{webhookUrl}</p>
+              {channel.channel_code.startsWith("FNB_") ? (
+                <p className="mt-1 break-all font-mono text-xs text-slate-500">{webhookBase}/api/line/holding-webhook?channel={channel.channel_code}</p>
+              ) : null}
               <Button
                 type="button"
                 size="sm"

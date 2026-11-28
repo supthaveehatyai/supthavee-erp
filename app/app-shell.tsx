@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { SignOutButton } from "@/components/auth/sign-out-button";
-import { canAccessPath, canSeeNavItem, isAuthPath, isLiffPath, normalizePathname, STOCK_CARD_PATH } from "@/lib/auth/module-access";
+import { canAccessPath, canSeeNavItem, isAuthPath, isLiffPath, isPublicOnboardPath, normalizePathname, STOCK_CARD_PATH } from "@/lib/auth/module-access";
 import { AccessProvider } from "@/components/auth/access-context";
 import { allowsFnbHref } from "@/lib/holding/access-routes";
 import { fnbModulePermissionsFrom, type FnbModulePermissions } from "@/types/fnb";
@@ -534,7 +534,7 @@ export default function AppShell({
   const theme = WORKSPACE_THEMES[workspace];
 
   // Auth and LINE LIFF routes render without ERP chrome (sidebar / top bar).
-  if (isAuthPath(pathname) || isLiffPath(pathname)) {
+  if (isAuthPath(pathname) || isLiffPath(pathname) || isPublicOnboardPath(pathname)) {
     return (
       <AccessProvider roleCode={roleCode} accessibleModules={accessibleModules} isSuperAdmin={isSuperAdmin}>
         {children}

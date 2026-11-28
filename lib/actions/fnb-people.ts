@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
+import { findFnbIdentityMatches, usernameTaken } from "@/lib/fnb/employee-identity";
+import { staffUsernameBase } from "@/lib/fnb/thai-national-id";
 import { payrollAmounts } from "@/lib/fnb/payroll-math";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbPeopleAccess } from "@/lib/holding/workspace-access";
@@ -145,7 +147,7 @@ export async function getFnbPeoplePayloadAction(activeBrand?: string): Promise<{
     const brands = allowed.includes(picked) || ctx.isSuperAdmin ? [picked] : allowed.slice(0, 1);
     const [branches, employees] = await Promise.all([
       schemaAdmin().schema("fnb").from("branches").select("branch_code, branch_name_th, brand_code, branch_status").neq("branch_status", "INACTIVE").order("sort_order", { ascending: true }),
-      schemaAdmin().schema("fnb").from("employees").select("id, emp_code, user_id, full_name_th, nickname, first_name_en, last_name_en, username, brand_code, primary_branch_code, allowed_branch_codes, hire_date, employment_type, compensation_tier, base_pay_rate, position_allowance, diligence_allowance_default, is_sso_enrolled, bank_account_no, has_system_login, employment_status, system_role").eq("employment_status", "ACTIVE").order("emp_code", { ascending: true }),
+      schemaAdmin().schema("fnb").from("employees").select("id, emp_code, user_id, full_name_th, nickname, first_name_en, last_name_en, username, brand_code, primary_branch_code, allowed_branch_codes, hire_date, employment_type, compensation_tier, base_pay_rate, position_allowance, diligence_allowance_default, is_sso_enrolled, bank_account_no, bank_name, bank_account_name, has_system_login, employment_status, system_role, phone, email, registered_address, emergency_contact_name, emergency_contact_phone, emergency_contact_relation, national_id, citizen_id, line_user_id, line_display_name, id_card_vault_path, bank_book_vault_path, id_card_storage_path, bank_book_storage_path, is_bank_book_pending").eq("employment_status", "ACTIVE").order("emp_code", { ascending: true }),
     ]);
     const seePrivate = canSeePrivatePay(ctx);
     const cards: FnbEmployeeCard[] = (Array.isArray(employees.data) ? employees.data as Record<string, unknown>[] : [])
@@ -178,6 +180,20 @@ export async function getFnbPeoplePayloadAction(activeBrand?: string): Promise<{
           employmentStatus: text(row.employment_status),
           hidePay,
           systemRole: text(row.system_role) || "FNB_STORE_STAFF",
+          phone: text(row.phone),
+          email: text(row.email),
+          registeredAddress: text(row.registered_address),
+          emergencyContactName: text(row.emergency_contact_name),
+          emergencyContactPhone: text(row.emergency_contact_phone),
+          emergencyContactRelation: text(row.emergency_contact_relation),
+          nationalId: text(row.national_id) || text(row.citizen_id),
+          lineUserId: text(row.line_user_id),
+          lineDisplayName: text(row.line_display_name),
+          bankName: hidePay ? "" : text(row.bank_name),
+          bankAccountName: hidePay ? "" : text(row.bank_account_name),
+          hasIdCard: Boolean(text(row.id_card_vault_path) || text(row.id_card_storage_path)),
+          hasBankBook: Boolean(text(row.bank_book_vault_path) || text(row.bank_book_storage_path)),
+          bankBookPending: row.is_bank_book_pending === true,
         };
       });
     const roles = await readFnbRoles(brands[0]);
@@ -207,7 +223,7 @@ export async function previewFnbUsernameAction(firstNameEn: string, lastNameEn: 
   return usernameFor(firstNameEn, lastNameEn, null);
 }
 
-export async function saveFnbEmployeeAction(formData: FormData): Promise<{ success: boolean; error?: string }> {
+export async function saveFnbEmployeeAction(formData: FormData): Promise<{ success: boolean; error?: string; needsUsernameConfirm?: boolean; suggestedUsername?: string }> {
   try {
     const ctx = await requireFnbPeopleAccess();
     const brands = brandsOf(ctx);
@@ -225,8 +241,21 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
     const entityId = await jasmineId();
     if (!entityId) return { success: false, error: "ไม่พบบริษัทจัสมิน พลัส" };
     const existingId = text(formData.get("id"));
-    const username = await usernameFor(first, last, text(formData.get("user_id")) || null);
+    const nationalId = text(formData.get("national_id")).replace(/\D/g, "");
+    const identity = await findFnbIdentityMatches({ brand, nationalId, fullNameTh: fullName, excludeEmployeeId: existingId || null });
+    if (identity.same_brand_active) return { success: false, error: `เลขบัตรหรือชื่อนี้เป็นพนักงานที่ยังทำงานอยู่: ${identity.same_brand_active.full_name}` };
+    if (!existingId && identity.same_brand_former) return { success: false, error: "พบประวัติลาออกในแบรนด์นี้ ให้ใช้ปุ่มเปิดกลับเข้าทำงานใหม่ ห้ามสร้างแถวใหม่" };
+    const keptUsername = text(formData.get("keep_username"));
+    let username = keptUsername || staffUsernameBase(first, last);
+    if (!username) username = await usernameFor(first, last, text(formData.get("user_id")) || null);
     if (!username) return { success: false, error: "สร้างชื่อผู้ใช้ไม่สำเร็จ" };
+    if (!keptUsername && await usernameTaken(username, existingId || null)) {
+      const suggestedUsername = `${username}2`;
+      if (formData.get("accept_username_suffix") !== "true") {
+        return { success: false, error: "ชื่อผู้ใช้ภาษาอังกฤษชนกับพนักงานคนอื่น", needsUsernameConfirm: true, suggestedUsername };
+      }
+      username = text(formData.get("suggested_username")) || suggestedUsername;
+    }
     const systemRole = text(formData.get("system_role")).toUpperCase() || "FNB_STORE_STAFF";
     if (!/^FNB_[A-Z0-9_]+$/.test(systemRole)) return { success: false, error: "บทบาทต้องขึ้นต้นด้วย FNB_" };
     const roles = await readFnbRoles(brand);
@@ -255,10 +284,32 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
       diligence_allowance_default: num(formData.get("diligence_allowance")),
       is_sso_enrolled: formData.get("is_sso_enrolled") === "true",
       bank_account_no: text(formData.get("bank_account_no")) || null,
+      bank_code: text(formData.get("bank_code")) || null,
+      bank_name: text(formData.get("bank_name")) || null,
+      bank_account_name: text(formData.get("bank_account_name")) || null,
+      bank_name_match_status: text(formData.get("bank_name_match_status")) || null,
+      is_bank_book_pending: formData.get("is_bank_book_pending") === "true",
+      national_id: nationalId || null,
+      citizen_id: nationalId || null,
+      title_th: text(formData.get("title_th")) || null,
+      birth_date: text(formData.get("birth_date")) || null,
+      id_card_expiry_date: text(formData.get("id_card_expiry_date")) || null,
+      is_lifetime_id_card: formData.get("is_lifetime_id_card") === "true",
+      registered_address: text(formData.get("registered_address")) || null,
+      phone: text(formData.get("phone")) || null,
+      email: text(formData.get("email")) || null,
+      emergency_contact_name: text(formData.get("emergency_contact_name")) || null,
+      emergency_contact_phone: text(formData.get("emergency_contact_phone")) || null,
+      emergency_contact_relation: text(formData.get("emergency_contact_relation")) || null,
+      id_card_vault_path: text(formData.get("id_card_vault_path")) || undefined,
+      bank_book_vault_path: text(formData.get("bank_book_vault_path")) || undefined,
       employment_status: "ACTIVE",
+      is_active: true,
       system_role: systemRole,
       updated_at: new Date().toISOString(),
     };
+    if (!payload.id_card_vault_path) delete payload.id_card_vault_path;
+    if (!payload.bank_book_vault_path) delete payload.bank_book_vault_path;
     let employeeId = existingId;
     if (existingId && !canSeePrivatePay(ctx)) {
       const current = await schemaAdmin().schema("fnb").from("employees").select("compensation_tier, base_pay_rate, position_allowance, diligence_allowance_default, bank_account_no").eq("id", existingId).maybeSingle();
@@ -436,17 +487,35 @@ export async function resetFnbEmployeePinAction(employeeId: string): Promise<{ s
   }
 }
 
-export async function resignFnbEmployeeAction(employeeId: string, resignedDate: string, reason: string): Promise<{ success: boolean; error?: string }> {
+export async function resignFnbEmployeeAction(employeeId: string, resignedDate: string, reason: string, eligibility = "ELIGIBLE"): Promise<{ success: boolean; error?: string }> {
   try {
     const ctx = await requireFnbPeopleAccess();
     if (!resignedDate || !text(reason)) return { success: false, error: "ระบุวันลาออกและสาเหตุ" };
+    const exitType = eligibility === "BLACKLISTED" || eligibility === "CONDITIONAL" ? eligibility : "ELIGIBLE";
     const employee = await ownedEmployee(ctx, employeeId);
+    const detail = await schemaAdmin().schema("fnb").from("employees").select("hire_cycle_count, primary_branch_code, employment_type").eq("id", employeeId).maybeSingle();
+    const spell = detail.data as { hire_cycle_count?: number; primary_branch_code?: string; employment_type?: string } | null;
     await schemaAdmin().schema("fnb").from("employees").update({
       employment_status: "RESIGNED",
+      is_active: false,
       resigned_date: resignedDate,
+      resigned_at: new Date().toISOString(),
       resignation_reason: text(reason),
+      resignation_reason_note: text(reason),
+      rehire_eligibility: exitType,
       has_system_login: false,
     }).eq("id", employeeId);
+    await schemaAdmin().schema("fnb").from("employee_employment_spells").insert({
+      employee_id: employeeId,
+      brand_code: employee.brand,
+      spell_no: Number(spell?.hire_cycle_count ?? 1) || 1,
+      primary_branch_code: text(spell?.primary_branch_code),
+      employment_type: text(spell?.employment_type),
+      end_date: resignedDate,
+      exit_type: exitType,
+      exit_reason_note: text(reason),
+      recorded_by: ctx.userId,
+    });
     if (employee.userId) {
       await createClient().from("user_profiles").update({ is_active: false, updated_at: new Date().toISOString() }).eq("id", employee.userId);
       await schemaAdmin().schema("holding").from("user_workspace_grants").update({

@@ -73,6 +73,20 @@ export type FnbEmployeeCard = {
   employmentStatus: string;
   hidePay: boolean;
   systemRole: string;
+  phone: string;
+  email: string;
+  registeredAddress: string;
+  emergencyContactName: string;
+  emergencyContactPhone: string;
+  emergencyContactRelation: string;
+  nationalId: string;
+  lineUserId: string;
+  lineDisplayName: string;
+  bankName: string;
+  bankAccountName: string;
+  hasIdCard: boolean;
+  hasBankBook: boolean;
+  bankBookPending: boolean;
 };
 
 export type FnbBranchChoice = { code: string; name: string; brand: string };

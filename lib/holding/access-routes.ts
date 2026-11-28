@@ -127,6 +127,7 @@ export function isSupthaveeErpPath(pathname: string): boolean {
     path.startsWith("/property") ||
     path.startsWith("/plantation") ||
     path.startsWith("/liff") ||
+    path.startsWith("/onboard") ||
     path.startsWith("/login") ||
     path.startsWith("/auth") ||
     path.startsWith("/forbidden") ||

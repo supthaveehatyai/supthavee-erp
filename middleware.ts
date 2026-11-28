@@ -19,9 +19,13 @@ export async function middleware(request: NextRequest) {
   if (
     request.nextUrl.pathname.startsWith("/api/line") ||
     request.nextUrl.pathname.startsWith("/api/fnb/server-time") ||
+    request.nextUrl.pathname.startsWith("/api/fnb/onboarding-file") ||
+    request.nextUrl.pathname.startsWith("/onboard/fnb") ||
     isPublicLineWebhookPath(request.nextUrl.pathname)
   ) {
-    return allowCamera(NextResponse.next());
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-pathname", request.nextUrl.pathname);
+    return allowCamera(NextResponse.next({ request: { headers: requestHeaders } }));
   }
 
   if (request.nextUrl.pathname === "/liff/register" || request.nextUrl.pathname.startsWith("/liff/register/")) {

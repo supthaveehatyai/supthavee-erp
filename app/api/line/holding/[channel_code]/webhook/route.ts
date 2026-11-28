@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { lineSignatureValid } from "@/lib/line/line-oa";
 import { replyHoldingBankQr } from "@/lib/line/bank-qr-reply";
+import { captureFnbOaEvent, fnbChannelBrand } from "@/lib/line/fnb-onboarding-oa";
 import { isSchemaUnavailable, schemaAdmin } from "@/lib/holding/schema-db";
 import type { WorkspaceKey } from "@/types/holding";
 
@@ -20,6 +21,7 @@ type ChannelRow = {
 type LineEvent = {
   type?: string;
   replyToken?: string;
+  source?: { userId?: string };
   message?: { type?: string; text?: string };
 };
 
@@ -71,7 +73,20 @@ export async function POST(
     const bankCommand = text.match(BANK_COMMAND);
     let replyStatus = "SKIPPED";
     let replyError: string | null = null;
-    if (event.type === "message" && event.replyToken && row.channel_access_token && bankCommand) {
+    if (fnbChannelBrand(channel_code) && row.channel_access_token && (event.type === "follow" || event.type === "message")) {
+      const captured = await captureFnbOaEvent({
+        channelCode: channel_code,
+        token: row.channel_access_token,
+        eventType: event.type,
+        lineUserId: event.source?.userId ?? "",
+        messageText: text,
+        replyToken: event.replyToken ?? null,
+        origin: new URL(request.url).origin,
+      });
+      if (captured.replied) replyStatus = "REPLIED_ONBOARD";
+      replyError = captured.error;
+    }
+    if (replyStatus === "SKIPPED" && event.type === "message" && event.replyToken && row.channel_access_token && bankCommand) {
       const reply = await replyHoldingBankQr({
         token: row.channel_access_token,
         replyToken: event.replyToken,

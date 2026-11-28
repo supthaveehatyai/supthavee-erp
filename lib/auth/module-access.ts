@@ -61,6 +61,11 @@ export function isAuthPath(pathname: string): boolean {
   );
 }
 
+export function isPublicOnboardPath(pathname: string): boolean {
+  const path = normalizePathname(pathname);
+  return path === "/onboard/fnb" || path.startsWith("/onboard/fnb/");
+}
+
 export function isLiffPath(pathname: string): boolean {
   const path = normalizePathname(pathname);
   return path === "/liff" || path.startsWith("/liff/");

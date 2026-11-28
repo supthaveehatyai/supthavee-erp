@@ -12,6 +12,7 @@ import {
   isAuthPath,
   isHoldingWorkspacePath,
   isLiffPath,
+  isPublicOnboardPath,
   resolveModuleForPath,
 } from "@/lib/auth/module-access";
 import { accessRedirect, canOpenSupthaveeUsers } from "@/lib/holding/access-routes";
@@ -53,10 +54,11 @@ export default async function RootLayout({
   const headerList = await headers();
   const pathname = headerList.get("x-pathname") ?? "";
   const onAuthPage = isAuthPath(pathname);
+  const onPublicForm = isPublicOnboardPath(pathname);
 
   // Never call getCurrentAuthUser on /login or /auth — cookie refresh in RSC
   // causes an HTTP-200 re-render loop (ERR_TOO_MANY_REDIRECTS-style navigation).
-  const currentUser = onAuthPage ? null : await getCurrentAuthUser();
+  const currentUser = onAuthPage || onPublicForm ? null : await getCurrentAuthUser();
   const access = currentUser ? await getUserAccessContext(currentUser.userId) : null;
   const isSuperAdmin = access?.isSuperAdmin === true;
   if (access && pathname) {
@@ -68,6 +70,7 @@ export default async function RootLayout({
   const onWorkspace = isHoldingWorkspacePath(pathname) || isLiffPath(pathname);
   const allowed =
     onAuthPage ||
+    onPublicForm ||
     !currentUser ||
     (onWorkspace
       ? access
