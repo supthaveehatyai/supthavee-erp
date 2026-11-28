@@ -39,6 +39,7 @@ export function fnbPermissionForPath(pathname: string): FnbModulePermissionKey |
   if (path.startsWith("/liff/luckycup") || path.startsWith("/liff/chatorn") || path.startsWith("/liff")) return "store_portal";
   if (path === "/fnb" || path.startsWith("/fnb/analytics")) return "all_branch_analytics";
   if (path.startsWith("/fnb/operations")) return "store_portal";
+  if (path.startsWith("/fnb/schedule")) return "store_portal";
   if (path.startsWith("/fnb/sop-settings")) return "sop_shift_settings";
   if (path.startsWith("/fnb/items") || path.startsWith("/fnb/menus")) return "master_items_bom";
   if (path.startsWith("/fnb/procurement")) return "procurement";
@@ -48,8 +49,13 @@ export function fnbPermissionForPath(pathname: string): FnbModulePermissionKey |
   return null;
 }
 
+export function allowsFnbSchedule(perms: FnbModulePermissions): boolean {
+  return perms.store_portal || perms.sop_shift_settings || perms.people_payroll;
+}
+
 export function allowsFnbHref(href: string, perms: FnbModulePermissions): boolean {
   const path = href.split("?")[0] ?? href;
+  if (path.startsWith("/fnb/schedule")) return allowsFnbSchedule(perms);
   if (path.startsWith("/fnb/audit")) return perms.all_branch_analytics || perms.tax_accounting_reports;
   const key = fnbPermissionForPath(path);
   return key ? allowsFnbModule(perms, key) : false;
@@ -165,6 +171,8 @@ export function accessRedirect(pathname: string, ctx: UserAccessContext): string
     const perms = ctx.fnbModulePermissions ?? fnbModulePermissionsFrom(null);
     if (path.startsWith("/fnb/audit")) {
       if (!perms.all_branch_analytics && !perms.tax_accounting_reports) return home;
+    } else if (path.startsWith("/fnb/schedule")) {
+      if (!allowsFnbSchedule(perms)) return home;
     } else {
       const needed = fnbPermissionForPath(path);
       if (!needed || !allowsFnbModule(perms, needed)) return home;

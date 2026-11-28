@@ -1,0 +1,162 @@
+"use client";
+
+import Link from "next/link";
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { sendWfmPolicyTestLineAction, updateWfmBrandPolicyAction, updateWfmEmployeeSettingAction, upsertWfmShiftTemplateAction } from "@/app/actions/fnb/schedule-actions";
+import { wfmEmploymentLabel, type WfmScheduleWorkspace, type WfmShiftTemplate } from "@/types/fnb-wfm";
+
+const field = "mt-1 w-full rounded-lg border px-3 py-2 text-sm";
+
+export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
+  const router = useRouter();
+  const [busy, start] = useTransition();
+  const [branch, setBranch] = useState(payload.branchCode);
+  const templates = payload.templates.filter((item) => item.branch_code === branch);
+  return (
+    <div className="space-y-4">
+      <section className="rounded-2xl border bg-white p-4">
+        <h3 className="font-semibold">กลุ่ม LINE แจ้งคำขอสลับกะ</h3>
+        <form className="mt-3 grid gap-3 md:grid-cols-2" onSubmit={(event) => {
+          event.preventDefault();
+          const body = new FormData(event.currentTarget);
+          const groupId = String(body.get("line_group") || "");
+          const group = payload.lineGroups.find((item) => item.group_id === groupId);
+          start(async () => {
+            const saved = await updateWfmBrandPolicyAction({
+              brand: payload.brand,
+              weeklyRestDays: Number(body.get("weekly_rest_days") || 1),
+              minRestHoursWarning: Number(body.get("min_rest_hours_warning") || 9),
+              promoAlertDaysBefore: Number(body.get("promo_alert_days_before") || 3),
+              lineNotifyTargetId: groupId || null,
+              lineNotifyTargetLabel: group?.group_name || null,
+            });
+            if (!saved.ok) toast.error(saved.error);
+            else {
+              toast.success("บันทึกนโยบายกะแล้ว");
+              router.refresh();
+            }
+          });
+        }}>
+          <label className="text-sm">วันหยุดประจำสัปดาห์ของพนักงานประจำ<input type="number" min={0} max={6} name="weekly_rest_days" defaultValue={payload.policy?.weekly_rest_days ?? 1} className={field} /></label>
+          <label className="text-sm">เกณฑ์พักข้ามวัน (ชั่วโมง)<input type="number" step="0.5" name="min_rest_hours_warning" defaultValue={payload.policy?.min_rest_hours_warning ?? 9} className={field} /></label>
+          <label className="text-sm">เตือนโปรโมชั่นล่วงหน้า (วัน)<input type="number" name="promo_alert_days_before" defaultValue={payload.policy?.promo_alert_days_before ?? 3} className={field} /></label>
+          <label className="text-sm">กลุ่ม LINE
+            <select name="line_group" className={field} defaultValue={payload.policy?.line_notify_target_id ?? ""}>
+              <option value="">ยังไม่ผูก</option>
+              {payload.lineGroups.map((item) => <option key={item.group_id} value={item.group_id}>{item.group_name}</option>)}
+            </select>
+          </label>
+          <div className="flex gap-2 md:col-span-2">
+            <button disabled={busy || !payload.canManage} className="rounded-xl bg-[var(--fnb-brand)] px-4 py-2 text-sm font-semibold text-white" type="submit">บันทึก</button>
+            <button type="button" className="rounded-xl border px-4 py-2 text-sm" onClick={() => start(async () => {
+              const saved = await sendWfmPolicyTestLineAction(payload.brand);
+              if (!saved.ok) toast.error(saved.error);
+              else toast.success("ส่งข้อความทดสอบเข้ากลุ่มแล้ว");
+            })}>ทดสอบ LINE</button>
+          </div>
+        </form>
+      </section>
+      <section className="rounded-2xl border bg-white p-4">
+        <div className="flex flex-wrap gap-2">
+          {payload.branches.map((item) => <button key={item.code} type="button" className={`rounded-full px-3 py-1 text-sm ${item.code === branch ? "bg-[var(--fnb-brand)] text-white" : "bg-slate-100"}`} onClick={() => setBranch(item.code)}>{item.code}</button>)}
+        </div>
+        <div className="mt-3 space-y-3">
+          {templates.map((item) => <TemplateRow key={item.id} item={item} brand={payload.brand} disabled={!payload.canManage || busy} onSaved={() => router.refresh()} />)}
+        </div>
+      </section>
+      <section className="rounded-2xl border bg-white p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-semibold">สิทธิ์จากทะเบียนพนักงาน</h3>
+          <Link href={`/fnb/people?brand=${payload.brand}`} className="rounded-full bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white">ไปเพิ่มพนักงานที่ /fnb/people</Link>
+        </div>
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead className="text-xs text-slate-500"><tr><th className="px-2 py-2">พนักงาน</th><th>ลงกะหน้าร้าน</th><th>จัดตาราง</th><th>อนุมัติคำขอ</th><th>สีป้าย</th><th></th></tr></thead>
+            <tbody>
+              {payload.employees.map((person) => (
+                <tr key={person.id} className="border-t">
+                  <td className="px-2 py-2">{person.nickname} · {person.full_name}<div className="text-xs text-slate-500">{person.username} · {wfmEmploymentLabel(person.employment_type)}</div></td>
+                  <SettingCells key={`${person.id}-${person.is_rostered}-${person.can_manage_schedule}-${person.can_approve_requests}-${person.badge_color_hex}`} personId={person.id} brand={payload.brand} rostered={person.is_rostered} manage={person.can_manage_schedule} approve={person.can_approve_requests} color={person.badge_color_hex || "#DC2626"} disabled={!payload.canManage} onSaved={() => router.refresh()} />
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function TemplateRow({ item, brand, disabled, onSaved }: { item: WfmShiftTemplate; brand: string; disabled: boolean; onSaved: () => void }) {
+  return (
+    <form className="grid gap-2 rounded-xl bg-slate-50 p-3 md:grid-cols-6" onSubmit={(event) => {
+      event.preventDefault();
+      const body = new FormData(event.currentTarget);
+      void upsertWfmShiftTemplateAction({
+        brand,
+        id: item.id,
+        branchCode: item.branch_code,
+        shiftCode: item.shift_code,
+        shiftNameTh: String(body.get("shift_name_th") || item.shift_name_th),
+        startTime: String(body.get("start_time") || item.start_time),
+        endTime: String(body.get("end_time") || item.end_time),
+        breakMinutes: Number(body.get("break_minutes") || 0),
+        normalSlotCount: Number(body.get("normal_slot_count") || 0),
+        maxPromoSlotCount: Number(body.get("max_promo_slot_count") || 0),
+        isSpecialOnly: body.get("is_special_only") === "true",
+        isActive: body.get("is_active") === "true",
+      }).then((saved) => {
+        if (!saved.ok) toast.error(saved.error);
+        else {
+          toast.success("บันทึกเวลากะแล้ว");
+          onSaved();
+        }
+      });
+    }}>
+      <input name="shift_name_th" defaultValue={item.shift_name_th} className="rounded border px-2 py-1 text-sm" />
+      <input name="start_time" type="time" defaultValue={item.start_time.slice(0, 5)} className="rounded border px-2 py-1 text-sm" />
+      <input name="end_time" type="time" defaultValue={item.end_time.slice(0, 5)} className="rounded border px-2 py-1 text-sm" />
+      <input name="break_minutes" type="number" defaultValue={item.break_minutes} className="rounded border px-2 py-1 text-sm" />
+      <input name="normal_slot_count" type="number" defaultValue={item.normal_slot_count} className="rounded border px-2 py-1 text-sm" />
+      <input name="max_promo_slot_count" type="number" defaultValue={item.max_promo_slot_count} className="rounded border px-2 py-1 text-sm" />
+      <label className="text-xs"><input type="checkbox" name="is_special_only" value="true" defaultChecked={item.is_special_only} /> เฉพาะวันเสริม</label>
+      <label className="text-xs"><input type="checkbox" name="is_active" value="true" defaultChecked={item.is_active} /> ใช้งาน</label>
+      <button disabled={disabled} className="rounded bg-slate-900 px-3 py-1 text-xs text-white" type="submit">บันทึกกะ</button>
+    </form>
+  );
+}
+
+function SettingCells({ personId, brand, rostered, manage, approve, color, disabled, onSaved }: {
+  personId: string;
+  brand: string;
+  rostered: boolean;
+  manage: boolean;
+  approve: boolean;
+  color: string;
+  disabled: boolean;
+  onSaved: () => void;
+}) {
+  const [isRostered, setRostered] = useState(rostered);
+  const [canManage, setManage] = useState(manage);
+  const [canApprove, setApprove] = useState(approve);
+  const [badge, setBadge] = useState(color);
+  return (
+    <>
+      <td><input type="checkbox" checked={isRostered} onChange={(event) => setRostered(event.target.checked)} /></td>
+      <td><input type="checkbox" checked={canManage} onChange={(event) => setManage(event.target.checked)} /></td>
+      <td><input type="checkbox" checked={canApprove} onChange={(event) => setApprove(event.target.checked)} /></td>
+      <td><input type="color" value={badge} onChange={(event) => setBadge(event.target.value)} /></td>
+      <td><button type="button" disabled={disabled} className="text-xs text-[var(--fnb-brand)]" onClick={() => {
+        void updateWfmEmployeeSettingAction({ brand, employeeId: personId, isRostered, canManageSchedule: canManage, canApproveRequests: canApprove, badgeColorHex: badge }).then((saved) => {
+          if (!saved.ok) toast.error(saved.error);
+          else {
+            toast.success("บันทึกสิทธิ์แล้ว");
+            onSaved();
+          }
+        });
+      }}>บันทึก</button></td>
+    </>
+  );
+}

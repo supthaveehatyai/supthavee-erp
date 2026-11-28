@@ -8,6 +8,7 @@ import { OperationsWorkspace } from "@/app/fnb/operations/operations-workspace";
 import { InventoryWorkspace } from "@/app/fnb/inventory/inventory-workspace";
 import { ExpiryPanel, ManualReceive } from "@/app/fnb/procurement/procurement-workspace";
 import { listStoreCountItemsAction } from "@/lib/actions/fnb-inventory";
+import { StaffScheduleStrip } from "@/components/fnb/schedule/staff-schedule-strip";
 import { LiffShiftSession } from "@/components/fnb/shift-start-gate";
 import type { FnbBranchOption, FnbBrandCode, FnbExpiryLotRow, FnbItemRow, FnbUnpackLine } from "@/types/fnb";
 
@@ -61,6 +62,7 @@ export function BrandStore({
       <LiffShiftSession userId={userId} actorName={actorName} branches={branches} brand={brand} preferredBranch={initialBranch}>
         {(lock) => (
           <>
+            <StaffScheduleStrip brand={brand} branchCode={lock.branchCode} />
             <div className="mb-4 flex flex-wrap gap-2">
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "ops" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("ops")}>ปฏิบัติการร้าน</button>
               {showGoodsReceipt ? <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "receive" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("receive")}>รับของเข้า</button> : null}

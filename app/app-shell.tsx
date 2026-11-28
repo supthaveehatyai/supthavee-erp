@@ -44,6 +44,7 @@ const WORKSPACE_NAV: Record<Exclude<WorkspaceKey, "supthavee">, NavigationItem[]
   fnb: [
     { label: "ภาพรวม & ยอดขาย 5 สาขา", href: "/fnb" },
     { label: "ปฏิบัติการหน้าร้าน 3 ช่วงเวลา", href: "/fnb/operations" },
+    { label: "ตารางกะ & ปฏิทินโปรโมชั่น", href: "/fnb/schedule" },
     { label: "ตั้งค่าระเบียบหน้าร้าน & กะสาขา", href: "/fnb/sop-settings" },
     { label: "วิเคราะห์เมนูขายดี & จัดโปรรายสาขา", href: "/fnb/analytics" },
     { label: "🛡️ ตรวจสอบย้อนหลัง & ปิดงวดเดือน", href: "/fnb/audit" },
