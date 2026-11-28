@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { VoidBarBatchButton } from "@/components/fnb/void-bar-batch-modal";
 import { mistakeLabel } from "@/components/fnb/shift-incident-block";
+import { EodWasteBreakdown } from "@/components/fnb/eod-waste-breakdown";
 import { getExecutiveInspectorAction } from "@/lib/actions/fnb-audit";
 import { drawerCustody } from "@/lib/utils/fnb-cash";
 import { swapShiftCrewSeatAction } from "@/lib/actions/fnb-live-sync";
@@ -134,6 +135,7 @@ export function ExecutiveInspector(props: {
   const [detail, setDetail] = useState<FnbInspectorDetail | null>(null);
   const [anomalies, setAnomalies] = useState<{ branchCode: string; kind: string; detail: string }[]>([]);
   const [error, setError] = useState("");
+  const [showCost, setShowCost] = useState(false);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let active = true;
@@ -142,6 +144,7 @@ export function ExecutiveInspector(props: {
       setMatrix(loaded.data.matrix);
       setDetail(loaded.data.detail);
       setAnomalies(loaded.data.anomalies);
+      setShowCost(loaded.data.showCost);
       setError(loaded.error ?? "");
     });
     return () => { active = false; };
@@ -196,7 +199,7 @@ export function ExecutiveInspector(props: {
             <button key={item.id} type="button" className={`rounded-full px-3 py-1.5 text-sm ${props.stage === item.id ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => props.onStage(item.id)}>{item.label}</button>
           ))}
         </div>
-        <InspectorStage stage={props.stage} detail={detail} actorName={props.actorName} onTick={() => setTick((value) => value + 1)} />
+        <InspectorStage stage={props.stage} detail={detail} showCost={showCost} actorName={props.actorName} onTick={() => setTick((value) => value + 1)} />
       </article>
     </section>
   );
@@ -299,7 +302,7 @@ function IncidentCard(props: { detail: FnbInspectorDetail | null; shift: "MORNIN
   );
 }
 
-function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: FnbInspectorDetail | null; actorName: string; onTick: () => void }) {
+function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: FnbInspectorDetail | null; showCost: boolean; actorName: string; onTick: () => void }) {
   const live = useLiveBranch();
   const shift1 = (live.snapshot?.rosters ?? []).find((row) => row.shiftSlot === "SHIFT_1")?.members.map((member) => member.staffName).filter(Boolean).join(", ") || "";
   const shift2 = (live.snapshot?.rosters ?? []).find((row) => row.shiftSlot === "SHIFT_2")?.members.map((member) => member.staffName).filter(Boolean).join(", ") || "";
@@ -489,16 +492,7 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
             </div>
           )}
         </section>
-        <section className="rounded-xl border p-3 text-sm">
-          <h3 className="font-semibold">หมวดปิดร้านที่ 4: บันทึกเททิ้งเบสและเลมอนสดท้ายวัน (EOD Waste)</h3>
-          {(detail?.wasteLogs.length ?? 0) === 0 ? <p className="text-slate-500">ยังไม่มีบันทึกของเสียท้ายวัน</p> : detail?.wasteLogs.map((row, index) => (
-            <div key={`${row.staff}-${row.cost}-${index}`} className={`border-t py-2 ${index % 2 === 0 ? "bg-white" : "bg-slate-50/90"}`}>
-              <p>{row.staff} · มูลค่าเสียหาย <span className="rounded border border-red-200 bg-red-50 px-1.5 font-semibold text-red-600">{baht(row.cost)}</span></p>
-              {row.notes ? <p className="whitespace-pre-wrap text-slate-600">{row.notes}</p> : null}
-              <ZoomThumbs photos={row.photos.map((url) => ({ url, caption: "ของเสียท้ายวัน", staff: row.staff }))} />
-            </div>
-          ))}
-        </section>
+        <EodWasteBreakdown breakdown={detail?.eodWaste ?? null} showCost={props.showCost} />
       </div>
     );
   }

@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { EodWasteBreakdown } from "@/components/fnb/eod-waste-breakdown";
 import { PhotoLightbox } from "@/components/fnb/photo-lightbox";
 import {
   getAuditProfileAction,
+  getEodWasteBreakdownAction,
   getAuditSummaryAction,
   getForensicDossierAction,
   getFranchiseQaPackAction,
@@ -15,7 +17,7 @@ import {
   setAuditPeriodLockAction,
 } from "@/lib/actions/fnb-audit";
 import { buildStoreZip } from "@/lib/holding/store-zip";
-import { FNB_QA_SECTIONS, type FnbAuditPeriodRow, type FnbAuditProfile, type FnbBrandCode, type FnbQaPack } from "@/types/fnb";
+import { FNB_QA_SECTIONS, type FnbAuditPeriodRow, type FnbAuditProfile, type FnbBrandCode, type FnbEodWasteBreakdown, type FnbQaPack } from "@/types/fnb";
 
 const field = "h-10 rounded-md border border-slate-200 px-3 text-sm";
 
@@ -41,6 +43,8 @@ export function AuditWorkspace({ brand, branches }: { brand: FnbBrandCode; branc
   const [grain, setGrain] = useState("day");
   const [summary, setSummary] = useState<Awaited<ReturnType<typeof getAuditSummaryAction>>["data"]>([]);
   const [dossier, setDossier] = useState<Awaited<ReturnType<typeof getForensicDossierAction>>["data"] | null>(null);
+  const [eodWaste, setEodWaste] = useState<FnbEodWasteBreakdown | null>(null);
+  const [showWasteCost, setShowWasteCost] = useState(false);
   const [query, setQuery] = useState("");
   const [fromTime, setFromTime] = useState("");
   const [toTime, setToTime] = useState("");
@@ -122,7 +126,10 @@ export function AuditWorkspace({ brand, branches }: { brand: FnbBrandCode; branc
             <input className={field} type="time" value={fromTime} onChange={(event) => setFromTime(event.target.value)} />
             <input className={field} type="time" value={toTime} onChange={(event) => setToTime(event.target.value)} />
             <input className={field} value={query} placeholder="คำค้นเมนูหรือวัตถุดิบ" onChange={(event) => setQuery(event.target.value)} />
-            <button type="button" className={`rounded-md px-3 py-2 text-sm text-white ${accent}`} onClick={() => void getForensicDossierAction({ brand, branchCode: branch, workDate, fromTime, toTime, query }).then((loaded) => { setDossier(loaded.data); if (loaded.error) toast.error(loaded.error); })}>เปิดแฟ้ม</button>
+            <button type="button" className={`rounded-md px-3 py-2 text-sm text-white ${accent}`} onClick={() => {
+              void getForensicDossierAction({ brand, branchCode: branch, workDate, fromTime, toTime, query }).then((loaded) => { setDossier(loaded.data); if (loaded.error) toast.error(loaded.error); });
+              void getEodWasteBreakdownAction(branch, workDate).then((loaded) => { setEodWaste(loaded.data.breakdown); setShowWasteCost(loaded.data.showCost); });
+            }}>เปิดแฟ้ม</button>
           </div>
           {dossier ? (
             <div className="space-y-3 text-sm">
@@ -135,6 +142,7 @@ export function AuditWorkspace({ brand, branches }: { brand: FnbBrandCode; branc
               <h3 className="font-semibold">ล็อตตู้โชว์</h3>
               {dossier.displayLots.map((row, index) => <p key={index}>{row.item} {row.qty} หมด {row.expiry}</p>)}
               <PhotoLightbox photos={dossier.photos} />
+              <EodWasteBreakdown breakdown={eodWaste} showCost={showWasteCost} />
             </div>
           ) : null}
         </section>

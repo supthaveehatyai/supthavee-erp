@@ -1,6 +1,7 @@
 "use server";
 
 import { resolveFnbActor } from "@/lib/fnb/actor";
+import { posSoldQtyByItem } from "@/lib/fnb/pos-sold";
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { isBackroomDue } from "@/lib/fnb/item-search";
 import { bangkokHour } from "@/lib/fnb/stage-progress";
@@ -307,6 +308,7 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
         }
       }
     }
+    for (const [itemId, qty] of await posSoldQtyByItem(branchCode, workDate)) sold.set(itemId, qty);
     const moved = new Map<string, number>();
     for (const row of asRows(transfers.data)) {
       const key = `${text(row.to_location_code)}|${text(row.item_id)}`;

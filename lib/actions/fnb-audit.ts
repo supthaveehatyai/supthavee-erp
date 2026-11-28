@@ -1,5 +1,7 @@
 "use server";
 
+import { loadEodWasteBreakdown } from "@/lib/fnb/eod-waste-server";
+import { posSoldQtyByItem } from "@/lib/fnb/pos-sold";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { bangkokWeekday, sectionNumber } from "@/lib/fnb/stage-progress";
@@ -13,6 +15,7 @@ import type {
   FnbAuditPhoto,
   FnbAuditProfile,
   FnbBrandCode,
+  FnbEodWasteBreakdown,
   FnbInspectorDetail,
   FnbInspectorMatrixRow,
   FnbInspectorOpeningCard,
@@ -106,10 +109,11 @@ function openingCountRows(payload: unknown, fallback: { id: string; name: string
   return [...merged.values()];
 }
 
-export async function getExecutiveInspectorAction(brand: string, workDate: string, branchCode: string): Promise<FnbActionResult<{ matrix: FnbInspectorMatrixRow[]; anomalies: FnbAuditAnomaly[]; detail: FnbInspectorDetail }>> {
-  const empty = { matrix: [] as FnbInspectorMatrixRow[], anomalies: [] as FnbAuditAnomaly[], detail: { sections: [], openingCards: [] as FnbInspectorOpeningCard[], wip: [], prepRows: [], openRows: [], replenishments: [], writeOffs: [], voidedWip: [], remakes: [], shiftCards: [], menus: [], closingCash: null, closingSpots: [], closingSpotTotal: 0, closingSpotDone: 0, shrinkage: [], wasteLogs: [], shifts: [], photos: [] } };
+export async function getExecutiveInspectorAction(brand: string, workDate: string, branchCode: string): Promise<FnbActionResult<{ matrix: FnbInspectorMatrixRow[]; anomalies: FnbAuditAnomaly[]; detail: FnbInspectorDetail; showCost: boolean }>> {
+  const empty = { matrix: [] as FnbInspectorMatrixRow[], anomalies: [] as FnbAuditAnomaly[], showCost: false, detail: { sections: [], openingCards: [] as FnbInspectorOpeningCard[], wip: [], prepRows: [], openRows: [], replenishments: [], writeOffs: [], voidedWip: [], remakes: [], shiftCards: [], menus: [], closingCash: null, closingSpots: [], closingSpotTotal: 0, closingSpotDone: 0, shrinkage: [], wasteLogs: [], eodWaste: null, shifts: [], photos: [] } };
   try {
-    await desk();
+    const ctx = await desk();
+    const showCost = ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price;
     const scope = brandOf(brand);
     const db = schemaAdmin().schema("fnb");
     const [branches, confirms, batches, transfers, shifts, sales, equipment, writeOffs, counts, items, rosters, bases, cleaningLogs, cleaningSpots, menuSales, wasteLogs, remakeLogs] = await Promise.all([
@@ -480,6 +484,11 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const bucket = source ? shrinkRow(text(source.item_id)) : null;
       if (bucket && !bucket.fromSheet) bucket.wasted += row.qty;
     }
+    const soldFromPos = await posSoldQtyByItem(focus, workDate);
+    for (const [itemId, qty] of soldFromPos) {
+      const bucket = shrinkMap.get(itemId);
+      if (bucket) bucket.sold = qty;
+    }
     const shrinkage = [...shrinkMap.values()].map((row) => {
       const expected = row.opening + row.replenished - row.sold - row.wasted;
       return { item: row.item, uom: row.uom, group: row.group, walkOrder: row.walkOrder, opening: row.opening, replenished: row.replenished, sold: row.sold, wasted: row.wasted, expected, counted: row.hasCount ? row.counted : null, missing: row.hasCount && row.counted + 0.001 < expected };
@@ -514,6 +523,12 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
         at: text(row.created_at),
       };
     });
+    const loadedWaste = await loadEodWasteBreakdown(focus, workDate);
+    const eodWaste = loadedWaste && !showCost ? {
+      ...loadedWaste,
+      totalCostThb: 0,
+      lines: loadedWaste.lines.map((line) => ({ ...line, costThb: 0, bom: line.bom.map((item) => ({ ...item, unitCostThb: 0, lineCostThb: 0 })) })),
+    } : loadedWaste;
     const wasteRows = asRows(wasteLogs.data).filter((row) => text(row.branch_code) === focus).map((row) => ({
       staff: text(row.staff_name),
       cost: num(row.yield_adjusted_loss_thb) || num(row.total_waste_cost_thb),
@@ -523,6 +538,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     return result({
       matrix,
       anomalies,
+      showCost,
       detail: {
         sections,
         openingCards,
@@ -553,12 +569,28 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
         closingSpotDone,
         shrinkage,
         wasteLogs: wasteRows,
+        eodWaste,
         shifts: focusShifts.map((row) => ({ shift: text(row.shift_type), staff: text(row.staff_name), variance: num(row.cash_variance) })),
         photos,
       },
     });
   } catch (error) {
     return caught(empty, error, "อ่านภาพรวมสาขาไม่สำเร็จ");
+  }
+}
+
+export async function getEodWasteBreakdownAction(branchCode: string, workDate: string): Promise<FnbActionResult<{ breakdown: FnbEodWasteBreakdown | null; showCost: boolean }>> {
+  try {
+    const ctx = await desk();
+    const showCost = ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price;
+    const loaded = await loadEodWasteBreakdown(branchCode, workDate);
+    if (!loaded || showCost) return result({ breakdown: loaded, showCost });
+    return result({
+      showCost,
+      breakdown: { ...loaded, totalCostThb: 0, lines: loaded.lines.map((line) => ({ ...line, costThb: 0, bom: line.bom.map((item) => ({ ...item, unitCostThb: 0, lineCostThb: 0 })) })) },
+    });
+  } catch (error) {
+    return caught({ breakdown: null, showCost: false }, error, "อ่านรายละเอียดเททิ้งไม่สำเร็จ");
   }
 }
 

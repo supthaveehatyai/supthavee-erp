@@ -35,7 +35,23 @@ export function inventorySubgroup(category: string, name: string, stored?: strin
     if (blob.includes("ฮานจุ") || blob.includes("ชีส")) return BAKERY_GROUPS[3];
     return saved || "อื่นๆ";
   }
-  return "";
+  return saved;
+}
+
+export function inventorySections<T extends { name_th: string; display_sub_group?: string | null }>(category: string, rows: T[]): { name: string; rows: T[] }[] {
+  const buckets = new Map<string, T[]>();
+  for (const row of rows) {
+    const name = inventorySubgroup(category, row.name_th, row.display_sub_group);
+    const list = buckets.get(name) ?? [];
+    list.push(row);
+    buckets.set(name, list);
+  }
+  const named = [...buckets.keys()].filter((name) => name !== "");
+  if (named.length === 0) return [{ name: "", rows }];
+  const sections = subgroupOrder(category, named).map((name) => ({ name, rows: buckets.get(name) ?? [] })).filter((section) => section.rows.length > 0);
+  const loose = buckets.get("") ?? [];
+  if (loose.length > 0) sections.push({ name: "อื่นๆ", rows: loose });
+  return sections;
 }
 
 export function subgroupOrder(category: string, names: string[]): string[] {

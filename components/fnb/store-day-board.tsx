@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
+import { EodWasteBreakdown } from "@/components/fnb/eod-waste-breakdown";
 import { LiveWatermarkCamera } from "@/components/fnb/live-watermark-camera";
 import { postFnbInstantSave, readSectionDraft, writeSectionDraft } from "@/lib/fnb/instant-client";
 import {
@@ -624,7 +625,8 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
       ) : <p className="text-sm text-slate-500">โกดังยังไม่ถึงรอบนับคืนนี้ — นับได้จากแท็บรอบนับในคลังสินค้า</p>}
       {props.warehouseOnly ? null : (
         <article className="space-y-2">
-          <h3 className="font-semibold">หมวดปิดร้านที่ 4: ชั่งเททิ้งเบส JT, BT, MMK, ML และเลมอน LEM</h3>
+          <EodWasteBreakdown breakdown={live.snapshot?.eodWaste ?? null} showCost={live.snapshot?.viewer.canViewCostPrice === true} />
+          <h3 className="font-semibold">ชั่งเททิ้งเบส JT, BT, MMK, ML และเลมอน LEM</h3>
           <BaseWasteList branch={props.branch} workDate={props.workDate} staffName={props.staffName} />
           <ProduceWasteForm branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} />
           <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} locations={board?.locations ?? []} onDone={() => { setConfirmTick((value) => value + 1); reload(); }} />

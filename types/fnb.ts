@@ -488,6 +488,10 @@ export type FnbExecutiveInventoryItem = {
   display_sub_group: string;
   unit_cost_per_count_uom: number | null;
   active_lot_count: number;
+  external_code: string;
+  spec_text: string;
+  shelf_life_text: string;
+  is_reference_cost_fallback: boolean;
 };
 
 export type FnbExecutiveInventory = {
@@ -1012,6 +1016,36 @@ export type FnbInspectorRemake = {
   at: string;
 };
 
+export type FnbEodWasteComponent = {
+  shortCode: string;
+  nameTh: string;
+  rawQty: number;
+  uom: string;
+  unitCostThb: number;
+  lineCostThb: number;
+};
+
+export type FnbEodWasteLine = {
+  code: string;
+  nameTh: string;
+  brewedTodayQty: number;
+  wastedQty: number;
+  uom: string;
+  wastePct: number | null;
+  photoUrls: string[];
+  costThb: number;
+  formulaNote: string;
+  bom: FnbEodWasteComponent[];
+};
+
+export type FnbEodWasteBreakdown = {
+  itemCount: number;
+  recordedBy: string;
+  recordedAt: string;
+  totalCostThb: number;
+  lines: FnbEodWasteLine[];
+};
+
 export type FnbInspectorDetail = {
   sections: { key: string; title: string; staff: string; at: string; status: string; photos: string[] }[];
   openingCards: FnbInspectorOpeningCard[];
@@ -1030,6 +1064,7 @@ export type FnbInspectorDetail = {
   closingSpotDone: number;
   shrinkage: FnbInspectorShrinkRow[];
   wasteLogs: { staff: string; cost: number; notes: string; photos: string[] }[];
+  eodWaste: FnbEodWasteBreakdown | null;
   shifts: { shift: string; staff: string; variance: number }[];
   photos: FnbAuditPhoto[];
 };
@@ -1399,7 +1434,7 @@ export type FnbLiveSnapshot = {
   workDate: string;
   brandCode: string;
   maxStaffPerShift: number;
-  viewer: { userId: string; name: string; isSupervisor: boolean; isSuperAdmin: boolean; workspaceRole: string };
+  viewer: { userId: string; name: string; isSupervisor: boolean; isSuperAdmin: boolean; workspaceRole: string; canViewCostPrice: boolean };
   rosters: FnbShiftRoster[];
   confirmations: FnbStageConfirmation[];
   prepBases: FnbLivePrepBase[];
@@ -1413,6 +1448,7 @@ export type FnbLiveSnapshot = {
   closings: FnbLiveShiftClosing[];
   shiftMenuSales: FnbLiveShiftMenuSale[];
   waste: { staffName: string; totalWasteCostThb: number; itemCode: string; qty: number; uom: string; photoUrl: string }[];
+  eodWaste: FnbEodWasteBreakdown | null;
   writeOffs: { itemId: string; reason: string; qty: number; staffName: string; photoUrls: string[] }[];
   menuSales: { submittedByName: string; reportedTotalAmount: number } | null;
   staffOptions: { userId: string; name: string }[];

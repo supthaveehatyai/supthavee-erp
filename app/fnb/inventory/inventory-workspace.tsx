@@ -16,7 +16,7 @@ import { listBranchZonesAction } from "@/lib/actions/fnb-store-day";
 import { branchForBrand } from "@/lib/fnb/brand-branch";
 import { hidesOpenPackWeight, openPackNetQty } from "@/lib/utils/fnb-expiry";
 import { formatFnbQty, formatShortDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
-import { FNB_OVERVIEW_CATEGORIES, inventorySubgroup, subgroupOrder } from "@/lib/utils/fnb-inventory-groups";
+import { FNB_OVERVIEW_CATEGORIES, inventorySections } from "@/lib/utils/fnb-inventory-groups";
 import { locationShortLabel } from "@/lib/utils/fnb-location-label";
 import { FNB_BRAND_THEME, type FnbBranchOption, type FnbBrandCode, type FnbExecutiveInventory, type FnbExecutiveInventoryItem, type FnbStockBalanceRow, type FnbStorageZone } from "@/types/fnb";
 
@@ -42,7 +42,12 @@ type CountItem = {
   image_urls?: string[];
   image_captions?: string[];
   display_sub_group?: string;
+  external_code?: string;
+  spec_text?: string;
+  shelf_life_text?: string;
 };
+
+const categoryOpen = Object.fromEntries(FNB_OVERVIEW_CATEGORIES.map((group) => [group.key, true]));
 
 export function InventoryWorkspace({
   brand,
@@ -100,7 +105,7 @@ export function InventoryWorkspace({
   }, [brand, branches, branch]);
   const [zones, setZones] = useState<FnbStorageZone[]>([]);
   const [location, setLocation] = useState("");
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ RAW_MATERIAL: true });
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(categoryOpen);
   const [packs, setPacks] = useState<Record<string, string>>({});
   const [carton, setCarton] = useState<Record<string, boolean>>({});
   const [openGrams, setOpenGrams] = useState<Record<string, string>>({});
@@ -235,8 +240,7 @@ export function InventoryWorkspace({
             if (rows.length === 0) return null;
             const open = openGroups[group.key] !== false;
             const counted = rows.filter((row) => savedRow[row.id]).length;
-            const names = [...new Set(rows.map((row) => inventorySubgroup(group.key, row.name_th, row.display_sub_group)))];
-            const subgroups = subgroupOrder(group.key, names);
+            const sections = inventorySections(group.key, rows);
             const showOpen = !hidesOpenPackWeight(group.key);
             return (
               <article key={group.key} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -244,16 +248,15 @@ export function InventoryWorkspace({
                   <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white">CATEGORY</span>
                   <span className="text-sm font-semibold text-slate-800">{group.label}</span>
                   <span className="text-[11px] text-slate-500">นับแล้ว {counted} / {rows.length} รายการ</span>
-                  <span className="ml-auto text-sm text-slate-500">{open ? "⌃" : "⌄"}</span>
+                  <span className="ml-auto rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700">{open ? "[ หุบ ⌃ ]" : `[ กางดู ${rows.length} รายการ ⌄ ]`}</span>
                 </button>
-                {open ? subgroups.map((name) => {
-                  const section = name ? rows.filter((row) => inventorySubgroup(group.key, row.name_th, row.display_sub_group) === name) : rows;
-                  const subKey = `${group.key}:${name || "all"}`;
-                  const subOpen = openGroups[subKey] !== false;
+                {open ? sections.map((section) => {
+                  const subKey = `${group.key}:${section.name || "all"}`;
+                  const subOpen = section.name === "" || openGroups[subKey] !== false;
                   return (
                     <div key={subKey}>
-                      {name ? <button type="button" className="flex w-full items-center justify-between bg-slate-50/90 px-4 py-1.5 text-left text-xs font-semibold text-slate-700" onClick={() => setOpenGroups((current) => ({ ...current, [subKey]: !subOpen }))}><span>{name}</span><span>{subOpen ? "⌃" : "⌄"}</span></button> : null}
-                      {subOpen ? section.map((row) => {
+                      {section.name ? <button type="button" className="flex w-full items-center justify-between bg-slate-50/90 px-4 py-1.5 text-left text-xs font-semibold text-slate-700" onClick={() => setOpenGroups((current) => ({ ...current, [subKey]: !subOpen }))}><span>{section.name}</span><span>{subOpen ? "[ หุบ ⌃ ]" : `[ กางดู ${section.rows.length} รายการ ⌄ ]`}</span></button> : null}
+                      {subOpen ? section.rows.map((row) => {
                         const fruit = row.is_catch_weight_produce === true;
                         const unit = fruit ? (row.piece_uom_label || "ลูก") : row.count_uom;
                         const system = fruit ? `${Math.round(pieceOnHand.get(row.id) ?? 0)} ${unit}` : `${((onHand.get(row.id) ?? 0) / (row.recipe_per_count_uom || 1)).toFixed(0)} ${row.count_uom}`;
@@ -263,7 +266,8 @@ export function InventoryWorkspace({
                               <ItemThumb title={row.name_th} urls={row.image_urls ?? []} captions={row.image_captions ?? []} />
                               <div>
                                 <span className="font-mono text-sm font-bold text-slate-900">{row.short_code}</span>
-                                <span className="block text-xs leading-tight text-slate-500">{row.name_th}</span>
+                                {row.external_code ? <span className="ml-1 font-mono text-[10px] text-slate-400">{row.external_code}</span> : null}
+                                <span className="block text-xs leading-tight text-slate-500">{row.name_th}{row.spec_text ? ` · ${row.spec_text}` : ""}</span>
                                 {blindCount ? null : <p className="text-xs text-slate-500">ยอดระบบ {system}</p>}
                                 {savedRow[row.id] ? <p className="text-sm text-emerald-800">{savedRow[row.id]}</p> : null}
                               </div>
@@ -403,7 +407,7 @@ function ExecutiveOverview(props: {
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
   const [pill, setPill] = useState<StockPill>("all");
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(categoryOpen);
   const horizon = new Date();
   horizon.setDate(horizon.getDate() + 14);
   const horizonIso = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(horizon);
@@ -493,8 +497,7 @@ function ExecutiveOverview(props: {
           const inStock = section.filter((row) => row.total_count_qty > 0).length;
           const negative = section.filter((row) => row.total_count_qty < 0 || zoneNegative(row)).length;
           const value = section.reduce((sum, row) => sum + (row.total_stock_value_thb ?? 0), 0);
-          const names = [...new Set(section.map((row) => inventorySubgroup(group.key, row.name_th, row.display_sub_group)))];
-          const subgroups = subgroupOrder(group.key, names);
+          const sections = inventorySections(group.key, section);
           return (
             <article key={group.key} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <button type="button" className="flex w-full items-center gap-3 bg-slate-50/80 px-5 py-3.5 text-left" onClick={() => setOpenGroups((current) => ({ ...current, [group.key]: !open }))}>
@@ -504,15 +507,16 @@ function ExecutiveOverview(props: {
                   <span className="text-[11px] text-slate-500">{section.length} รายการ · มีของคงเหลือ {inStock} รายการ</span>
                   {negative > 0 ? <span className="ml-2 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">ติดลบ {negative}</span> : null}
                 </span>
-                <span className="text-right text-xs text-slate-600">มีของ {inStock} รายการ{props.showCost ? ` · มูลค่ารวม ฿${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ""} <span className="ml-2">{open ? "⌃" : "⌄"}</span></span>
+                <span className="text-right text-xs text-slate-600">มีของ {inStock} รายการ{props.showCost ? ` · มูลค่ารวม ฿${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ""}</span>
+                <span className="rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700">{open ? "[ หุบ ⌃ ]" : `[ กางดู ${section.length} รายการ ⌄ ]`}</span>
               </button>
-              {open ? subgroups.map((name) => {
-                const lines = name ? section.filter((row) => inventorySubgroup(group.key, row.name_th, row.display_sub_group) === name) : section;
-                const subKey = `${group.key}:${name || "all"}`;
-                const subOpen = openGroups[subKey] !== false;
+              {open ? sections.map((block) => {
+                const lines = block.rows;
+                const subKey = `${group.key}:${block.name || "all"}`;
+                const subOpen = block.name === "" || openGroups[subKey] !== false;
                 return (
                   <div key={subKey}>
-                    {name ? <button type="button" className="flex w-full items-center justify-between bg-slate-50/90 px-4 py-1.5 text-left text-xs font-semibold text-slate-700" onClick={() => setOpenGroups((current) => ({ ...current, [subKey]: !subOpen }))}><span>{name}</span><span>{subOpen ? "⌃" : "⌄"}</span></button> : null}
+                    {block.name ? <button type="button" className="flex w-full items-center justify-between bg-slate-50/90 px-4 py-1.5 text-left text-xs font-semibold text-slate-700" onClick={() => setOpenGroups((current) => ({ ...current, [subKey]: !subOpen }))}><span>{block.name}</span><span>{subOpen ? "[ หุบ ⌃ ]" : `[ กางดู ${lines.length} รายการ ⌄ ]`}</span></button> : null}
                     {subOpen ? (
                       <div className="overflow-auto">
                         <table className="min-w-full text-left">
@@ -536,7 +540,8 @@ function ExecutiveOverview(props: {
                                     <ItemThumb title={row.name_th} urls={row.image_urls} captions={row.image_captions} />
                                     <span>
                                       <span className="font-mono text-sm font-bold text-slate-900">{row.short_code}</span>
-                                      <span className="block text-xs leading-tight text-slate-500">{row.name_th}</span>
+                                      {row.external_code ? <span className="ml-1 font-mono text-[10px] text-slate-400">{row.external_code}</span> : null}
+                                      <span className="block text-xs leading-tight text-slate-500">{row.name_th}{row.spec_text ? ` · ${row.spec_text}` : ""}</span>
                                     </span>
                                   </div>
                                 </td>
@@ -553,10 +558,10 @@ function ExecutiveOverview(props: {
                                   {formatFnbQty(row.total_count_qty, row.count_uom)}
                                   {row.open_pack_net_recipe_qty > 0 ? <span className="block text-[11px] font-normal text-slate-500">+ เปิดค้าง {formatFnbQty(row.open_pack_net_recipe_qty, row.recipe_uom)}</span> : null}
                                 </td>
-                                {props.showCost ? <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">฿{(row.unit_cost_per_count_uom ?? 0).toFixed(2)}</td> : null}
+                                {props.showCost ? <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">฿{(row.unit_cost_per_count_uom ?? 0).toFixed(2)}{row.is_reference_cost_fallback ? <span className="block text-[10px] font-normal text-slate-400">อ้างอิง</span> : null}</td> : null}
                                 {props.showCost ? <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900">฿{(row.total_stock_value_thb ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td> : null}
                                 <td className="px-3 py-2.5 whitespace-nowrap">
-                                  <span className={expiryTone(row.nearest_expiry_date)}>{formatShortDateTH(row.nearest_expiry_date)}</span>
+                                  {row.nearest_expiry_date ? <span className={expiryTone(row.nearest_expiry_date)}>{formatShortDateTH(row.nearest_expiry_date)}</span> : row.shelf_life_text && row.shelf_life_text !== "-" ? <span className="text-slate-400">อายุ {row.shelf_life_text}</span> : "—"}
                                   {row.active_lot_count > 1 ? <span className="block text-[11px] text-slate-400">({row.active_lot_count} ล็อต)</span> : null}
                                 </td>
                                 <td className="px-3 py-2.5 whitespace-nowrap">

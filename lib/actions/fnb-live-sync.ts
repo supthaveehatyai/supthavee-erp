@@ -1,6 +1,7 @@
 "use server";
 
 import { unstable_noStore as noStore } from "next/cache";
+import { loadEodWasteBreakdown } from "@/lib/fnb/eod-waste-server";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -13,7 +14,7 @@ function emptySnapshot(branchCode: string, workDate: string): FnbLiveSnapshot {
     workDate,
     brandCode: "",
     maxStaffPerShift: 2,
-    viewer: { userId: "", name: "", isSupervisor: false, isSuperAdmin: false, workspaceRole: "" },
+    viewer: { userId: "", name: "", isSupervisor: false, isSuperAdmin: false, workspaceRole: "", canViewCostPrice: false },
     rosters: [
       { shiftSlot: "SHIFT_1", maxSeats: 2, members: [] },
       { shiftSlot: "SHIFT_2", maxSeats: 2, members: [] },
@@ -30,6 +31,7 @@ function emptySnapshot(branchCode: string, workDate: string): FnbLiveSnapshot {
     closings: [],
     shiftMenuSales: [],
     waste: [],
+    eodWaste: null,
     writeOffs: [],
     menuSales: null,
     staffOptions: [],
@@ -144,6 +146,7 @@ export async function getLiveBranchShiftSnapshotAction(input: { branchCode: stri
         isSupervisor: gate.ctx.isSuperAdmin || gate.ctx.workspaceRole === "FNB_BRANCH_MANAGER",
         isSuperAdmin: gate.ctx.isSuperAdmin,
         workspaceRole: gate.ctx.workspaceRole,
+        canViewCostPrice: gate.ctx.isSuperAdmin || gate.ctx.fnbGuardrailPermissions.can_view_cost_price,
       },
       rosters: slots,
       confirmations: asRows(confirmations.data).map(confirmationOf),
@@ -245,6 +248,7 @@ export async function getLiveBranchShiftSnapshotAction(input: { branchCode: stri
         categoryName: text(row.pos_category_name),
         wasAutoCreated: row.was_auto_created_menu === true,
       })),
+      eodWaste: await loadEodWasteBreakdown(input.branchCode, workDate),
       waste: asRows(waste.data).map((row) => ({
         staffName: text(row.staff_name),
         totalWasteCostThb: num(row.total_waste_cost_thb),
