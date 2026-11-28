@@ -17,6 +17,12 @@ export type WfmRosterEmployee = {
   can_approve_requests: boolean;
   badge_color_hex: string | null;
   comp_off_balance: number;
+  line_user_id: string | null;
+  pastel_code: string | null;
+  pastel_bg_hex: string;
+  pastel_text_hex: string;
+  pastel_border_hex: string;
+  holds_active_color: boolean;
 };
 
 export type WfmBrandPolicy = {
@@ -27,6 +33,8 @@ export type WfmBrandPolicy = {
   min_rest_hours_warning: number;
   late_grace_minutes: number;
   promo_alert_days_before: number;
+  pre_month_alert_days: number;
+  max_concurrent_off_per_branch: number;
   line_notify_target_id: string | null;
   line_notify_target_label: string | null;
 };
@@ -90,6 +98,7 @@ export type WfmMonthlyRoster = {
   status: string;
   extra_slots_enabled_dates: string[];
   approval_note: string;
+  approved_at: string | null;
 };
 
 export type WfmRosterAssignment = {
@@ -175,6 +184,9 @@ export type WfmScheduleWorkspace = {
   requests: WfmShiftRequest[];
   lineGroups: WfmLineGroup[];
   policy: WfmBrandPolicy | null;
+  advanceRequests: WfmAdvanceRequest[];
+  palette: WfmPastelSwatch[];
+  rosterAlert: WfmRosterAlert | null;
   actorEmployeeId: string | null;
   canManage: boolean;
   canApprove: boolean;
@@ -188,7 +200,49 @@ export type WfmMyScheduleWorkspace = {
   templates: WfmShiftTemplate[];
   assignments: WfmRosterAssignment[];
   requests: WfmShiftRequest[];
+  advanceRequests: WfmAdvanceRequest[];
   monthLabel: string;
+};
+
+export type WfmPastelSwatch = {
+  pastel_code: string;
+  pastel_name_th: string;
+  bg_hex: string;
+  text_hex: string;
+  border_hex: string;
+  sort_order: number;
+};
+
+export type WfmAdvanceRequest = {
+  id: string;
+  request_no: string;
+  brand_code: string;
+  primary_branch_code: string;
+  employee_id: string;
+  advance_type: string;
+  leave_subtype: string;
+  start_date: string;
+  end_date: string;
+  unavailable_scope: string;
+  days_count: number;
+  reason: string;
+  status: string;
+  reviewed_by_name: string;
+  review_note: string;
+};
+
+export type WfmRosterGap = {
+  branch_code: string;
+  empty_slots: number;
+  total_slots: number;
+};
+
+export type WfmRosterAlert = {
+  year: number;
+  month: number;
+  visible: boolean;
+  gaps: WfmRosterGap[];
+  pending_advance: number;
 };
 
 export type WfmPromoAlert = {
@@ -229,6 +283,34 @@ export function wfmEmploymentLabel(type: string): string {
   if (type === "PART_TIME_HOURLY") return "PT ชม.";
   if (type === "DAILY_WAGE") return "รายวัน";
   return "ประจำ";
+}
+
+export const WFM_ADVANCE_TYPES = [
+  { code: "PREFERRED_WEEKLY_OFF", label: "ขอล็อกวันหยุดประจำสัปดาห์ล่วงหน้า" },
+  { code: "ADVANCE_LEAVE", label: "ขอใช้สิทธิ์ลาล่วงหน้า" },
+  { code: "PT_UNAVAILABLE", label: "พาร์ทไทม์แจ้งติดเรียน/ติดสอบ" },
+] as const;
+
+export const WFM_LEAVE_SUBTYPES = [
+  { code: "PERSONAL", label: "ลากิจ" },
+  { code: "VACATION", label: "พักร้อน" },
+  { code: "COMP_OFF", label: "ใช้วันหยุดชดเชย" },
+  { code: "MEDICAL", label: "นัดพบแพทย์" },
+  { code: "UNPAID", label: "ลาไม่รับค่าจ้าง" },
+] as const;
+
+export const WFM_UNAVAILABLE_SCOPES = [
+  { code: "ALL_DAY", label: "ทั้งวัน" },
+  { code: "MORNING", label: "เฉพาะกะเช้า" },
+  { code: "AFTERNOON", label: "เฉพาะกะบ่าย" },
+] as const;
+
+export function wfmAdvanceLabel(code: string): string {
+  return WFM_ADVANCE_TYPES.find((item) => item.code === code)?.label ?? code;
+}
+
+export function wfmLeaveSubtypeLabel(code: string): string {
+  return WFM_LEAVE_SUBTYPES.find((item) => item.code === code)?.label ?? "";
 }
 
 export function wfmChannelCode(brand: FnbBrandCode): string {

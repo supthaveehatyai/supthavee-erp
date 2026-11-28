@@ -37,6 +37,32 @@ async function postLine(url: string, token: string, body: Record<string, unknown
   return { ok: false, error: raw || `LINE ตอบกลับ ${response.status}` };
 }
 
+export async function pushFnbRosterCard(brand: FnbBrandCode, targetId: string, imageUrl: string, title: string, buttonUrl: string): Promise<LineSend> {
+  const token = await loadFnbBrandLineToken(brand);
+  if (!token) return { ok: false, error: "ยังไม่มี Channel access token ของ LINE OA แบรนด์นี้" };
+  if (!targetId) return { ok: false, error: "ยังไม่มีผู้รับ LINE" };
+  if (!imageUrl.startsWith("https://")) return { ok: false, error: "ลิงก์รูปต้องเป็น HTTPS เพื่อให้ LINE ดึงได้" };
+  return postLine("https://api.line.me/v2/bot/message/push", token, {
+    to: targetId,
+    messages: [
+      { type: "image", originalContentUrl: imageUrl, previewImageUrl: imageUrl },
+      {
+        type: "flex",
+        altText: title.slice(0, 300),
+        contents: {
+          type: "bubble",
+          body: { type: "box", layout: "vertical", contents: [{ type: "text", text: title.slice(0, 200), wrap: true, weight: "bold" }] },
+          footer: {
+            type: "box",
+            layout: "vertical",
+            contents: [{ type: "button", style: "primary", color: "#0F766E", action: { type: "uri", label: "สลับกะ / ดูตารางสด", uri: buttonUrl } }],
+          },
+        },
+      },
+    ],
+  });
+}
+
 export async function pushFnbWfmText(brand: FnbBrandCode, targetId: string, message: string): Promise<LineSend> {
   const token = await loadFnbBrandLineToken(brand);
   if (!token) return { ok: false, error: "ยังไม่มี Channel access token ของ LINE OA แบรนด์นี้" };

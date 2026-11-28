@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { sendWfmPolicyTestLineAction, updateWfmBrandPolicyAction, updateWfmEmployeeSettingAction, upsertWfmShiftTemplateAction } from "@/app/actions/fnb/schedule-actions";
+import { assignEmployeePastelAction, sendWfmPolicyTestLineAction, updateWfmBrandPolicyAction, updateWfmEmployeeSettingAction, upsertWfmShiftTemplateAction } from "@/app/actions/fnb/schedule-actions";
 import { wfmEmploymentLabel, type WfmScheduleWorkspace, type WfmShiftTemplate } from "@/types/fnb-wfm";
 
 const field = "mt-1 w-full rounded-lg border px-3 py-2 text-sm";
@@ -31,6 +31,8 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
               promoAlertDaysBefore: Number(body.get("promo_alert_days_before") || 3),
               lineNotifyTargetId: groupId || null,
               lineNotifyTargetLabel: group?.group_name || null,
+              preMonthAlertDays: Number(body.get("pre_month_alert_days") || 7),
+              maxConcurrentOff: Number(body.get("max_concurrent_off_per_branch") || 2),
             });
             if (!saved.ok) toast.error(saved.error);
             else {
@@ -42,6 +44,8 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
           <label className="text-sm">วันหยุดประจำสัปดาห์ของพนักงานประจำ<input type="number" min={0} max={6} name="weekly_rest_days" defaultValue={payload.policy?.weekly_rest_days ?? 1} className={field} /></label>
           <label className="text-sm">เกณฑ์พักข้ามวัน (ชั่วโมง)<input type="number" step="0.5" name="min_rest_hours_warning" defaultValue={payload.policy?.min_rest_hours_warning ?? 9} className={field} /></label>
           <label className="text-sm">เตือนโปรโมชั่นล่วงหน้า (วัน)<input type="number" name="promo_alert_days_before" defaultValue={payload.policy?.promo_alert_days_before ?? 3} className={field} /></label>
+          <label className="text-sm">เตือนตารางเดือนใหม่ล่วงหน้า (วัน)<input type="number" name="pre_month_alert_days" defaultValue={payload.policy?.pre_month_alert_days ?? 7} className={field} /></label>
+          <label className="text-sm">เพดานคนขอหยุดพร้อมกันต่อสาขา<input type="number" name="max_concurrent_off_per_branch" defaultValue={payload.policy?.max_concurrent_off_per_branch ?? 2} className={field} /></label>
           <label className="text-sm">กลุ่ม LINE
             <select name="line_group" className={field} defaultValue={payload.policy?.line_notify_target_id ?? ""}>
               <option value="">ยังไม่ผูก</option>
@@ -78,7 +82,7 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
               {payload.employees.map((person) => (
                 <tr key={person.id} className="border-t">
                   <td className="px-2 py-2">{person.nickname} · {person.full_name}<div className="text-xs text-slate-500">{person.username} · {wfmEmploymentLabel(person.employment_type)}</div></td>
-                  <SettingCells key={`${person.id}-${person.is_rostered}-${person.can_manage_schedule}-${person.can_approve_requests}-${person.badge_color_hex}`} personId={person.id} brand={payload.brand} rostered={person.is_rostered} manage={person.can_manage_schedule} approve={person.can_approve_requests} color={person.badge_color_hex || "#DC2626"} disabled={!payload.canManage} onSaved={() => router.refresh()} />
+                  <SettingCells key={`${person.id}-${person.is_rostered}-${person.can_manage_schedule}-${person.can_approve_requests}-${person.pastel_code}`} personId={person.id} brand={payload.brand} rostered={person.is_rostered} manage={person.can_manage_schedule} approve={person.can_approve_requests} color={person.badge_color_hex || "#DC2626"} pastelCode={person.pastel_code} palette={payload.palette} taken={new Set(payload.employees.filter((item) => item.id !== person.id && item.holds_active_color && item.pastel_code).map((item) => item.pastel_code || ""))} disabled={!payload.canManage} onSaved={() => router.refresh()} />
                 </tr>
               ))}
             </tbody>
@@ -128,13 +132,16 @@ function TemplateRow({ item, brand, disabled, onSaved }: { item: WfmShiftTemplat
   );
 }
 
-function SettingCells({ personId, brand, rostered, manage, approve, color, disabled, onSaved }: {
+function SettingCells({ personId, brand, rostered, manage, approve, color, pastelCode, palette, taken, disabled, onSaved }: {
   personId: string;
   brand: string;
   rostered: boolean;
   manage: boolean;
   approve: boolean;
   color: string;
+  pastelCode: string | null;
+  palette: WfmScheduleWorkspace["palette"];
+  taken: Set<string>;
   disabled: boolean;
   onSaved: () => void;
 }) {
@@ -147,7 +154,23 @@ function SettingCells({ personId, brand, rostered, manage, approve, color, disab
       <td><input type="checkbox" checked={isRostered} onChange={(event) => setRostered(event.target.checked)} /></td>
       <td><input type="checkbox" checked={canManage} onChange={(event) => setManage(event.target.checked)} /></td>
       <td><input type="checkbox" checked={canApprove} onChange={(event) => setApprove(event.target.checked)} /></td>
-      <td><input type="color" value={badge} onChange={(event) => setBadge(event.target.value)} /></td>
+      <td>
+        <div className="flex max-w-56 flex-wrap gap-1">
+          {palette.map((swatch) => {
+            const locked = taken.has(swatch.pastel_code);
+            return <button key={swatch.pastel_code} type="button" title={locked ? `${swatch.pastel_name_th} ถูกใช้แล้ว` : swatch.pastel_name_th} disabled={disabled || locked} className={`h-5 w-5 rounded-full border ${pastelCode === swatch.pastel_code ? "ring-2 ring-slate-900" : ""} disabled:opacity-30`} style={{ background: swatch.bg_hex, borderColor: swatch.border_hex }} onClick={() => {
+              void assignEmployeePastelAction({ brand, employeeId: personId, pastelCode: swatch.pastel_code }).then((saved) => {
+                if (!saved.ok) toast.error(saved.error);
+                else {
+                  toast.success("เปลี่ยนสีพาสเทลแล้ว");
+                  onSaved();
+                }
+              });
+            }} />;
+          })}
+        </div>
+        <input type="color" value={badge} onChange={(event) => setBadge(event.target.value)} />
+      </td>
       <td><button type="button" disabled={disabled} className="text-xs text-[var(--fnb-brand)]" onClick={() => {
         void updateWfmEmployeeSettingAction({ brand, employeeId: personId, isRostered, canManageSchedule: canManage, canApproveRequests: canApprove, badgeColorHex: badge }).then((saved) => {
           if (!saved.ok) toast.error(saved.error);

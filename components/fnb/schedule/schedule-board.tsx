@@ -4,10 +4,11 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { copyWfmWeekPatternAction, toggleExtraPromoDateAction, transitionWfmRosterStatusAction, upsertWfmRosterSlotAction } from "@/app/actions/fnb/schedule-actions";
-import { conflictBadge, monthWindow, slotNeedsCover, summarizeWfmMonth } from "@/lib/fnb/wfm-calculator";
-import { wfmEmploymentLabel, type WfmRosterAssignment, type WfmScheduleWorkspace, type WfmShiftTemplate } from "@/types/fnb-wfm";
+import { conflictBadge, inMonth, monthWindow, slotNeedsCover, summarizeWfmMonth, workedEmployeeId } from "@/lib/fnb/wfm-calculator";
+import { wfmEmploymentLabel, type WfmAdvanceRequest, type WfmRosterAssignment, type WfmScheduleWorkspace, type WfmShiftTemplate } from "@/types/fnb-wfm";
 
 const WEEK_TINT = ["bg-amber-100", "bg-sky-100", "bg-rose-100", "bg-emerald-100", "bg-violet-100"];
+const THAI_DOW = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัส", "ศุกร์", "เสาร์"];
 
 function slotLimit(template: WfmShiftTemplate, date: string, extraDates: Set<string>, payload: WfmScheduleWorkspace): number {
   const extra = extraDates.has(date) || payload.campaigns.some((item) => item.is_active && item.requires_extra_staff && item.start_date <= date && item.end_date >= date && (item.branch_codes.length === 0 || item.branch_codes.includes(payload.branchCode)));
@@ -25,17 +26,60 @@ function findSlot(rows: WfmRosterAssignment[], branch: string, date: string, shi
   return rows.find((row) => row.branch_code === branch && row.work_date === date && row.shift_code === shift && row.slot_no === slot);
 }
 
+function weekday(iso: string): number {
+  const [year, month, day] = iso.split("-").map(Number);
+  return new Date(Date.UTC(year || 1970, (month || 1) - 1, day || 1)).getUTCDay();
+}
+
+function zoneOf(template: WfmShiftTemplate): "morning" | "special" | "afternoon" {
+  const name = template.shift_name_th;
+  const code = template.shift_code.toUpperCase();
+  if (template.is_special_only || name.includes("สาย") || code.includes("MID")) return "special";
+  if (name.includes("เที่ยง") || name.includes("บ่าย") || code.includes("AFTERNOON") || Number(template.start_time.slice(0, 2)) >= 11) return "afternoon";
+  return "morning";
+}
+
+const ZONE_CLASS = {
+  morning: "bg-sky-50/90 text-sky-950 border-l-4 border-l-sky-500",
+  special: "bg-violet-50/90 text-violet-950 border-l-4 border-l-violet-500",
+  afternoon: "bg-amber-50/90 text-amber-950 border-l-4 border-l-amber-500",
+};
+
+function activeAdvance(row: WfmAdvanceRequest): boolean {
+  return !["REJECTED", "CANCELLED", "VOID"].includes(row.status.toUpperCase());
+}
+
+function advanceHit(rows: WfmAdvanceRequest[], employeeId: string, date: string, template: WfmShiftTemplate): WfmAdvanceRequest | undefined {
+  const afternoon = zoneOf(template) === "afternoon";
+  return rows.find((row) => {
+    if (row.employee_id !== employeeId || !activeAdvance(row) || date < row.start_date || date > row.end_date) return false;
+    if (row.unavailable_scope === "MORNING") return !afternoon;
+    if (row.unavailable_scope === "AFTERNOON") return afternoon;
+    return true;
+  });
+}
+
 export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
   const router = useRouter();
   const [busy, start] = useTransition();
+  const [spotlight, setSpotlight] = useState<string | null>(null);
   const grid = monthWindow(payload.year, payload.month);
   const roster = payload.rosters.find((item) => item.branch_code === payload.branchCode);
   const extraDates = new Set(roster?.extra_slots_enabled_dates ?? []);
-  const templates = payload.templates.filter((item) => item.branch_code === payload.branchCode).sort((a, b) => a.sort_order - b.sort_order);
+  const templates = payload.templates.filter((item) => item.branch_code === payload.branchCode).sort((a, b) => a.sort_order - b.sort_order || zoneOf(a).localeCompare(zoneOf(b)));
   const rostered = payload.employees.filter((item) => item.is_rostered);
   const home = rostered.filter((item) => item.primary_branch_code === payload.branchCode);
   const borrowed = rostered.filter((item) => item.primary_branch_code !== payload.branchCode);
   const holidayMap = new Map(payload.holidays.filter((item) => item.is_active).map((item) => [item.holiday_date, item.holiday_name_th]));
+  const counts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const row of payload.assignments) {
+      if (!inMonth(row.work_date, payload.year, payload.month)) continue;
+      const owner = workedEmployeeId(row);
+      if (owner) map.set(owner, (map.get(owner) ?? 0) + 1);
+    }
+    return map;
+  }, [payload]);
   const summary = useMemo(() => summarizeWfmMonth({
     year: payload.year,
     month: payload.month,
@@ -60,6 +104,7 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
 
   return (
     <div className="space-y-4">
+      <style>{`select.roster-pill{appearance:none;background-image:none;text-align:center;text-align-last:center;font-weight:700}select.roster-pill:hover,select.roster-pill:focus{background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);background-position:calc(100% - 10px) 55%,calc(100% - 6px) 55%;background-size:4px 4px,4px 4px;background-repeat:no-repeat}`}</style>
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold ring-1 ring-slate-200">สถานะ {roster?.status || "DRAFT"}</span>
         <button type="button" disabled={busy || !payload.canManage} className="rounded-full bg-white px-3 py-1.5 text-sm font-semibold ring-1 ring-slate-300 disabled:opacity-50" onClick={() => {
@@ -69,6 +114,13 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
         }}>⚡ คัดลอกแพตเทิร์นสัปดาห์ทั้งเดือน</button>
         {payload.canManage && (roster?.status || "DRAFT") === "DRAFT" ? <button type="button" disabled={busy} className="rounded-full bg-amber-500 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50" onClick={() => run(() => transitionWfmRosterStatusAction({ brand: payload.brand, branchCode: payload.branchCode, year: payload.year, month: payload.month, targetStatus: "PENDING_APPROVAL" }), "ส่งอนุมัติแล้ว")}>ส่งอนุมัติ</button> : null}
         {payload.canApprove && roster?.status === "PENDING_APPROVAL" ? <button type="button" disabled={busy} className="rounded-full bg-emerald-700 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50" onClick={() => run(() => transitionWfmRosterStatusAction({ brand: payload.brand, branchCode: payload.branchCode, year: payload.year, month: payload.month, targetStatus: "PUBLISHED" }), "ประกาศใช้ตารางแล้ว")}>อนุมัติประกาศใช้</button> : null}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {rostered.map((person) => (
+          <button key={person.id} type="button" className={`rounded-full border px-3 py-1 text-sm font-bold ${spotlight === person.id ? "ring-2 ring-slate-900" : ""}`} style={{ background: person.pastel_bg_hex, color: person.pastel_text_hex, borderColor: person.pastel_border_hex }} onClick={() => setSpotlight((current) => current === person.id ? null : person.id)}>
+            {person.nickname} {counts.get(person.id) ?? 0}
+          </button>
+        ))}
       </div>
       {grid.weeks.map((week) => {
         const rowKeys: { template: WfmShiftTemplate; slot: number }[] = [];
@@ -85,69 +137,122 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
         return (
           <section key={week.monday} className="overflow-x-auto rounded-2xl border bg-white">
             <div className={`px-3 py-2 text-sm font-bold ${WEEK_TINT[(week.index - 1) % WEEK_TINT.length]}`}>สัปดาห์ที่ {week.index}</div>
-            <table className="min-w-[880px] w-full border-collapse text-left text-xs">
+            <table className="min-w-[980px] w-full border-collapse text-left text-xs">
               <thead>
                 <tr>
-                  <th className="w-28 px-2 py-2">กะ</th>
+                  <th className="w-32 px-2 py-2">กะ</th>
                   {week.days.map((date) => {
                     const holiday = holidayMap.get(date);
                     const promos = payload.campaigns.filter((item) => item.is_active && item.start_date <= date && item.end_date >= date && (item.branch_codes.length === 0 || item.branch_codes.includes(payload.branchCode)));
-                    const [, month, day] = date.split("-");
+                    const [, monthText, dayText] = date.split("-");
+                    const dow = weekday(date);
+                    const outside = !inMonth(date, payload.year, payload.month);
+                    const weekend = dow === 0 || dow === 6;
+                    const offs = payload.advanceRequests.filter((item) => activeAdvance(item) && item.primary_branch_code === payload.branchCode && date >= item.start_date && date <= item.end_date);
+                    const crowded = offs.length > (payload.policy?.max_concurrent_off_per_branch ?? 2);
                     return (
-                      <th key={date} className="min-w-36 px-1 py-2 align-top font-medium">
+                      <th key={date} className={`group relative min-w-36 px-1 py-2 align-top font-medium ${weekend ? "bg-rose-50/80" : ""} ${outside ? "opacity-50" : ""}`}>
                         <div className="space-y-1">
-                          {promos.map((item) => <div key={item.id} className="rounded px-1 py-0.5 text-[10px] font-semibold text-slate-900" style={{ background: item.banner_color || "#FDE68A" }}>{item.campaign_title}</div>)}
-                          <div>{day}/{month}{holiday ? <span className="ml-1 rounded bg-amber-300 px-1 text-[10px] font-bold">★ นักขัตฤกษ์ {holiday}</span> : null}</div>
-                          {payload.canManage ? <button type="button" className="text-[10px] text-[var(--fnb-brand)]" onClick={() => run(() => toggleExtraPromoDateAction({ brand: payload.brand, branchCode: payload.branchCode, year: payload.year, month: payload.month, workDate: date, enabled: !extraDates.has(date) }), extraDates.has(date) ? "ซ่อนกะเสริมแล้ว" : "เปิดกะเสริมแล้ว")}>{extraDates.has(date) ? "ซ่อนกะเสริม" : "+ เสริมกะ"}</button> : null}
+                          {promos.map((item) => <div key={item.id} className="truncate rounded px-1 py-0.5 text-[10px] font-semibold text-slate-900" style={{ background: item.banner_color || "#FDE68A" }}>{item.campaign_title}</div>)}
+                          <div>{THAI_DOW[dow]} {dayText}/{monthText}</div>
+                          {holiday ? <div className="truncate text-[10px] font-bold text-amber-800" title={holiday}>★ {holiday}</div> : null}
+                          {offs.slice(0, 2).map((item) => <div key={item.id} className="truncate text-[10px] text-rose-700" title={item.reason}>ลา: {payload.employees.find((person) => person.id === item.employee_id)?.nickname}</div>)}
+                          {crowded ? <div className="text-[10px] font-bold text-red-700">ขอหยุดชนกัน {offs.length} คน</div> : null}
                         </div>
+                        {payload.canManage ? <button type="button" className="absolute right-1 top-1 hidden h-5 w-5 rounded-full bg-white text-[11px] font-bold text-slate-700 ring-1 ring-slate-300 group-hover:block" onClick={() => run(() => toggleExtraPromoDateAction({ brand: payload.brand, branchCode: payload.branchCode, year: payload.year, month: payload.month, workDate: date, enabled: !extraDates.has(date) }), extraDates.has(date) ? "ซ่อนกะเสริมแล้ว" : "เปิดกะเสริมแล้ว")}>{extraDates.has(date) ? "–" : "+"}</button> : null}
                       </th>
                     );
                   })}
                 </tr>
               </thead>
               <tbody>
-                {rowKeys.map(({ template, slot }) => (
-                  <tr key={`${template.shift_code}-${slot}`} className="border-t">
-                    <th className="px-2 py-2 text-left">{slotTitle(template, slot)}<div className="font-normal text-slate-500">{template.start_time.slice(0, 5)}-{template.end_time.slice(0, 5)}</div></th>
-                    {week.days.map((date) => {
-                      const open = slot <= slotLimit(template, date, extraDates, payload) || Boolean(findSlot(payload.assignments, payload.branchCode, date, template.shift_code, slot));
-                      if (!open) return <td key={date} className="px-1 py-1 text-slate-300">—</td>;
-                      const current = findSlot(payload.assignments, payload.branchCode, date, template.shift_code, slot);
-                      const cover = slotNeedsCover(current);
-                      const selected = cover ? "" : (current?.actual_employee_id || current?.planned_employee_id || "");
-                      return (
-                        <td key={date} className={`px-1 py-1 ${cover ? "bg-red-50" : ""}`}>
-                          <select
-                            disabled={!payload.canManage || busy}
-                            className={`w-full rounded border px-1 py-1 ${cover ? "border-red-500" : "border-slate-200"}`}
-                            value={selected}
-                            onChange={(event) => {
-                              const employeeId = event.target.value || null;
-                              run(() => upsertWfmRosterSlotAction({
-                                brand: payload.brand,
-                                branchCode: payload.branchCode,
-                                workDate: date,
-                                shiftCode: template.shift_code,
-                                slotNo: slot,
-                                employeeId,
-                                startTime: template.start_time,
-                                endTime: template.end_time,
-                              }), employeeId ? "จัดคนลงกะแล้ว" : "ล้างช่องกะแล้ว");
-                            }}
-                          >
-                            <option value="">{cover ? "[ว่าง - รอจัดคนแทนลา]" : "— ว่าง —"}</option>
-                            <optgroup label="พนักงานประจำสาขานี้">
-                              {home.map((person) => <option key={person.id} value={person.id}>{person.nickname} · {wfmEmploymentLabel(person.employment_type)} {conflictBadge({ employeeId: person.id, workDate: date, branchCode: payload.branchCode, start: template.start_time, end: template.end_time, assignments: payload.assignments }) ?? ""}</option>)}
-                            </optgroup>
-                            <optgroup label="ยืมตัวข้ามสาขา (แบรนด์เดียวกัน)">
-                              {borrowed.map((person) => <option key={person.id} value={person.id}>{person.nickname} · {wfmEmploymentLabel(person.employment_type)} {conflictBadge({ employeeId: person.id, workDate: date, branchCode: payload.branchCode, start: template.start_time, end: template.end_time, assignments: payload.assignments }) ?? ""}</option>)}
-                            </optgroup>
-                          </select>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
+                {rowKeys.map(({ template, slot }, index) => {
+                  const zone = zoneOf(template);
+                  const previous = rowKeys[index - 1];
+                  const zoneBreak = previous && zoneOf(previous.template) !== zone && zone !== "morning";
+                  const dashed = previous && previous.template.shift_code === template.shift_code;
+                  return (
+                    <tr key={`${template.shift_code}-${slot}`} className={zoneBreak ? "border-t-[3px] border-slate-400" : dashed ? "border-t border-dashed border-slate-200" : "border-t border-slate-100"}>
+                      <th className={`px-2 py-2 text-left ${ZONE_CLASS[zone]}`}>{zone === "morning" ? "☀️" : zone === "special" ? "⚡" : "🌤️"} {slotTitle(template, slot)}<div className="font-normal opacity-70">{template.start_time.slice(0, 5)}-{template.end_time.slice(0, 5)}</div></th>
+                      {week.days.map((date) => {
+                        const open = slot <= slotLimit(template, date, extraDates, payload) || Boolean(findSlot(payload.assignments, payload.branchCode, date, template.shift_code, slot));
+                        if (!open) return <td key={date} className="px-1 py-1 text-slate-300">—</td>;
+                        const current = findSlot(payload.assignments, payload.branchCode, date, template.shift_code, slot);
+                        const cover = slotNeedsCover(current);
+                        const selected = cover ? "" : (current?.actual_employee_id || current?.planned_employee_id || "");
+                        const painted = rostered.find((person) => person.id === selected);
+                        const dim = Boolean(spotlight && selected && selected !== spotlight);
+                        return (
+                          <td key={date} className={`px-1 py-1 ${cover ? "bg-red-50" : ""} ${dim ? "opacity-20" : ""}`}>
+                            <select
+                              disabled={!payload.canManage || busy}
+                              className={`roster-pill w-full rounded border px-1 py-1 ${cover ? "border-red-500" : ""}`}
+                              style={painted ? { background: painted.pastel_bg_hex, color: painted.pastel_text_hex, borderColor: painted.pastel_border_hex } : undefined}
+                              value={selected}
+                              onChange={(event) => {
+                                const employeeId = event.target.value || null;
+                                run(() => upsertWfmRosterSlotAction({
+                                  brand: payload.brand,
+                                  branchCode: payload.branchCode,
+                                  workDate: date,
+                                  shiftCode: template.shift_code,
+                                  slotNo: slot,
+                                  employeeId,
+                                  startTime: template.start_time,
+                                  endTime: template.end_time,
+                                }), employeeId ? "จัดคนลงกะแล้ว" : "ล้างช่องกะแล้ว");
+                              }}
+                            >
+                              <option value="">{cover ? "[ว่าง - รอจัดคนแทนลา]" : "ว่าง"}</option>
+                              <optgroup label="พนักงานประจำสาขานี้">
+                                {home.map((person) => {
+                                  const hit = advanceHit(payload.advanceRequests, person.id, date, template);
+                                  return <option key={person.id} value={person.id} disabled={Boolean(hit)}>{person.nickname} · {wfmEmploymentLabel(person.employment_type)} {hit ? `[⛔ แจ้งลาล่วงหน้า: ${hit.reason}]` : conflictBadge({ employeeId: person.id, workDate: date, branchCode: payload.branchCode, start: template.start_time, end: template.end_time, assignments: payload.assignments }) ?? ""}</option>;
+                                })}
+                              </optgroup>
+                              <optgroup label="ยืมตัวข้ามสาขา (แบรนด์เดียวกัน)">
+                                {borrowed.map((person) => {
+                                  const hit = advanceHit(payload.advanceRequests, person.id, date, template);
+                                  return <option key={person.id} value={person.id} disabled={Boolean(hit)}>{person.nickname} · {wfmEmploymentLabel(person.employment_type)} {hit ? `[⛔ แจ้งลาล่วงหน้า: ${hit.reason}]` : conflictBadge({ employeeId: person.id, workDate: date, branchCode: payload.branchCode, start: template.start_time, end: template.end_time, assignments: payload.assignments }) ?? ""}</option>;
+                                })}
+                              </optgroup>
+                            </select>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+                <tr className="border-t border-slate-200 bg-slate-50">
+                  <th className="px-2 py-2 text-left text-[10px] font-semibold text-slate-500">สรุปวัน</th>
+                  {week.days.map((date) => {
+                    const away = new Map<string, string[]>();
+                    const leaveNames: string[] = [];
+                    for (const row of payload.assignments) {
+                      if (row.work_date !== date) continue;
+                      const owner = workedEmployeeId(row);
+                      const person = rostered.find((item) => item.id === owner);
+                      if (!person || person.primary_branch_code !== payload.branchCode || row.branch_code === payload.branchCode) continue;
+                      const list = away.get(row.branch_code) ?? [];
+                      list.push(person.nickname);
+                      away.set(row.branch_code, list);
+                    }
+                    for (const item of payload.advanceRequests) {
+                      if (!activeAdvance(item) || date < item.start_date || date > item.end_date) continue;
+                      const person = home.find((row) => row.id === item.employee_id);
+                      if (person) leaveNames.push(person.nickname);
+                    }
+                    const working = new Set(payload.assignments.filter((row) => row.work_date === date).map((row) => workedEmployeeId(row)).filter(Boolean));
+                    const resting = home.filter((person) => !working.has(person.id) && !leaveNames.includes(person.nickname)).map((person) => person.nickname);
+                    return (
+                      <td key={date} className="px-1 py-1 align-top text-[10px] leading-tight text-slate-600">
+                        {[...away.entries()].map(([branch, names]) => <div key={branch}>ไป {branch}: {names.join(" ")}</div>)}
+                        {leaveNames.length > 0 ? <div>ลา/ติดธุระ: {leaveNames.join(" ")}</div> : null}
+                        {resting.length > 0 ? <div>หยุด: {resting.slice(0, 4).join(" ")}{resting.length > 4 ? ` +${resting.length - 4}` : ""}</div> : null}
+                      </td>
+                    );
+                  })}
+                </tr>
               </tbody>
             </table>
           </section>
@@ -181,7 +286,7 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
                   <td className="px-2 py-2">{row.extra_shifts_over_weekly_rest}</td>
                   <td className="px-2 py-2">{row.holiday_shifts}</td>
                   <td className="px-2 py-2">{person?.employment_type === "PART_TIME_HOURLY" ? row.net_hours : "—"}</td>
-                  <td className="px-2 py-2">{person?.employment_type === "DAILY_WAGE" ? row.shift_count : row.shift_count}</td>
+                  <td className="px-2 py-2">{row.shift_count}</td>
                   <td className="px-2 py-2">{leave}</td>
                 </tr>
               );

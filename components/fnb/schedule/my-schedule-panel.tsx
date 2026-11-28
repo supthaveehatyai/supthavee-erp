@@ -2,9 +2,9 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { getMyScheduleAndSwapWorkspaceAction, submitWfmShiftRequestAction } from "@/app/actions/fnb/schedule-actions";
+import { getMyScheduleAndSwapWorkspaceAction, submitWfmAdvanceRequestAction, submitWfmShiftRequestAction } from "@/app/actions/fnb/schedule-actions";
 import { addDays, clockLabel } from "@/lib/fnb/wfm-calculator";
-import { WFM_REQUEST_TYPES, wfmEmploymentLabel, wfmRequestLabel, type WfmMyScheduleWorkspace } from "@/types/fnb-wfm";
+import { WFM_ADVANCE_TYPES, WFM_LEAVE_SUBTYPES, WFM_REQUEST_TYPES, WFM_UNAVAILABLE_SCOPES, wfmAdvanceLabel, wfmEmploymentLabel, wfmRequestLabel, type WfmMyScheduleWorkspace } from "@/types/fnb-wfm";
 
 const field = "mt-1 w-full rounded-lg border px-3 py-2 text-sm";
 
@@ -39,6 +39,60 @@ export function MySchedulePanel({ brand }: { brand: string }) {
           {data.assignments.length === 0 ? <li className="text-slate-500">เดือนนี้ยังไม่มีกะที่ประกาศในชื่อของคุณ</li> : null}
         </ul>
       </section>
+      {data.employee ? (
+        <form className="grid gap-3 rounded-2xl border bg-white p-4" onSubmit={(event) => {
+          event.preventDefault();
+          const body = new FormData(event.currentTarget);
+          const advanceType = String(body.get("advance_type") || "PREFERRED_WEEKLY_OFF");
+          start(async () => {
+            const saved = await submitWfmAdvanceRequestAction({
+              brand,
+              branchCode: String(body.get("branch_code") || branch),
+              employeeId: data.employee?.id || "",
+              advanceType,
+              leaveSubtype: advanceType === "ADVANCE_LEAVE" ? String(body.get("leave_subtype") || "PERSONAL") : "NONE",
+              startDate: String(body.get("start_date") || ""),
+              endDate: String(body.get("end_date") || ""),
+              unavailableScope: advanceType === "PT_UNAVAILABLE" ? String(body.get("unavailable_scope") || "ALL_DAY") : "ALL_DAY",
+              reason: String(body.get("reason") || ""),
+            });
+            if (!saved.ok) toast.error(saved.error);
+            else {
+              toast.success(saved.warning || "ส่งแจ้งลาล่วงหน้าแล้ว");
+              reload();
+            }
+          });
+        }}>
+          <h3 className="font-semibold">🗓️ แจ้งลา & วันติดธุระล่วงหน้า</h3>
+          <label className="text-sm">ประเภท
+            <select name="advance_type" className={field} defaultValue="PREFERRED_WEEKLY_OFF">
+              {WFM_ADVANCE_TYPES.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
+            </select>
+          </label>
+          <label className="text-sm">สิทธิ์ลา
+            <select name="leave_subtype" className={field}>
+              {WFM_LEAVE_SUBTYPES.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
+            </select>
+          </label>
+          <label className="text-sm">ช่วงที่ติด
+            <select name="unavailable_scope" className={field}>
+              {WFM_UNAVAILABLE_SCOPES.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
+            </select>
+          </label>
+          <label className="text-sm">วันเริ่ม<input type="date" name="start_date" required className={field} /></label>
+          <label className="text-sm">วันสิ้นสุด<input type="date" name="end_date" className={field} /></label>
+          <label className="text-sm">สาขา
+            <select name="branch_code" className={field} defaultValue={branch}>
+              {[...new Set(data.templates.map((item) => item.branch_code))].map((code) => <option key={code} value={code}>{code}</option>)}
+            </select>
+          </label>
+          <label className="text-sm">เหตุผล<textarea name="reason" required className={field} /></label>
+          <button disabled={busy} className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white" type="submit">ส่งแจ้งล่วงหน้า</button>
+          <ul className="space-y-1 text-xs text-slate-600">
+            {data.advanceRequests.map((row) => <li key={row.id}>{wfmAdvanceLabel(row.advance_type)} · {row.start_date} – {row.end_date} · {row.status} · {row.reason}</li>)}
+          </ul>
+        </form>
+      ) : null}
       {data.employee ? (
         <form className="grid gap-3 rounded-2xl border bg-white p-4" onSubmit={(event) => {
           event.preventDefault();

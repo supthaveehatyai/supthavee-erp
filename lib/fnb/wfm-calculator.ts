@@ -4,6 +4,7 @@ import type {
   WfmRosterAssignment,
   WfmRosterEmployee,
   WfmShiftRequest,
+  WfmShiftTemplate,
 } from "@/types/fnb-wfm";
 
 export type WfmWeekBlock = {
@@ -50,6 +51,31 @@ export function clockLabel(value: string | null | undefined): string {
 export function inMonth(iso: string, year: number, month: number): boolean {
   const [y, m] = iso.slice(0, 10).split("-").map(Number);
   return y === year && m === month;
+}
+
+export function countOpenRosterSlots(input: {
+  year: number;
+  month: number;
+  branchCode: string;
+  templates: WfmShiftTemplate[];
+  assignments: WfmRosterAssignment[];
+}): { empty: number; total: number } {
+  const window = monthWindow(input.year, input.month);
+  const templates = input.templates.filter((item) => item.branch_code === input.branchCode && item.is_active && !item.is_special_only && item.normal_slot_count > 0);
+  let empty = 0;
+  let total = 0;
+  let cursor = window.monthStart;
+  while (cursor <= window.monthEnd) {
+    for (const template of templates) {
+      for (let slot = 1; slot <= template.normal_slot_count; slot += 1) {
+        total += 1;
+        const row = input.assignments.find((item) => item.branch_code === input.branchCode && item.work_date === cursor && item.shift_code === template.shift_code && item.slot_no === slot);
+        if (!row || !workedEmployeeId(row)) empty += 1;
+      }
+    }
+    cursor = addDays(cursor, 1);
+  }
+  return { empty, total };
 }
 
 export function monthWindow(year: number, month: number): WfmMonthWindow {
