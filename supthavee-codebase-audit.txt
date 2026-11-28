@@ -1,22 +1,28 @@
 ====================================================================
 SUPTHAVEE ERP SUPERAPP - CODEBASE ARCHITECTURE AUDIT
-Generated At: 2026-11-25T05:12:28.603Z
+Generated At: 2026-11-28T16:18:50.826Z
 ====================================================================
 
 [1] GIT STATUS & RECENT COMMITS (Branch: main)
-?? scripts/audit-codebase.mjs
-2c1af5a 202611251150 Docs Lock Phase 32
-c1d0e72 202611231834 Product System 02
-60f8682 feat(phase32.3): optional model catalog, size chart cropper & LINE sales bot
-0f8aeb1 202611231340 Product System 01
-b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standards through Phase 31.2
-420d87c 202611231127 Buy System rev03
-3ee3280 202611212012 Buy System rev02
-2127a32 202611211737 Buy System rev01
-89a9973 202611211708 Sale System rev60
-711a452 202611211531 Sale System rev59
-2a46ebb 202611211348 Sale System rev58
-9c58573 202611200945 Sale System rev57
+M .cursorrules
+ M Supthavee_ERP_Document_Standards.md
+ M Supthavee_ERP_Roadmap.md
+ M Supthavee_ERP_Summary.md
+ M blueprint.md
+ M database-schema.md
+ M scripts/audit-codebase.mjs
+a56d92b 202611282230 FnBSystem rev26
+6f815b5 202611282130 FnBSystem rev25
+60440ad 202611282030 FnBSystem rev24
+69236f8 202611281953 FnBSystem rev23
+15166cb 202611281837 FnBSystem rev22
+13329bd 202611281717 FnBSystem rev21
+6fee9f7 202611281600 FnBSystem rev20
+81955d9 202611281516 FnBSystem rev19
+4f0b1ac 202611281345 FnBSystem rev18
+1503482 202611281308 FnBSystem rev17
+c95d8e9 202611281125 FnBSystem rev16
+accbd06 202611281125 FnBSystem rev15
 
 [2] PACKAGE.JSON (Scripts & Dependencies)
 {
@@ -78,9 +84,9 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
   }
 }
 
-[3] ENVIRONMENT VARIABLE KEYS (Secrets Masked)
-
-[4] PROJECT FILE TREE (715 source files)
+[3] PROJECT FILE TREE (857 source files)
+  app/(auth)/change-pin/change-pin-form.tsx
+  app/(auth)/change-pin/page.tsx
   app/(auth)/login/login-form.tsx
   app/(auth)/login/page.tsx
   app/(dashboard)/accounting-periods/accounting-periods-panel.tsx
@@ -120,6 +126,7 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
   app/(erp)/finance/ap-writeoff/page.tsx
   app/(erp)/finance/ar-writeoff/create/page.tsx
   app/(erp)/finance/ar-writeoff/page.tsx
+  app/(erp)/finance/bank-accounts/bank-qr-uploader.tsx
   app/(erp)/finance/bank-accounts/create-bank-account-form.tsx
   app/(erp)/finance/bank-accounts/page.tsx
   app/(erp)/finance/billing-notes/[id]/page.tsx
@@ -196,6 +203,7 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
   app/(erp)/settings/master-data/sizes/sizes-manager.tsx
   app/(erp)/settings/page.tsx
   app/(erp)/settings/users/create-user-dialog.tsx
+  app/(erp)/settings/users/fnb-staff-panel.tsx
   app/(erp)/settings/users/page.tsx
   app/(erp)/settings/users/role-permissions-panel.tsx
   app/(erp)/settings/users/user-abac-fields.tsx
@@ -241,6 +249,11 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
   app/api/finance/export-cash-receipts/route.ts
   app/api/finance/export-payment-register/route.ts
   app/api/finance/export-tax/route.ts
+  app/api/fnb/instant-save/route.ts
+  app/api/fnb/server-time/route.ts
+  app/api/fnb/upload-photo/route.ts
+  app/api/holding/backup/snapshot/route.ts
+  app/api/line/holding/[channel_code]/webhook/route.ts
   app/api/line/slip-image/route.ts
   app/api/line/webhook/route.ts
   app/api/tax/export-wht/route.ts
@@ -259,11 +272,56 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
   app/finance/payroll/actions.ts
   app/finance/payroll/page.tsx
   app/finance/payroll/payroll-center.tsx
+  app/fnb/analytics/analytics-workspace.tsx
+  app/fnb/analytics/page.tsx
+  app/fnb/approval-queue.tsx
+  app/fnb/audit/audit-workspace.tsx
+  app/fnb/audit/page.tsx
+  app/fnb/fnb-hub.tsx
+  app/fnb/inventory/inventory-workspace.tsx
+  app/fnb/inventory/page.tsx
+  app/fnb/items/items-workspace.tsx
+  app/fnb/items/page.tsx
+  app/fnb/menus/menus-workspace.tsx
+  app/fnb/menus/page.tsx
+  app/fnb/operations/operations-workspace.tsx
+  app/fnb/operations/page.tsx
+  app/fnb/page.tsx
+  app/fnb/people/page.tsx
+  app/fnb/people/people-workspace.tsx
+  app/fnb/people/role-matrix.tsx
+  app/fnb/procurement/page.tsx
+  app/fnb/procurement/procurement-workspace.tsx
+  app/fnb/sop-settings/page.tsx
+  app/fnb/sop-settings/sop-settings-workspace.tsx
   app/forbidden/page.tsx
   app/globals.css
+  app/holding/backup/backup-center.tsx
+  app/holding/backup/page.tsx
+  app/holding/bank-accounts/bank-workspace.tsx
+  app/holding/bank-accounts/page.tsx
+  app/holding/entities/entities-workspace.tsx
+  app/holding/entities/page.tsx
+  app/holding/line-access/line-access-workspace.tsx
+  app/holding/line-access/page.tsx
+  app/holding/page.tsx
+  app/holding/people/page.tsx
+  app/holding/people/people-hub.tsx
+  app/holding/vault/page.tsx
+  app/holding/vault/vault-workspace.tsx
   app/layout.tsx
+  app/liff/branch-menu-sales.tsx
+  app/liff/brand-store.tsx
+  app/liff/chatorn/page.tsx
+  app/liff/fnb/page.tsx
+  app/liff/fnb/receive/page.tsx
+  app/liff/liff-login.tsx
+  app/liff/luckycup/page.tsx
+  app/liff/register/liff-register-form.tsx
+  app/liff/register/page.tsx
   app/not-found.tsx
   app/page.tsx
+  app/plantation/page.tsx
   app/procurement/goods-receipt/page.tsx
   app/procurement/vendor-mapping/page.tsx
   app/products/actions/product-matrix.ts
@@ -278,6 +336,7 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
   app/products/products-client.tsx
   app/products/vendor-combobox.tsx
   app/products/zod-schemas.ts
+  app/property/page.tsx
   components/auth/access-context.tsx
   components/auth/forbidden-screen.tsx
   components/auth/sign-out-button.tsx
@@ -331,12 +390,48 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
   components/finance/replace-payment-slip-dialog.tsx
   components/finance/TechnicianBillingPanel.tsx
   components/finance/unswept-receipts-card.tsx
+  components/fnb/branch-pills.tsx
+  components/fnb/branch-place-manager.tsx
+  components/fnb/cash-float-confirm.tsx
+  components/fnb/cash-float-note.tsx
+  components/fnb/cleaning-spots.tsx
+  components/fnb/closing-wip-banner.tsx
+  components/fnb/coworker-banner.tsx
+  components/fnb/display-cabinet-grid.tsx
+  components/fnb/dual-shift-roster.tsx
+  components/fnb/eod-waste-breakdown.tsx
+  components/fnb/executive-inspector.tsx
+  components/fnb/fnb-brand-bar.tsx
+  components/fnb/fnb-qty-input.tsx
+  components/fnb/fnb-stock-card-sheet.tsx
+  components/fnb/item-slide-show.tsx
+  components/fnb/live-watermark-camera.tsx
+  components/fnb/menu-sales-panel.tsx
+  components/fnb/mfd-expiry-lot-editor.tsx
+  components/fnb/open-shelf-life-panel.tsx
+  components/fnb/opening-sauce-cards.tsx
+  components/fnb/photo-lightbox.tsx
+  components/fnb/produce-slice-form.tsx
+  components/fnb/produce-waste-form.tsx
+  components/fnb/section-confirm-card.tsx
+  components/fnb/section-photo-drawer.tsx
+  components/fnb/shift-crew-bar.tsx
+  components/fnb/shift-handover-panels.tsx
+  components/fnb/shift-incident-block.tsx
+  components/fnb/shift-start-gate.tsx
+  components/fnb/sop-board.tsx
+  components/fnb/sop-photo-board.tsx
+  components/fnb/store-day-board.tsx
+  components/fnb/void-bar-batch-modal.tsx
+  components/fnb/wip-panel.tsx
+  components/fnb/write-off-panel.tsx
   components/inventory/adjustment-detail-sheet.tsx
   components/inventory/adjustment-form-dialog.tsx
   components/inventory/adjustment-matrix-picker.tsx
   components/inventory/ledger-filter.tsx
   components/inventory/ledger-sheet.tsx
   components/inventory/stock-card-matrix.tsx
+  components/line/line-bot-command-guide-card.tsx
   components/master/SizeFormDialog.tsx
   components/procurement/bill-attachment-picker.tsx
   components/procurement/bill-gallery-dialog.tsx
@@ -455,7 +550,30 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
   lib/actions/finance/expense-cash-settlement.ts
   lib/actions/finance/payment.ts
   lib/actions/finance/receipt-sweep-actions.ts
+  lib/actions/fnb-audit.ts
+  lib/actions/fnb-identity.ts
+  lib/actions/fnb-inventory.ts
+  lib/actions/fnb-items.ts
+  lib/actions/fnb-live-sync.ts
+  lib/actions/fnb-menu-sales.ts
+  lib/actions/fnb-menus.ts
+  lib/actions/fnb-operations.ts
+  lib/actions/fnb-people.ts
+  lib/actions/fnb-pos-ocr.ts
+  lib/actions/fnb-procurement.ts
+  lib/actions/fnb-produce.ts
+  lib/actions/fnb-shift-handover.ts
+  lib/actions/fnb-shift-incidents.ts
+  lib/actions/fnb-sop.ts
+  lib/actions/fnb-staff-access.ts
+  lib/actions/fnb-stage.ts
+  lib/actions/fnb-store-day.ts
+  lib/actions/fnb-wip.ts
   lib/actions/gemini-model-actions.ts
+  lib/actions/holding-backup.ts
+  lib/actions/holding-entities.ts
+  lib/actions/holding-people.ts
+  lib/actions/holding-vault.ts
   lib/actions/inventory-adjustment.ts
   lib/actions/inventory.ts
   lib/actions/manual-receipt-context.ts
@@ -523,10 +641,30 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
   lib/finance/refund-settlement.ts
   lib/finance/vendor-banks.ts
   lib/finance/wht-base.ts
+  lib/fnb/active-brand.ts
+  lib/fnb/actor.ts
+  lib/fnb/brand-branch.ts
+  lib/fnb/eod-waste-server.ts
+  lib/fnb/eod-waste.ts
+  lib/fnb/excel.ts
+  lib/fnb/instant-client.ts
+  lib/fnb/item-search.ts
+  lib/fnb/payroll-math.ts
+  lib/fnb/period-lock.ts
+  lib/fnb/pos-sold.ts
+  lib/fnb/rows.ts
+  lib/fnb/rpc.ts
+  lib/fnb/stage-progress.ts
+  lib/holding/access-routes.ts
+  lib/holding/pin-policy.ts
+  lib/holding/schema-db.ts
+  lib/holding/store-zip.ts
+  lib/holding/workspace-access.ts
   lib/inventory/filter-stock-overview.ts
   lib/inventory/landed-cost.ts
   lib/inventory/ledger-balances.ts
   lib/inventory/stock-availability.ts
+  lib/line/bank-qr-reply.ts
   lib/line/catalog-sales-bot.ts
   lib/line/line-oa.ts
   lib/line/line-target.ts
@@ -581,6 +719,11 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
   lib/utils/expense-capitalize.ts
   lib/utils/expense-knockoff.ts
   lib/utils/expense-labels.ts
+  lib/utils/fnb-cash.ts
+  lib/utils/fnb-expiry.ts
+  lib/utils/fnb-format.ts
+  lib/utils/fnb-inventory-groups.ts
+  lib/utils/fnb-location-label.ts
   lib/utils/image-compression.ts
   lib/utils/landed-cost.ts
   lib/utils/ocr-sku.ts
@@ -625,7 +768,6 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
   supabase/.temp/postgres-version
   supabase/.temp/project-ref
   supabase/.temp/rest-version
-  supabase/.temp/start-secrets/supabase_edge_runtime_supthavee-erp/env/docker.env
   supabase/.temp/storage-migration
   supabase/.temp/storage-version
   supabase/config.toml
@@ -642,7 +784,6 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
   supabase/migrations/20260722013000_grant_vendor_product_mapping_privileges.sql
   supabase/migrations/20260722023000_grant_mapping_table_privileges.sql
   supabase/migrations/20260722114442_add_indexes_and_grants.sql
-  supabase/migrations/20260726150000_grant_service_role_all_tables.sql
   supabase/migrations/20260726160000_doc_headers_composite_unique_doc_no.sql
   supabase/migrations/20260727200000_documents_document_items.sql
   supabase/migrations/20260727210000_documents_contact_person_id.sql
@@ -759,7 +900,10 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
   types/finance-report.ts
   types/fixed-asset.ts
   types/fixed-assets.ts
+  types/fnb.ts
   types/gemini-model.ts
+  types/holding.ts
+  types/iam.ts
   types/inventory-adjustment.ts
   types/kanban.ts
   types/line-sales-bot.ts
@@ -797,7 +941,8 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
   types/wht-rate.ts
   utils/supabase/server.ts
 
-[5] ROUTES, SERVER ACTIONS & SUPABASE RPC CALLS
+[4] ROUTES, API HANDLERS, SERVER ACTIONS & SUPABASE RPC CALLS
+- app/(auth)/change-pin/page.tsx
 - app/(auth)/login/page.tsx
 - app/(dashboard)/accounting-periods/page.tsx
 - app/(dashboard)/approvals/page.tsx
@@ -866,43 +1011,43 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
     exported async fns: getAccountingPeriods, togglePeriodStatus, createAccountingPeriod
 - app/actions/ap-writeoff.ts [USE SERVER]
     exported async fns: getOutstandingAP, createAPWriteOff, listApWriteoffs, getApWriteoffPreview, deleteApWriteoffDraft, voidApWriteoff
-    supabase.rpc(): is_period_closed
+    rpc: public.is_period_closed
 - app/actions/approval.ts [USE SERVER]
     exported async fns: getPendingApprovals, processApproval
-    supabase.rpc(): generate_expense_no
+    rpc: public.generate_expense_no
 - app/actions/billing.ts [USE SERVER]
     exported async fns: getBillingNotes, getPendingBillReceipts, getBillingNoteSettlements, getBillingNoteById, getUnbilledInvoices, getOutstandingContactsSummary, getUnbilledApVendorQueue, createBillingNote, getOpenBillingNotesForContact, getInvoicesByBillingNote, loadUnbilledApSummaryByPeriod, createBatchBillingNotesAction, getIssuedTechnicianBills, deleteBillingNoteAction, updateBillingNoteAction
-    supabase.rpc(): get_unbilled_ap_vendor_queue, get_unbilled_ap_summary_by_period, delete_billing_note_transaction, update_billing_note_transaction
+    rpc: public.get_unbilled_ap_vendor_queue, public.get_unbilled_ap_summary_by_period, public.delete_billing_note_transaction, public.update_billing_note_transaction
 - app/actions/contacts.ts [USE SERVER]
     exported async fns: getServiceModels, getTechnicianRates, upsertTechnicianRate, updateTechnicianRate, deleteTechnicianRate, getContactDetails, updateContact, addContactPerson, listContactPersons
 - app/actions/dashboard.ts [USE SERVER]
     exported async fns: getErpFinancialKpis, getPendingAR, getPendingAP, getYTDSales, getYTDExpenses, getTrueNetProfit
-    supabase.rpc(): get_erp_financial_kpis_and_profit
+    rpc: public.get_erp_financial_kpis_and_profit
 - app/actions/depreciation.ts [USE SERVER]
     exported async fns: calculateDepreciationAction, getAssetDepreciationLedger
-    supabase.rpc(): calculate_monthly_depreciation
+    rpc: public.calculate_monthly_depreciation
 - app/actions/documents.ts [USE SERVER]
     exported async fns: deleteDraftDocument
 - app/actions/expense/ocr-action.ts [USE SERVER]
     exported async fns: processExpenseOCR
 - app/actions/expenses.ts [USE SERVER]
     exported async fns: getExpenses, getExpenseVendors, getExpenseCategories, getBankAccounts, createExpenseCategory, uploadExpenseReceipt, saveExpenseDirect, updateExpenseDirectAction, createDraftExpense, updateDraftExpense, getExpenseById, sendExpenseForApproval, issueExpense, deleteDraftExpense, voidExpense, payExpenseInstallment
-    supabase.rpc(): save_expense_direct_no_draft, update_expense_direct, generate_expense_no
+    rpc: public.save_expense_direct_no_draft, public.update_expense_direct, public.generate_expense_no
 - app/actions/finance/ap-actions.ts [USE SERVER]
     exported async fns: getOutstandingSummary, getVendors, getOutstandingAP, submitAPPayment, uploadReplacementPaymentSlipAction, replacePaymentSlipAction
-    supabase.rpc(): settle_ap_invoices_bulk_fast, replace_payment_slip_transaction
+    rpc: public.settle_ap_invoices_bulk_fast, public.replace_payment_slip_transaction
 - app/actions/finance/cash-receipts.ts [USE SERVER]
     exported async fns: getCashReceiptPackAction, generateTier12CashReceiptNumbersAction, convertPurchaseBillTaxModeAction, setContactVendorTaxTierAction, getContactVendorTaxTierAction, uploadContactIdCardAction
-    supabase.rpc(): generate_tier_1_2_cash_receipt_numbers, convert_purchase_bill_tax_mode
+    rpc: public.generate_tier_1_2_cash_receipt_numbers, public.convert_purchase_bill_tax_mode
 - app/actions/finance/contact-bank-accounts.ts [USE SERVER]
     exported async fns: getContactBankAccountsAction, upsertContactBankAccountAction, deleteOrToggleContactBankAccountAction
-    supabase.rpc(): upsert_contact_bank_account
+    rpc: public.upsert_contact_bank_account
 - app/actions/finance/deposit-actions.ts [USE SERVER]
     exported async fns: getDepositDocuments, createDepositDocument, manageDepositBalance
-    supabase.rpc(): is_period_closed
+    rpc: public.is_period_closed
 - app/actions/finance/line-oa.ts [USE SERVER]
     exported async fns: listLineKnownGroupsAction, loadContactLineTargetAction, saveContactLineOaChatUrlAction, sendVendorPaymentSlipLineAction, diagnoseAndSyncLineWebhookAction, registerAndVerifyLineWebhookUrlAction
-    supabase.rpc(): get_line_webhook_status_summary
+    rpc: public.get_line_webhook_status_summary
 - app/actions/finance/payment-register.ts [USE SERVER]
     exported async fns: getPaymentReceiptRegisterAction
 - app/actions/fixed-assets.ts [USE SERVER]
@@ -914,78 +1059,126 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
     exported async fns: getPaymentSlipStorageMeta, getPaymentTransactionStorageMetaByDocumentId
 - app/actions/refunds.ts [USE SERVER]
     exported async fns: getAvailableDeposits, getRefundParties, createRefundDocument
-    supabase.rpc(): is_period_closed
+    rpc: public.is_period_closed
 - app/actions/tax-actions.ts [USE SERVER]
     exported async fns: getMonthlyWHTReport, updateVendorTaxInfo
 - app/actions/technician-billing.ts [USE SERVER]
     exported async fns: getUnbilledTechnicianJobs, createTechnicianBill
-    supabase.rpc(): generate_document_no
-- app/api/backup/export/route.ts
+    rpc: public.generate_document_no
+- app/api/backup/export/route.ts [API ROUTE]
+    http: GET
     exported async fns: GET
-- app/api/backup/restore/route.ts
+- app/api/backup/restore/route.ts [API ROUTE]
+    http: POST
     exported async fns: POST
-- app/api/expenses/ocr/route.ts
+- app/api/expenses/ocr/route.ts [API ROUTE]
+    http: POST
     exported async fns: POST
-- app/api/finance/export-cash-receipts/route.ts
+- app/api/finance/export-cash-receipts/route.ts [API ROUTE]
+    http: GET
     exported async fns: GET
-- app/api/finance/export-payment-register/route.ts
+- app/api/finance/export-payment-register/route.ts [API ROUTE]
+    http: GET
     exported async fns: GET
-- app/api/finance/export-tax/route.ts
+- app/api/finance/export-tax/route.ts [API ROUTE]
+    http: GET
     exported async fns: GET
-- app/api/line/slip-image/route.ts
-    exported async fns: GET
-- app/api/line/webhook/route.ts
+- app/api/fnb/instant-save/route.ts [API ROUTE]
+    http: POST
     exported async fns: POST
-- app/api/tax/export-wht/route.ts
+    rpc: fnb.upsert_cleaning_spot_log, fnb.save_single_display_count_instant, fnb.upsert_single_daily_waste_item, fnb.save_shift_closing_draft_instant
+- app/api/fnb/server-time/route.ts [API ROUTE]
+- app/api/fnb/upload-photo/route.ts [API ROUTE]
+    http: POST
+    exported async fns: POST
+- app/api/holding/backup/snapshot/route.ts [API ROUTE]
+    http: GET
+    exported async fns: GET
+- app/api/line/holding/[channel_code]/webhook/route.ts [API ROUTE]
+    http: POST
+    exported async fns: POST
+- app/api/line/slip-image/route.ts [API ROUTE]
+    http: GET
+    exported async fns: GET
+- app/api/line/webhook/route.ts [API ROUTE]
+    http: POST
+    exported async fns: POST
+- app/api/tax/export-wht/route.ts [API ROUTE]
+    http: GET
     exported async fns: GET
 - app/contacts/page.tsx
 - app/dashboard/procurement/goods-receipt/page.tsx
 - app/dashboard/procurement/vendor-mapping/page.tsx
 - app/finance/payroll/actions.ts [USE SERVER]
     exported async fns: getOrCreatePayrollPeriodAction, uploadEmployeeIdCardAction, updateEmployeeIdCardAction, setPayrollSsoRateAction, updatePayrollItemCalculationAction, confirmEmployeeSalaryPaymentAction, confirmSsoRemittancePaymentAction, upsertEmployeeMasterAction, exportPayrollWorkbookAction
-    supabase.rpc(): generate_or_sync_payroll_period, recalculate_payroll_period_totals, update_employee_id_card_attachment, record_sso_remittance_and_expense
+    rpc: public.generate_or_sync_payroll_period, public.recalculate_payroll_period_totals, public.update_employee_id_card_attachment, public.record_sso_remittance_and_expense
 - app/finance/payroll/page.tsx
+- app/fnb/analytics/page.tsx
+- app/fnb/audit/page.tsx
+- app/fnb/inventory/page.tsx
+- app/fnb/items/page.tsx
+- app/fnb/menus/page.tsx
+- app/fnb/operations/page.tsx
+- app/fnb/page.tsx
+- app/fnb/people/page.tsx
+- app/fnb/procurement/page.tsx
+- app/fnb/sop-settings/page.tsx
 - app/forbidden/page.tsx
+- app/holding/backup/page.tsx
+- app/holding/bank-accounts/page.tsx
+- app/holding/entities/page.tsx
+- app/holding/line-access/page.tsx
+- app/holding/page.tsx
+- app/holding/people/page.tsx
+- app/holding/vault/page.tsx
 - app/layout.tsx
+- app/liff/chatorn/page.tsx
+- app/liff/fnb/page.tsx
+- app/liff/fnb/receive/page.tsx
+- app/liff/luckycup/page.tsx
+- app/liff/register/page.tsx
 - app/page.tsx
+- app/plantation/page.tsx
 - app/procurement/goods-receipt/page.tsx
 - app/procurement/vendor-mapping/page.tsx
 - app/products/actions/product-matrix.ts [USE SERVER]
     exported async fns: uploadProductModelImage, findProductModelByCode, getProductModelById, listLoadableProductModels, insertDraftProductModel, overwriteDraftProductModel, saveDraftProductModel, generateSkusFromModel, getProductModelPreview, updateProductModel
 - app/products/materials/page.tsx
 - app/products/page.tsx
+- app/property/page.tsx
 - lib/actions/account-receivables.ts [USE SERVER]
     exported async fns: getAccountReceivables
 - lib/actions/audit-actions.ts [USE SERVER]
     exported async fns: getRecentAuditLogs
 - lib/actions/auth.actions.ts [USE SERVER]
-    exported async fns: signInWithPin, signOut
+    exported async fns: signInWithPin, signOut, changeOwnPin
+    rpc: holding.resolve_login_identifier, holding.record_login_attempt
 - lib/actions/auth.ts [USE SERVER]
     exported async fns: getAllRoles
 - lib/actions/backup-actions.ts [USE SERVER]
     exported async fns: triggerManualBackup
 - lib/actions/bank-accounts.ts [USE SERVER]
-    exported async fns: getBankAccounts, createBankAccount, createBankAccountFormAction, toggleBankAccountStatus, toggleBankAccountStatusFormAction
+    exported async fns: getBankAccounts, createBankAccount, createBankAccountFormAction, toggleBankAccountStatus, uploadSupthaveeBankQrAction, updateSupthaveeBankQrSettingsAction, clearSupthaveeBankQrAction, toggleBankAccountStatusFormAction
 - lib/actions/bank-reconcile-actions.ts [USE SERVER]
     exported async fns: importKtbStatement, listBankStatementLines, suggestBillMatches, searchOpenSalesBills, autoMatchUniqueDeposits, reclassifyDocumentPaymentChannel, unmatchBankStatementLine, unmatchStatementLineAllocation, confirmBankMatch, searchOpenPurchaseBills, confirmWithdrawalRecord
-    supabase.rpc(): get_statement_lines_with_matches, get_reconcile_candidate_documents, reclassify_document_payment_channel, unmatch_statement_line_allocation
+    rpc: public.get_statement_lines_with_matches, public.get_reconcile_candidate_documents, public.reclassify_document_payment_channel, public.unmatch_statement_line_allocation
 - lib/actions/bom-actions.ts [USE SERVER]
     exported async fns: searchRawMaterialModels, getBOMByModelId, addBOMItem, removeBOMItem, searchBomMaterials, getModelMaterialBom, saveModelMaterialBom
 - lib/actions/carrier-actions.ts [USE SERVER]
     exported async fns: getActiveCarriers, createCarrier, listDestFreightSummary, confirmCarrierReceipt
 - lib/actions/colorway-catalog-actions.ts [USE SERVER]
     exported async fns: searchColorwayCatalogAction, getCatalogFilterMetadataAction, getModelCropperStateAction, uploadColorwayCroppedImageAction, deleteColorwayImageAction, updateModelCatalogMetaAction, uploadModelVisualSlotAction, clearModelVisualSlotAction, copyMainImageToCatalogSlotAction, uploadModelMasterPosterAction, getLineSalesBotDiagnosticsAction
-    supabase.rpc(): set_product_model_visual_slot, search_colorway_sales_catalog, get_model_colorway_cropper_state, upsert_product_model_color_image, delete_product_model_color_image, update_product_model_catalog_meta
+    rpc: public.set_product_model_visual_slot, public.search_colorway_sales_catalog, public.get_model_colorway_cropper_state, public.upsert_product_model_color_image, public.delete_product_model_color_image, public.update_product_model_catalog_meta
 - lib/actions/contacts.ts [USE SERVER]
     exported async fns: getContacts, createContact, toggleContactStatus, importContacts
 - lib/actions/credit-note-actions.ts [USE SERVER]
     exported async fns: getCreditNoteSourceAction, createCreditNoteAction
-    supabase.rpc(): is_period_closed
+    rpc: public.is_period_closed
 - lib/actions/dashboard-actions.ts [USE SERVER]
     exported async fns: getSalesByChannel
 - lib/actions/document-actions.ts [USE SERVER]
     exported async fns: generateDocumentNumber, createDraftDocument, createDocument, listActiveBankAccounts, listActiveCustomers, updateCustomerNickname, getContactPersons, searchProductsForSales, searchProductsForPurchases, completeDocument, getDocumentByNo, getDocumentById, updateSalesDocumentMockup, updateDraftDocument, issueDocument, issueCreditNoteAction, updateSalesDocumentDirect, getSalesDocuments, getPurchaseDocuments, convertDocument, upgradeAbbToFullTaxInvoice, voidSalesDocumentAction, voidDocumentAction, voidDocument, cloneDocumentToNewDraft, duplicateDocument, attachSalesDocumentWhtCertificate, uploadDocumentImage, getBatchDocumentsForPrint
-    supabase.rpc(): generate_document_no, issue_document_transaction, generate_abb_channel_doc_no, sync_document_stock_ledger, issue_credit_note_transaction, update_sales_document_direct, get_sales_order_deposit_summary, get_recommended_conversion_date, void_sales_document, void_document_transaction, void_document_with_stock_reversal, attach_sales_document_wht_certificate
+    rpc: public.generate_document_no, public.issue_document_transaction, public.generate_abb_channel_doc_no, public.sync_document_stock_ledger, public.issue_credit_note_transaction, public.update_sales_document_direct, public.get_sales_order_deposit_summary, public.get_recommended_conversion_date, public.void_sales_document, public.void_document_transaction, public.void_document_with_stock_reversal, public.attach_sales_document_wht_certificate
 - lib/actions/document-preview.ts [USE SERVER]
     exported async fns: getDocumentPreview
 - lib/actions/finance/allocations.ts [USE SERVER]
@@ -1000,22 +1193,83 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
     exported async fns: getApWriteoffVendors, getUnpaidApInvoicesByVendor, createApWriteOff
 - lib/actions/finance/create-writeoff.ts [USE SERVER]
     exported async fns: createWriteOff
-    supabase.rpc(): is_period_closed
+    rpc: public.is_period_closed
 - lib/actions/finance/payment.ts [USE SERVER]
     exported async fns: getOutstandingSummary, getDebtorsList, getUnpaidInvoicesByCustomer, processPaymentKnockoff, receiveSalesDocumentPayment
-    supabase.rpc(): process_ar_receipt_transaction, settle_sales_document_payment
+    rpc: public.process_ar_receipt_transaction, public.settle_sales_document_payment
 - lib/actions/finance/receipt-sweep-actions.ts [USE SERVER]
     exported async fns: resolveCompanyBankAccountId, getUnsweptReceipts, markReceiptsSweptToCompany, getAccountantReceiptFiles, paymentChannelFields
+- lib/actions/fnb-audit.ts [USE SERVER]
+    exported async fns: getMonthLockAction, getExecutiveInspectorAction, getEodWasteBreakdownAction, voidBarWipBatchAction, flagInspectionRetakeAction, getAuditSummaryAction, getForensicDossierAction, getAuditProfileAction, saveAuditProfileAction, getFranchiseQaPackAction, listAuditPeriodsAction, setAuditPeriodLockAction, listMonthBackupAction, markMonthBackupAction
+    rpc: fnb.void_bar_wip_batch_with_reversal, fnb.set_fnb_monthly_period_lock
+- lib/actions/fnb-identity.ts [USE SERVER]
+    exported async fns: bindLiffSessionAction, clearLiffSessionAction
+- lib/actions/fnb-inventory.ts [USE SERVER]
+    exported async fns: listFnbStockAction, transferFnbStockAction, submitBlindCountAction, listBrandCountItemsAction, listStoreCountItemsAction, saveSingleInventoryItemCountAction, getFnbItemStockCardAction, getExecutiveInventoryOverviewAction
+    rpc: fnb.save_single_inventory_item_count_atomic, fnb.get_fnb_item_stock_card, fnb.get_executive_inventory_overview
+- lib/actions/fnb-items.ts [USE SERVER]
+    exported async fns: listFnbItemsAction, saveFnbItemAction, saveFnbVendorPackAction, uploadFnbItemPhotoAction, previewFnbPriceExcelAction, commitFnbPriceExcelAction
+- lib/actions/fnb-live-sync.ts [USE SERVER]
+    exported async fns: getLiveBranchShiftSnapshotAction, checkInShiftCrewAction, swapShiftCrewSeatAction, leaveUnusedShiftCrewSeatAction
+    rpc: fnb.check_in_shift_crew_seat, fnb.swap_shift_crew_seat, fnb.leave_unused_shift_crew_seat
+- lib/actions/fnb-menu-sales.ts [USE SERVER]
+    exported async fns: parseMenuSlipAction, saveMenuSalesAction, listBrandMenusAction, getMenuAnalyticsAction, getScopedBranchMenuSalesAction
+    rpc: fnb.consume_display_chiller_lots_fefo
+- lib/actions/fnb-menus.ts [USE SERVER]
+    exported async fns: listFnbMenusAction, savePrepBaseAction, saveMenuAction, copyMenuToChatornAction, copyBrandStarterAction, saveMenuBomAction, getBomUsageForecastAction
+    rpc: fnb.get_bom_usage_variance_and_forecast
+- lib/actions/fnb-operations.ts [USE SERVER]
+    exported async fns: listFnbBranchOptionsAction, getFnbDashboardAction, recordMorningOpeningAction, recordShiftClosingAction, recordNightWasteAction, listFrontBackItemsAction, saveShelfChecksAction, prefillPosSlipAction, previewPosExcelAction, commitPosExcelAction, getFnbDayStateAction, listPendingShiftApprovalsAction, reviewShiftChangeAction, settlePlatformPayoutAction
+    rpc: fnb.record_morning_opening_and_calibration, fnb.record_shift_closing_transaction, fnb.record_night_waste_and_reverse_bom, fnb.review_shift_change_request
+- lib/actions/fnb-people.ts [USE SERVER]
+    exported async fns: listFnbRolePermissionsAction, upsertFnbRolePermissionAction, getFnbPeoplePayloadAction, previewFnbUsernameAction, saveFnbEmployeeAction, resetFnbEmployeePinAction, resignFnbEmployeeAction, openPrivateDocAction, loadFnbPayrollAction, submitFnbPayrollAction, approveFnbPayrollAction
+    rpc: fnb.upsert_fnb_role_permission, holding.generate_unique_username
+- lib/actions/fnb-pos-ocr.ts [USE SERVER]
+    exported async fns: uploadFnbPosSlipAction, extractFnbPosSlipOcrAction, listBranchMenusForSalesAction
+- lib/actions/fnb-procurement.ts [USE SERVER]
+    exported async fns: listProcurementQueueAction, listReceiptLinesAction, listReceiveItemsAction, submitBlindGoodsReceiptAction, previewVendorSheetAction, listExpiryWorkspaceAction, saveExpiryLotsAction, parseFnbBillImageAction, depleteExpiryLotAction, confirmHqGoodsReceiptAction, submitStaffReimbursementAction, markReimbursementsPaidAction
+    rpc: fnb.save_fnb_goods_receipt_transaction, fnb.save_gr_line_expiry_lots
+- lib/actions/fnb-produce.ts [USE SERVER]
+    exported async fns: issueCatchWeightProduceSliceAction, previewProduceWasteAction, saveProduceWasteSummaryAction
+    rpc: fnb.issue_catch_weight_produce_slice, fnb.preview_or_calc_produce_waste
+- lib/actions/fnb-shift-handover.ts [USE SERVER]
+    exported async fns: submitShiftClosingAndMenuSalesAction, acknowledgeMorningCashHandoverAction, getShiftConsumerBehaviorAction
+    rpc: fnb.submit_shift_closing_and_menu_sales_atomic, fnb.acknowledge_morning_cash_handover
+- lib/actions/fnb-shift-incidents.ts [USE SERVER]
+    exported async fns: listShiftIncidentsAction, recordShiftDrinkRemakeAction
+    rpc: fnb.record_shift_drink_remake
+- lib/actions/fnb-sop.ts [USE SERVER]
+    exported async fns: listSopTemplatesAction, saveSopTemplateAction, toggleSopAssignmentAction, saveBranchShiftSettingsAction, listParLevelsAction, saveParLevelAction, saveDisplayShelfDaysAction, getSopBoardAction, uploadFnbEvidenceAction, submitSopTaskAction, lockSopStageAction, requestSopRetakeAction, listSopPhotoBoardAction, getCashFloatContextAction, saveShift3HandoverAction, listEarlyWarningsAction
+    rpc: fnb.submit_sop_task_atomic
+- lib/actions/fnb-staff-access.ts [USE SERVER]
+    exported async fns: listUserWorkspaceBadges, listFnbStaffAccounts, createFnbStaffAccount, updateFnbStaffAccount, resetFnbStaffPin, suspendFnbStaffAccount
+- lib/actions/fnb-stage.ts [USE SERVER]
+    exported async fns: confirmStageSectionAction, listStageConfirmationsAction, listBrandStagePhotosAction, recordItemWriteOffAction, listVendorClaimsAction, settleVendorClaimAction
+    rpc: fnb.check_in_shift_crew_seat, fnb.confirm_stage_section_atomic, fnb.record_item_write_off
+- lib/actions/fnb-store-day.ts [USE SERVER]
+    exported async fns: listBranchZonesAction, saveStorageZoneAction, listCleaningSpotsAction, saveCleaningSpotAction, copyCleaningSpotsAction, saveCleaningSpotLogAction, getStoreDayBoardAction, saveZoneCountsAction, saveDisplaySectionCountsAction, saveEquipmentCalibrationAction, replenishZoneAction, saveCleaningPhotoAction
+    rpc: fnb.upsert_cleaning_spot_log, fnb.save_display_section_counts_atomic, fnb.record_internal_zone_replenishment, fnb.submit_sop_task_atomic
+- lib/actions/fnb-wip.ts [USE SERVER]
+    exported async fns: listOpenShelfRulesAction, saveOpenShelfRuleAction, listWipBoardAction, issueWipBatchAction, registerExistingOpenBarItemAction, closeWipBatchAction, getClosingWipContextAction, getWipCostAnalyticsAction, issueOpeningPrepFromSopAction
+    rpc: fnb.issue_bar_wip_batch, fnb.register_existing_open_bar_item, fnb.close_open_container_batch
 - lib/actions/gemini-model-actions.ts [USE SERVER]
     exported async fns: listAvailableGeminiModels
+- lib/actions/holding-backup.ts [USE SERVER]
+    exported async fns: listHoldingBackupLogsAction
+- lib/actions/holding-entities.ts [USE SERVER]
+    exported async fns: listLegalEntitiesAction, saveLegalEntityAction, listHoldingBankAccountsAction, saveHoldingBankAccountAction, uploadHoldingBankQrAction, updateHoldingBankQrSettingsAction, listLineChannelsAction, saveLineChannelAction, listLiffRegistrationsAction, approveLiffRegistrationAction, submitLiffRegistrationAction, listFnbBranchesAction
+- lib/actions/holding-people.ts [USE SERVER]
+    exported async fns: getHoldingPeopleHubAction, provisionCholtiratAction, updateHrDelegationAction
+- lib/actions/holding-vault.ts [USE SERVER]
+    exported async fns: listCorporateDocumentsAction, uploadCorporateDocumentAction, getCorporateDocumentSignedUrlAction, archiveCorporateDocumentAction, updateCorporateDocumentMetaAction
 - lib/actions/inventory-adjustment.ts [USE SERVER]
     exported async fns: getInventoryAdjustments, adjustInventory, getAdjustmentDetail
 - lib/actions/inventory.ts [USE SERVER]
     exported async fns: searchModelsForStockCard, searchBrandsForStockCard, getInventoryOverview, getInventoryOverviewByBrand, getStockCardByModel, getProductStockCard
-    supabase.rpc(): get_on_hand_qty_by_product_ids
+    rpc: public.get_on_hand_qty_by_product_ids
 - lib/actions/manual-receipt-context.ts [USE SERVER]
     exported async fns: getManualReceiptVendorContext, getSmartSkuPickerAllProducts
-    supabase.rpc(): get_smart_sku_picker_vendor_products
+    rpc: public.get_smart_sku_picker_vendor_products
 - lib/actions/mapping.ts [USE SERVER]
     exported async fns: getActiveVendors, getVendorMappingData, getModelsByVendor, bulkUpsertVendorMapping
 - lib/actions/master-data-actions.ts [USE SERVER]
@@ -1024,21 +1278,21 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
     exported async fns: getBrands, getCategories, getUoms, getGenders, getVendors, getColors, getSizesByBrand, getGlobalSizes, getSizeSortCatalog, getAllSizesByBrand, createSize, updateSize, createSizesBulk, getVendorMappingsByProductIds, getMasterDataForMatrix, createBrand, createVendor, createColor, createCategory
 - lib/actions/materials.ts [USE SERVER]
     exported async fns: listMaterialCatalogAction, saveMaterialAction, issueMaterialToShopFloorAction, findMaterialMatchesForVendorCodes, upsertMaterialVendorMappingAction, confirmMaterialVendorMappingAction, postMaterialPurchaseLines
-    supabase.rpc(): upsert_material_vendor_mapping, record_material_purchase_inbound
+    rpc: public.upsert_material_vendor_mapping, public.record_material_purchase_inbound
 - lib/actions/parameter-actions.ts [USE SERVER]
     exported async fns: getSystemParameter, getSystemParameter, getSystemParameter, getParameterSettingsPageData, requestParameterChange, approveParameterChange, rejectParameterChange
 - lib/actions/procurement-bills.ts [USE SERVER]
     exported async fns: uploadProcurementBillFile, saveDocumentProcurementBills
 - lib/actions/product-actions.ts [USE SERVER]
     exported async fns: deleteProductModel, getProductsForCatalog, deactivateProductsByIds, deleteSkusSafelyAction, getProductOnHandQty, listBundleKits, searchBundleKits, getBundleKitById, saveBundleKit
-    supabase.rpc(): delete_skus_safely
+    rpc: public.delete_skus_safely
 - lib/actions/product.actions.ts [USE SERVER]
     exported async fns: searchProductModels, getModelMatrixForSale
 - lib/actions/product.ts [USE SERVER]
     exported async fns: getModelsByVendorForQuickCreate, getSizesByBrand, quickCreateSKU
 - lib/actions/production-actions.ts [USE SERVER]
     exported async fns: getProductionJobs, backflushBomForCompletedJob, updateJobStatus, createProductionJob, createProductionJobFromSO, searchManufacturedModels, getProductionJobDetails, executeMaterialBackflush
-    supabase.rpc(): backflush_bom_for_production
+    rpc: public.backflush_bom_for_production
 - lib/actions/production/batch-send-to-production.ts [USE SERVER]
     exported async fns: uploadBatchModelMockup, batchSendToProduction
 - lib/actions/production/job-operations-actions.ts [USE SERVER]
@@ -1051,10 +1305,10 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
     exported async fns: searchPurchaseVendors, getPurchaseVendor, listVendorApTaxBills, savePurchaseCreditNote, uploadPurchaseCreditNoteFile
 - lib/actions/purchase-document-control.ts [USE SERVER]
     exported async fns: revisePurchaseVatMode, voidAndClonePurchaseDocument, requestPurchaseDocumentControl, loadVoidedPurchaseClone
-    supabase.rpc(): admin_revise_purchase_vat_mode
+    rpc: public.admin_revise_purchase_vat_mode
 - lib/actions/receipt.ts [USE SERVER]
     exported async fns: parseReceiptOcr, getOcrQuotaStatusAction, matchReceiptItemsToProducts, rematchSingleOcrLineAction, getInternalProductsForMatching, createOnTheFlyReceiptMapping, checkDuplicateInvoice, saveGoodsReceiptToLedger, saveManualGoodsReceipt
-    supabase.rpc(): match_vendor_ocr_line_item, upsert_ocr_vendor_mapping, generate_document_no, save_manual_goods_receipt_transaction
+    rpc: public.match_vendor_ocr_line_item, public.upsert_ocr_vendor_mapping, public.generate_document_no, public.save_manual_goods_receipt_transaction
 - lib/actions/role-permissions.ts [USE SERVER]
     exported async fns: getRolePermissions, updateRoleAccessibleModules
 - lib/actions/sales-ocr-actions.ts [USE SERVER]
@@ -1063,106 +1317,178 @@ b693689 chore(docs): sync schema, blueprint, roadmap(.md), summary & doc standar
     exported async fns: saveSalesOrderDraft, uploadSalesOrderMockup, sendSalesOrderToProduction, getSalesOrders
 - lib/actions/sales-receipt-actions.ts [USE SERVER]
     exported async fns: issueReceiptForTaxInvoice
-    supabase.rpc(): issue_receipt_for_tax_invoice
+    rpc: public.issue_receipt_for_tax_invoice
 - lib/actions/settings.ts [USE SERVER]
     exported async fns: getDocumentPrintPaperSize, updateSystemSettings, updateDocumentPrintSetting, uploadCompanyLogo
 - lib/actions/tax-reports.ts [USE SERVER]
     exported async fns: getBatchSalesDocumentsForPdf
-    supabase.rpc(): get_batch_sales_documents_for_pdf
+    rpc: public.get_batch_sales_documents_for_pdf
 - lib/actions/technician-rates.ts [USE SERVER]
     exported async fns: getServiceModels, getTechnicianRates, upsertTechnicianRate, updateTechnicianRate, deleteTechnicianRate
 - lib/actions/uom-actions.ts [USE SERVER]
     exported async fns: getPurchaseUoms
 - lib/actions/user.actions.ts [USE SERVER]
-    exported async fns: getUsers, getAppRoles, createUserWithPin, deactivateUser, reactivateUser, updateUserProfile, updateUserAbacSettings
+    exported async fns: getUsers, getAppRoles, createUserWithPin, previewSupthaveeUsername, listSupthaveeGrantMeta, resetSupthaveePin, deactivateUser, reactivateUser, updateUserProfile, updateUserAbacSettings
+    rpc: holding.generate_unique_username
 - lib/actions/vendor-rounding.ts [USE SERVER]
     exported async fns: loadVendorRoundingCalcMode, saveVendorRoundingCalcMode
-    supabase.rpc(): save_vendor_rounding_calc_mode
+    rpc: public.save_vendor_rounding_calc_mode
 - lib/actions/vendor-tax-invoice.ts [USE SERVER]
     exported async fns: loadVendorUsesTemporaryBill, rememberVendorTaxInvoiceStatus, togglePurchaseTaxInvoiceStatusAction, matchVendorTaxInvoiceAction
-    supabase.rpc(): set_purchase_tax_invoice_status, match_vendor_tax_invoice_transaction
+    rpc: public.set_purchase_tax_invoice_status, public.match_vendor_tax_invoice_transaction
 - lib/actions/wht-rate-actions.ts [USE SERVER]
     exported async fns: getActiveWhtRates, getAllWhtRates, createWhtRate, setWhtRateActive
 - lib/ai/ocr-quota.ts
     exported async fns: recordOcrQuota
-    supabase.rpc(): record_and_get_ocr_quota
+    rpc: public.record_and_get_ocr_quota
 - lib/finance/cash-receipt-data.ts
     exported async fns: loadAccountingTaxTiers, loadCashReceiptPack
-    supabase.rpc(): get_ap_doc_settlement_modes
+    rpc: public.get_ap_doc_settlement_modes
 - lib/finance/payment-register-data.ts
     exported async fns: queryPaymentReceiptRegister
-    supabase.rpc(): get_ar_inbound_payment_register, get_accounting_payment_receipt_register
+    rpc: public.get_ar_inbound_payment_register, public.get_accounting_payment_receipt_register
+- lib/fnb/eod-waste-server.ts
+    exported async fns: loadEodWasteBreakdown
+    rpc: fnb.get_eod_waste_detailed_breakdown, fnb.get_branch_live_snapshot_fast
+- lib/holding/workspace-access.ts
+    exported async fns: getUserAccessContext, requireWorkspacePageAccess, requireFnbModuleAccess, requireAnyFnbModule, requireFnbExecutiveAccess, requireFnbDeskAccess, requireFnbProcurementOffice, requireFnbTaxDesk, requireFnbPeopleAccess, readFnbFinancialApprover, requireFnbStoreOperationAccess, getSuperAdminStatus, requireSuperAdmin
+    rpc: holding.get_user_access_context
 - lib/inventory/ledger-balances.ts
     exported async fns: fetchOnHandQtyByProductIds
-    supabase.rpc(): get_on_hand_qty_by_product_ids
+    rpc: public.get_on_hand_qty_by_product_ids
 - lib/line/catalog-sales-bot.ts
     exported async fns: handleLineCatalogBotEvent
-    supabase.rpc(): search_colorway_sales_catalog, lookup_model_catalog_for_bot
+    rpc: public.search_colorway_sales_catalog, public.lookup_model_catalog_for_bot
+- lib/supabase/update-session.ts
+    exported async fns: updateSession
+    rpc: holding.get_user_access_context
 - supabase/functions/process-receipt-ocr/index.ts
-    supabase.rpc(): record_and_get_ocr_quota
+    rpc: public.record_and_get_ocr_quota
 
-[6] UNIQUE SUPABASE RPCs REFERENCED IN CODE (64)
-  - admin_revise_purchase_vat_mode
-  - attach_sales_document_wht_certificate
-  - backflush_bom_for_production
-  - calculate_monthly_depreciation
-  - convert_purchase_bill_tax_mode
-  - delete_billing_note_transaction
-  - delete_product_model_color_image
-  - delete_skus_safely
-  - generate_abb_channel_doc_no
-  - generate_document_no
-  - generate_expense_no
-  - generate_or_sync_payroll_period
-  - generate_tier_1_2_cash_receipt_numbers
-  - get_accounting_payment_receipt_register
-  - get_ap_doc_settlement_modes
-  - get_ar_inbound_payment_register
-  - get_batch_sales_documents_for_pdf
-  - get_erp_financial_kpis_and_profit
-  - get_line_webhook_status_summary
-  - get_model_colorway_cropper_state
-  - get_on_hand_qty_by_product_ids
-  - get_recommended_conversion_date
-  - get_reconcile_candidate_documents
-  - get_sales_order_deposit_summary
-  - get_smart_sku_picker_vendor_products
-  - get_statement_lines_with_matches
-  - get_unbilled_ap_summary_by_period
-  - get_unbilled_ap_vendor_queue
-  - is_period_closed
-  - issue_credit_note_transaction
-  - issue_document_transaction
-  - issue_receipt_for_tax_invoice
-  - lookup_model_catalog_for_bot
-  - match_vendor_ocr_line_item
-  - match_vendor_tax_invoice_transaction
-  - process_ar_receipt_transaction
-  - recalculate_payroll_period_totals
-  - reclassify_document_payment_channel
-  - record_and_get_ocr_quota
-  - record_material_purchase_inbound
-  - record_sso_remittance_and_expense
-  - replace_payment_slip_transaction
-  - save_expense_direct_no_draft
-  - save_manual_goods_receipt_transaction
-  - save_vendor_rounding_calc_mode
-  - search_colorway_sales_catalog
-  - set_product_model_visual_slot
-  - set_purchase_tax_invoice_status
-  - settle_ap_invoices_bulk_fast
-  - settle_sales_document_payment
-  - sync_document_stock_ledger
-  - unmatch_statement_line_allocation
-  - update_billing_note_transaction
-  - update_employee_id_card_attachment
-  - update_expense_direct
-  - update_product_model_catalog_meta
-  - update_sales_document_direct
-  - upsert_contact_bank_account
-  - upsert_material_vendor_mapping
-  - upsert_ocr_vendor_mapping
-  - upsert_product_model_color_image
-  - void_document_transaction
-  - void_document_with_stock_reversal
-  - void_sales_document
+[4b] API ROUTE HANDLERS (14)
+- app/api/backup/export/route.ts [GET]
+- app/api/backup/restore/route.ts [POST]
+- app/api/expenses/ocr/route.ts [POST]
+- app/api/finance/export-cash-receipts/route.ts [GET]
+- app/api/finance/export-payment-register/route.ts [GET]
+- app/api/finance/export-tax/route.ts [GET]
+- app/api/fnb/instant-save/route.ts [POST]
+    rpc: fnb.upsert_cleaning_spot_log, fnb.save_single_display_count_instant, fnb.upsert_single_daily_waste_item, fnb.save_shift_closing_draft_instant
+- app/api/fnb/server-time/route.ts
+- app/api/fnb/upload-photo/route.ts [POST]
+- app/api/holding/backup/snapshot/route.ts [GET]
+- app/api/line/holding/[channel_code]/webhook/route.ts [POST]
+- app/api/line/slip-image/route.ts [GET]
+- app/api/line/webhook/route.ts [POST]
+- app/api/tax/export-wht/route.ts [GET]
+
+[5] UNIQUE SUPABASE RPCs BY SCHEMA (104)
+  public (64)
+    - public.admin_revise_purchase_vat_mode
+    - public.attach_sales_document_wht_certificate
+    - public.backflush_bom_for_production
+    - public.calculate_monthly_depreciation
+    - public.convert_purchase_bill_tax_mode
+    - public.delete_billing_note_transaction
+    - public.delete_product_model_color_image
+    - public.delete_skus_safely
+    - public.generate_abb_channel_doc_no
+    - public.generate_document_no
+    - public.generate_expense_no
+    - public.generate_or_sync_payroll_period
+    - public.generate_tier_1_2_cash_receipt_numbers
+    - public.get_accounting_payment_receipt_register
+    - public.get_ap_doc_settlement_modes
+    - public.get_ar_inbound_payment_register
+    - public.get_batch_sales_documents_for_pdf
+    - public.get_erp_financial_kpis_and_profit
+    - public.get_line_webhook_status_summary
+    - public.get_model_colorway_cropper_state
+    - public.get_on_hand_qty_by_product_ids
+    - public.get_recommended_conversion_date
+    - public.get_reconcile_candidate_documents
+    - public.get_sales_order_deposit_summary
+    - public.get_smart_sku_picker_vendor_products
+    - public.get_statement_lines_with_matches
+    - public.get_unbilled_ap_summary_by_period
+    - public.get_unbilled_ap_vendor_queue
+    - public.is_period_closed
+    - public.issue_credit_note_transaction
+    - public.issue_document_transaction
+    - public.issue_receipt_for_tax_invoice
+    - public.lookup_model_catalog_for_bot
+    - public.match_vendor_ocr_line_item
+    - public.match_vendor_tax_invoice_transaction
+    - public.process_ar_receipt_transaction
+    - public.recalculate_payroll_period_totals
+    - public.reclassify_document_payment_channel
+    - public.record_and_get_ocr_quota
+    - public.record_material_purchase_inbound
+    - public.record_sso_remittance_and_expense
+    - public.replace_payment_slip_transaction
+    - public.save_expense_direct_no_draft
+    - public.save_manual_goods_receipt_transaction
+    - public.save_vendor_rounding_calc_mode
+    - public.search_colorway_sales_catalog
+    - public.set_product_model_visual_slot
+    - public.set_purchase_tax_invoice_status
+    - public.settle_ap_invoices_bulk_fast
+    - public.settle_sales_document_payment
+    - public.sync_document_stock_ledger
+    - public.unmatch_statement_line_allocation
+    - public.update_billing_note_transaction
+    - public.update_employee_id_card_attachment
+    - public.update_expense_direct
+    - public.update_product_model_catalog_meta
+    - public.update_sales_document_direct
+    - public.upsert_contact_bank_account
+    - public.upsert_material_vendor_mapping
+    - public.upsert_ocr_vendor_mapping
+    - public.upsert_product_model_color_image
+    - public.void_document_transaction
+    - public.void_document_with_stock_reversal
+    - public.void_sales_document
+  holding (4)
+    - holding.generate_unique_username
+    - holding.get_user_access_context
+    - holding.record_login_attempt
+    - holding.resolve_login_identifier
+  fnb (36)
+    - fnb.acknowledge_morning_cash_handover
+    - fnb.check_in_shift_crew_seat
+    - fnb.close_open_container_batch
+    - fnb.confirm_stage_section_atomic
+    - fnb.consume_display_chiller_lots_fefo
+    - fnb.get_bom_usage_variance_and_forecast
+    - fnb.get_branch_live_snapshot_fast
+    - fnb.get_eod_waste_detailed_breakdown
+    - fnb.get_executive_inventory_overview
+    - fnb.get_fnb_item_stock_card
+    - fnb.issue_bar_wip_batch
+    - fnb.issue_catch_weight_produce_slice
+    - fnb.leave_unused_shift_crew_seat
+    - fnb.preview_or_calc_produce_waste
+    - fnb.record_internal_zone_replenishment
+    - fnb.record_item_write_off
+    - fnb.record_morning_opening_and_calibration
+    - fnb.record_night_waste_and_reverse_bom
+    - fnb.record_shift_closing_transaction
+    - fnb.record_shift_drink_remake
+    - fnb.register_existing_open_bar_item
+    - fnb.review_shift_change_request
+    - fnb.save_display_section_counts_atomic
+    - fnb.save_fnb_goods_receipt_transaction
+    - fnb.save_gr_line_expiry_lots
+    - fnb.save_shift_closing_draft_instant
+    - fnb.save_single_display_count_instant
+    - fnb.save_single_inventory_item_count_atomic
+    - fnb.set_fnb_monthly_period_lock
+    - fnb.submit_shift_closing_and_menu_sales_atomic
+    - fnb.submit_sop_task_atomic
+    - fnb.swap_shift_crew_seat
+    - fnb.upsert_cleaning_spot_log
+    - fnb.upsert_fnb_role_permission
+    - fnb.upsert_single_daily_waste_item
+    - fnb.void_bar_wip_batch_with_reversal
+  prop (0)
+  agri (0)

@@ -62,3 +62,12 @@ Unified Holding ERP — Multi-Schema & 4-Color Workspace Guardrails (Phase 33+)
   4. `prop`: ธุรกิจบ้านเช่า ห้องเช่า ที่ดินว่างให้เช่า (สงขลาและกทม.) สัญญาเช่าบุคคล/นิติบุคคล (หัก ณ ที่จ่าย 5%) มิเตอร์น้ำ-ไฟ LIFF ลูกบ้านส่งสลิป 1-ต่อ-1 บน LINE OA บ้านเช่า และเมนูหลักทะเบียนกลุ่มโฉนดที่ดิน (`Land Estate Grouping`) กับการชำระภาษีที่ดินและสิ่งปลูกสร้าง (ภ.ด.ส. / รายงาน MAT) (Theme: **Brown** `bg-amber-900`, Routes: `/property/*`, `/liff/prop/*`)
   5. `holding`: ศูนย์บัญชาการ Super Admin ทะเบียนนิติบุคคล สมุดบัญชีธนาคารและรูป QR รับชำระเงินทุกธุรกิจ สิทธิ์ข้ามบริษัท LINE OA Channels (`/api/line/holding/[channel_code]/webhook` แยกจาก `/api/line/webhook` เดิม) คลังเอกสาร PDF บริษัท (`Corporate Document Vault` บน Private Storage + Signed URL) และ Consolidated Holding Dashboard (Routes: `/holding/*`)
 - Workspace Switcher Visibility: เฉพาะ Super Admin (`ณัฐวัฒน์ ลิ่มวรวิวัฒน์`) เห็นตัวสลับธุรกิจ 4 สีใน `app/app-shell.tsx` พนักงานทรัพย์ทวีทั่วไปเห็นเฉพาะเวิร์กสเปซสีน้ำเงินเดิม
+
+Phase 34.23 Guardrails (F&B live operations — 28 พฤศจิกายน 2026)
+
+- Zero-Disruption stays absolute: งาน F&B แตะได้เฉพาะ `.schema("fnb")` กับเส้นทาง `/fnb/*`, `/liff/*`, `/api/fnb/*` งานโฮลดิ้งแตะ `.schema("holding")` ห้ามแก้ตรรกะสคีมา `public`
+- `'use server'` files export ได้เฉพาะ `export async function` ชนิดและค่าคงที่อยู่ที่ `types/` หรือ `lib/utils/` หรือ `lib/fnb/` ที่ไม่มี `'use server'`
+- ห้ามเขียนคอลัมน์ที่ฐานข้อมูลคำนวณเอง: `public.expenses.grand_total` และ `fnb.shift_closings.cash_variance` ชื่อนิติบุคคลโฮลดิ้งคือ `entity_name_th` ไม่ใช่ชื่อคอลัมน์ที่เดาเอง
+- รูปจากกล้องหน้าร้านต้องอัปโหลดด้วย `fetch('/api/fnb/upload-photo', { signal })` และ `AbortController` 12 วินาที ห้ามยัดไฟล์รูปเข้า Server Action หรือ `startTransition` เพราะคิว transition ของ React ค้างทั้งหน้าเมื่อ iOS กลับจากแอปกล้อง
+- พาธ Supabase Storage เป็น ASCII เท่านั้น ทั้ง `product_assets` และ `fnb_operations` (`ops/{branch}/{yyyyMMdd}/{timestamp}-{rand}.jpg`) ห้ามใส่ชื่อไฟล์ภาษาไทย
+- ยอดเททิ้งปิดร้านและสูตร Reverse-BOM อ่านจาก `fnb.get_eod_waste_detailed_breakdown` ช่องทุนโชว์เมื่อ `can_view_cost_price` หรือ Super Admin เท่านั้น

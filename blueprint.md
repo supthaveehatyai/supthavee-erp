@@ -1,6 +1,6 @@
 # System Blueprint: Supthavee ERP SuperApp
 
-Version: 33.0 (พฤศจิกายน 2026 — จบ Phase 32.4: Customer-Safe `#รูป` vs Internal `#สต็อก` และเตรียมสถาปัตยกรรม Unified Holding ERP Phase 33–37)
+Version: 34.23 (28 พฤศจิกายน 2026 — จบ Phase 34.23: ปฏิบัติการ Lucky Cup สด, BOM, Catch-Weight, บัตรสต็อก และ Reverse-BOM เททิ้งปิดร้าน บน Unified Holding ERP)
 
 
 
@@ -140,15 +140,31 @@ Module I: Colorway Visual Catalog & LINE Group Sales Bot (Phase 32 / 32.4 — Co
 - Phase 32.4: `#รูป <query>` เป็นโหมดส่งลูกค้า (`inStockOnly = false`) ดึงทุกรุ่นรวมสต็อก 0 และแสดงเฉพาะชื่อไซส์ `ไซส์: S M L...` โดยไม่ใส่จำนวน `#สต็อก` / `#พร้อมส่ง` / `#เช็ค` เป็นโหมดภายใน (`inStockOnly = true`) แสดง `พร้อมส่ง: S(qty)...` `#คู่มือ` / `#คำสั่ง` / `#help` ส่งโพยคำสั่ง
 - `LineBotCommandGuideCard` เป็นคู่มือ `#` ที่คัดลอกคำสั่งได้ อยู่ที่มาตรฐานเอกสาร กล่องสถานะบอทบน `/sales/catalog` และท้ายหน้าตั้งค่าระบบ
 
-4. Unified Holding ERP Expansion Architecture (Phase 33–37)
+4. Unified Holding ERP — 5 Schemas on Supabase Cloud Pro (Phase 33 — Completed)
 
-สถาปัตยกรรมนี้เป็นแผนขยายบน Supabase Cloud Pro โดยสคีมา `public` ของทรัพย์ทวีหาดใหญ่ยังเป็นระบบที่รันอยู่ ห้ามรบกวนตารางเดิม เวิร์กโฟลว์พนักงาน และธีมสีน้ำเงิน
+โฮสต์คู่ภูมิภาคโตเกียว: Supabase Cloud Pro ที่ `ap-northeast-1` (Tokyo, Micro Compute) อยู่คู่ Vercel Pro ที่ Function Region `hnd1` (Tokyo, Standard 1 vCPU / 2 GB) สคีมา `public` ของทรัพย์ทวีหาดใหญ่ยังเป็นระบบที่รันอยู่ ห้าม DROP ห้ามเปลี่ยนชื่อ และห้ามเพิ่มคอลัมน์ `NOT NULL` ให้ตารางเดิม
 
-- 5-Schema Isolation และ 4-Color Workspace: `public` สีน้ำเงิน `bg-blue-700` (เสื้อผ้า ปัก-สกรีน), `fnb` สีแดง `bg-red-700` เส้นทาง `/fnb/*` และ `/liff/fnb/*`, `agri` สีเขียว `bg-emerald-700` เส้นทาง `/plantation/*` และ `/liff/agri/*`, `prop` สีน้ำตาล `bg-amber-900` เส้นทาง `/property/*` และ `/liff/prop/*`, `holding` ศูนย์บัญชาการเส้นทาง `/holding/*` ตัวสลับ 4 สีใน `app/app-shell.tsx` เห็นได้เฉพาะ Super Admin `ณัฐวัฒน์ ลิ่มวรวิวัฒน์`
-- Multi-entity และภาษี: ทรัพย์ทวีหาดใหญ่ `0905564000520` อยู่ใน `public` จัสมิน พลัส `0905569002377` ยื่น ภ.พ.30 รวมทุกสาขาในใบเดียว แต่แยกรายงานภาษีซื้อ-ขายและแยกสมุดบัญชีธนาคารรายสาขา ลิ่มวรวิวัฒน์ `0905569008812` บังคับ `business_unit_code` และรองรับบัญชีบุคคลธรรมดาช่วงเปลี่ยนผ่าน
-- Corporate Document Vault เก็บ PDF และรูปต่อบริษัทสำหรับเปิดพิมพ์หรือแชร์บนมือถือผ่าน Private Storage และ Signed URL บัญชีธนาคารแนบ QR รับเงินลูกค้าได้ด้วยคอลัมน์ nullable ที่อนุมัติแล้วบน `public.mst_bank_accounts` คือ `qr_image_url` และ `promptpay_note`
-- F&B สามกะ: เช้าปรับช็อตเอสเปรสโซ กลางวันฝากเงินเซเว่นพร้อมคิวเบิก 15 บาทให้คุณจวง กลางคืนปิดร้านด้วย Reverse BOM ของของเสียและเช็กชั้นหน้าร้านกับชั้นหลังร้าน วัตถุดิบด่วนท้องถิ่นจับคู่หน่วยนับได้หลายผู้ขาย และแยกสาขาที่รับของเข้าออกจากสาขาที่ออกใบกำกับภาษี
-- Property และ Land Estate Grouping: 1 กลุ่มโฉนดมีได้หลายฉบับ ติดสถานะกระทบยอดกับสำนักงานที่ดิน ประเมินและปันส่วนภาษีที่ดินและสิ่งปลูกสร้าง (ภ.ด.ส.) และออกรายงานค่าเช่ารายปี MAT สัญญาเช่าบุคคลหรือนิติบุคคลหัก ณ ที่จ่าย 5% มีมิเตอร์น้ำ-ไฟ และ LIFF ลูกบ้านส่งสลิป 1-ต่อ-1 บน LINE OA บ้านเช่า
-- สวนยางโหมดสินค้าเปลี่ยนตามผลผลิตได้ (น้ำยางสด / ยางแผ่น / ขี้ยาง) สงขลาสแกนบิลชั่งรายสายกรีด 40 ใบ สกลนครสรุปโซนขี้ยางหักค่าใช้จ่ายหลายแปลงและโอนหลายสลิป พร้อมตัวติดตามราคากลางรายวันจาก `thainr.com`
+- 5-Schema Isolation และ 4-Color Workspace: `public` สีน้ำเงิน `bg-blue-700` (เสื้อผ้า ปัก-สกรีน), `fnb` สีแดง เส้นทาง `/fnb/*`, `/liff/luckycup`, `/liff/chatorn`, `/liff/fnb/*`, `agri` สีเขียว `bg-emerald-700` เส้นทาง `/plantation/*` และ `/liff/agri/*`, `prop` สีน้ำตาล `bg-amber-900` เส้นทาง `/property/*` และ `/liff/prop/*`, `holding` ศูนย์บัญชาการเส้นทาง `/holding/*` ตัวสลับ 4 สีใน `app/app-shell.tsx` เห็นได้เฉพาะ Super Admin `ณัฐวัฒน์ ลิ่มวรวิวัฒน์`
+- Multi-entity และภาษี: ทรัพย์ทวีหาดใหญ่ `0905564000520` อยู่ใน `public` จัสมิน พลัส `0905569002377` ยื่น ภ.พ.30 รวมทุกสาขาในใบเดียว แต่แยกรายงานภาษีซื้อ-ขายและแยกสมุดบัญชีธนาคารรายสาขาด้วยรหัสสาขา `00000` / `00001` / `00002` ลิ่มวรวิวัฒน์บังคับ `business_unit_code` และรองรับบัญชีบุคคลธรรมดาช่วงเปลี่ยนผ่าน ชื่อนิติบุคคลอยู่ที่ `holding.legal_entities.entity_name_th`
+- Corporate Document Vault เก็บ PDF และรูปต่อบริษัทผ่าน Private Storage และ Signed URL บัญชีรับเงินลูกค้าอยู่ที่ `holding.bank_accounts` (`qr_image_url`, `promptpay_id`, `business_unit_code`) คอลัมน์ nullable ที่อนุมัติแล้วบน `public.mst_bank_accounts` คือ `qr_image_url` และ `promptpay_note`
 - LINE ของธุรกิจใหม่เข้า `/api/line/holding/[channel_code]/webhook` แยกจาก `/api/line/webhook` ของ OA `@hzr1801v` เดิม
+- Property (`prop.land_estates`) และสวนยาง (`agri.plantation_zones`) เปิดโครงหน้า Super Admin แล้ว งานปฏิบัติการเต็มชุดอยู่เฟสถัดไป
+
+5. F&B Lucky Cup Live Operations through Phase 34.23 (Completed)
+
+สองแบรนด์ในสคีมา `fnb` แยกโทนสี: Lucky Cup `#DC2626` และชาทรตะโหมด `#6B0F1A` พนักงานล็อกอินแล้วเช็คอินสาขาสองขั้น และเข้ากะได้ 2 ที่นั่งต่อกะ กะเช้าเป็นสีอำพัน `☀️` กะบ่ายเป็นสีฟ้า `🌤️` หัวหน้าสาขาแก้ที่นั่งได้เมื่อระบุเหตุผล และสลับคนกลางกะผ่าน `swap_shift_crew_seat`
+
+กล้องบน iOS และ LINE In-App Browser ไม่ส่งไฟล์รูปผ่าน Server Action อัปโหลด JPEG ไป `POST /api/fnb/upload-photo` พร้อม `AbortController` 12 วินาที ลองใหม่อัตโนมัติหนึ่งครั้ง และปล่อยแรมแคนวาสทันที (`canvas.width = 0`, `URL.revokeObjectURL`) การบันทึกทันทีของทั้ง 7 เวิร์กโฟลว์หน้าร้านไป `POST /api/fnb/instant-save` ซึ่งเรียก `upsert_cleaning_spot_log`, `save_single_display_count_instant`, `upsert_single_daily_waste_item` และ `save_shift_closing_draft_instant` พาธในถัง `fnb_operations` เป็น ASCII เท่านั้น เช่น `ops/{สาขา}/{yyyyMMdd}/{เวลา}-{สุ่ม}.jpg`
+
+เงินสดระหว่างกะเป็นลายเซ็นดิจิทัลสองฝ่าย: ผู้ส่งกะเช้ากับผู้รับกะบ่ายผ่าน `acknowledge_morning_cash_handover` ปิดวันฝาก 7-Eleven ครั้งเดียว ค่าธรรมเนียม `15.00 ฿` แยกเป็นฐาน `14.02` บวก VAT `0.98` และตั้งเบิกคืนคุณจวงอัตโนมัติ สลิป POS อ่านด้วย Gemini Vision 5 ช่องทาง พร้อมส่วนลดคูปอง ตารางเมนูที่แก้ได้ หักยอดสะสมของกะบ่ายออกจากทั้งวัน และเปิดเมนูใหม่ที่เครื่อง POS เพิ่งเจอ ยกเลิกแบตช์หน้าบาร์ใช้ไดอะล็อกสีแดงและ RPC `void_bar_wip_batch_with_reversal` (`VOID_RETURN_IN`) ชงผิดรายกะตัด BOM ผ่าน `record_shift_drink_remake` แยก `MORNING` กับ `AFTERNOON`
+
+ผลไม้สดใช้ `is_catch_weight_produce` สลับหน่วย `ลูก` กับ `g` และ `prep_yield_pct` สำหรับเลมอนและแอปเปิลในอนาคต เมนู Lucky Cup 71 รายการมี BOM พร้อม `usage_tolerance_pct` และพยากรณ์เบิกจาก `get_bom_usage_variance_and_forecast` วันผลิตแบบจีน `วัน/เดือน/ปี` คำนวณวันหมดอายุอัตโนมัติแล้วแตกหลายล็อตใน `inventory_expiry_lots` ผ่าน `default_date_stamp_mode`, `shelf_life_value` และ `shelf_life_unit` ข้อจำกัด `items_display_sub_group_check` ถูกถอดแล้วเพื่อไม่ให้รหัสกลุ่มโชว์ไปบล็อกรายการมาสเตอร์
+
+หน้า `/fnb/inventory` เรียงแบบเดียวกับบัตรสต็อกทรัพย์ทวี: 7 หมวดกางไว้ตั้งแต่แรก (`วัตถุดิบชง`, `เบเกอรี่`, `ไอศกรีมและโคน`, `บรรจุภัณฑ์`, `สินค้าพรีเมียม`, `น้ำยาและของใช้สิ้นเปลือง`, `อุปกรณ์ประจำร้าน`) รายการที่ไม่มีกลุ่มย่อยไม่ถูกทิ้ง และรายการว่างกลุ่มไปอยู่ `อื่นๆ` ป้ายจุดเก็บสั้นคือ `ตู้หน้า` / `ชั้น2` / `ด้านหลัง` / `โกดัง` จาก `storage_locations.short_label` วันที่สั้น `dd/mm/yy` รหัสกับชื่อสองบรรทัด สไลด์ขวาของบัตรสต็อกและส่งออก `.xlsx` หน้า `/fnb/sop-settings` มี 4 แท็บ หมวดเททิ้งปิดร้านกางได้สองชั้นจาก `fnb.get_eod_waste_detailed_breakdown` แสดงปริมาณ `ml`/`g` เปอร์เซ็นต์เทียบของที่เตรียมวันนี้ รูปชั่ง และสูตร Reverse-BOM ทีละบาท `fnb.shift_closings.cash_variance` เป็นคอลัมน์ `GENERATED ALWAYS` ห้ามเขียนตรง
+
+6. สิ่งที่ยังไม่เปิดในเฟสนี้
+
+- Phase 34B: ชาทรตะโหมดก่อนเปิดร้าน 26 ธันวาคม 2569, ตัวนำเข้า Excel `堂食订单` ของ Lucky Cup, จับคู่ภาษีซื้อสำนักงานคุณจวง, และเงินเดือน F&B
+- Phase 35: บ้านเช่า ห้องเช่า ที่ดิน และ Land Estate Grouping (หลายโฉนดต่อกลุ่ม, ภ.ด.ส., รายงาน MAT, LIFF สลิปลูกบ้าน)
+- Phase 36: สวนยางน้ำยางสด สงขลา และขี้ยางสกลนคร พร้อมราคากลางรายวันจาก `thainr.com`
 

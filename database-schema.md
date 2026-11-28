@@ -1,10 +1,10 @@
-# Supthavee ERP — Database Schema Reference (Cloud Production Verified - Phase 32)
+# Supthavee ERP — Database Schema Reference (Phase 34.23 — 28 พฤศจิกายน 2026)
 
-อัปเดตพฤศจิกายน 2026 จาก `Supabase Snippet-SchemaDump.csv` และคอลัมน์/RPC ของ Phase 32 ที่โค้ดแคตตาล็อกกับบอท LINE เรียกใช้จริงบน Cloud
+PART A ด้านล่างคือสคีมา `public` ของทรัพย์ทวีหาดใหญ่ จาก `Supabase Snippet-SchemaDump.csv` และคอลัมน์/RPC ถึง Phase 32.4 ห้ามเปลี่ยนชื่อหรือชนิดคอลัมน์ในส่วนนี้ PART B–D คือ `holding`, `fnb`, `prop` และ `agri` ตามที่โค้ดเรียกจริงถึง Phase 34.23
 
+CRITICAL INSTRUCTION FOR AI: STRICTLY use the table names, column names, views, triggers, and RPC functions listed below. DO NOT invent, assume, or create new tables. (`bank_accounts` ใน `public` is DEPRECATED — always use `public.mst_bank_accounts`). ห้ามเขียน `public.expenses.grand_total` และ `fnb.shift_closings.cash_variance` เพราะทั้งคู่เป็น `GENERATED ALWAYS`. ชื่อนิติบุคคลของโฮลดิ้งคือ `holding.legal_entities.entity_name_th`
 
-
-CRITICAL INSTRUCTION FOR AI: STRICTLY use the table names, column names, views, triggers, and RPC functions listed below. DO NOT invent, assume, or create new tables. (`bank_accounts` is DEPRECATED — always use `mst_bank_accounts`).
+## PART A: public (ทรัพย์ทวี หาดใหญ่ — ห้ามรบกวน)
 
 
 
@@ -177,3 +177,33 @@ CRITICAL INSTRUCTION FOR AI: STRICTLY use the table names, column names, views, 
 - `line_webhook_events_log` คอลัมน์ที่ webhook ใช้: `id`, `event_type` VARCHAR(50), `source_type` VARCHAR(30), `source_group_id` VARCHAR(100), `source_user_id` VARCHAR(100), `reply_token` VARCHAR(200), `message_text`, `raw_payload` JSONB, `received_at`, `bot_reply_status` VARCHAR(40), `bot_reply_error` TEXT สถานะที่เขียนจริงคือ `REPLIED_OK`, `REPLIED_FALLBACK`, `SKIPPED`, `FAILED` ข้อความที่ไม่ได้ขึ้นต้นด้วย `#` ได้ `SKIPPED` และไม่มีการ reply
 - `system_settings` ที่บอทขายอ่าน/เขียน: `line_oa_basic_id` (ค่าเริ่มต้น `@hzr1801v`), `line_channel_access_token`, `line_channel_secret`, `line_webhook_url`, `line_webhook_last_verified_at` ลิงก์ที่ลงทะเบียนต้องเป็น `https://<VERCEL_PROJECT_PRODUCTION_URL>/api/line/webhook` ห้ามค้างโฮสต์ Vercel แบบ deployment hash
 - Webhook `POST /api/line/webhook` บันทึกแถว log ก่อน แล้วตอบเฉพาะคำสั่ง `^#(รูป|พร้อมส่ง|สต็อก|แคตตาล็อก|catalog|เช็ค|ไซส์|ตารางไซส์|ตารางขนาด|size)\s*(.*)$` ผ่าน Reply Token จากนั้นอัปเดต `bot_reply_status` กับ `bot_reply_error` ก่อน HTTP 200 แคร์รูเซลรุ่นเดียวไม่เกิน 12 ใบ หลายรุ่นไม่เกิน 10 ใบ
+
+## PART B: holding (ศูนย์บัญชาการ — Phase 33)
+
+ตารางนี้อยู่คนละสคีมากับ `public` เรียกผ่าน `.schema("holding")` เท่านั้น
+
+- `legal_entities` (`id`, `entity_code`, `entity_type`, `entity_name_th`, `entity_name_en`, `tax_id`, `vat_status`, `pp30_filing_mode`, `vat_effective_date`, `registered_capital`, `incorporation_date`, `head_office_address`, `signatory_condition`, `governance_notes`, `primary_workspace`, `is_active`, `sort_order`) ชื่อที่แสดงต้องใช้ `entity_name_th`
+- `bank_accounts` ของโฮลดิ้ง ไม่ใช่ `public.mst_bank_accounts` (`legal_entity_id`, `business_unit_code`, `workspace_key`, `branch_code`, `bank_code`, `bank_name`, `account_no`, `account_name`, `qr_image_url`, `qr_storage_path`, `promptpay_id`, `is_default_receiving`)
+- `line_channels`, `liff_user_registrations`, `corporate_documents`, `user_workspace_grants`, `iam_hr_audit_logs`, `backup_logs`
+
+## PART C: fnb (Lucky Cup และชาทรตะโหมด — Phase 34.1–34.23)
+
+เรียกผ่าน `.schema("fnb")` หรือ `callFnbRpc` เท่านั้น ห้ามเขียนลง `public`
+
+- `branches` (`branch_code`, `brand_code`, `legal_entity_id`, `vat_branch_code`, `branch_status`, `max_staff_per_shift`, ช่วงช็อตเอสเปรสโซ)
+- `items` มาสเตอร์วัตถุดิบ: `short_code`, `external_code`, `name_th`, `spec_text`, `item_category`, `brand_scope`, `count_uom`, `recipe_uom`, `recipe_per_count_uom`, `display_sub_group`, `display_walk_order`, `display_shelf_life_days`, `shelf_life_value`, `shelf_life_unit`, `shelf_life_text`, `default_date_stamp_mode`, `is_catch_weight_produce`, `piece_uom_label`, `avg_gross_grams_per_piece`, `prep_yield_pct`, `usage_tolerance_pct`, `is_reference_cost_fallback`, `moving_avg_cost_per_recipe_unit`, `track_front_display_daily` ข้อจำกัด `items_display_sub_group_check` ถูกถอดแล้ว
+- `storage_locations` (`location_code`, `location_name_th`, `short_label`, `zone_type` [`FRONT_DISPLAY` | `BACKROOM` | `WAREHOUSE`], `sort_order`) ป้ายสั้นเช่น `ตู้หน้า` / `ชั้น2` / `ด้านหลัง` / `โกดัง`
+- `stock_ledger`, `inventory_expiry_lots` (`entry_mode`, `mfg_date`, `expiry_date`, `lot_qty_in_count_uom`), `zone_stock_counts`, `display_chiller_lots`
+- `goods_receipts`, `goods_receipt_lines`, `inter_branch_transfers`, `inter_branch_transfer_lines`, `internal_zone_transfers`, `blind_stock_counts`, `blind_stock_count_lines`
+- `menus`, `menu_bom_lines` (`component_type`, `item_id`, `prep_base_code`, `usage_qty`, `usage_uom`), `prep_bases`, `prep_base_lines`
+- `shift_crew_rosters` (`shift_slot`, `max_crew_seats`, `crew_members_json`), `shift_closings` (`cash_variance` เป็น `GENERATED ALWAYS` ห้ามเขียน, `status` [`DRAFT` | `SUBMITTED` | `VERIFIED`], ยอด 5 ช่องทาง, ส่วนลด, สลิป, ฝาก 7-Eleven), `shift_menu_sales` (`menu_id`, `linked_item_id`, `qty_sold`), `shift_drink_remake_logs`
+- `daily_stage_section_confirmations`, `daily_cleaning_spot_logs`, `branch_cleaning_spots`, `daily_equipment_calibrations`, `daily_waste_logs`, `daily_menu_sales_headers`, `daily_menu_sales_lines`
+- `bar_wip_batches` (`batch_kind`, `batch_status`, `is_voided_duplicate`, `voided_at`, `stock_reversed_summary`), `item_write_offs`, `sop_templates`, `sop_branch_assignments`, `uploaded_media_hashes`, `accounting_audit_periods`, `employees`
+- ถัง Storage `fnb_operations` พาธ ASCII `ops/{branch}/{yyyyMMdd}/{timestamp}-{rand}.jpg`
+- RPC ที่โค้ดเรียกถึง Phase 34.23: `check_in_shift_crew_seat`, `swap_shift_crew_seat`, `leave_unused_shift_crew_seat`, `confirm_stage_section_atomic`, `upsert_cleaning_spot_log`, `save_single_display_count_instant`, `save_display_section_counts_atomic`, `upsert_single_daily_waste_item`, `save_shift_closing_draft_instant`, `submit_shift_closing_and_menu_sales_atomic`, `acknowledge_morning_cash_handover`, `record_shift_drink_remake`, `void_bar_wip_batch_with_reversal`, `issue_bar_wip_batch`, `register_existing_open_bar_item`, `close_open_container_batch`, `issue_catch_weight_produce_slice`, `preview_or_calc_produce_waste`, `record_item_write_off`, `record_morning_opening_and_calibration`, `record_shift_closing_transaction`, `record_night_waste_and_reverse_bom`, `record_internal_zone_replenishment`, `save_fnb_goods_receipt_transaction`, `save_gr_line_expiry_lots`, `consume_display_chiller_lots_fefo`, `get_executive_inventory_overview`, `get_fnb_item_stock_card`, `save_single_inventory_item_count_atomic`, `get_bom_usage_variance_and_forecast`, `get_eod_waste_detailed_breakdown`, `get_branch_live_snapshot_fast`, `submit_sop_task_atomic`, `review_shift_change_request`, `set_fnb_monthly_period_lock`
+- เส้นทางรูปและบันทึกทันทีไม่ใช่ RPC: `POST /api/fnb/upload-photo`, `POST /api/fnb/instant-save`, `GET /api/fnb/server-time`
+
+## PART D: prop และ agri (โครง Phase 35–36)
+
+- `prop.land_estates` อ่านจากหน้า `/property` เมื่อสคีมาพร้อม งานโฉนด ภ.ด.ส. และ LIFF ลูกบ้านยังไม่เปิดปฏิบัติการ
+- `agri.plantation_zones` (`zone_code`, `zone_name_th`, `product_mode`) อ่านจากหน้า `/plantation` งานบิลชั่งและราคากลาง `thainr.com` ยังไม่เปิดปฏิบัติการ
