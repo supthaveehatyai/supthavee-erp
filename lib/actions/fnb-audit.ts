@@ -2,6 +2,7 @@
 
 import { loadEodWasteBreakdown } from "@/lib/fnb/eod-waste-server";
 import { posSoldQtyByItem } from "@/lib/fnb/pos-sold";
+import { readingsFromCalibration } from "@/lib/fnb/equipment-heads";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { bangkokWeekday, sectionNumber } from "@/lib/fnb/stage-progress";
@@ -123,7 +124,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       db.from("internal_zone_transfers").select("branch_code,item_id,qty_in_count_uom,created_at,staff_name,photo_url,from_location_code,to_location_code").eq("work_date", workDate).limit(1000),
       db.from("shift_closings").select("branch_code,shift_type,staff_name,closed_by_name,status,cash_variance,created_at,order_count,gross_sales,net_sales_inc_vat,cash_pos_amount,qr_amount,kshop_app_amount,lineman_gross_amount,lineman_app_amount,grab_gross_amount,grab_gp_amount,grab_net_payout_amount,webapp_amount,opening_float_amount,drawer_total_cash_counted,cash_handover_to_next_shift,handover_status,handover_accepted_by_name,handover_accepted_at,handover_counted_drawer_cash,handover_ack_note,deposit_channel,seven_eleven_deposit_amount,seven_eleven_fee_thb,seven_eleven_slip_url,total_cash_for_eod_deposit,slip_image_urls,menu_slip_image_urls,app_screen_image_urls,handover_ack_photo_url,report_attachments_json,pos_promo_coupon_discount,delivery_price_diff_discount,pos_store_manual_discount").eq("work_date", workDate).limit(200),
       db.from("daily_menu_sales_headers").select("branch_code,created_at").eq("work_date", workDate).limit(50),
-      db.from("daily_equipment_calibrations").select("branch_code,grinder_dose_g,espresso_time_sec,espresso_yield_g,syrup_random_target_g,syrup_measured_actual_g,photo_urls").eq("work_date", workDate).limit(20),
+      db.from("daily_equipment_calibrations").select("branch_code,grinder_dose_g,calibration_shots,espresso_time_sec,espresso_yield_g,syrup_random_target_g,syrup_measured_actual_g,photo_urls,notes").eq("work_date", workDate).limit(20),
       db.from("item_write_offs").select("id,branch_code,item_id,write_off_reason,qty_in_count_uom,photo_urls,reported_by_name,created_at,shift_type,total_loss_cost_thb").eq("work_date", workDate).limit(500),
       db.from("zone_stock_counts").select("branch_code,item_id,counted_qty,shrinkage_diff_qty,count_stage,staff_name,opening_qty_ref,replenished_in_qty,pos_sold_qty,waste_qty,expected_qty").eq("count_date", workDate).limit(2000),
       db.from("items").select("id,short_code,name_th,item_category,count_uom,brand_scope,display_walk_order,display_sub_group").eq("is_active", true).limit(2000),
@@ -265,7 +266,10 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const prev = openSeen.get(key);
       if (!prev || text(row.opened_at) > text(prev.opened_at)) openSeen.set(key, row);
     }
-    const openRows = [...openSeen.values()].map((row) => {
+    const openRows = [...openSeen.values()].filter((row) => {
+      const label = itemName.get(text(row.item_id)) || "";
+      return !label.startsWith("LEM") && !label.includes("เลมอน");
+    }).map((row) => {
       const note = text(row.notes);
       const expiry = text(row.expires_at);
       const sticker = text(row.sticker_label_text);
@@ -353,9 +357,16 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     urls(sec7?.photo_urls).forEach((url) => { if (!sec7Photos.has(url)) sec7Photos.set(url, "หมวด 7"); });
     const sec7Total = Math.max(openingSpots.length, sec7PayloadSpots.length, sec7Photos.size);
     const sauceLines = openRows.length > 0 ? openRows.map((row) => `${row.label} · ${row.qtyLabel} · ${row.expiryLabel}`) : ["ยังไม่มีภาชนะเปิดใช้"];
+    const headReadings = readingsFromCalibration(equip ?? null);
+    const headLines = headReadings.heads.length > 0
+      ? headReadings.heads.map((head) => head.headType === "COFFEE"
+        ? `${head.label}: โดส ${head.doseG} g × ${head.shots} ช็อต · ${head.extractSec} วิ · ${head.yieldG} g${head.warning ? ` · ${head.warning}` : ""}`
+        : `${head.label}: จอ ${head.randomG} g · ชั่ง ${head.actualG} g · ${head.disposition === "DISCARD" ? "เททิ้ง" : "เทกลับ"}`)
+      : [metric(dose, band.doseMin, band.doseMax, "โดส", "g"), metric(seconds, band.timeMin, band.timeMax, "เวลาช็อต", "s"), metric(shot, band.yieldMin, band.yieldMax, "น้ำหนักช็อต", "g"), `เครื่องน้ำเชื่อม ${syrupTarget ?? "-"} g · ชั่งจริง ${syrupActual ?? "-"} g`];
+    const headPhotos = headReadings.heads.filter((head) => head.photoUrl.startsWith("http")).map((head) => ({ url: head.photoUrl, caption: head.label }));
     const openingCards: FnbInspectorOpeningCard[] = [
       { no: 1, title: "หมวดที่ 1: เตรียมวัตถุดิบเบสและหั่นเลมอน", staff: text(sec1?.confirmed_by_name), at: text(sec1?.confirmed_at), lines: prepLines.length ? prepLines : ["ยังไม่บันทึก"], zeroNote: "", photos: photoCards(sec1, "หมวด 1") },
-      { no: 2, title: "หมวดที่ 2: มาตรฐานอุปกรณ์", staff: text(sec2?.confirmed_by_name), at: text(sec2?.confirmed_at), lines: [metric(dose, band.doseMin, band.doseMax, "โดส", "g"), metric(seconds, band.timeMin, band.timeMax, "เวลาช็อต", "s"), metric(shot, band.yieldMin, band.yieldMax, "น้ำหนักช็อต", "g"), `เครื่องน้ำเชื่อม ${syrupTarget ?? "-"} g · ชั่งจริง ${syrupActual ?? "-"} g`], zeroNote: "", photos: [...photoCards(sec2, "หมวด 2"), ...photoCards(equip, "หมวด 2")] },
+      { no: 2, title: "หมวดที่ 2: มาตรฐานอุปกรณ์", staff: text(sec2?.confirmed_by_name), at: text(sec2?.confirmed_at), lines: [...headLines, ...headReadings.warnings], zeroNote: "", photos: [...headPhotos, ...photoCards(sec2, "หมวด 2"), ...photoCards(equip, "หมวด 2")] },
       { no: 3, title: "หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์", staff: text(sectionRow("SEC_3_SAUCE")?.confirmed_by_name), at: text(sectionRow("SEC_3_SAUCE")?.confirmed_at), lines: sauceLines, zeroNote: "", photos: photoCards(sectionRow("SEC_3_SAUCE"), "หมวด 3") },
       { no: 4, title: "หมวดที่ 4: ตู้แช่เบเกอรี่และไอศกรีม", staff: text(sec4?.confirmed_by_name), at: text(sec4?.confirmed_at), lines: sec4Summary.lines, zeroNote: sec4Summary.zeroNote, photos: photoCards(sec4, "หมวด 4") },
       { no: 5, title: "หมวดที่ 5: ชั้นโชว์ของพรีเมียม", staff: text(sec5?.confirmed_by_name), at: text(sec5?.confirmed_at), lines: sec5Summary.lines, zeroNote: sec5Summary.zeroNote, photos: photoCards(sec5, "หมวด 5") },

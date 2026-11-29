@@ -9,7 +9,6 @@ import {
   getStoreDayBoardAction,
   replenishZoneAction,
   saveDisplaySectionCountsAction,
-  saveEquipmentCalibrationAction,
   saveZoneCountsAction,
 } from "@/lib/actions/fnb-store-day";
 import { issueCatchWeightProduceSliceAction } from "@/lib/actions/fnb-produce";
@@ -28,7 +27,8 @@ import { confirmStageSectionAction, listStageConfirmationsAction } from "@/lib/a
 import { findSection, LockedSectionCard, UnsavedDraftBar } from "@/components/fnb/section-confirm-card";
 import { crewAssist, useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { barItemLabel, barOpenItems, itemMatches, prepBaseLabel } from "@/lib/fnb/item-search";
-import { OpeningSauceCards } from "@/components/fnb/opening-sauce-cards";
+import { EquipmentHeadsForm } from "@/components/fnb/equipment-heads-form";
+import { OpeningSauceCards, sauceDeskSummary } from "@/components/fnb/opening-sauce-cards";
 import type { FnbBrandCode, FnbStageConfirmation, FnbStoreDayBoard, FnbZoneCountLine } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
@@ -78,8 +78,6 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
   const live = useLiveBranch();
   const { board, error, reload } = useBoard(props.branch, props.workDate, props.actorSource, brand);
   const [busy, start] = useTransition();
-  const [equipPhoto, setEquipPhoto] = useState("");
-  const [equipError, setEquipError] = useState("");
   const [bases, setBases] = useState<{ base_code: string; base_name_th?: string; yield_qty_ml: number; sort_order?: number }[]>([]);
   const [fruits, setFruits] = useState<{ id: string; short_code: string; name_th: string; is_catch_weight_produce?: boolean; piece_uom_label?: string; avg_gross_grams_per_piece?: number; prep_yield_pct?: number }[]>([]);
   const [portion, setPortion] = useState<Record<string, string>>({});
@@ -275,51 +273,24 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
       </article>
       <article className="space-y-2">
         <h3 className="font-semibold">หมวดที่ 2: ตรวจสอบมาตรฐานอุปกรณ์</h3>
-        {equipSaved && reopen !== "SEC_2_EQUIP" ? <LockedSectionCard row={equipSaved} summary={`บด ${live.snapshot?.calibration?.grinderDoseG ?? "-"} g · ช็อต ${live.snapshot?.calibration?.espressoTimeSec ?? "-"} วิ · น้ำหนัก ${live.snapshot?.calibration?.espressoYieldG ?? "-"} g`} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_2_EQUIP"); } : undefined} /> : <form className="grid gap-2 md:grid-cols-3" onSubmit={(event) => {
-          event.preventDefault();
-          const body = new FormData(event.currentTarget);
-          const dose = Number(body.get("grinder_dose_g"));
-          const seconds = Number(body.get("espresso_time_sec"));
-          const yieldG = Number(body.get("espresso_yield_g"));
-          const randomG = Number(body.get("syrup_random_target_g"));
-          const actualG = Number(body.get("syrup_measured_actual_g"));
-          if (!(dose > 0) || !(seconds > 0) || !(yieldG > 0) || !(randomG > 0) || !(actualG > 0) || !equipPhoto) {
-            const note = "กรอกตัวเลขทุกช่องให้มากกว่า 0 และถ่ายรูปสดก่อนบันทึก";
-            setEquipError(note);
-            toast.error(note);
-            return;
-          }
-          setEquipError("");
-          body.set("branch_code", props.branch);
-          body.set("work_date", props.workDate);
-          body.set("actor_source", props.actorSource);
-          body.set("brand_lock", brand);
-          body.set("photo_urls", equipPhoto);
-          start(async () => {
-            const saved = await saveEquipmentCalibrationAction(body);
-            if (saved.error || !saved.data.ok) toast.error(saved.error || "บันทึกอุปกรณ์ไม่สำเร็จ");
-            else {
-              await confirmStageSectionAction({ branchCode: props.branch, workDate: props.workDate, stageCode: "OPENING", sectionKey: "SEC_2_EQUIP", sectionTitle: "หมวดที่ 2: ตรวจสอบมาตรฐานอุปกรณ์", photoUrls: equipPhoto ? [equipPhoto] : [], actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_1", payload: { grinderDoseG: dose, espressoTimeSec: seconds, espressoYieldG: yieldG, syrupRandomG: randomG, syrupActualG: actualG }, ...assist() });
-              toast.success(saved.data.warning || "บันทึกมาตรฐานอุปกรณ์แล้ว");
-              void live.refresh();
-              bump();
-            }
-          });
-        }}>
-          <label className="text-sm">เครื่องบด (เป้า 19.8–20.0)<span className="mt-1 flex items-center gap-1"><input className="h-10 w-24 rounded-md border px-2 text-sm" name="grinder_dose_g" type="number" min="0.1" max="999" step="0.1" defaultValue={board?.calibration?.grinderDoseG ?? ""} /><span className="text-xs">g</span></span></label>
-          <label className="text-sm">เวลาช็อต (22–28)<span className="mt-1 flex items-center gap-1"><input className="h-10 w-24 rounded-md border px-2 text-sm" name="espresso_time_sec" type="number" min="0.1" max="999" step="0.1" defaultValue={board?.calibration?.espressoTimeSec ?? ""} /><span className="text-xs">วินาที</span></span></label>
-          <label className="text-sm">น้ำหนักช็อต (38–40)<span className="mt-1 flex items-center gap-1"><input className="h-10 w-24 rounded-md border px-2 text-sm" name="espresso_yield_g" type="number" min="0.1" max="999" step="0.1" defaultValue={board?.calibration?.espressoYieldG ?? ""} /><span className="text-xs">g</span></span></label>
-          <label className="text-sm">ตัวเลขที่เครื่องน้ำเชื่อมสุ่ม<span className="mt-1 flex items-center gap-1"><input className="h-10 w-24 rounded-md border px-2 text-sm" name="syrup_random_target_g" type="number" min="0.1" max="999" step="0.1" defaultValue={board?.calibration?.syrupRandomG ?? ""} /><span className="text-xs">g</span></span></label>
-          <label className="text-sm">น้ำหนักชั่งจริง<span className="mt-1 flex items-center gap-1"><input className="h-10 w-24 rounded-md border px-2 text-sm" name="syrup_measured_actual_g" type="number" min="0.1" max="999" step="0.1" defaultValue={board?.calibration?.syrupActualG ?? ""} /><span className="text-xs">g</span></span></label>
-          <label className="flex items-center gap-2 text-sm"><input name="syrup_adjusted_ok" type="checkbox" value="true" defaultChecked={board?.calibration?.syrupAdjusted} />ปรับจูนเครื่องเรียบร้อยแล้ว</label>
-          {equipError ? <p className="text-sm text-red-700 md:col-span-3">{equipError}</p> : null}
-          <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="เช็คมาตรฐานอุปกรณ์" liveCameraOnly onUploaded={(url) => { setEquipPhoto(url); writeSectionDraft(props.branch, props.workDate, "SEC_2_EQUIP", { photo: url }); }} />
-          <button className="rounded-md bg-[#DC2626] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy}>{busy ? "กำลังบันทึก..." : "💾 บันทึกยืนยันหมวดที่ 2"}</button>
-        </form>}
+        {equipSaved && reopen !== "SEC_2_EQUIP" ? (
+          <div className="space-y-2">
+            {(live.snapshot?.calibration?.warnings ?? []).map((warning) => <p key={warning} className="rounded-md bg-red-100 px-2 py-1 text-sm text-red-900">{warning}</p>)}
+            <div className="flex flex-wrap gap-2">
+              {(live.snapshot?.calibration?.heads ?? []).filter((head) => head.photoUrl).map((head) => (
+                <figure key={head.headCode} className="w-24 text-center text-xs">
+                  <img src={head.photoUrl} alt={head.label} className="h-20 w-full rounded object-cover" />
+                  <figcaption>{head.label}</figcaption>
+                </figure>
+              ))}
+            </div>
+            <LockedSectionCard row={equipSaved} summary={(live.snapshot?.calibration?.heads ?? []).map((head) => head.label).join(" · ") || "บันทึกมาตรฐานอุปกรณ์แล้ว"} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_2_EQUIP"); } : undefined} />
+          </div>
+        ) : <EquipmentHeadsForm branch={props.branch} workDate={props.workDate} brand={brand} actorSource={props.actorSource} staffName={props.staffName} heads={board?.equipmentHeads ?? []} saved={board?.calibration?.heads ?? []} assist={assist} onDone={() => { void live.refresh(); bump(); }} />}
       </article>
       <article className="space-y-2">
         <h3 className="font-semibold">หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์</h3>
-        {sauceSaved && reopen !== "SEC_3_SAUCE" ? <LockedSectionCard row={sauceSaved} summary={openBarSummary(live.snapshot?.wipBatches ?? [])} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_3_SAUCE"); } : undefined} /> : <>
+        {sauceSaved && reopen !== "SEC_3_SAUCE" ? <LockedSectionCard row={sauceSaved} summary={sauceDeskSummary(board?.sauces ?? [], props.workDate)} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_3_SAUCE"); } : undefined} /> : <>
         <OpeningSauceCards sauces={board?.sauces ?? []} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} onDone={bump} />
         <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => start(async () => {
           const saved = await confirmStageSectionAction({ branchCode: props.branch, workDate: props.workDate, stageCode: "OPENING", sectionKey: "SEC_3_SAUCE", sectionTitle: "หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์", actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_1", payload: { sauces: (board?.sauces ?? []).map((sauce) => ({ code: sauce.code, name: sauce.nameTh, expiresAt: sauce.expiresAt })) }, ...assist() });
@@ -698,21 +669,6 @@ const NIGHT_WASTE = [
   { code: "ML", uom: "ml" },
   { code: "LEM", uom: "g" },
 ] as const;
-
-function openBarSummary(batches: { batchKind: string; batchStatus: string; prepBaseCode: string; itemId: string; packsDeducted: number }[]): string {
-  const seen = new Set<string>();
-  const lines = batches.filter((row) => {
-    if (row.batchKind !== "OPEN_ITEM") return false;
-    const status = row.batchStatus.toUpperCase();
-    if (status === "VOID" || status === "VOIDED") return false;
-    const key = row.itemId || row.prepBaseCode;
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-  if (lines.length === 0) return "ยังไม่มีภาชนะเปิดใช้ที่ยังไม่ถูกยกเลิก";
-  return lines.map((row) => `${row.prepBaseCode || row.itemId} · ${row.packsDeducted}`).join(" · ");
-}
 
 function BaseWasteList(props: { branch: string; workDate: string; staffName: string }) {
   const live = useLiveBranch();

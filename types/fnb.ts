@@ -354,6 +354,7 @@ export type FnbPrepBaseRow = {
   yield_qty_ml: number;
   shelf_life_hours: number | null;
   is_active: boolean;
+  archive_reason: string;
 };
 
 export type FnbMenuRow = {
@@ -847,16 +848,53 @@ export type FnbOpenContainer = {
   sticker: string | null;
 };
 
+export type FnbEquipmentHead = {
+  id: string;
+  headCode: string;
+  headType: "COFFEE" | "SYRUP";
+  label: string;
+  linkedItemCode: string;
+  linkedItemId: string | null;
+  targetDoseG: number;
+  minExtractSec: number;
+  maxExtractSec: number;
+  minYieldG: number;
+  maxYieldG: number;
+  syrupToleranceG: number;
+  isActive: boolean;
+  archiveReason: string;
+};
+
+export type FnbEquipmentReading = {
+  headCode: string;
+  headType: "COFFEE" | "SYRUP";
+  label: string;
+  doseG: number;
+  shots: number;
+  extractSec: number;
+  yieldG: number;
+  randomG: number;
+  actualG: number;
+  adjusted: boolean;
+  disposition: "RETURN" | "DISCARD";
+  discardNote: string;
+  photoUrl: string;
+  warning: string;
+};
+
 export type FnbSauceWatch = {
   code: string;
   itemId: string | null;
   nameTh: string;
   countUom: string;
   openDays: number;
+  unopenedDays: number;
+  containerLabel: string;
   batchId: string | null;
   expiresAt: string | null;
   sticker: string | null;
   batches: FnbOpenContainer[];
+  activeLot: { id: string; openedDate: string; expiresDate: string; daysLeft: number; expired: boolean; openMode: string } | null;
 };
 
 export type FnbStoreDayBoard = {
@@ -877,7 +915,10 @@ export type FnbStoreDayBoard = {
     syrupRandomG: number | null;
     syrupActualG: number | null;
     syrupAdjusted: boolean;
+    heads: FnbEquipmentReading[];
+    warnings: string[];
   } | null;
+  equipmentHeads: FnbEquipmentHead[];
 };
 
 export const FNB_QA_SECTIONS = [

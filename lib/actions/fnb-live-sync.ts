@@ -1,7 +1,9 @@
 "use server";
 
 import { unstable_noStore as noStore } from "next/cache";
+import { readingsFromCalibration } from "@/lib/fnb/equipment-heads";
 import { loadEodWasteBreakdown } from "@/lib/fnb/eod-waste-server";
+import { signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -36,6 +38,21 @@ function emptySnapshot(branchCode: string, workDate: string): FnbLiveSnapshot {
     menuSales: null,
     staffOptions: [],
   };
+}
+
+async function signConfirmation(row: FnbStageConfirmation): Promise<FnbStageConfirmation> {
+  const payload = { ...row.payload };
+  if (Array.isArray(payload.spots)) {
+    payload.spots = await Promise.all(payload.spots.map(async (spot) => {
+      if (!spot || typeof spot !== "object") return spot;
+      const rec = { ...(spot as Record<string, unknown>) };
+      const photo = text(rec.photoUrl || rec.photo_url || rec.photo);
+      if (photo) rec.photoUrl = await signFnbOperationsPhoto(photo);
+      if (!text(rec.name)) rec.name = text(rec.spotNameTh || rec.spot_name_th);
+      return rec;
+    }));
+  }
+  return { ...row, photoUrls: await Promise.all(row.photoUrls.map((url) => signFnbOperationsPhoto(url))), payload };
 }
 
 function confirmationOf(row: Record<string, unknown>): FnbStageConfirmation {
@@ -89,7 +106,7 @@ export async function getLiveBranchShiftSnapshotAction(input: { branchCode: stri
       db.from("prep_bases").select("base_code,base_name_th,yield_qty_ml,brand_code,sort_order,is_active").eq("brand_code", brand).eq("is_active", true).order("sort_order", { ascending: true }).limit(40),
       db.from("bar_wip_batches").select("id,batch_kind,prep_base_code,item_id,packs_deducted,opened_by_name,batch_status,open_photo_urls,work_date,is_voided_duplicate,voided_at").eq("branch_code", input.branchCode).eq("work_date", workDate).limit(300),
       db.from("bar_wip_batches").select("id,batch_kind,prep_base_code,item_id,packs_deducted,opened_by_name,batch_status,open_photo_urls,work_date,is_voided_duplicate,voided_at").eq("branch_code", input.branchCode).eq("batch_status", "ACTIVE").limit(200),
-      db.from("daily_equipment_calibrations").select("grinder_dose_g,espresso_time_sec,espresso_yield_g,syrup_random_target_g,syrup_measured_actual_g,syrup_adjusted_ok").eq("branch_code", input.branchCode).eq("work_date", workDate).maybeSingle(),
+      db.from("daily_equipment_calibrations").select("grinder_dose_g,calibration_shots,espresso_time_sec,espresso_yield_g,syrup_random_target_g,syrup_measured_actual_g,syrup_adjusted_ok,photo_urls,notes").eq("branch_code", input.branchCode).eq("work_date", workDate).maybeSingle(),
       db.from("zone_stock_counts").select("item_id,location_code,counted_qty,count_stage,staff_name").eq("branch_code", input.branchCode).eq("count_date", workDate).limit(500),
       db.from("display_chiller_lots").select("item_id,remaining_qty,display_expiry_date,placed_by_name,lot_status").eq("branch_code", input.branchCode).limit(200),
       db.from("shift_closings").select("shift_type,staff_name,net_sales_inc_vat,order_count,gross_sales,discount_total,cash_pos_amount,cash_counted_amount,qr_amount,lineman_gross_amount,grab_gross_amount,webapp_amount,drawer_total_cash_counted,cash_handover_to_next_shift,handover_status,handover_accepted_by_name,handover_accepted_at,handover_counted_drawer_cash,opening_float_amount,morning_cash_brought_forward,total_cash_for_eod_deposit,deposit_channel,seven_eleven_deposit_amount,seven_eleven_fee_thb,seven_eleven_slip_url,pos_slip_mode,kshop_app_amount,lineman_app_amount,grab_net_payout_amount").eq("branch_code", input.branchCode).eq("work_date", workDate).limit(6),
@@ -149,7 +166,7 @@ export async function getLiveBranchShiftSnapshotAction(input: { branchCode: stri
         canViewCostPrice: gate.ctx.isSuperAdmin || gate.ctx.fnbGuardrailPermissions.can_view_cost_price,
       },
       rosters: slots,
-      confirmations: asRows(confirmations.data).map(confirmationOf),
+      confirmations: await Promise.all(asRows(confirmations.data).map((row) => signConfirmation(confirmationOf(row)))),
       prepBases: asRows(bases.data).map((row) => ({
         baseCode: text(row.base_code),
         baseNameTh: text(row.base_name_th),
@@ -165,6 +182,8 @@ export async function getLiveBranchShiftSnapshotAction(input: { branchCode: stri
         syrupRandomG: cal.syrup_random_target_g == null ? null : num(cal.syrup_random_target_g),
         syrupActualG: cal.syrup_measured_actual_g == null ? null : num(cal.syrup_measured_actual_g),
         syrupAdjusted: cal.syrup_adjusted_ok === true,
+        heads: await Promise.all(readingsFromCalibration(cal).heads.map(async (head) => ({ ...head, photoUrl: await signFnbOperationsPhoto(head.photoUrl) }))),
+        warnings: readingsFromCalibration(cal).warnings,
       } : null,
       zoneCounts: asRows(zones.data).map((row) => ({
         itemId: text(row.item_id),
@@ -189,16 +208,16 @@ export async function getLiveBranchShiftSnapshotAction(input: { branchCode: stri
           displayWalkOrder: num(item?.display_walk_order),
         };
       }),
-      cleaningSpotLogs: asRows(cleaningLogs.data).map((row) => ({
+      cleaningSpotLogs: await Promise.all(asRows(cleaningLogs.data).map(async (row) => ({
         id: text(row.id),
         spotId: text(row.spot_id),
         stageCode: text(row.stage_code) === "CLOSING" ? "CLOSING" as const : "OPENING" as const,
         spotNameTh: text(row.spot_name_th),
         statusFlag: text(row.status_flag),
-        photoUrls: text(row.photo_url).startsWith("http") ? [text(row.photo_url)] : [],
+        photoUrls: text(row.photo_url) ? [await signFnbOperationsPhoto(text(row.photo_url))] : [],
         checkedByName: text(row.checked_by_name),
         checkedAt: text(row.checked_at),
-      })),
+      }))),
       displayLots: asRows(lots.data).map((row) => ({
         itemId: text(row.item_id),
         remainingQty: num(row.remaining_qty),

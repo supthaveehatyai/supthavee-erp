@@ -1,6 +1,8 @@
 "use server";
 
 import { resolveFnbActor } from "@/lib/fnb/actor";
+import { readingsFromCalibration } from "@/lib/fnb/equipment-heads";
+import { listEquipmentHeadsAction, sauceLotsForBoard } from "@/lib/actions/fnb-opening-precision";
 import { posSoldQtyByItem } from "@/lib/fnb/pos-sold";
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { isBackroomDue } from "@/lib/fnb/item-search";
@@ -249,7 +251,7 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
       db.from("internal_zone_transfers").select("item_id,to_location_code,qty_in_count_uom").eq("branch_code", branchCode).eq("work_date", workDate).limit(500),
       db.from("daily_menu_sales_lines").select("menu_name_th,qty_sold").eq("branch_code", branchCode).eq("work_date", workDate).limit(2000),
       db.from("bar_wip_batches").select("id,item_id,prep_base_code,expires_at,sticker_label_text,batch_status,packs_deducted,pack_uom").eq("branch_code", branchCode).eq("batch_status", "ACTIVE").limit(200),
-      db.from("daily_equipment_calibrations").select("grinder_dose_g,espresso_time_sec,espresso_yield_g,syrup_random_target_g,syrup_measured_actual_g,syrup_adjusted_ok").eq("branch_code", branchCode).eq("work_date", workDate).maybeSingle(),
+      db.from("daily_equipment_calibrations").select("grinder_dose_g,calibration_shots,espresso_time_sec,espresso_yield_g,syrup_random_target_g,syrup_measured_actual_g,syrup_adjusted_ok,photo_urls,notes").eq("branch_code", branchCode).eq("work_date", workDate).maybeSingle(),
       db.from("goods_receipts").select("id").eq("receiving_branch_code", branchCode).limit(300),
     ]);
     if (zones.error) return fail(empty, zones.error, "อ่านจุดจัดเก็บไม่สำเร็จ");
@@ -370,6 +372,9 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
     const sauceByCode = new Map(catalog.map((item) => [item.shortCode, item]));
     const active = asRows(batches.data);
     const sauceCodes = ["SB", "MB", "CS", "BS", "PF", "X", "CJ", "WMK", "CW", "CMK"] as const;
+    const sauceLots = await sauceLotsForBoard(branchCode, actor.actor.brandCode || "", workDate);
+    const lotByItem = new Map(sauceLots.map((lot) => [lot.itemId, lot]));
+    const heads = await listEquipmentHeadsAction(actor.actor.brandCode || "LUCKY_CUP", branchCode);
     const sauces = sauceCodes.map((code) => {
       const openDays = FNB_SAUCE_OPEN_DAYS[code];
       const item = sauceByCode.get(code);
@@ -391,6 +396,16 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
         expiresAt: soonest,
         sticker: batches[0]?.sticker ?? null,
         batches,
+        unopenedDays: openDays,
+        containerLabel: item?.countUom || "ขวด",
+        activeLot: item && lotByItem.get(item.id) ? {
+          id: lotByItem.get(item.id)?.lotId || "",
+          openedDate: lotByItem.get(item.id)?.openedDate || "",
+          expiresDate: lotByItem.get(item.id)?.expiresDate || "",
+          daysLeft: lotByItem.get(item.id)?.daysLeft || 0,
+          expired: lotByItem.get(item.id)?.expired === true,
+          openMode: lotByItem.get(item.id)?.openMode || "",
+        } : null,
       };
     });
     const cleaning = asRows(spots.data).map(spotOf);
@@ -419,7 +434,12 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
         syrupRandomG: cal.syrup_random_target_g == null ? null : num(cal.syrup_random_target_g),
         syrupActualG: cal.syrup_measured_actual_g == null ? null : num(cal.syrup_measured_actual_g),
         syrupAdjusted: cal.syrup_adjusted_ok === true,
+        ...(() => {
+          const parsed = readingsFromCalibration(cal);
+          return { heads: parsed.heads, warnings: parsed.warnings };
+        })(),
       } : null,
+      equipmentHeads: heads.data ?? [],
     });
   } catch (error) {
     return caught(empty, error, "อ่านบอร์ดหน้าร้านไม่สำเร็จ");

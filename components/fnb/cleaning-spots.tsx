@@ -197,28 +197,35 @@ export function AtomicCleaningChecklist(props: {
 export const CleaningSpots = AtomicCleaningChecklist;
 
 function LockedCleaning(props: { row: FnbStageConfirmation; spots: FnbCleaningSpot[]; logs: FnbLiveCleaningLog[] }) {
+  const [zoom, setZoom] = useState("");
   const raw = Array.isArray(props.row.payload.spots) ? props.row.payload.spots : [];
-  const cards = raw.length > 0 ? raw.flatMap((item) => {
+  const fromPayload = raw.flatMap((item) => {
     const rec = item && typeof item === "object" ? item as Record<string, unknown> : null;
     if (!rec) return [];
-    const photo = String(rec.photoUrl ?? "");
-    return [{ name: String(rec.name ?? "จุดตรวจ"), photo, by: String(rec.checkedByName ?? props.row.confirmedByName) }];
-  }) : props.spots.map((spot) => {
+    const id = String(rec.id ?? rec.spotId ?? "");
+    const spot = props.spots.find((row) => row.id === id);
+    const log = props.logs.find((row) => row.spotId === id || row.spotNameTh === spot?.spotNameTh);
+    const photo = String(rec.photoUrl ?? rec.photo_url ?? rec.photo ?? log?.photoUrls[0] ?? "");
+    const name = String(rec.name ?? rec.spotNameTh ?? rec.spot_name_th ?? spot?.spotNameTh ?? log?.spotNameTh ?? "");
+    return [{ name: name || spot?.spotNameTh || "จุดตรวจ", photo, by: String(rec.checkedByName ?? log?.checkedByName ?? props.row.confirmedByName) }];
+  });
+  const cards = fromPayload.length > 0 ? fromPayload : props.spots.map((spot) => {
     const log = props.logs.find((row) => row.spotId === spot.id);
-    return { name: spot.spotNameTh, photo: log?.photoUrls[0] || "", by: log?.checkedByName || props.row.confirmedByName };
+    return { name: log?.spotNameTh || spot.spotNameTh, photo: log?.photoUrls[0] || "", by: log?.checkedByName || props.row.confirmedByName };
   });
   return (
     <div className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-950">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {cards.map((card) => (
-          <a key={`${card.name}-${card.photo}`} href={card.photo || undefined} target="_blank" rel="noreferrer" className="rounded-lg bg-white p-2">
-            {card.photo ? <img src={card.photo} alt="" className="h-20 w-full rounded object-cover" /> : <div className="flex h-20 items-center justify-center bg-slate-100 text-xs">ไม่มีรูป</div>}
+          <button key={`${card.name}-${card.photo}`} type="button" className="rounded-lg bg-white p-2 text-left" onClick={() => card.photo && setZoom(card.photo)}>
+            {card.photo ? <img src={card.photo} alt={card.name} className="h-20 w-full rounded object-cover" /> : <div className="flex h-20 items-center justify-center bg-slate-100 text-xs">ไม่มีรูป</div>}
             <p className="mt-1 text-xs font-medium">{card.name}</p>
             <p className="text-[10px] text-slate-500">{card.by}</p>
-          </a>
+          </button>
         ))}
       </div>
       <p className="mt-2">✅ บันทึกยืนยันแล้วโดย: {props.row.confirmedByName} · {hhmm(props.row.confirmedAt)}</p>
+      {zoom ? <button type="button" className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => setZoom("")}><img src={zoom} alt="" className="max-h-full max-w-full rounded" /></button> : null}
     </div>
   );
 }

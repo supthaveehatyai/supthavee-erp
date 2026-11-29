@@ -265,6 +265,17 @@ export async function issueWipBatchAction(formData: FormData): Promise<FnbAction
     if (saved.error) return fail(blank, saved.error, "เบิกขึ้นบาร์ไม่สำเร็จ");
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
     if (body.ok === false) return result({ ...blank, message: text(body.error) }, text(body.error) || "เบิกขึ้นบาร์ไม่สำเร็จ");
+    if (text(formData.get("batch_kind")) === "OPEN_ITEM" && text(formData.get("item_id"))) {
+      const { syncBarSauceLotFromIssue } = await import("@/lib/actions/fnb-opening-precision");
+      await syncBarSauceLotFromIssue({
+        branchCode: text(formData.get("branch_code")),
+        brandCode: actor.actor.brandCode || text(formData.get("brand_lock")),
+        itemId: text(formData.get("item_id")),
+        workDate: text(formData.get("work_date")) || todayBangkok(),
+        actorName: actor.actor.name,
+        actorId: actor.actor.userId || "",
+      });
+    }
     return result({ ok: true, sticker: text(body.sticker_label_text) || null, message: null });
   } catch (error) {
     return caught(blank, error, "เบิกขึ้นบาร์ไม่สำเร็จ");

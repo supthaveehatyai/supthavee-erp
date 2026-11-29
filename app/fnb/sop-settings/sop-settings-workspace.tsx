@@ -3,6 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { CleaningSpotBoard, StorageZoneBoard } from "@/components/fnb/branch-place-manager";
+import { OpeningPrecisionSettings } from "@/components/fnb/opening-precision-settings";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import { listParLevelsAction, saveBranchShiftSettingsAction, saveDisplayShelfDaysAction, saveParLevelAction } from "@/lib/actions/fnb-sop";
 import { listOpenShelfRulesAction, saveOpenShelfRuleAction } from "@/lib/actions/fnb-wip";
@@ -51,7 +52,7 @@ export function SopSettingsWorkspace({
         <TabButton active={tab === "zone"} onClick={() => setTab("zone")}>🏢 จุดจัดเก็บสินค้า & รอบนับสต็อก</TabButton>
         <TabButton active={tab === "stock"} onClick={() => setTab("stock")}>📦 จุดเตือนของใกล้หมด & อายุวัตถุดิบหลังเปิดใช้</TabButton>
       </div>
-      {branch && tab === "shift" ? <ShiftCard key={branch.branch_code} branch={branch} /> : null}
+      {branch && tab === "shift" ? <><ShiftCard key={branch.branch_code} branch={branch} /><OpeningPrecisionSettings brand={brand} branch={branch.branch_code} items={items} /></> : null}
       {branch && tab === "clean" ? <CleaningSpotBoard branch={branch.branch_code} siblingBranches={branches} /> : null}
       {branch && tab === "zone" ? <StorageZoneBoard branch={branch.branch_code} /> : null}
       {branch && tab === "stock" ? <StockTabs branch={branch.branch_code} brand={brand} items={items} /> : null}

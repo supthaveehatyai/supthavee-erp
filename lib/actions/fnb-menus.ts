@@ -51,6 +51,7 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         yield_qty_ml: num(row.yield_qty_ml),
         shelf_life_hours: row.shelf_life_hours == null ? null : num(row.shelf_life_hours),
         is_active: row.is_active !== false,
+        archive_reason: text(row.archive_reason),
       })),
       menus: asRows(menus.data).map((row) => ({
         id: text(row.id),
@@ -113,12 +114,94 @@ export async function savePrepBaseAction(input: {
       is_active: true,
     };
     const saved = existing.data
-      ? await schemaAdmin().schema("fnb").from("prep_bases").update(payload).eq("base_code", payload.base_code)
+      ? await schemaAdmin().schema("fnb").from("prep_bases").update(payload).eq("base_code", payload.base_code).eq("brand_code", payload.brand_code)
       : await schemaAdmin().schema("fnb").from("prep_bases").insert(payload);
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกเบสไม่สำเร็จ");
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกเบสไม่สำเร็จ");
+  }
+}
+
+export async function archivePrepBaseAction(input: { brand_code: string; base_code: string; reason: string }): Promise<FnbActionResult<{ ok: boolean; mode: string }>> {
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    const reason = input.reason.trim();
+    if (reason.length < 3) return result({ ok: false, mode: "" }, "กรอกสาเหตุการลบ/ระงับการใช้งาน");
+    const code = input.base_code.trim().toUpperCase();
+    const db = schemaAdmin().schema("fnb");
+    const [bom, wip, logs] = await Promise.all([
+      db.from("menu_bom_lines").select("id").eq("prep_base_code", code).limit(1),
+      db.from("bar_wip_batches").select("id").eq("prep_base_code", code).limit(1),
+      db.from("daily_stage_section_confirmations").select("payload_json").limit(400),
+    ]);
+    const mentioned = asRows(logs.data).some((row) => JSON.stringify(row.payload_json ?? {}).includes(code));
+    const referenced = Boolean((bom.data as unknown[] | null)?.length) || Boolean((wip.data as unknown[] | null)?.length) || mentioned;
+    const base = await db.from("prep_bases").select("base_name_th").eq("base_code", code).eq("brand_code", input.brand_code).maybeSingle();
+    const name = text((base.data as { base_name_th?: string } | null)?.base_name_th);
+    if (referenced) {
+      const archived = await db.from("prep_bases").update({
+        is_active: false,
+        archived_at: new Date().toISOString(),
+        archived_by: ctx.userId,
+        archive_reason: reason,
+      }).eq("base_code", code).eq("brand_code", input.brand_code);
+      if (archived.error) return fail({ ok: false, mode: "" }, archived.error, "ระงับเบสไม่สำเร็จ");
+      await db.from("master_archive_logs").insert({
+        brand_code: input.brand_code,
+        target_domain: "PREP_BASE",
+        target_code: code,
+        target_name: name,
+        action_type: "SOFT_ARCHIVED",
+        reason,
+        referenced_count: 1,
+        acted_by: ctx.userId,
+        acted_by_name: ctx.displayActorName,
+      });
+      return result({ ok: true, mode: "SOFT_ARCHIVED" });
+    }
+    const removed = await db.from("prep_bases").delete().eq("base_code", code).eq("brand_code", input.brand_code);
+    if (removed.error) return fail({ ok: false, mode: "" }, removed.error, "ลบเบสไม่สำเร็จ");
+    await db.from("master_archive_logs").insert({
+      brand_code: input.brand_code,
+      target_domain: "PREP_BASE",
+      target_code: code,
+      target_name: name,
+      action_type: "HARD_DELETED",
+      reason,
+      referenced_count: 0,
+      acted_by: ctx.userId,
+      acted_by_name: ctx.displayActorName,
+    });
+    return result({ ok: true, mode: "HARD_DELETED" });
+  } catch (error) {
+    return caught({ ok: false, mode: "" }, error, "ระงับเบสไม่สำเร็จ");
+  }
+}
+
+export async function restorePrepBaseAction(input: { brand_code: string; base_code: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    const restored = await schemaAdmin().schema("fnb").from("prep_bases").update({
+      is_active: true,
+      archived_at: null,
+      archived_by: null,
+      archive_reason: null,
+    }).eq("base_code", input.base_code).eq("brand_code", input.brand_code);
+    if (restored.error) return fail({ ok: false }, restored.error, "เปิดใช้เบสอีกครั้งไม่สำเร็จ");
+    await schemaAdmin().schema("fnb").from("master_archive_logs").insert({
+      brand_code: input.brand_code,
+      target_domain: "PREP_BASE",
+      target_code: input.base_code,
+      action_type: "REACTIVATED",
+      reason: "เปิดใช้งานอีกครั้ง",
+      referenced_count: 0,
+      acted_by: ctx.userId,
+      acted_by_name: ctx.displayActorName,
+    });
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "เปิดใช้เบสอีกครั้งไม่สำเร็จ");
   }
 }
 

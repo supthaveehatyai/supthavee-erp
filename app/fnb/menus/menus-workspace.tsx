@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
-import { copyBrandStarterAction, copyMenuToChatornAction, getBomUsageForecastAction, saveMenuAction, saveMenuBomAction, savePrepBaseAction } from "@/lib/actions/fnb-menus";
+import { archivePrepBaseAction, copyBrandStarterAction, copyMenuToChatornAction, getBomUsageForecastAction, restorePrepBaseAction, saveMenuAction, saveMenuBomAction, savePrepBaseAction } from "@/lib/actions/fnb-menus";
 import { FNB_SCOOP_HINTS, type FnbBomCatalogItem, type FnbBomVarianceRow, type FnbBranchOption, type FnbMenuBomLineRow, type FnbMenuRow, type FnbPrepBaseCost, type FnbPrepBaseRow } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
@@ -37,7 +37,11 @@ export function MenusWorkspace({
   const visible = menus.filter((menu) => menu.brand_code === brand);
   const pendingCount = visible.filter((menu) => menu.is_bom_pending).length;
   const shown = pendingOnly ? visible.filter((menu) => menu.is_bom_pending) : visible;
-  const visibleBases = bases.filter((base) => base.brand_code === brand);
+  const visibleBases = bases.filter((base) => base.brand_code === brand && base.is_active);
+  const archivedBases = bases.filter((base) => base.brand_code === brand && !base.is_active);
+  const [editingBase, setEditingBase] = useState<FnbPrepBaseRow | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<FnbPrepBaseRow | null>(null);
+  const [archiveReason, setArchiveReason] = useState("");
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold text-slate-900">เมนู สูตรชง และเบส</h1>
@@ -52,29 +56,56 @@ export function MenusWorkspace({
         {FNB_SCOOP_HINTS.map((hint) => <span key={hint} className="rounded-full bg-red-50 px-3 py-1 text-xs text-red-800">{hint}</span>)}
       </div>
       {message ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{message}</p> : null}
-      <form className="grid gap-2 rounded-xl border bg-white p-4 md:grid-cols-5" onSubmit={(event) => {
+      <form key={editingBase?.base_code ?? "new-base"} className="grid gap-2 rounded-xl border bg-white p-4 md:grid-cols-5" onSubmit={(event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
         start(async () => {
           const saved = await savePrepBaseAction({
-            base_code: String(form.get("base_code") ?? ""),
+            base_code: editingBase?.base_code || String(form.get("base_code") ?? ""),
             brand_code: brand,
             base_name_th: String(form.get("base_name_th") ?? ""),
             yield_qty_ml: Number(form.get("yield_qty_ml") ?? 0),
             shelf_life_hours: Number(form.get("shelf_life_hours") ?? 0),
           });
           setMessage(saved.error ?? "บันทึกเบสแล้ว");
+          if (!saved.error) setEditingBase(null);
         });
       }}>
-        <label className="text-sm">รหัสเบส<input className={field} name="base_code" placeholder="JT / BT / MMK / ML" required /></label>
-        <label className="text-sm">ชื่อเบส<input className={field} name="base_name_th" required /></label>
-        <label className="text-sm">ปริมาตรที่ได้ (ml)<input className={field} name="yield_qty_ml" type="number" /></label>
-        <label className="text-sm">อายุหลังต้ม (ชม.)<input className={field} name="shelf_life_hours" type="number" /></label>
-        <button className="rounded-md bg-[var(--fnb-brand)] px-4 py-2 text-sm text-white" disabled={pending}>บันทึกเบส</button>
+        <label className="text-sm">รหัสเบส<input className={field} name="base_code" placeholder="JT / BT / MMK / ML" defaultValue={editingBase?.base_code ?? ""} readOnly={Boolean(editingBase)} required /></label>
+        <label className="text-sm">ชื่อเบส<input className={field} name="base_name_th" defaultValue={editingBase?.base_name_th ?? ""} required /></label>
+        <label className="text-sm">ปริมาตรที่ได้ (ml)<input className={field} name="yield_qty_ml" type="number" defaultValue={editingBase?.yield_qty_ml ?? ""} /></label>
+        <label className="text-sm">อายุหลังต้ม (ชม.)<input className={field} name="shelf_life_hours" type="number" defaultValue={editingBase?.shelf_life_hours ?? ""} /></label>
+        <button className="rounded-md bg-[var(--fnb-brand)] px-4 py-2 text-sm text-white" disabled={pending}>{editingBase ? "บันทึกการแก้ไข" : "เพิ่มเบส"}</button>
       </form>
       <div className="grid gap-2 md:grid-cols-3">
-        {visibleBases.map((base) => <article key={`${base.brand_code}-${base.base_code}`} className="rounded-lg border bg-white p-3 text-sm"><p className="font-semibold">{base.base_code}</p><p>{base.base_name_th}</p><p className="text-slate-500">{base.yield_qty_ml} ml</p></article>)}
+        {visibleBases.map((base) => (
+          <article key={`${base.brand_code}-${base.base_code}`} className="rounded-lg border bg-white p-3 text-sm">
+            <p className="font-semibold">{base.base_code}</p>
+            <p>{base.base_name_th}</p>
+            <p className="text-slate-500">{base.yield_qty_ml} ml · อายุ {base.shelf_life_hours ?? "-"} ชม.</p>
+            <div className="mt-2 flex gap-2">
+              <button type="button" className="rounded-md border px-2 py-1" onClick={() => setEditingBase(base)}>✏️ แก้ไข</button>
+              <button type="button" className="rounded-md border px-2 py-1" onClick={() => { setArchiveTarget(base); setArchiveReason(""); }}>🚫 ลบ / ระงับการใช้</button>
+            </div>
+          </article>
+        ))}
       </div>
+      {archivedBases.length > 0 ? <p className="text-xs text-slate-400">รายการเบสที่ระงับการใช้ ({archivedBases.length}): {archivedBases.map((base) => `${base.base_code} · ${base.base_name_th} (สาเหตุ: ${base.archive_reason || "-"})`).join(" · ")} — {archivedBases.map((base) => <button key={base.base_code} type="button" className="underline" onClick={() => start(async () => { const saved = await restorePrepBaseAction({ brand_code: brand, base_code: base.base_code }); setMessage(saved.error ?? "เปิดใช้งานอีกครั้งแล้ว"); })}>เปิดใช้งานอีกครั้ง {base.base_code}</button>)}</p> : null}
+      {archiveTarget ? (
+        <form className="grid gap-2 rounded-xl border bg-white p-4" onSubmit={(event) => {
+          event.preventDefault();
+          if (!archiveReason.trim()) { setMessage("กรอกสาเหตุการลบ/ระงับการใช้งาน"); return; }
+          start(async () => {
+            const saved = await archivePrepBaseAction({ brand_code: brand, base_code: archiveTarget.base_code, reason: archiveReason });
+            setMessage(saved.error ?? (saved.data.mode === "HARD_DELETED" ? "ลบเบสแล้ว" : "ระงับการใช้เบสแล้ว"));
+            if (!saved.error) setArchiveTarget(null);
+          });
+        }}>
+          <p className="font-semibold">ระงับ {archiveTarget.base_code} · {archiveTarget.base_name_th}</p>
+          <label className="text-sm">สาเหตุการลบ/ระงับการใช้งาน<input className={field} value={archiveReason} required onChange={(event) => setArchiveReason(event.target.value)} /></label>
+          <button className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" disabled={pending}>ยืนยัน</button>
+        </form>
+      ) : null}
       {isSuperAdmin ? <button type="button" className="rounded-md border border-[var(--fnb-brand)] px-3 py-2 text-sm text-[var(--fnb-brand)]" disabled={pending} onClick={() => start(async () => {
         const saved = await copyBrandStarterAction(brand, brand === "LUCKY_CUP" ? "CHATORN" : "LUCKY_CUP");
         setMessage(saved.error ?? `คัดลอกเบส ${saved.data.bases} รายการ และเมนู ${saved.data.menus} รายการไปอีกแบรนด์แล้ว`);

@@ -2,22 +2,20 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { LiveWatermarkCamera } from "@/components/fnb/live-watermark-camera";
-import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
-import { closeWipBatchAction, issueWipBatchAction, registerExistingOpenBarItemAction } from "@/lib/actions/fnb-wip";
-import { addDays } from "@/lib/fnb/stage-progress";
+import { confirmSauceLotAction } from "@/lib/actions/fnb-opening-precision";
 import type { FnbSauceWatch } from "@/types/fnb";
 
 function thaiDate(iso: string): string {
+  if (!iso) return "-";
   const date = new Date(iso.length <= 10 ? `${iso}T12:00:00+07:00` : iso);
   if (Number.isNaN(date.getTime())) return iso;
   return new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
 }
 
-function expired(iso: string | null, today: string): boolean {
-  if (!iso) return false;
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date(iso));
-  return day < today || new Date(iso).getTime() <= Date.now();
+function shortDate(iso: string): string {
+  if (!iso) return "-";
+  const [year, month, day] = iso.slice(0, 10).split("-");
+  return year && month && day ? `${day}/${month}` : iso;
 }
 
 export function OpeningSauceCards(props: {
@@ -29,192 +27,89 @@ export function OpeningSauceCards(props: {
   staffName: string;
   onDone: () => void;
 }) {
+  const sauces = props.sauces.filter((sauce) => sauce.code !== "LEM" && !sauce.nameTh.includes("เลมอน"));
   return (
     <div className="grid gap-2 md:grid-cols-2">
-      {props.sauces.map((sauce) => (
-        <SauceCard key={sauce.code} sauce={sauce} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brand} staffName={props.staffName} onDone={props.onDone} />
+      {sauces.map((sauce) => (
+        <SauceLotCard key={sauce.code} sauce={sauce} {...props} />
       ))}
     </div>
   );
 }
 
-function SauceCard(props: {
-  sauce: FnbSauceWatch;
-  branch: string;
-  workDate: string;
-  actorSource: "desktop" | "liff";
-  brand: string;
-  staffName: string;
-  onDone: () => void;
-}) {
-  const [panel, setPanel] = useState<"existing" | "fresh" | null>(null);
-  const [dumpId, setDumpId] = useState("");
-  const [openQty, setOpenQty] = useState("1");
-  const [freshQty, setFreshQty] = useState("1");
-  const [waste, setWaste] = useState("");
-  const [expiry, setExpiry] = useState(addDays(props.workDate, props.sauce.openDays || 1));
-  const [photo, setPhoto] = useState("");
+function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: string; actorSource: "desktop" | "liff"; brand: string; onDone: () => void }) {
+  const sauce = props.sauce;
+  const lot = sauce.activeLot;
+  const [mode, setMode] = useState<"VIEW" | "SEED" | "NEW" | "DUMP">(lot ? "VIEW" : "SEED");
+  const [openedDate, setOpenedDate] = useState(props.workDate);
   const [sticker, setSticker] = useState("");
-  const [pending, setPending] = useState(false);
-  const unit = props.sauce.countUom || "ชิ้น";
-  const preview = thaiDate(addDays(props.workDate, props.sauce.openDays || 1));
-
-  function closeBatch(batchId: string, mode: "CONSUMED_EMPTY" | "EXPIRED_DUMPED") {
-    if (pending) return;
-    if (mode === "EXPIRED_DUMPED" && !photo) {
-      toast.error("ถ่ายรูปสดของที่เททิ้งก่อนบันทึก");
-      return;
-    }
-    const body = new FormData();
-    body.set("batch_id", batchId);
-    body.set("close_mode", mode);
-    body.set("branch_code", props.branch);
-    body.set("actor_source", props.actorSource);
-    body.set("brand_lock", props.brand);
-    body.set("waste_qty", mode === "EXPIRED_DUMPED" ? waste || "0" : "0");
-    body.set("photo_urls", photo);
-    body.set("notes", mode === "EXPIRED_DUMPED" ? "ครบอายุเททิ้งตอนเปิดร้าน" : "ใช้หมดเกลี้ยงตอนเปิดร้าน");
-    setPending(true);
-    void closeWipBatchAction(body).then((saved) => {
-      setPending(false);
-      if (saved.error || !saved.data.ok) toast.error(saved.error || saved.data.message || "ปิดภาชนะไม่สำเร็จ");
-      else {
-        toast.success(mode === "EXPIRED_DUMPED" ? "บันทึกเททิ้งแล้ว" : "ใช้หมดเกลี้ยงแล้ว");
-        setDumpId("");
-        setPhoto("");
-        props.onDone();
-      }
+  const [mfg, setMfg] = useState("");
+  const [waste, setWaste] = useState("");
+  const [busy, setBusy] = useState(false);
+  const name = `${sauce.code} · ${sauce.nameTh}`;
+  async function run(next: "SEED" | "READY" | "NEW" | "DUMP", openNewAfterDump = false) {
+    if (!sauce.itemId) { toast.error("ยังไม่พบวัตถุดิบนี้ในคลัง"); return; }
+    setBusy(true);
+    const saved = await confirmSauceLotAction({
+      branchCode: props.branch,
+      brandCode: props.brand,
+      workDate: props.workDate,
+      itemId: sauce.itemId,
+      mode: next,
+      openedDate,
+      stickerExpiry: sticker,
+      mfgDate: mfg,
+      wasteQty: Number(waste),
+      openNewAfterDump,
+      actorSource: props.actorSource,
+      brandLock: props.brand,
     });
+    setBusy(false);
+    if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกขวดซอสไม่สำเร็จ"); return; }
+    if (saved.data.expiresDate) toast.success(`${name} หมดอายุ ${thaiDate(saved.data.expiresDate)} — เขียนแปะขวด`);
+    else toast.success(`บันทึก ${name} แล้ว`);
+    props.onDone();
   }
-
-  function saveExisting() {
-    if (pending) return;
-    if (!props.sauce.itemId) {
-      toast.error("ไม่พบรหัสวัตถุดิบนี้ในแบรนด์");
-      return;
-    }
-    const qty = Math.trunc(Number(openQty) || 0);
-    if (qty < 1) {
-      toast.error("ระบุจำนวนที่เปิดใช้อยู่");
-      return;
-    }
-    const body = new FormData();
-    body.set("actor_source", props.actorSource);
-    body.set("brand_lock", props.brand);
-    body.set("branch_code", props.branch);
-    body.set("work_date", props.workDate);
-    body.set("item_id", props.sauce.itemId);
-    body.set("open_count_qty", String(qty));
-    body.set("expiry_date", expiry);
-    body.set("notes", "ระบุขวดที่เปิดใช้อยู่แล้วหน้าบาร์");
-    setPending(true);
-    void registerExistingOpenBarItemAction(body).then((saved) => {
-      setPending(false);
-      if (saved.error || !saved.data.ok) toast.error(saved.error || saved.data.message || "บันทึกไม่สำเร็จ");
-      else {
-        toast.success(saved.data.sticker || "บันทึกยอดที่เปิดใช้อยู่แล้ว");
-        setPanel(null);
-        props.onDone();
-      }
-    });
-  }
-
-  function issueFresh() {
-    if (pending) return;
-    if (!props.sauce.itemId) {
-      toast.error("ไม่พบรหัสวัตถุดิบนี้ในแบรนด์");
-      return;
-    }
-    if (!photo) {
-      toast.error("ถ่ายรูปขวดติดป้ายก่อนยืนยันเบิก");
-      return;
-    }
-    const qty = Math.trunc(Number(freshQty) || 0);
-    if (qty < 1) {
-      toast.error("ระบุจำนวนเบิกใหม่");
-      return;
-    }
-    const body = new FormData();
-    body.set("actor_source", props.actorSource);
-    body.set("brand_lock", props.brand);
-    body.set("branch_code", props.branch);
-    body.set("work_date", props.workDate);
-    body.set("batch_kind", "OPEN_ITEM");
-    body.set("item_id", props.sauce.itemId);
-    body.set("pack_qty", String(qty));
-    body.set("photo_urls", photo);
-    body.set("brew_portion_mode", "FULL_RECIPE");
-    body.set("shift_instance", "SHIFT_1");
-    body.set("notes", "เบิกคลังเทขวดใหม่ตอนเปิดร้าน");
-    setPending(true);
-    void issueWipBatchAction(body).then((saved) => {
-      setPending(false);
-      if (saved.error || !saved.data.ok) toast.error(saved.error || saved.data.message || "เบิกเทใหม่ไม่สำเร็จ");
-      else {
-        const label = saved.data.sticker || `หมดอายุ ${preview}`;
-        setSticker(label);
-        toast.success(`เขียนป้าย: ${label}`);
-        setPanel(null);
-        setPhoto("");
-        props.onDone();
-      }
-    });
-  }
-
   return (
-    <article className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
-      <p className="font-semibold">{props.sauce.code} · {props.sauce.nameTh}</p>
-      <p className="text-xs text-slate-500">อายุเปิด {props.sauce.openDays} วัน</p>
-      {props.sauce.batches.length === 0 ? <p>ยังไม่มีขวดที่เปิดอยู่</p> : props.sauce.batches.map((batch) => {
-        const late = expired(batch.expiresAt, props.workDate);
-        return (
-          <div key={batch.id} className="space-y-1">
-            <p className={late ? "font-medium text-red-700" : "text-emerald-800"}>
-              {late ? `🔴 เลยกำหนดหมดอายุ! ${batch.qty} ${batch.uom}` : `🟢 เปิดใช้อยู่: ${batch.qty} ${batch.uom}`}
-              {batch.expiresAt ? ` · หมดอายุ ${thaiDate(batch.expiresAt)}` : ""}
-            </p>
-            <div className="flex flex-wrap gap-1">
-              <button type="button" className="rounded-md border bg-white px-2 py-1 text-xs" onClick={() => closeBatch(batch.id, "CONSUMED_EMPTY")}>🏁 ใช้หมดเกลี้ยง</button>
-              <button type="button" className="rounded-md border bg-white px-2 py-1 text-xs" onClick={() => { setDumpId(batch.id); setPanel(null); setPhoto(""); }}>🗑️ ครบอายุเททิ้ง</button>
-            </div>
-            {dumpId === batch.id ? (
-              <div className="space-y-2 rounded-md border border-red-100 bg-white p-2">
-                <label className="text-xs">น้ำหนักของเหลือ
-                  <span className="mt-1 block"><FnbQtyInput className="h-10 w-20" value={waste} onChange={setWaste} unit={batch.uom} allowDecimal /></span>
-                </label>
-                <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle={`${props.sauce.code} เททิ้ง`} liveCameraOnly onUploaded={setPhoto} />
-                <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-2 py-1 text-xs text-white disabled:opacity-60" disabled={pending} onClick={() => closeBatch(batch.id, "EXPIRED_DUMPED")}>{pending ? "กำลังบันทึก..." : "บันทึกเททิ้ง"}</button>
-              </div>
-            ) : null}
-          </div>
-        );
-      })}
-      <div className="flex flex-wrap gap-1">
-        <button type="button" className="rounded-md border bg-white px-2 py-1 text-xs" onClick={() => { setPanel(panel === "existing" ? null : "existing"); setDumpId(""); setExpiry(addDays(props.workDate, props.sauce.openDays || 1)); }}>📌 ระบุที่เปิดใช้อยู่</button>
-        <button type="button" className="rounded-md border bg-white px-2 py-1 text-xs" onClick={() => { setPanel(panel === "fresh" ? null : "fresh"); setDumpId(""); setPhoto(""); }}>➕ เบิกคลังเทขวดใหม่</button>
-      </div>
-      {panel === "existing" ? (
-        <div className="space-y-2 rounded-md border bg-white p-2">
-          <label className="text-xs">จำนวนที่เปิดใช้อยู่
-            <span className="mt-1 block"><FnbQtyInput className="h-10 w-20" value={openQty} onChange={setOpenQty} unit={unit} /></span>
-          </label>
-          <label className="block text-xs">วันหมดอายุตามป้ายข้างขวด
-            <input className="mt-1 h-10 rounded-md border px-2 text-sm" type="date" value={expiry} onChange={(event) => setExpiry(event.target.value)} />
-          </label>
-          <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-1 text-xs text-white disabled:opacity-60" disabled={pending} onClick={saveExisting}>{pending ? "กำลังบันทึก..." : "บันทึก"}</button>
+    <article className="space-y-2 rounded-xl border bg-white p-3 text-sm">
+      <p className="font-semibold">{name}</p>
+      {lot?.expired ? <p className="rounded-md bg-red-100 px-2 py-1 text-red-900">⚠️ ขวดเดิมหมดอายุแล้ว — ห้ามใช้ขาย</p> : null}
+      {lot && !lot.expired ? <p>เปิดเมื่อ {shortDate(lot.openedDate)} • หมดอายุ {thaiDate(lot.expiresDate)} (เหลืออีก {lot.daysLeft} วัน)</p> : null}
+      {!lot ? <p className="text-slate-600">🛠️ ตั้งค่าขวดที่เปิดค้างอยู่หน้าบาร์เริ่มต้น (ไม่ตัดสต็อกคลังซ้ำ)</p> : null}
+      {mode === "SEED" || !lot ? (
+        <div className="grid gap-2">
+          <label>วันที่แกะเปิดขวดนี้<input className="mt-1 h-10 w-full rounded-md border px-2" type="date" value={openedDate} onChange={(event) => setOpenedDate(event.target.value)} /></label>
+          <label>วันหมดอายุบนสติกเกอร์ขวดปัจจุบัน<input className="mt-1 h-10 w-full rounded-md border px-2" type="date" value={sticker} onChange={(event) => setSticker(event.target.value)} /></label>
+          <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void run("SEED")}>บันทึกขวดเริ่มต้น</button>
         </div>
       ) : null}
-      {panel === "fresh" ? (
-        <div className="space-y-2 rounded-md border bg-white p-2">
-          <label className="text-xs">จำนวนเบิกใหม่
-            <span className="mt-1 block"><FnbQtyInput className="h-10 w-20" value={freshQty} onChange={setFreshQty} unit={unit} /></span>
-          </label>
-          <p className="text-xs text-slate-600">ป้ายหมดอายุที่จะเขียน: {preview}</p>
-          {sticker ? <p className="text-xs font-medium">เขียนป้าย: {sticker}</p> : null}
-          <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle={`${props.sauce.code} ถ่ายรูปขวดติดป้าย`} liveCameraOnly onUploaded={setPhoto} />
-          <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-1 text-xs text-white disabled:opacity-60" disabled={pending} onClick={issueFresh}>{pending ? "กำลังบันทึก..." : "ยืนยันเบิกเทใหม่"}</button>
+      {lot && !lot.expired ? <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void run("READY")}>✅ พร้อมใช้ (ขวดเดิม)</button> : null}
+      <button type="button" className="rounded-md border px-3 py-2" onClick={() => setMode("NEW")}>🔄 ขวดเดิมหมด → เบิกแกะขวดใหม่ 1 ขวด</button>
+      {mode === "NEW" ? (
+        <label>วันผลิตบนฉลาก (วัน/เดือน/ปี)
+          <input className="mt-1 h-10 w-full rounded-md border px-2" type="date" value={mfg} onChange={(event) => setMfg(event.target.value)} />
+          <button type="button" className="mt-2 rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void run("NEW")}>เบิกและคำนวณวันหมดอายุ</button>
+        </label>
+      ) : null}
+      {lot?.expired ? (
+        <div className="grid gap-2">
+          <label>ปริมาณที่เหลือทิ้งโดยประมาณ<input className="mt-1 h-10 w-full rounded-md border px-2" type="number" min="0.1" step="0.1" value={waste} onChange={(event) => setWaste(event.target.value)} /></label>
+          <button type="button" className="rounded-md bg-red-700 px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void run("DUMP")}>🗑️ เททิ้งของหมดอายุ</button>
+          <button type="button" className="rounded-md border px-3 py-2" disabled={busy} onClick={() => { if (!mfg) { setMode("NEW"); return; } void run("DUMP", true); }}>เททิ้งแล้วเบิกขวดใหม่ต่อ</button>
         </div>
       ) : null}
     </article>
   );
+}
+
+export function sauceDeskSummary(sauces: FnbSauceWatch[], workDate: string): string {
+  const lines = sauces.filter((sauce) => sauce.code !== "LEM").map((sauce) => {
+    const lot = sauce.activeLot;
+    const title = `${sauce.code} · ${sauce.nameTh}`;
+    if (!lot) return `${title} · ตั้งค่าเริ่มต้น`;
+    if (lot.expired) return `🗑️ ${title} เททิ้งหมดอายุ`;
+    if (lot.openedDate === workDate && lot.openMode === "FRESH_ISSUE") return `🆕 ${title} เบิกแกะขวดใหม่วันนี้ (ตัดสต็อก 1 ขวด • หมดอายุ ${shortDate(lot.expiresDate)})`;
+    return `✅ ${title} ขวดเดิมพร้อมใช้ (หมดอายุ ${shortDate(lot.expiresDate)})`;
+  });
+  return lines.join(" · ") || "ยังไม่มีซอสหน้าบาร์";
 }
