@@ -269,6 +269,7 @@ function CustodyCard(props: { morning: FnbInspectorShiftCard; shift1: string; sh
         <div className="rounded-lg bg-white p-3">
           <p className="font-semibold">📤 ผู้สรุปและส่งมอบเงินสดกะเช้า</p>
           <p>ผู้ส่งยอดกะเช้า: 👤 {morning.closedByName || morning.staff || "-"} (ทีมกะเช้า: {props.shift1 || "-"}) · เวลาส่ง: {hm(morning.at)} น.</p>
+          {morning.makerName ? <p>บันทึกโดย: {morning.makerName}{morning.checkerName ? ` • ตรวจอนุมัติโดย: ${morning.checkerName}${morning.checkerMethod === "SAME_DEVICE_PIN" ? " (PIN)" : ""}` : ""}</p> : null}
           <p>เงินทอนตั้งต้นติดเก๊ะ: {baht(held.float)} + ขายสดกะเช้าตาม POS: {baht(morning.cash)} = ควรมีเงินสดรวมในเก๊ะ: {baht(held.float + morning.cash)}</p>
           <p className="font-semibold">รวมเงินสดในเก๊ะที่กะเช้านับส่งจริง: {baht(held.total)}</p>
           <p>แบ่งเป็น เงินทอนติดเก๊ะ {baht(held.float)} + เงินสดขายส่งต่อกะบ่าย {baht(held.sales)} · ส่วนต่าง {baht(morning.cashVariance)}</p>
@@ -502,7 +503,19 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
         <section key={card.no} className="rounded-xl border p-3 text-sm">
           <h3 className="font-semibold">{card.title}</h3>
           <div className="mt-1 space-y-0.5">
-            {card.lines.map((line) => <p key={line} className={line.includes("นอกช่วง") ? "font-semibold text-red-700" : ""}>{line}</p>)}
+            {card.no === 3 && card.lines.some((line) => line.includes("\t")) ? (
+              <ul className="overflow-hidden rounded-lg border">
+                {card.lines.map((line) => {
+                  const [code, name, badge, date] = line.split("\t");
+                  return (
+                    <li key={line} className="flex items-center justify-between gap-2 px-2 py-1.5 odd:bg-white even:bg-emerald-50/60">
+                      <span><strong>{code}</strong> · {name}</span>
+                      <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs">{badge} · {date}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : card.lines.map((line) => <p key={line} className={line.includes("นอกช่วง") ? "font-semibold text-red-700" : ""}>{line}</p>)}
           </div>
           {card.zeroNote ? <p className="mt-1 text-xs text-slate-500">{card.zeroNote}</p> : null}
           <ZoomThumbs photos={card.photos.map((photo) => ({ url: photo.url, caption: photo.caption, staff: card.staff, at: card.at }))} />

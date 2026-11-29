@@ -29,7 +29,7 @@ import { crewAssist, useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { barItemLabel, barOpenItems, itemMatches, prepBaseLabel } from "@/lib/fnb/item-search";
 import { EquipmentHeadsForm, EquipLockedSummary } from "@/components/fnb/equipment-heads-form";
 import { FranchisePauseBanner, ShortageMenuBox, ShortagePicker } from "@/components/fnb/shortage-picker";
-import { OpeningSauceCards, sauceDeskSummary } from "@/components/fnb/opening-sauce-cards";
+import { OpeningSauceCards, SauceZebraList, sauceDeskRows } from "@/components/fnb/opening-sauce-cards";
 import type { FnbBrandCode, FnbStageConfirmation, FnbStoreDayBoard, FnbZoneCountLine } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
@@ -289,7 +289,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
       </article>
       <article className="space-y-2">
         <h3 className="font-semibold">หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์</h3>
-        {sauceSaved && reopen !== "SEC_3_SAUCE" ? <LockedSectionCard row={sauceSaved} summary={sauceDeskSummary(board?.sauces ?? [], props.workDate)} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_3_SAUCE"); } : undefined} /> : <>
+        {sauceSaved && reopen !== "SEC_3_SAUCE" ? <LockedSectionCard row={sauceSaved} summary={<SauceZebraList rows={sauceDeskRows(board?.sauces ?? [], props.workDate, (live.snapshot?.shortages ?? []).filter((row) => row.status !== "RESTOCKED_RESOLVED").map((row) => row.targetCode))} />} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_3_SAUCE"); } : undefined} /> : <>
         <OpeningSauceCards sauces={board?.sauces ?? []} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} onDone={bump} />
         <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => start(async () => {
           const saved = await confirmStageSectionAction({ branchCode: props.branch, workDate: props.workDate, stageCode: "OPENING", sectionKey: "SEC_3_SAUCE", sectionTitle: "หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์", actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_1", payload: { sauces: (board?.sauces ?? []).map((sauce) => ({ code: sauce.code, name: sauce.nameTh, expiresAt: sauce.expiresAt })) }, ...assist() });

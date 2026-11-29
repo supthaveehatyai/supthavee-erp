@@ -13,6 +13,7 @@ import { CashFloatNote } from "@/components/fnb/cash-float-note";
 import { ClosingWipBanner } from "@/components/fnb/closing-wip-banner";
 import { WipPanel } from "@/components/fnb/wip-panel";
 import { MenuSalesPanel } from "@/components/fnb/menu-sales-panel";
+import { PosShiftDesk } from "@/components/fnb/pos-shift-desk";
 import { SopBoard } from "@/components/fnb/sop-board";
 import { SectionPhotoDrawer } from "@/components/fnb/section-photo-drawer";
 import { ExecutiveInspector } from "@/components/fnb/executive-inspector";
@@ -25,7 +26,6 @@ import {
   commitPosExcelAction,
   getFnbDayStateAction,
   listPendingShiftApprovalsAction,
-  prefillPosSlipAction,
   previewPosExcelAction,
   recordNightWasteAction,
   recordShiftClosingAction,
@@ -321,6 +321,9 @@ function ShiftForm({
   const counted = FNB_NOTE_VALUES.reduce((sum, face) => sum + face * (notes[face] ?? 0), 0);
   const diff = counted - cashPos;
   const locked = Boolean(current) && !editing;
+  if (brand === "LUCKY_CUP") {
+    return <PosShiftDesk branch={branch} workDate={workDate} brand={brand} shiftType={shiftType} staffName={staffName} />;
+  }
   return (
     <div className="space-y-3 rounded-xl border border-red-100 bg-white p-4">
       {current && !editing ? (
@@ -345,7 +348,7 @@ function ShiftForm({
           const body = new FormData(event.currentTarget);
           fillCommon(body, { brandLock, branch, workDate, staffName, actorSource });
           body.set("shift_type", shiftType);
-          body.set("entry_mode", brand === "LUCKY_CUP" ? "POS_SLIP" : mode);
+          body.set("entry_mode", mode);
           body.set("cash_counted_amount", String(counted));
           body.set("is_edit", current ? "true" : "false");
           body.set("is_super_admin", superAdmin ? "true" : "false");
@@ -364,7 +367,7 @@ function ShiftForm({
               <TabButton active={mode === "POS_SLIP"} onClick={() => setMode("POS_SLIP")}>สลิป Wongnai</TabButton>
             </div>
           ) : <p className="text-sm font-medium">สลิป POS</p>}
-          {mode === "POS_SLIP" || brand === "LUCKY_CUP" ? (
+          {mode === "POS_SLIP" ? (
             <div className="grid gap-3 md:grid-cols-3">
               <Slip name="gross_sales" label="ยอดขายรวม (หักบิลยกเลิก)" />
               <Slip name="discount_total" label="ยอดรวมส่วนลดทั้งหมด" />
@@ -374,20 +377,7 @@ function ShiftForm({
               <Slip name="lineman_gross_amount" label="LineMan" />
               <Slip name="grab_gross_amount" label="GrabFood" />
               <Slip name="webapp_amount" label="Web & App" />
-              <PhotoDrop name="slips" camera label="วางหรือถ่ายสลิป POS" onFile={(file) => {
-                const body = new FormData();
-                body.set("file", file);
-                run("ocr", async () => {
-                  const filled = await prefillPosSlipAction(body);
-                  if (filled.error) return { error: filled.error, data: { ok: false, mode: null, request_no: null, message: filled.error } };
-                  for (const [key, value] of Object.entries(filled.data)) {
-                    const input = document.querySelector<HTMLInputElement>(`input[name="${key}"]`);
-                    if (input) input.value = String(value);
-                    if (key === "cash_pos_amount") setCashPos(value);
-                  }
-                  return { error: null, data: { ok: true, mode: "OCR", request_no: null, message: null } };
-                }, "เติมตัวเลขจากสลิปแล้ว ตรวจก่อนบันทึก");
-              }} />
+              <PhotoDrop name="slips" camera label="แนบรูปสลิป POS" />
             </div>
           ) : (
             <div className="grid gap-3 md:grid-cols-2">

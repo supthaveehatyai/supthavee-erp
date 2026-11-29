@@ -122,7 +122,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       db.from("daily_stage_section_confirmations").select("id,branch_code,stage_code,section_key,section_title_th,status_flag,numeric_amount,expected_amount,confirmed_by_name,confirmed_at,photo_urls,payload_json").eq("work_date", workDate).limit(2000),
       db.from("bar_wip_batches").select("id,branch_code,batch_kind,prep_base_code,item_id,brew_portion_mode,packs_deducted,pack_uom,opened_at,opened_by_name,expires_at,sticker_label_text,open_photo_urls,batch_status,notes,is_voided_duplicate,sliced_piece_count,actual_usable_qty,is_estimated_net_weight,source_ref_type,voided_at,voided_by_name,void_reason,stock_reversed_summary").eq("work_date", workDate).limit(1000),
       db.from("internal_zone_transfers").select("branch_code,item_id,qty_in_count_uom,created_at,staff_name,photo_url,from_location_code,to_location_code").eq("work_date", workDate).limit(1000),
-      db.from("shift_closings").select("branch_code,shift_type,staff_name,closed_by_name,status,cash_variance,created_at,order_count,gross_sales,net_sales_inc_vat,cash_pos_amount,qr_amount,kshop_app_amount,lineman_gross_amount,lineman_app_amount,grab_gross_amount,grab_gp_amount,grab_net_payout_amount,webapp_amount,opening_float_amount,drawer_total_cash_counted,cash_handover_to_next_shift,handover_status,handover_accepted_by_name,handover_accepted_at,handover_counted_drawer_cash,handover_ack_note,deposit_channel,seven_eleven_deposit_amount,seven_eleven_fee_thb,seven_eleven_slip_url,total_cash_for_eod_deposit,slip_image_urls,menu_slip_image_urls,app_screen_image_urls,handover_ack_photo_url,report_attachments_json,pos_promo_coupon_discount,delivery_price_diff_discount,pos_store_manual_discount").eq("work_date", workDate).limit(200),
+      db.from("shift_closings").select("branch_code,shift_type,staff_name,closed_by_name,status,cash_variance,created_at,order_count,gross_sales,net_sales_inc_vat,cash_pos_amount,qr_amount,kshop_app_amount,lineman_gross_amount,lineman_app_amount,grab_gross_amount,grab_gp_amount,grab_net_payout_amount,webapp_amount,opening_float_amount,drawer_total_cash_counted,cash_handover_to_next_shift,handover_status,handover_accepted_by_name,handover_accepted_at,handover_counted_drawer_cash,handover_ack_note,deposit_channel,seven_eleven_deposit_amount,seven_eleven_fee_thb,seven_eleven_slip_url,total_cash_for_eod_deposit,slip_image_urls,menu_slip_image_urls,app_screen_image_urls,handover_ack_photo_url,report_attachments_json,pos_promo_coupon_discount,delivery_price_diff_discount,pos_store_manual_discount,maker_name,checker_name,checker_method").eq("work_date", workDate).limit(200),
       db.from("daily_menu_sales_headers").select("branch_code,created_at").eq("work_date", workDate).limit(50),
       db.from("daily_equipment_calibrations").select("branch_code,grinder_dose_g,calibration_shots,espresso_time_sec,espresso_yield_g,syrup_random_target_g,syrup_measured_actual_g,photo_urls,notes").eq("work_date", workDate).limit(20),
       db.from("item_write_offs").select("id,branch_code,item_id,write_off_reason,qty_in_count_uom,photo_urls,reported_by_name,created_at,shift_type,total_loss_cost_thb").eq("work_date", workDate).limit(500),
@@ -144,7 +144,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       return !itemBrand || itemBrand === scope || itemBrand === "ALL";
     });
     const itemName = new Map(itemRows.map((row) => [text(row.id), `${text(row.short_code)} · ${text(row.name_th)}`]));
-    const itemMeta = new Map(itemRows.map((row) => [text(row.id), { name: text(row.name_th) || text(row.short_code), category: text(row.item_category), uom: text(row.count_uom) || "ชิ้น", walk: num(row.display_walk_order), subgroup: text(row.display_sub_group) }]));
+    const itemMeta = new Map(itemRows.map((row) => [text(row.id), { name: text(row.name_th) || text(row.short_code), code: text(row.short_code), category: text(row.item_category), uom: text(row.count_uom) || "ชิ้น", walk: num(row.display_walk_order), subgroup: text(row.display_sub_group) }]));
     const displayIds = new Set(asRows(items.data).filter((row) => ["BAKERY_FROZEN", "ICE_CREAM", "MERCHANDISE"].includes(text(row.item_category))).map((row) => text(row.id)));
     const anomalies: FnbAuditAnomaly[] = [];
     const limits = new Map(branchRows.map((branch) => [text(branch.branch_code), {
@@ -356,12 +356,25 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     }
     urls(sec7?.photo_urls).forEach((url) => { if (!sec7Photos.has(url)) sec7Photos.set(url, "หมวด 7"); });
     const sec7Total = Math.max(openingSpots.length, sec7PayloadSpots.length, sec7Photos.size);
-    const sauceLines = openRows.length > 0 ? openRows.map((row) => `${row.label} · ${row.qtyLabel} · ${row.expiryLabel}`) : ["ยังไม่มีภาชนะเปิดใช้"];
+    const lotRows = asRows((await db.from("bar_active_sauce_lots").select("item_id,open_mode,opened_date,bar_expires_date").eq("branch_code", focus).eq("lot_status", "ACTIVE").limit(40)).data);
+    const sauceLines = lotRows.length > 0 ? lotRows.map((row) => {
+      const meta = itemMeta.get(text(row.item_id));
+      const mode = text(row.open_mode);
+      const expiry = text(row.bar_expires_date);
+      const [year, month, day] = expiry.slice(0, 10).split("-");
+      const date = year && month && day ? `${day}/${month}/${year}` : "-";
+      const fresh = text(row.opened_date) === workDate && (mode === "NEW_BOTTLE_STOCK_DEDUCT" || mode === "FRESH_ISSUE");
+      const badge = fresh ? "แกะใหม่" : mode === "INITIAL_BAR_SETUP_NO_DEDUCT" || mode === "BASELINE" ? "ตั้งค่าเริ่มต้น" : "พร้อมใช้";
+      return `${meta?.code || "ซอส"}\t${meta?.name || "ซอส"}\t${badge}\t${date}`;
+    }) : openRows.length > 0 ? openRows.map((row) => `${row.label}\t${row.qtyLabel}\tพร้อมใช้\t${row.expiryLabel}`) : ["ยังไม่มีภาชนะเปิดใช้"];
     const headReadings = readingsFromCalibration(equip ?? null);
     const headLines = headReadings.heads.length > 0
       ? headReadings.heads.map((head) => `${equipmentReadingLine(head)}${!isSyrupHead(head) && head.warning ? ` · ${head.warning}` : ""}`)
       : [metric(dose, band.doseMin, band.doseMax, "โดส", "g"), metric(seconds, band.timeMin, band.timeMax, "เวลาช็อต", "s"), metric(shot, band.yieldMin, band.yieldMax, "น้ำหนักช็อต", "g"), `เครื่องน้ำเชื่อม ${syrupTarget ?? "-"} g · ชั่งจริง ${syrupActual ?? "-"} g`];
-    const headPhotos = [...new Map(headReadings.heads.filter((head) => head.photoUrl.startsWith("http")).map((head) => [photoIdentity(head.photoUrl), { url: head.photoUrl, caption: head.label }])).values()];
+    const headPhotos = [...new Map(headReadings.heads.flatMap((head) => {
+      const urls = (head.photoUrls?.length ? head.photoUrls : head.photoUrl ? [head.photoUrl] : []).filter((url) => url.startsWith("http"));
+      return urls.map((url, index) => [photoIdentity(url), { url, caption: `${head.label}${urls.length > 1 ? ` #${index + 1}` : ""}` }] as const);
+    })).values()];
     const section2Photos = [...headPhotos, ...photoCards(sec2, "หมวด 2"), ...photoCards(equip, "หมวด 2")].filter((photo, index, list) => list.findIndex((item) => photoIdentity(item.url) === photoIdentity(photo.url)) === index);
     const openingCards: FnbInspectorOpeningCard[] = [
       { no: 1, title: "หมวดที่ 1: เตรียมวัตถุดิบเบสและหั่นเลมอน", staff: text(sec1?.confirmed_by_name), at: text(sec1?.confirmed_at), lines: prepLines.length ? prepLines : ["ยังไม่บันทึก"], zeroNote: "", photos: photoCards(sec1, "หมวด 1") },
@@ -396,6 +409,9 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       return [{
         shift: shift as "MORNING" | "AFTERNOON",
         staff: text(row.staff_name),
+        makerName: text(row.maker_name),
+        checkerName: text(row.checker_name),
+        checkerMethod: text(row.checker_method),
         closedByName: text(row.closed_by_name) || text(row.staff_name),
         closingStatus: text(row.status) || "SUBMITTED",
         at: text(row.created_at),

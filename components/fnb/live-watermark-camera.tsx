@@ -29,6 +29,8 @@ export function LiveWatermarkCamera({
   staffName,
   taskTitle,
   liveCameraOnly,
+  buttonLabel,
+  hidePreview,
   onUploaded,
   onCapture,
 }: {
@@ -37,6 +39,8 @@ export function LiveWatermarkCamera({
   staffName: string;
   taskTitle: string;
   liveCameraOnly?: boolean;
+  buttonLabel?: string;
+  hidePreview?: boolean;
   onUploaded?: (publicUrl: string) => void;
   onCapture?: (file: File, liveCapture: boolean) => void;
 }) {
@@ -211,7 +215,7 @@ export function LiveWatermarkCamera({
   return (
     <div className="space-y-2">
       <label htmlFor={inputId} className="flex min-h-12 cursor-pointer items-center justify-center rounded-xl bg-slate-900 px-3 py-3 text-center text-sm font-semibold text-white">
-        {uploadState === "UPLOADING" ? "⏳ กำลังบันทึกรูปจุดนี้..." : "📸 เปิดกล้องถ่ายรูปสด"}
+        {uploadState === "UPLOADING" ? "⏳ กำลังบันทึกรูปจุดนี้..." : (buttonLabel || "📸 เปิดกล้องถ่ายรูปสด")}
         <input id={inputId} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(event) => { void handleNativeCapture(event); }} />
       </label>
       <button type="button" className="text-xs font-semibold text-slate-600 underline" onClick={() => { void openWebCamera(); }}>🎥 กล้องสดบนเว็บ</button>
@@ -220,7 +224,7 @@ export function LiveWatermarkCamera({
         <button type="button" className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950" onClick={() => { void send(pendingBlob); }}>⚠️ เน็ตสะดุด — แตะส่งรูปนี้ซ้ำ (ไม่ต้องถ่ายใหม่!)</button>
       ) : null}
       {error ? <p className="text-xs text-red-700">{error}</p> : null}
-      {previewUrl ? (
+      {previewUrl && !hidePreview ? (
         <div className="flex items-center gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={previewUrl} alt={taskTitle} className="h-20 w-20 rounded-lg object-cover ring-1 ring-slate-200" />

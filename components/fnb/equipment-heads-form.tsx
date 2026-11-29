@@ -24,8 +24,13 @@ function blank(head: FnbEquipmentHead, saved?: FnbEquipmentReading): FnbEquipmen
     disposition: "RETURN",
     discardNote: "พบเศษสกปรกตกใส่",
     photoUrl: "",
+    photoUrls: [],
     warning: "",
   };
+}
+
+function photosOf(row: FnbEquipmentReading): string[] {
+  return (row.photoUrls?.length ? row.photoUrls : row.photoUrl ? [row.photoUrl] : []).filter(Boolean);
 }
 
 export function EquipmentHeadsForm(props: {
@@ -78,8 +83,20 @@ export function EquipmentHeadsForm(props: {
                 <label className="text-sm">จำนวนช็อตที่ใช้เทสต์จริง<input className="mt-1 h-10 w-full rounded-md border px-2" type="number" min={1} step="1" value={row.shots || 1} onChange={(event) => patch(head.headCode, { shots: Number(event.target.value) })} /></label>
               </div>
             )}
-            {row.photoUrl ? <img src={row.photoUrl} alt={head.label} className="h-16 w-16 rounded object-cover" /> : null}
-            <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle={head.label} liveCameraOnly onUploaded={(url) => patch(head.headCode, { photoUrl: url })} />
+            <div className="flex gap-2 overflow-x-auto">
+              {photosOf(row).map((url) => (
+                <div key={url} className="relative shrink-0">
+                  <button type="button" onClick={() => patch(head.headCode, { photoUrls: photosOf(row).filter((item) => item !== url), photoUrl: photosOf(row).filter((item) => item !== url)[0] || "" })} className="absolute right-0 top-0 rounded-bl bg-black/70 px-1 text-xs text-white">×</button>
+                  <img src={url} alt={head.label} className="h-16 w-16 rounded object-cover" />
+                </div>
+              ))}
+            </div>
+            {photosOf(row).length < (head.maxPhotos || 4) ? (
+              <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle={head.label} liveCameraOnly buttonLabel={`📸 ถ่ายรูปเพิ่ม (${photosOf(row).length}/${head.maxPhotos || 4})`} hidePreview onUploaded={(url) => {
+                const next = [...photosOf(row), url].slice(0, head.maxPhotos || 4);
+                patch(head.headCode, { photoUrls: next, photoUrl: next[0] || "" });
+              }} />
+            ) : null}
           </section>
         );
       })}
@@ -99,7 +116,7 @@ export function EquipmentHeadsForm(props: {
             setBusy(false);
             return;
           }
-          const photos = rows.map((row) => row.photoUrl).filter(Boolean);
+          const photos = rows.flatMap((row) => photosOf(row));
           await confirmStageSectionAction({
             branchCode: props.branch,
             workDate: props.workDate,
@@ -126,10 +143,12 @@ export function EquipLockedSummary(props: { row: FnbStageConfirmation; heads: Fn
   const [zoom, setZoom] = useState("");
   const photos = new Map<string, { url: string; label: string }>();
   for (const head of props.heads) {
-    if (!head.photoUrl) continue;
-    const key = photoIdentity(head.photoUrl);
-    const current = photos.get(key);
-    photos.set(key, { url: head.photoUrl, label: current ? `${current.label} · ${head.label}` : head.label });
+    photosOf(head).forEach((url, index) => {
+      const key = photoIdentity(url);
+      const current = photos.get(key);
+      const label = `${head.label}${photosOf(head).length > 1 ? ` #${index + 1}` : ""}`;
+      photos.set(key, { url, label: current ? `${current.label} · ${label}` : label });
+    });
   }
   return (
     <div className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-950">

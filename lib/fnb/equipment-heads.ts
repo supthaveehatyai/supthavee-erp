@@ -52,6 +52,7 @@ export function standardEquipmentHeads(brand: string): FnbEquipmentHead[] {
     minYieldG: 38,
     maxYieldG: 40,
     syrupToleranceG: 0,
+    maxPhotos: 4,
     isActive: true,
     archiveReason: "",
   });
@@ -68,6 +69,7 @@ export function standardEquipmentHeads(brand: string): FnbEquipmentHead[] {
     minYieldG: 0,
     maxYieldG: 0,
     syrupToleranceG: 1,
+    maxPhotos: 4,
     isActive: true,
     archiveReason: "",
   });
@@ -89,7 +91,10 @@ export function readingsFromCalibration(row: Record<string, unknown> | null): { 
       const parsed = JSON.parse(notes) as { heads?: FnbEquipmentReading[]; warnings?: string[]; coffeeDeductedG?: number; discarded?: Record<string, number> };
       if (Array.isArray(parsed.heads) && parsed.heads.length > 0) {
         return {
-          heads: parsed.heads.map((head) => ({ ...head, headType: isSyrupHead(head) ? "SYRUP" as const : "COFFEE" as const })),
+          heads: parsed.heads.map((head) => {
+            const photos = Array.isArray(head.photoUrls) && head.photoUrls.length > 0 ? head.photoUrls : head.photoUrl ? [head.photoUrl] : [];
+            return { ...head, headType: isSyrupHead(head) ? "SYRUP" as const : "COFFEE" as const, photoUrls: photos, photoUrl: photos[0] || "" };
+          }),
           warnings: Array.isArray(parsed.warnings) ? parsed.warnings.filter(Boolean) : [],
           coffeeDeductedG: Number(parsed.coffeeDeductedG) || 0,
           discarded: parsed.discarded && typeof parsed.discarded === "object" ? parsed.discarded : {},
@@ -116,6 +121,7 @@ export function readingsFromCalibration(row: Record<string, unknown> | null): { 
       disposition: "RETURN",
       discardNote: "",
       photoUrl: photos[0] || "",
+      photoUrls: photos[0] ? [photos[0]] : [],
       warning: "",
     });
   }
@@ -134,6 +140,7 @@ export function readingsFromCalibration(row: Record<string, unknown> | null): { 
       disposition: "RETURN",
       discardNote: "",
       photoUrl: photos[1] || photos[0] || "",
+      photoUrls: (photos[1] || photos[0]) ? [photos[1] || photos[0]] : [],
       warning: "",
     });
   }

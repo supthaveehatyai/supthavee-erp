@@ -777,6 +777,8 @@ export type FnbStorageZone = {
   isDefaultGrTarget: boolean;
   sortOrder: number;
   shortLabel: string;
+  allowOpenPackWeight?: boolean;
+  preferCartonInput?: boolean;
 };
 
 export type FnbCleaningSpot = {
@@ -863,6 +865,7 @@ export type FnbEquipmentHead = {
   minYieldG: number;
   maxYieldG: number;
   syrupToleranceG: number;
+  maxPhotos: number;
   isActive: boolean;
   archiveReason: string;
 };
@@ -881,6 +884,7 @@ export type FnbEquipmentReading = {
   disposition: "RETURN" | "DISCARD";
   discardNote: string;
   photoUrl: string;
+  photoUrls: string[];
   warning: string;
 };
 
@@ -982,6 +986,9 @@ export type FnbInspectorReportPhoto = { group: string; url: string };
 export type FnbInspectorShiftCard = {
   shift: "MORNING" | "AFTERNOON";
   staff: string;
+  makerName: string;
+  checkerName: string;
+  checkerMethod: string;
   closedByName: string;
   closingStatus: string;
   at: string;

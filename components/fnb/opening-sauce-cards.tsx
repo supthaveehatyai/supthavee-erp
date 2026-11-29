@@ -16,7 +16,57 @@ function thaiDate(iso: string): string {
 function shortDate(iso: string): string {
   if (!iso) return "-";
   const [year, month, day] = iso.slice(0, 10).split("-");
-  return year && month && day ? `${day}/${month}` : iso;
+  return year && month && day ? `${day}/${month}/${year}` : iso;
+}
+
+function fullDate(iso: string): string {
+  if (!iso) return "-";
+  const [year, month, day] = iso.slice(0, 10).split("-");
+  return year && month && day ? `${day}/${month}/${year}` : iso;
+}
+
+export type SauceDeskRow = { code: string; name: string; badge: string; tone: "green" | "blue" | "slate" | "orange" | "red"; date: string };
+
+export function sauceDeskRows(sauces: FnbSauceWatch[], workDate: string, shortageCodes: string[] = []): SauceDeskRow[] {
+  return sauces.filter((sauce) => sauce.code !== "LEM").map((sauce) => {
+    const lot = sauce.activeLot;
+    const date = fullDate(lot?.expiresDate || sauce.expiresAt || "");
+    const days = lot?.expiresDate ? Math.ceil((Date.parse(`${lot.expiresDate.slice(0, 10)}T12:00:00+07:00`) - Date.parse(`${workDate}T12:00:00+07:00`)) / 86400000) : 99;
+    if (shortageCodes.includes(sauce.code) || shortageCodes.includes(sauce.itemId || "")) return { code: sauce.code, name: sauce.nameTh, badge: "วัตถุดิบหมดคลัง", tone: "red", date };
+    if (!lot) return { code: sauce.code, name: sauce.nameTh, badge: "ตั้งค่าเริ่มต้น", tone: "slate", date };
+    if (lot.expired) return { code: sauce.code, name: sauce.nameTh, badge: "เททิ้งหมดอายุ", tone: "red", date };
+    if (days <= 1) return { code: sauce.code, name: sauce.nameTh, badge: "ใกล้หมดอายุ", tone: "orange", date };
+    const fresh = lot.openedDate === workDate && (lot.openMode === "NEW_BOTTLE_STOCK_DEDUCT" || lot.openMode === "FRESH_ISSUE");
+    if (fresh) return { code: sauce.code, name: sauce.nameTh, badge: "แกะใหม่", tone: "blue", date };
+    if (lot.openMode === "INITIAL_BAR_SETUP_NO_DEDUCT" || lot.openMode === "BASELINE") return { code: sauce.code, name: sauce.nameTh, badge: "ตั้งค่าเริ่มต้น", tone: "slate", date };
+    return { code: sauce.code, name: sauce.nameTh, badge: "พร้อมใช้", tone: "green", date };
+  });
+}
+
+const toneClass: Record<SauceDeskRow["tone"], string> = {
+  green: "bg-emerald-100 text-emerald-900",
+  blue: "bg-blue-100 text-blue-900",
+  slate: "bg-teal-50 text-teal-900",
+  orange: "bg-orange-100 text-orange-950",
+  red: "bg-red-100 text-red-800",
+};
+
+export function SauceZebraList({ rows }: { rows: SauceDeskRow[] }) {
+  if (rows.length === 0) return <p className="text-sm text-slate-500">ยังไม่มีซอสหน้าบาร์</p>;
+  return (
+    <ul className="overflow-hidden rounded-lg border text-sm">
+      {rows.map((row) => (
+        <li key={row.code} className="flex items-center justify-between gap-2 px-2 py-1.5 odd:bg-white even:bg-emerald-50/60">
+          <span><strong>{row.code}</strong> · {row.name}</span>
+          <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${toneClass[row.tone]}`}>{row.badge} · {row.date}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function sauceDeskSummary(sauces: FnbSauceWatch[], workDate: string): string {
+  return sauceDeskRows(sauces, workDate).map((row) => `${row.code} · ${row.name} · ${row.badge} ${row.date}`).join("\n") || "ยังไม่มีซอสหน้าบาร์";
 }
 
 export function OpeningSauceCards(props: {
@@ -107,14 +157,3 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
   );
 }
 
-export function sauceDeskSummary(sauces: FnbSauceWatch[], workDate: string): string {
-  const lines = sauces.filter((sauce) => sauce.code !== "LEM").map((sauce) => {
-    const lot = sauce.activeLot;
-    const title = `${sauce.code} · ${sauce.nameTh}`;
-    if (!lot) return `${title} · ตั้งค่าเริ่มต้น`;
-    if (lot.expired) return `🗑️ ${title} เททิ้งหมดอายุ`;
-    if (lot.openedDate === workDate && lot.openMode === "FRESH_ISSUE") return `🆕 ${title} เบิกแกะขวดใหม่วันนี้ (ตัดสต็อก 1 ขวด • หมดอายุ ${shortDate(lot.expiresDate)})`;
-    return `✅ ${title} ขวดเดิมพร้อมใช้ (หมดอายุ ${shortDate(lot.expiresDate)})`;
-  });
-  return lines.join(" · ") || "ยังไม่มีซอสหน้าบาร์";
-}

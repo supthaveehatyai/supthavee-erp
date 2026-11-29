@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { archivePrepBaseAction, copyBrandStarterAction, copyMenuToChatornAction, getBomUsageForecastAction, restorePrepBaseAction, saveMenuAction, saveMenuBomAction, savePrepBaseAction } from "@/lib/actions/fnb-menus";
 import { setPrepBaseAvailabilityAction } from "@/lib/actions/fnb-shortage";
+import { PosAliasPanel } from "@/components/fnb/pos-shift-desk";
 import { FNB_SCOOP_HINTS, type FnbBomCatalogItem, type FnbBomVarianceRow, type FnbBranchOption, type FnbMenuBomLineRow, type FnbMenuRow, type FnbPrepBaseCost, type FnbPrepBaseRow } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
@@ -48,6 +49,7 @@ export function MenusWorkspace({
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold text-slate-900">เมนู สูตรชง และเบส</h1>
+      <PosAliasPanel brand={brand} />
       <div className="flex flex-wrap gap-2">
         <button type="button" className={`rounded-full px-3 py-1 text-sm ${tab === "bom" ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setTab("bom")}>🍹 ทะเบียนเมนู ต้นทุนต่อแก้ว & ปรับปรุงสูตรชง (BOM & Tolerance %)</button>
         <button type="button" className={`rounded-full px-3 py-1 text-sm ${tab === "forecast" ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setTab("forecast")}>📈 คาดการณ์การเบิกวัตถุดิบ & เทียบต้นทุนตามสูตร vs ใช้จริง</button>

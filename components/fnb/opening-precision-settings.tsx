@@ -50,6 +50,7 @@ export function OpeningPrecisionSettings(props: { brand: string; branch: string;
                 maxExtractSec: Number(body.get("maxSec") ?? head.maxExtractSec),
                 minYieldG: Number(body.get("minYield") ?? head.minYieldG),
                 maxYieldG: Number(body.get("maxYield") ?? head.maxYieldG),
+                maxPhotos: head.maxPhotos || 4,
                 syrupToleranceG: Number(body.get("tolerance") ?? head.syrupToleranceG),
               });
               if (saved.error) toast.error(saved.error);
@@ -85,6 +86,7 @@ export function OpeningPrecisionSettings(props: { brand: string; branch: string;
               maxExtractSec: 28,
               minYieldG: 38,
               maxYieldG: 40,
+              maxPhotos: 4,
               syrupToleranceG: 1,
             });
             if (saved.error) toast.error(saved.error);

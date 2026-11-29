@@ -20,6 +20,8 @@ export type ExpiryLotDraft = {
   shelf_life_unit: ShelfLifeUnit;
   expiry_date: string;
   qty: string;
+  carton_qty?: string;
+  loose_qty?: string;
 };
 
 export function emptyExpiryLot(input?: {
@@ -58,6 +60,7 @@ export function MfdExpiryLotEditor(props: {
   expectedQty?: number;
   allowDecimal?: boolean;
   defaults?: { mode?: string | null; shelfLifeValue?: number | null; shelfLifeUnit?: string | null };
+  packsPerCarton?: number;
 }) {
   const sum = props.lots.reduce((total, lot) => total + (Number(lot.qty) || 0), 0);
   function patch(index: number, next: Partial<ExpiryLotDraft>) {
@@ -104,17 +107,32 @@ export function MfdExpiryLotEditor(props: {
                 <div className="self-end"><ExpiryBadge iso={expiry} /></div>
               </div>
             )}
-            <label className="text-xs">จำนวนล็อตนี้
-              <span className="mt-1 flex items-center gap-2">
-                <FnbQtyInput value={lot.qty} allowDecimal={props.allowDecimal} onChange={(value) => patch(index, { qty: value })} />
-                <strong>{props.countUom}</strong>
-              </span>
-            </label>
+            {(props.packsPerCarton || 0) > 1 ? (
+              <div className="flex flex-wrap items-end gap-2 text-xs">
+                <label>[ <input className="h-10 w-16 rounded-md border px-2 text-sm" type="number" min={0} value={lot.carton_qty || ""} onChange={(event) => {
+                  const cartons = event.target.value;
+                  const loose = lot.loose_qty || "0";
+                  patch(index, { carton_qty: cartons, qty: String((Number(cartons) || 0) * (props.packsPerCarton || 1) + (Number(loose) || 0)) });
+                }} /> ] ลัง</label>
+                <label>[ <input className="h-10 w-16 rounded-md border px-2 text-sm" type="number" min={0} value={lot.loose_qty || ""} onChange={(event) => {
+                  const loose = event.target.value;
+                  patch(index, { loose_qty: loose, qty: String((Number(lot.carton_qty) || 0) * (props.packsPerCarton || 1) + (Number(loose) || 0)) });
+                }} /> ] {props.countUom}</label>
+              </div>
+            ) : (
+              <label className="text-xs">จำนวนล็อตนี้
+                <span className="mt-1 flex items-center gap-2">
+                  <FnbQtyInput value={lot.qty} allowDecimal={props.allowDecimal} onChange={(value) => patch(index, { qty: value })} />
+                  <strong>{props.countUom}</strong>
+                </span>
+              </label>
+            )}
           </div>
         );
       })}
       <button type="button" className="text-sm text-[var(--fnb-brand)]" onClick={() => props.onChange([...props.lots, emptyExpiryLot(props.defaults)])}>+ เพิ่มล็อตวันผลิต/วันหมดอายุอื่น</button>
-      {props.expectedQty != null ? <p className={`text-sm ${sum === props.expectedQty ? "text-emerald-800" : "text-amber-900"}`}>รวมล็อตที่ระบุ: {sum} / {props.expectedQty} {props.countUom}</p> : null}
+      {props.expectedQty != null && sum < props.expectedQty ? <p className="text-sm font-semibold text-red-700">🔴 ข้อมูลวันหมดอายุยังไม่ครบ (ระบุแล้ว {sum} / {props.expectedQty} {props.countUom}) — บันทึกได้ทันที แล้วกลับมากรอกต่อ</p> : null}
+      {props.expectedQty != null && sum >= props.expectedQty ? <p className="text-sm text-emerald-800">รวมล็อตที่ระบุ: {sum} / {props.expectedQty} {props.countUom}</p> : null}
     </div>
   );
 }

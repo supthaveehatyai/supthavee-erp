@@ -35,6 +35,8 @@ function zoneOf(row: Record<string, unknown>): FnbStorageZone {
     isDefaultGrTarget: row.is_default_gr_target === true,
     sortOrder: num(row.sort_order),
     shortLabel: text(row.short_label),
+    allowOpenPackWeight: false,
+    preferCartonInput: false,
   };
 }
 
@@ -61,6 +63,24 @@ async function actorName(branch: string, actorSource: string, brandLock: string)
 export async function listBranchZonesAction(branchCode?: string): Promise<FnbActionResult<FnbStorageZone[]>> {
   try {
     await requireAnyFnbModule(["goods_receipt_expiry", "sop_shift_settings", "branch_inventory_transfer", "store_portal"]);
+    const stored = await schemaAdmin().schema("fnb").from("branch_storage_zones").select("id,branch_code,zone_code,zone_name_th,allow_open_pack_weight,prefer_carton_input,sort_order,is_active").eq("is_active", true).order("sort_order", { ascending: true }).limit(80);
+    if (!stored.error && asRows(stored.data).length > 0) {
+      const rows = asRows(stored.data).map((row) => ({
+        id: text(row.id),
+        branchCode: text(row.branch_code),
+        locationCode: text(row.zone_code),
+        locationNameTh: text(row.zone_name_th),
+        zoneType: row.allow_open_pack_weight === true ? "FRONT" : "STORE",
+        defaultCountSchedule: "DAILY",
+        countWeekdays: [] as number[],
+        isDefaultGrTarget: false,
+        sortOrder: num(row.sort_order),
+        shortLabel: text(row.zone_name_th).slice(0, 16),
+        allowOpenPackWeight: row.allow_open_pack_weight === true,
+        preferCartonInput: row.prefer_carton_input === true,
+      })).filter((row) => !branchCode || row.branchCode === branchCode);
+      if (rows.length > 0) return result(rows);
+    }
     const withShort = "id,branch_code,location_code,location_name_th,zone_type,default_count_schedule,count_weekdays,is_default_gr_target,sort_order,is_active,short_label";
     const baseColumns = "id,branch_code,location_code,location_name_th,zone_type,default_count_schedule,count_weekdays,is_default_gr_target,sort_order,is_active";
     let listed = await schemaAdmin().schema("fnb").from("storage_locations").select(withShort).eq("is_active", true).order("sort_order", { ascending: true }).limit(200);
@@ -110,6 +130,22 @@ export async function saveStorageZoneAction(input: {
       saved = await write(rest);
     }
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกจุดจัดเก็บไม่สำเร็จ");
+    const zoneCode = payload.location_code;
+    const currentZone = await schemaAdmin().schema("fnb").from("branch_storage_zones").select("id").eq("branch_code", input.branchCode).eq("zone_code", zoneCode).limit(1);
+    const zoneBody = {
+      branch_code: input.branchCode,
+      zone_code: zoneCode,
+      zone_name_th: payload.location_name_th,
+      allow_open_pack_weight: /หน้าบาร์|ตู้โชว์|FRONT/i.test(`${input.zoneType} ${input.locationNameTh}`),
+      prefer_carton_input: true,
+      is_active: true,
+      updated_at: new Date().toISOString(),
+    };
+    const zoneId = text(asRows(currentZone.data)[0]?.id);
+    const zoneSaved = zoneId
+      ? await schemaAdmin().schema("fnb").from("branch_storage_zones").update(zoneBody).eq("id", zoneId)
+      : await schemaAdmin().schema("fnb").from("branch_storage_zones").insert(zoneBody);
+    if (zoneSaved.error) return fail({ ok: false }, zoneSaved.error, "บันทึกโซนนับสต็อกไม่สำเร็จ");
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกจุดจัดเก็บไม่สำเร็จ");

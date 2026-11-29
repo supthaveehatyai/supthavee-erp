@@ -3,7 +3,7 @@
 import { unstable_noStore as noStore } from "next/cache";
 import { readingsFromCalibration } from "@/lib/fnb/equipment-heads";
 import { loadEodWasteBreakdown } from "@/lib/fnb/eod-waste-server";
-import { signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
+import { signFnbOperationsPhoto, signFnbOperationsPhotos } from "@/lib/fnb/sign-operations-photo";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -197,7 +197,10 @@ export async function getLiveBranchShiftSnapshotAction(input: { branchCode: stri
         syrupRandomG: cal.syrup_random_target_g == null ? null : num(cal.syrup_random_target_g),
         syrupActualG: cal.syrup_measured_actual_g == null ? null : num(cal.syrup_measured_actual_g),
         syrupAdjusted: cal.syrup_adjusted_ok === true,
-        heads: await Promise.all(readingsFromCalibration(cal).heads.map(async (head) => ({ ...head, photoUrl: await signFnbOperationsPhoto(head.photoUrl) }))),
+        heads: await Promise.all(readingsFromCalibration(cal).heads.map(async (head) => {
+          const photoUrls = await signFnbOperationsPhotos(head.photoUrls?.length ? head.photoUrls : head.photoUrl ? [head.photoUrl] : []);
+          return { ...head, photoUrls, photoUrl: photoUrls[0] || "" };
+        })),
         warnings: readingsFromCalibration(cal).warnings,
       } : null,
       zoneCounts: asRows(zones.data).map((row) => ({

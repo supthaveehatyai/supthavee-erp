@@ -34,6 +34,7 @@ function mapHead(row: Record<string, unknown>): FnbEquipmentHead {
     minYieldG: num(row.min_yield_g),
     maxYieldG: num(row.max_yield_g),
     syrupToleranceG: num(row.syrup_tolerance_g),
+    maxPhotos: num(row.max_photos_per_head) || 4,
     isActive: row.is_active !== false,
     archiveReason: text(row.archive_reason),
   };
@@ -67,6 +68,7 @@ export async function saveEquipmentHeadAction(input: {
   minYieldG: number;
   maxYieldG: number;
   syrupToleranceG: number;
+  maxPhotos?: number;
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     await requireAnyFnbModule(["sop_shift_settings", "master_items_bom"]);
@@ -88,6 +90,7 @@ export async function saveEquipmentHeadAction(input: {
       min_yield_g: input.minYieldG || null,
       max_yield_g: input.maxYieldG || null,
       syrup_tolerance_g: input.syrupToleranceG || null,
+      max_photos_per_head: input.maxPhotos || 4,
       is_active: true,
       updated_at: new Date().toISOString(),
     };
@@ -165,7 +168,10 @@ export async function savePrecisionCalibrationAction(input: {
     const warnings: string[] = [];
     for (const head of heads) {
       const reading = input.readings.find((row) => row.headCode === head.headCode);
-      if (!reading || !reading.photoUrl) return result({ ok: false, warnings: [] }, `ถ่ายรูป${head.label}ก่อนส่ง`);
+      const photos = (reading?.photoUrls?.length ? reading.photoUrls : reading?.photoUrl ? [reading.photoUrl] : []).filter(Boolean).slice(0, head.maxPhotos || 4);
+      if (!reading || photos.length < 1) return result({ ok: false, warnings: [] }, `ถ่ายรูป${head.label}อย่างน้อย 1 รูปก่อนส่ง`);
+      reading.photoUrls = photos;
+      reading.photoUrl = photos[0] || "";
       if (!isSyrupHead(head) && (!(reading.doseG > 0) || !(reading.extractSec > 0) || !(reading.yieldG > 0) || !(reading.shots >= 1))) {
         return result({ ok: false, warnings: [] }, `กรอกโดส เวลา น้ำหนัก และจำนวนช็อตของ${head.label}`);
       }
@@ -202,7 +208,7 @@ export async function savePrecisionCalibrationAction(input: {
           p_observed_expiry_date: null,
           p_is_destroyed_verified: true,
           p_is_vendor_claimable: false,
-          p_photo_urls: coffee.map((row) => row.photoUrl).filter(Boolean),
+          p_photo_urls: coffee.flatMap((row) => row.photoUrls?.length ? row.photoUrls : row.photoUrl ? [row.photoUrl] : []),
           p_staff_name: actor.actor.name,
           p_user_id: actor.actor.userId,
           p_notes: "ทดสอบหัวชงกาแฟ",
@@ -228,7 +234,7 @@ export async function savePrecisionCalibrationAction(input: {
             p_observed_expiry_date: null,
             p_is_destroyed_verified: true,
             p_is_vendor_claimable: false,
-            p_photo_urls: [reading.photoUrl].filter(Boolean),
+            p_photo_urls: reading.photoUrls?.length ? reading.photoUrls : [reading.photoUrl].filter(Boolean),
             p_staff_name: actor.actor.name,
             p_user_id: actor.actor.userId,
             p_notes: reading.discardNote || "พบเศษสกปรกตกใส่",
@@ -250,7 +256,7 @@ export async function savePrecisionCalibrationAction(input: {
       syrup_measured_actual_g: leftSyrup?.actualG ?? null,
       syrup_adjusted_ok: leftSyrup?.adjusted === true,
       staff_name: actor.actor.name,
-      photo_urls: input.readings.map((row) => row.photoUrl).filter(Boolean),
+      photo_urls: input.readings.flatMap((row) => row.photoUrls?.length ? row.photoUrls : row.photoUrl ? [row.photoUrl] : []),
       notes: JSON.stringify({
         heads: input.readings.map((row) => ({ ...row, warning: warnings.find((warning) => warning.includes(row.label)) || "" })),
         warnings,
@@ -465,7 +471,7 @@ export async function confirmSauceLotAction(input: {
         branch_code: input.branchCode,
         item_id: input.itemId,
         lot_status: "ACTIVE",
-        open_mode: "BASELINE",
+        open_mode: "INITIAL_BAR_SETUP_NO_DEDUCT",
         container_unit_label: text(config?.container_unit_label) || "ขวด",
         opened_date: opened,
         opened_at: new Date().toISOString(),
@@ -521,7 +527,7 @@ export async function confirmSauceLotAction(input: {
       branch_code: input.branchCode,
       item_id: input.itemId,
       lot_status: "ACTIVE",
-      open_mode: "FRESH_ISSUE",
+      open_mode: "NEW_BOTTLE_STOCK_DEDUCT",
       container_unit_label: text(config?.container_unit_label) || "ขวด",
       mfg_date: mfg,
       opened_date: today,
@@ -576,7 +582,7 @@ export async function syncBarSauceLotFromIssue(input: { branchCode: string; bran
     branch_code: input.branchCode,
     item_id: input.itemId,
     lot_status: "ACTIVE",
-    open_mode: "FRESH_ISSUE",
+    open_mode: "NEW_BOTTLE_STOCK_DEDUCT",
     container_unit_label: text(row.container_unit_label) || "ขวด",
     opened_date: input.workDate,
     opened_at: new Date().toISOString(),

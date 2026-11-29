@@ -206,39 +206,15 @@ export async function submitBlindCountAction(input: {
   }
 }
 
-export async function listBrandCountItemsAction(brand: string): Promise<FnbActionResult<{ id: string; short_code: string; name_th: string; item_category: string; display_sub_group: string; count_uom: string; allow_decimal_count_qty: boolean; recipe_per_count_uom: number; recipe_uom: string; is_catch_weight_produce: boolean; piece_uom_label: string; avg_gross_grams_per_piece: number; prep_yield_pct: number; default_date_stamp_mode: string; shelf_life_value: number; shelf_life_unit: string; tare_weight_g: number; specific_gravity: number; image_urls: string[]; image_captions: string[]; external_code: string; spec_text: string; shelf_life_text: string }[]>> {
+export async function listBrandCountItemsAction(brand: string): Promise<FnbActionResult<ReturnType<typeof mapCountItem>[]>> {
   try {
     await requireFnbModuleAccess("branch_inventory_transfer");
-    const columns = "id,short_code,name_th,item_category,display_sub_group,count_uom,recipe_uom,allow_decimal_count_qty,recipe_per_count_uom,brand_scope,is_active,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,shelf_life_months,tare_weight_g,specific_gravity,image_urls,image_captions,external_code,spec_text,shelf_life_text";
+    const columns = "id,short_code,name_th,item_category,display_sub_group,count_uom,recipe_uom,allow_decimal_count_qty,recipe_per_count_uom,brand_scope,is_active,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,shelf_life_months,tare_weight_g,specific_gravity,image_urls,image_captions,external_code,spec_text,shelf_life_text,has_carton_uom,packs_per_carton,carton_uom_label";
     const fallbackColumns = "id,short_code,name_th,item_category,display_sub_group,count_uom,recipe_uom,allow_decimal_count_qty,recipe_per_count_uom,brand_scope,is_active,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,shelf_life_months,tare_weight_g,specific_gravity,image_urls,image_captions";
     let listed = await schemaAdmin().schema("fnb").from("items").select(columns).eq("is_active", true).eq("brand_scope", brand).order("short_code", { ascending: true }).limit(800);
     if (listed.error) listed = await schemaAdmin().schema("fnb").from("items").select(fallbackColumns).eq("is_active", true).eq("brand_scope", brand).order("short_code", { ascending: true }).limit(800);
     if (listed.error) return fail([], listed.error, "อ่านสินค้าแบรนด์ไม่สำเร็จ");
-    return result(asRows(listed.data).map((row) => ({
-      id: text(row.id),
-      short_code: text(row.short_code),
-      name_th: text(row.name_th),
-      item_category: text(row.item_category),
-      count_uom: text(row.count_uom) || "ชิ้น",
-      allow_decimal_count_qty: row.allow_decimal_count_qty === true,
-      recipe_per_count_uom: num(row.recipe_per_count_uom) || 1,
-      recipe_uom: text(row.recipe_uom) || "g",
-      is_catch_weight_produce: row.is_catch_weight_produce === true,
-      piece_uom_label: text(row.piece_uom_label) || "ลูก",
-      avg_gross_grams_per_piece: num(row.avg_gross_grams_per_piece) || 110,
-      prep_yield_pct: num(row.prep_yield_pct) || 80,
-      default_date_stamp_mode: text(row.default_date_stamp_mode) || "MFD",
-      shelf_life_value: num(row.shelf_life_value) || num(row.shelf_life_months) || 12,
-      shelf_life_unit: text(row.shelf_life_unit) || "MONTHS",
-      tare_weight_g: num(row.tare_weight_g),
-      specific_gravity: num(row.specific_gravity) || 1,
-      image_urls: Array.isArray(row.image_urls) ? row.image_urls.map((url) => text(url)).filter(Boolean) : [],
-      image_captions: Array.isArray(row.image_captions) ? row.image_captions.map((caption) => text(caption)) : [],
-      display_sub_group: text(row.display_sub_group),
-      external_code: text(row.external_code),
-      spec_text: text(row.spec_text),
-      shelf_life_text: text(row.shelf_life_text),
-    })));
+    return result(asRows(listed.data).map(mapCountItem));
   } catch (error) {
     return caught([], error, "อ่านสินค้าแบรนด์ไม่สำเร็จ");
   }
@@ -269,6 +245,9 @@ function mapCountItem(row: Record<string, unknown>) {
     external_code: text(row.external_code),
     spec_text: text(row.spec_text),
     shelf_life_text: text(row.shelf_life_text),
+    has_carton_uom: row.has_carton_uom === true,
+    packs_per_carton: num(row.packs_per_carton),
+    carton_uom_label: text(row.carton_uom_label) || "ลัง",
   };
 }
 
@@ -278,7 +257,7 @@ export async function listStoreCountItemsAction(branchCode: string) {
     if (!access.ok) return result([] as ReturnType<typeof mapCountItem>[], access.error);
     const branch = await schemaAdmin().schema("fnb").from("branches").select("brand_code").eq("branch_code", branchCode).maybeSingle();
     const brand = text((branch.data as { brand_code?: string } | null)?.brand_code);
-    const columns = "id,short_code,name_th,item_category,display_sub_group,count_uom,recipe_uom,allow_decimal_count_qty,recipe_per_count_uom,brand_scope,is_active,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,shelf_life_months,tare_weight_g,specific_gravity,image_urls,image_captions,external_code,spec_text,shelf_life_text";
+    const columns = "id,short_code,name_th,item_category,display_sub_group,count_uom,recipe_uom,allow_decimal_count_qty,recipe_per_count_uom,brand_scope,is_active,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,shelf_life_months,tare_weight_g,specific_gravity,image_urls,image_captions,external_code,spec_text,shelf_life_text,has_carton_uom,packs_per_carton,carton_uom_label";
     const fallbackColumns = "id,short_code,name_th,item_category,display_sub_group,count_uom,recipe_uom,allow_decimal_count_qty,recipe_per_count_uom,brand_scope,is_active,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,shelf_life_months,tare_weight_g,specific_gravity,image_urls,image_captions";
     let listed = await schemaAdmin().schema("fnb").from("items").select(columns).eq("is_active", true).eq("brand_scope", brand).order("short_code", { ascending: true }).limit(800);
     if (listed.error) listed = await schemaAdmin().schema("fnb").from("items").select(fallbackColumns).eq("is_active", true).eq("brand_scope", brand).order("short_code", { ascending: true }).limit(800);
@@ -296,10 +275,13 @@ export async function saveSingleInventoryItemCountAction(input: {
   item_id: string;
   sealed_pack_qty: number;
   open_pack_gross_weight_g: number;
-  expiry_lots: { entry_mode: string; mfg_date: string; shelf_life_value: number; shelf_life_unit: string; expiry_date: string; qty: number }[];
+  expiry_lots: { entry_mode: string; mfg_date: string; shelf_life_value: number; shelf_life_unit: string; expiry_date: string; qty: number; carton_qty?: number; loose_qty?: number }[];
   notes?: string;
-}): Promise<FnbActionResult<{ ok: boolean; saved_by: string; saved_at: string }>> {
-  const blank = { ok: false, saved_by: "", saved_at: "" };
+  carton_qty?: number;
+  loose_pack_qty?: number;
+  packs_per_carton?: number;
+}): Promise<FnbActionResult<{ ok: boolean; saved_by: string; saved_at: string; incomplete: boolean; missing: number }>> {
+  const blank = { ok: false, saved_by: "", saved_at: "", incomplete: false, missing: 0 };
   try {
     const access = await requireFnbStoreOperationAccess(input.branch_code);
     if (!access.ok) return result(blank, access.error);
@@ -326,7 +308,45 @@ export async function saveSingleInventoryItemCountAction(input: {
     if (saved.error) return fail(blank, saved.error, "บันทึกรายการนับไม่สำเร็จ");
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
     if (body.ok !== true) return result(blank, text(body.error) || "บันทึกรายการนับไม่สำเร็จ");
-    return result({ ok: true, saved_by: text(body.saved_by) || access.displayActorName, saved_at: text(body.saved_at) });
+    const per = Number(input.packs_per_carton) || 0;
+    const cartons = Number(input.carton_qty) || 0;
+    const loose = Number(input.loose_pack_qty) || Number(input.sealed_pack_qty) || 0;
+    const totalPacks = per > 1 ? cartons * per + (Number(input.loose_pack_qty) || 0) : loose;
+    const specified = input.expiry_lots.reduce((sum, lot) => sum + (Number(lot.qty) || 0), 0);
+    const missing = Math.max(0, totalPacks - specified);
+    const incomplete = totalPacks > 0 && missing > 0;
+    const db = schemaAdmin().schema("fnb");
+    const found = await db.from("zone_stock_counts").select("id").eq("branch_code", input.branch_code).eq("item_id", input.item_id).eq("count_date", input.count_date).eq("location_code", input.location_code).limit(5);
+    const countId = text(asRows(found.data)[0]?.id);
+    if (countId) {
+      await db.from("zone_stock_counts").update({
+        zone_code: input.location_code,
+        carton_qty: cartons,
+        packs_per_carton_snapshot: per,
+        loose_pack_qty: per > 1 ? Number(input.loose_pack_qty) || 0 : totalPacks,
+        total_full_packs_qty: totalPacks,
+        open_pack_weight_g: Number(input.open_pack_gross_weight_g) || 0,
+        lot_specified_packs_qty: specified,
+        missing_lot_packs_qty: missing,
+        has_incomplete_expiry_lots: incomplete,
+        counted_by_name: access.displayActorName,
+        counted_at: new Date().toISOString(),
+      }).eq("id", countId);
+      await db.from("zone_stock_count_lots").delete().eq("zone_count_id", countId);
+      const lotRows = input.expiry_lots.filter((lot) => Number(lot.qty) > 0).map((lot) => ({
+        zone_count_id: countId,
+        input_mode: lot.entry_mode || "EXP",
+        mfg_date: lot.mfg_date || null,
+        shelf_life_value: Number(lot.shelf_life_value) || null,
+        shelf_life_unit: lot.shelf_life_unit || null,
+        expiry_date: lot.expiry_date || null,
+        lot_carton_qty: Number(lot.carton_qty) || 0,
+        lot_pack_qty: Number(lot.loose_qty) || Number(lot.qty) || 0,
+        total_lot_packs_qty: Number(lot.qty) || 0,
+      }));
+      if (lotRows.length > 0) await db.from("zone_stock_count_lots").insert(lotRows);
+    }
+    return result({ ok: true, saved_by: text(body.saved_by) || access.displayActorName, saved_at: text(body.saved_at), incomplete, missing });
   } catch (error) {
     return caught(blank, error, "บันทึกรายการนับไม่สำเร็จ");
   }
@@ -472,5 +492,40 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
     });
   } catch (error) {
     return caught(null, error, "อ่านภาพรวมสต็อกไม่สำเร็จ");
+  }
+}
+
+export async function listZoneCountBoardAction(branchCode: string, countDate: string): Promise<FnbActionResult<{ itemId: string; zoneCode: string; cartons: number; loose: number; total: number; openG: number; incomplete: boolean; missing: number; specified: number; countedBy: string }[]>> {
+  try {
+    const access = await requireFnbStoreOperationAccess(branchCode);
+    if (!access.ok) return result([], access.error);
+    const listed = await schemaAdmin().schema("fnb").from("zone_stock_counts").select("item_id,zone_code,location_code,carton_qty,loose_pack_qty,total_full_packs_qty,open_pack_weight_g,has_incomplete_expiry_lots,missing_lot_packs_qty,lot_specified_packs_qty,counted_by_name").eq("branch_code", branchCode).eq("count_date", countDate).limit(800);
+    if (listed.error) return fail([], listed.error, "อ่านยอดรายโซนไม่สำเร็จ");
+    return result(asRows(listed.data).map((row) => ({
+      itemId: text(row.item_id),
+      zoneCode: text(row.zone_code) || text(row.location_code),
+      cartons: num(row.carton_qty),
+      loose: num(row.loose_pack_qty),
+      total: num(row.total_full_packs_qty),
+      openG: num(row.open_pack_weight_g),
+      incomplete: row.has_incomplete_expiry_lots === true,
+      missing: num(row.missing_lot_packs_qty),
+      specified: num(row.lot_specified_packs_qty),
+      countedBy: text(row.counted_by_name),
+    })));
+  } catch (error) {
+    return caught([], error, "อ่านยอดรายโซนไม่สำเร็จ");
+  }
+}
+
+export async function saveItemCartonPackAction(itemId: string, packsPerCarton: number): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    await requireFnbModuleAccess("branch_inventory_transfer");
+    const packs = Math.max(1, Math.round(packsPerCarton));
+    const saved = await schemaAdmin().schema("fnb").from("items").update({ has_carton_uom: packs > 1, packs_per_carton: packs, carton_uom_label: "ลัง" }).eq("id", itemId);
+    if (saved.error) return fail({ ok: false }, saved.error, "บันทึกจำนวนต่อลังไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกจำนวนต่อลังไม่สำเร็จ");
   }
 }

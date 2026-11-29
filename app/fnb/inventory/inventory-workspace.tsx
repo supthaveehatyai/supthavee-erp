@@ -11,7 +11,7 @@ import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import { ItemSlideShowPreview } from "@/components/fnb/item-slide-show";
 import { emptyExpiryLot, MfdExpiryLotEditor, resolvedExpiry, type ExpiryLotDraft } from "@/components/fnb/mfd-expiry-lot-editor";
 import { FnbStockCardSheet } from "@/components/fnb/fnb-stock-card-sheet";
-import { getExecutiveInventoryOverviewAction, saveSingleInventoryItemCountAction, transferFnbStockAction } from "@/lib/actions/fnb-inventory";
+import { getExecutiveInventoryOverviewAction, listZoneCountBoardAction, saveItemCartonPackAction, saveSingleInventoryItemCountAction, transferFnbStockAction } from "@/lib/actions/fnb-inventory";
 import { listBranchZonesAction } from "@/lib/actions/fnb-store-day";
 import { branchForBrand } from "@/lib/fnb/brand-branch";
 import { hidesOpenPackWeight, openPackNetQty } from "@/lib/utils/fnb-expiry";
@@ -45,6 +45,9 @@ type CountItem = {
   external_code?: string;
   spec_text?: string;
   shelf_life_text?: string;
+  has_carton_uom?: boolean;
+  packs_per_carton?: number;
+  carton_uom_label?: string;
 };
 
 const categoryOpen = Object.fromEntries(FNB_OVERVIEW_CATEGORIES.map((group) => [group.key, true]));
@@ -107,6 +110,9 @@ export function InventoryWorkspace({
   const [location, setLocation] = useState("");
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(categoryOpen);
   const [packs, setPacks] = useState<Record<string, string>>({});
+  const [cartons, setCartons] = useState<Record<string, string>>({});
+  const [packLink, setPackLink] = useState<Record<string, string>>({});
+  const [zoneRows, setZoneRows] = useState<{ itemId: string; zoneCode: string; cartons: number; loose: number; total: number; openG: number; incomplete: boolean; missing: number; specified: number; countedBy: string }[]>([]);
   const [carton, setCarton] = useState<Record<string, boolean>>({});
   const [openGrams, setOpenGrams] = useState<Record<string, string>>({});
   const [lots, setLots] = useState<Record<string, ExpiryLotDraft[]>>({});
@@ -147,6 +153,10 @@ export function InventoryWorkspace({
     return () => { active = false; };
   }, [branch, lens]);
   const workDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+  useEffect(() => {
+    if (!branch) return;
+    void listZoneCountBoardAction(branch, workDate).then((loaded) => setZoneRows(loaded.data));
+  }, [branch, workDate, savedRow]);
   const pinned = useMemo(() => {
     const query = pin.trim().toLowerCase();
     if (!query) return items;
@@ -159,14 +169,21 @@ export function InventoryWorkspace({
   function saveOne(item: CountItem, andNext = false) {
     start(async () => {
       const fruit = item.is_catch_weight_produce === true;
-      const sealed = fruit || !item.allow_decimal_count_qty ? Math.trunc(Number(packs[item.id]) || 0) : Number(packs[item.id]) || 0;
+      const per = item.has_carton_uom && (item.packs_per_carton || 0) > 1 ? item.packs_per_carton || 0 : 0;
+      const cartonQty = Number(cartons[item.id]) || 0;
+      const looseQty = fruit || !item.allow_decimal_count_qty ? Math.trunc(Number(packs[item.id]) || 0) : Number(packs[item.id]) || 0;
+      const sealed = per > 1 ? cartonQty * per + looseQty : looseQty;
+      const zone = zones.find((row) => row.locationCode === location);
       const saved = await saveSingleInventoryItemCountAction({
         branch_code: branch,
         location_code: location,
         count_date: workDate,
         item_id: item.id,
         sealed_pack_qty: sealed,
-        open_pack_gross_weight_g: hidesOpenPackWeight(item.item_category) ? 0 : Number(openGrams[item.id]) || 0,
+        carton_qty: cartonQty,
+        loose_pack_qty: looseQty,
+        packs_per_carton: per,
+        open_pack_gross_weight_g: zone?.allowOpenPackWeight ? Number(openGrams[item.id]) || 0 : 0,
         expiry_lots: lotsFor(item).map((lot) => ({
           entry_mode: lot.entry_mode,
           mfg_date: lot.mfg_date,
@@ -174,6 +191,8 @@ export function InventoryWorkspace({
           shelf_life_unit: lot.shelf_life_unit,
           expiry_date: resolvedExpiry(lot) || "",
           qty: Number(lot.qty) || 0,
+          carton_qty: Number(lot.carton_qty) || 0,
+          loose_qty: Number(lot.loose_qty) || 0,
         })),
       });
       if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกรายการนี้ไม่สำเร็จ"); return; }
@@ -203,7 +222,7 @@ export function InventoryWorkspace({
       </div>
       {message ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{message}</p> : null}
       <FnbStockCardSheet open={sheetOpen} onOpenChange={setSheetOpen} branch={branch} itemId={cardItem} category={items.find((item) => item.id === cardItem)?.item_category || overview?.items.find((item) => item.item_id === cardItem)?.item_category || ""} zones={zones} fromDate={ledgerFrom} toDate={ledgerTo} />
-      {tab === "work" && lens === "executive" ? <ExecutiveOverview overview={overview} zones={zones} showCost={showCost} fromDate={ledgerFrom} toDate={ledgerTo} onDates={(from, to) => { setLedgerFrom(from); setLedgerTo(to); }} onOpen={(itemId) => { setCardItem(itemId); setSheetOpen(true); }} /> : null}
+      {tab === "work" && lens === "executive" ? <ExecutiveOverview overview={overview} zones={zones} zoneRows={zoneRows} showCost={showCost} fromDate={ledgerFrom} toDate={ledgerTo} onDates={(from, to) => { setLedgerFrom(from); setLedgerTo(to); }} onOpen={(itemId) => { setCardItem(itemId); setSheetOpen(true); }} /> : null}
       {tab === "work" && lens === "count" ? (
         <section className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -220,7 +239,7 @@ export function InventoryWorkspace({
             <article className={`space-y-3 rounded-xl border bg-white p-4 ${savedRow[focusItem.id] ? "border-emerald-400" : ""}`}>
               <p className="font-semibold">{focusIndex + 1}/{pinned.length} · {focusItem.short_code} {focusItem.name_th}</p>
               <ItemSlideShowPreview title={focusItem.name_th} urls={focusItem.image_urls ?? []} captions={focusItem.image_captions ?? []} />
-              <CountFields item={focusItem} packs={packs} setPacks={setPacks} openGrams={openGrams} setOpenGrams={setOpenGrams} lots={lotsFor(focusItem)} setLots={(next) => setLots((current) => ({ ...current, [focusItem.id]: next }))} showOpen={!hidesOpenPackWeight(focusItem.item_category)} carton={carton[focusItem.id] === true} setCarton={(value) => setCarton((current) => ({ ...current, [focusItem.id]: value }))} />
+              <CountFields item={focusItem} packs={packs} setPacks={setPacks} cartons={cartons} setCartons={setCartons} packLink={packLink} setPackLink={setPackLink} openGrams={openGrams} setOpenGrams={setOpenGrams} lots={lotsFor(focusItem)} setLots={(next) => setLots((current) => ({ ...current, [focusItem.id]: next }))} showOpen={zones.find((zone) => zone.locationCode === location)?.allowOpenPackWeight === true} carton={carton[focusItem.id] === true} setCarton={(value) => setCarton((current) => ({ ...current, [focusItem.id]: value }))} />
               {savedRow[focusItem.id] ? <p className="text-sm text-emerald-800">{savedRow[focusItem.id]}</p> : null}
               <div className="flex gap-2">
                 <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => setFocusIndex((value) => Math.max(value - 1, 0))}>ก่อนหน้า</button>
@@ -272,7 +291,7 @@ export function InventoryWorkspace({
                                 {savedRow[row.id] ? <p className="text-sm text-emerald-800">{savedRow[row.id]}</p> : null}
                               </div>
                             </div>
-                            <CountFields item={row} packs={packs} setPacks={setPacks} openGrams={openGrams} setOpenGrams={setOpenGrams} lots={lotsFor(row)} setLots={(next) => setLots((current) => ({ ...current, [row.id]: next }))} showOpen={showOpen} carton={carton[row.id] === true} setCarton={(value) => setCarton((current) => ({ ...current, [row.id]: value }))} />
+                            <CountFields item={row} packs={packs} setPacks={setPacks} cartons={cartons} setCartons={setCartons} packLink={packLink} setPackLink={setPackLink} openGrams={openGrams} setOpenGrams={setOpenGrams} lots={lotsFor(row)} setLots={(next) => setLots((current) => ({ ...current, [row.id]: next }))} showOpen={zones.find((zone) => zone.locationCode === location)?.allowOpenPackWeight === true && showOpen} carton={carton[row.id] === true} setCarton={(value) => setCarton((current) => ({ ...current, [row.id]: value }))} />
                             <div className="flex gap-2">
                               <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" disabled={pending || !location} onClick={() => saveOne(row)}>💾 บันทึก</button>
                               <MovementButton onClick={() => { setCardItem(row.id); setSheetOpen(true); }} />
@@ -324,6 +343,10 @@ function CountFields(props: {
   item: CountItem;
   packs: Record<string, string>;
   setPacks: (value: Record<string, string>) => void;
+  cartons: Record<string, string>;
+  setCartons: (value: Record<string, string>) => void;
+  packLink: Record<string, string>;
+  setPackLink: (value: Record<string, string>) => void;
   openGrams: Record<string, string>;
   setOpenGrams: (value: Record<string, string>) => void;
   lots: ExpiryLotDraft[];
@@ -334,30 +357,58 @@ function CountFields(props: {
 }) {
   const fruit = props.item.is_catch_weight_produce === true;
   const unit = fruit ? (props.item.piece_uom_label || "ลูก") : props.item.count_uom;
+  const per = props.item.has_carton_uom && (props.item.packs_per_carton || 0) > 1 ? props.item.packs_per_carton || 0 : 0;
+  const cartonQty = Number(props.cartons[props.item.id]) || 0;
+  const looseQty = Number(props.packs[props.item.id]) || 0;
+  const total = per > 1 ? cartonQty * per + looseQty : looseQty;
   const gross = Number(props.openGrams[props.item.id]) || 0;
   const net = openPackNetQty(gross, props.item.tare_weight_g || 0, props.item.specific_gravity || 1, props.item.recipe_uom || "g");
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-end gap-3">
-        <label className="text-sm">จำนวนแพ็คเต็ม
-          <span className="mt-1 block">
-            {fruit && props.carton ? <FnbQtyInput allowDecimal unit="กก." onChange={(value) => props.setPacks({ ...props.packs, [props.item.id]: String(Math.round(((Number(value) || 0) * 1000) / (props.item.avg_gross_grams_per_piece || 110))) })} /> : <FnbQtyInput value={props.packs[props.item.id] ?? ""} onChange={(value) => props.setPacks({ ...props.packs, [props.item.id]: value })} unit={unit} allowDecimal={fruit ? false : props.item.allow_decimal_count_qty} />}
-          </span>
-        </label>
-        {fruit ? <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={props.carton} onChange={(event) => props.setCarton(event.target.checked)} /> นับลังปิดเป็น กก.</label> : null}
+        {per > 1 ? (
+          <>
+            <label className="text-sm">[ <input className="h-10 w-16 rounded-md border px-2" type="number" min={0} value={props.cartons[props.item.id] ?? ""} onChange={(event) => props.setCartons({ ...props.cartons, [props.item.id]: event.target.value })} /> ] ลัง (ลังละ {per} {unit})</label>
+            <label className="text-sm">[ <input className="h-10 w-16 rounded-md border px-2" type="number" min={0} value={props.packs[props.item.id] ?? ""} onChange={(event) => props.setPacks({ ...props.packs, [props.item.id]: event.target.value })} /> ] {unit}</label>
+          </>
+        ) : (
+          <label className="text-sm">จำนวนแพ็คเต็ม
+            <span className="mt-1 block">
+              {fruit && props.carton ? <FnbQtyInput allowDecimal unit="กก." onChange={(value) => props.setPacks({ ...props.packs, [props.item.id]: String(Math.round(((Number(value) || 0) * 1000) / (props.item.avg_gross_grams_per_piece || 110))) })} /> : <FnbQtyInput value={props.packs[props.item.id] ?? ""} onChange={(value) => props.setPacks({ ...props.packs, [props.item.id]: value })} unit={unit} allowDecimal={fruit ? false : props.item.allow_decimal_count_qty} />}
+            </span>
+          </label>
+        )}
+        {per <= 1 ? (
+          <label className="text-xs">ผูกจำนวนต่อลัง
+            <span className="mt-1 flex gap-1">
+              <input className="h-9 w-16 rounded-md border px-2" type="number" min={2} placeholder="12" value={props.packLink[props.item.id] ?? ""} onChange={(event) => props.setPackLink({ ...props.packLink, [props.item.id]: event.target.value })} />
+              <button type="button" className="rounded-md border px-2" onClick={() => {
+                const packs = Number(props.packLink[props.item.id]) || 0;
+                if (packs < 2) return;
+                void saveItemCartonPackAction(props.item.id, packs).then((saved) => {
+                  if (saved.error) toast.error(saved.error);
+                  else toast.success("บันทึกจำนวนต่อลังแล้ว รีเฟรชหน้าเพื่อใช้ช่องลัง");
+                });
+              }}>ตั้งค่า</button>
+            </span>
+          </label>
+        ) : null}
+        {fruit && per <= 1 ? <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={props.carton} onChange={(event) => props.setCarton(event.target.checked)} /> นับลังปิดเป็น กก.</label> : null}
         {props.showOpen ? (
-          <label className="text-sm">น้ำหนักแพ็คเปิดค้าง (g)
+          <label className="text-sm">น้ำหนักแพ็คเปิดค้าง (g/ml)
             <span className="mt-1 block"><FnbQtyInput allowDecimal unit="g" value={props.openGrams[props.item.id] ?? ""} onChange={(value) => props.setOpenGrams({ ...props.openGrams, [props.item.id]: value })} /></span>
             {gross > 0 ? <span className="text-xs text-slate-500">สุทธิหลังหักภาชนะ ~{net} {props.item.recipe_uom || "g"}</span> : null}
           </label>
         ) : null}
       </div>
+      {per > 1 ? <p className="rounded-md bg-sky-50 px-2 py-1 text-sm text-sky-950">สรุปยอดโซนนี้: {cartonQty} ลัง ({cartonQty * per} {unit}) + {looseQty} {unit} = รวม {total} {unit}</p> : null}
       <MfdExpiryLotEditor
         lots={props.lots}
         onChange={props.setLots}
         countUom={unit}
         allowDecimal={props.item.allow_decimal_count_qty}
-        expectedQty={Number(props.packs[props.item.id]) || 0}
+        expectedQty={total}
+        packsPerCarton={per}
         defaults={{ mode: props.item.default_date_stamp_mode, shelfLifeValue: props.item.shelf_life_value, shelfLifeUnit: props.item.shelf_life_unit }}
       />
     </div>
@@ -398,6 +449,7 @@ function zoneNegative(row: FnbExecutiveInventoryItem): boolean {
 function ExecutiveOverview(props: {
   overview: FnbExecutiveInventory | null;
   zones: FnbStorageZone[];
+  zoneRows: { itemId: string; zoneCode: string; cartons: number; loose: number; total: number; openG: number; incomplete: boolean; missing: number; specified: number; countedBy: string }[];
   showCost: boolean;
   fromDate: string;
   toDate: string;
@@ -453,8 +505,10 @@ function ExecutiveOverview(props: {
     ["fefo", "🟠 ใกล้หมดอายุ (≤ 14 วัน)"],
     ["low", "⚠️ ต่ำกว่าจุดเตือน"],
   ];
+  const incompleteItems = new Set(props.zoneRows.filter((row) => row.incomplete).map((row) => row.itemId));
   return (
     <section className="flex flex-col gap-4">
+      {incompleteItems.size > 0 ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-800">🔴 วันหมดอายุไม่ครบ {incompleteItems.size} รายการ — แจ้งพนักงานกลับมากรอกต่อ</p> : null}
       <form onSubmit={onSearch} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs lg:grid-cols-[minmax(0,1.8fr)_repeat(2,minmax(0,1fr))_auto]">
         <div className="space-y-1.5">
           <label htmlFor="fnb-inventory-q" className="text-xs font-medium text-slate-600">ค้นหารหัส / ชื่อวัตถุดิบ</label>
@@ -542,6 +596,8 @@ function ExecutiveOverview(props: {
                                       <span className="font-mono text-sm font-bold text-slate-900">{row.short_code}</span>
                                       {row.external_code ? <span className="ml-1 font-mono text-[10px] text-slate-400">{row.external_code}</span> : null}
                                       <span className="block text-xs leading-tight text-slate-500">{row.name_th}{row.spec_text ? ` · ${row.spec_text}` : ""}</span>
+                                      {incompleteItems.has(row.item_id) ? <span className="mt-1 inline-block rounded bg-red-100 px-1.5 text-[11px] font-semibold text-red-800">🔴 วันหมดอายุไม่ครบ</span> : null}
+                                      {props.zoneRows.filter((zone) => zone.itemId === row.item_id).map((zone) => <span key={zone.zoneCode} className="block text-[11px] text-slate-500">{props.zones.find((item) => item.locationCode === zone.zoneCode)?.locationNameTh || zone.zoneCode}: {zone.cartons} ลัง + {zone.loose} · {zone.openG} g · {zone.countedBy || "-"}</span>)}
                                     </span>
                                   </div>
                                 </td>
