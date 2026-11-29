@@ -1,7 +1,7 @@
 import "server-only";
 
 import { schemaAdmin } from "@/lib/holding/schema-db";
-import { replyLineMessages } from "@/lib/line/line-oa";
+import { fetchLineGroupSummary, replyLineMessages } from "@/lib/line/line-oa";
 import type { FnbOnboardingMode } from "@/types/fnb-onboarding";
 import { wfmChannelCode } from "@/types/fnb-wfm";
 
@@ -100,6 +100,30 @@ export async function fetchLineProfile(token: string, userId: string): Promise<{
 }
 
 const CLAIM = /^#?\s*ลงทะเบียน\s+(\d{6})\s*$/;
+
+export async function captureFnbOaGroup(input: {
+  channelCode: string;
+  token: string;
+  groupId: string;
+  eventType: string;
+  messageText: string;
+}): Promise<void> {
+  const brand = fnbChannelBrand(input.channelCode);
+  if (!brand || !input.groupId) return;
+  const summary = await fetchLineGroupSummary(input.groupId, input.token);
+  const db = schemaAdmin().schema("fnb");
+  const existing = await db.from("oa_known_groups").select("id").eq("channel_code", input.channelCode).eq("group_id", input.groupId).maybeSingle();
+  const row = {
+    channel_code: input.channelCode,
+    brand_code: brand,
+    group_id: input.groupId,
+    group_name: summary.groupName || input.groupId,
+    last_message_preview: input.messageText.slice(0, 180),
+    last_seen_at: new Date().toISOString(),
+  };
+  if (existing.data) await db.from("oa_known_groups").update(row).eq("channel_code", input.channelCode).eq("group_id", input.groupId);
+  else await db.from("oa_known_groups").insert(row);
+}
 
 export async function captureFnbOaEvent(input: {
   channelCode: string;

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { confirmSauceLotAction } from "@/lib/actions/fnb-opening-precision";
+import { FranchisePauseBanner, ShortagePicker } from "@/components/fnb/shortage-picker";
 import type { FnbSauceWatch } from "@/types/fnb";
 
 function thaiDate(iso: string): string {
@@ -47,6 +48,9 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
   const [waste, setWaste] = useState("");
   const [busy, setBusy] = useState(false);
   const name = `${sauce.code} · ${sauce.nameTh}`;
+  if (sauce.availabilityMode === "FRANCHISE_SHORTAGE_PAUSED") {
+    return <article className="space-y-2 rounded-xl border bg-white p-3 text-sm"><p className="font-semibold">{name}</p><FranchisePauseBanner note={sauce.shortageNote} /></article>;
+  }
   async function run(next: "SEED" | "READY" | "NEW" | "DUMP", openNewAfterDump = false) {
     if (!sauce.itemId) { toast.error("ยังไม่พบวัตถุดิบนี้ในคลัง"); return; }
     setBusy(true);
@@ -91,6 +95,7 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
           <button type="button" className="mt-2 rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void run("NEW")}>เบิกและคำนวณวันหมดอายุ</button>
         </label>
       ) : null}
+      <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="SEC_3" targetKey={sauce.itemId || sauce.code} itemId={sauce.itemId || undefined} code={sauce.code} name={sauce.nameTh} />
       {lot?.expired ? (
         <div className="grid gap-2">
           <label>ปริมาณที่เหลือทิ้งโดยประมาณ<input className="mt-1 h-10 w-full rounded-md border px-2" type="number" min="0.1" step="0.1" value={waste} onChange={(event) => setWaste(event.target.value)} /></label>

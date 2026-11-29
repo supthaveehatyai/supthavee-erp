@@ -398,6 +398,8 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
         batches,
         unopenedDays: openDays,
         containerLabel: item?.countUom || "ขวด",
+        availabilityMode: "AVAILABLE",
+        shortageNote: "",
         activeLot: item && lotByItem.get(item.id) ? {
           id: lotByItem.get(item.id)?.lotId || "",
           openedDate: lotByItem.get(item.id)?.openedDate || "",
@@ -407,6 +409,12 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
           openMode: lotByItem.get(item.id)?.openMode || "",
         } : null,
       };
+    });
+    const sauceConfigRows = await db.from("bar_sauce_configs").select("item_id,availability_mode,shortage_pause_note").eq("brand_code", actor.actor.brandCode || "").limit(40);
+    const sauceMode = new Map(asRows(sauceConfigRows.data).map((row) => [text(row.item_id), row]));
+    const visibleSauces = sauces.map((row) => {
+      const config = row.itemId ? sauceMode.get(row.itemId) : undefined;
+      return { ...row, availabilityMode: text(config?.availability_mode) || row.availabilityMode, shortageNote: text(config?.shortage_pause_note) };
     });
     const cleaning = asRows(spots.data).map(spotOf);
     const warehouseDue = warehouse ? isBackroomDue(warehouse.defaultCountSchedule === "WEEKLY_1X" ? "WEEKLY_1X" : warehouse.defaultCountSchedule === "EVERY_3_DAYS" ? "EVERY_3_DAYS" : "WEEKLY_1X", warehouse.countWeekdays, workDate) || warehouse.defaultCountSchedule.startsWith("DAILY") : false;
@@ -419,7 +427,7 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
       backroomLines: back ? dueBack.map((item) => lineFor(item, back.locationCode, "CLOSING")) : [],
       warehouseLines: warehouse ? catalog.filter((item) => receivedItemIds.has(item.id) || item.category === "PACKAGING" || item.category === "CLEANING_SUPPLY").slice(0, 40).map((item) => lineFor(item, warehouse.locationCode, "CLOSING")) : [],
       warehouseDue,
-      sauces,
+      sauces: visibleSauces,
       displayLots: asRows(lots.data).filter((row) => num(row.remaining_qty) > 0).map((row) => ({
         id: text(row.id),
         itemId: text(row.item_id),

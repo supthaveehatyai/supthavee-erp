@@ -4,6 +4,7 @@ import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { archivePrepBaseAction, copyBrandStarterAction, copyMenuToChatornAction, getBomUsageForecastAction, restorePrepBaseAction, saveMenuAction, saveMenuBomAction, savePrepBaseAction } from "@/lib/actions/fnb-menus";
+import { setPrepBaseAvailabilityAction } from "@/lib/actions/fnb-shortage";
 import { FNB_SCOOP_HINTS, type FnbBomCatalogItem, type FnbBomVarianceRow, type FnbBranchOption, type FnbMenuBomLineRow, type FnbMenuRow, type FnbPrepBaseCost, type FnbPrepBaseRow } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
@@ -42,6 +43,8 @@ export function MenusWorkspace({
   const [editingBase, setEditingBase] = useState<FnbPrepBaseRow | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<FnbPrepBaseRow | null>(null);
   const [archiveReason, setArchiveReason] = useState("");
+  const [pauseTarget, setPauseTarget] = useState<FnbPrepBaseRow | null>(null);
+  const [pauseNote, setPauseNote] = useState("");
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold text-slate-900">เมนู สูตรชง และเบส</h1>
@@ -83,14 +86,31 @@ export function MenusWorkspace({
             <p className="font-semibold">{base.base_code}</p>
             <p>{base.base_name_th}</p>
             <p className="text-slate-500">{base.yield_qty_ml} ml · อายุ {base.shelf_life_hours ?? "-"} ชม.</p>
-            <div className="mt-2 flex gap-2">
+            {base.availability_mode === "FRANCHISE_SHORTAGE_PAUSED" ? <p className="text-xs text-amber-800">⏸️ พักชั่วคราว: {base.shortage_pause_note}</p> : null}
+            <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" className="rounded-md border px-2 py-1" onClick={() => setEditingBase(base)}>✏️ แก้ไข</button>
-              <button type="button" className="rounded-md border px-2 py-1" onClick={() => { setArchiveTarget(base); setArchiveReason(""); }}>🚫 ลบ / ระงับการใช้</button>
+              {base.availability_mode === "FRANCHISE_SHORTAGE_PAUSED" ? <button type="button" className="rounded-md border px-2 py-1" onClick={() => start(async () => { const saved = await setPrepBaseAvailabilityAction({ brandCode: brand, baseCode: base.base_code, mode: "AVAILABLE" }); setMessage(saved.error ?? "เปิดกลับมาขายปกติแล้ว"); })}>▶️ เปิดกลับมาขายปกติ</button> : <button type="button" className="rounded-md border px-2 py-1" onClick={() => { setPauseTarget(base); setPauseNote(""); }}>⏸️ พักชั่วคราว (ของขาดจากแฟรนไชส์)</button>}
+              <button type="button" className="rounded-md border px-2 py-1" onClick={() => { setArchiveTarget(base); setArchiveReason(""); }}>🚫 ระงับถาวร</button>
             </div>
           </article>
         ))}
       </div>
       {archivedBases.length > 0 ? <p className="text-xs text-slate-400">รายการเบสที่ระงับการใช้ ({archivedBases.length}): {archivedBases.map((base) => `${base.base_code} · ${base.base_name_th} (สาเหตุ: ${base.archive_reason || "-"})`).join(" · ")} — {archivedBases.map((base) => <button key={base.base_code} type="button" className="underline" onClick={() => start(async () => { const saved = await restorePrepBaseAction({ brand_code: brand, base_code: base.base_code }); setMessage(saved.error ?? "เปิดใช้งานอีกครั้งแล้ว"); })}>เปิดใช้งานอีกครั้ง {base.base_code}</button>)}</p> : null}
+      {pauseTarget ? (
+        <form className="grid gap-2 rounded-xl border bg-amber-50 p-4" onSubmit={(event) => {
+          event.preventDefault();
+          if (pauseNote.trim().length < 2) { setMessage("ระบุหมายเหตุของขาดจากแฟรนไชส์"); return; }
+          start(async () => {
+            const saved = await setPrepBaseAvailabilityAction({ brandCode: brand, baseCode: pauseTarget.base_code, mode: "FRANCHISE_SHORTAGE_PAUSED", note: pauseNote });
+            setMessage(saved.error ?? "พักเบสชั่วคราวแล้ว");
+            if (!saved.error) setPauseTarget(null);
+          });
+        }}>
+          <p className="font-semibold">พักชั่วคราว {pauseTarget.base_code} · {pauseTarget.base_name_th}</p>
+          <input className={field} value={pauseNote} required placeholder="เช่น ผงมัทฉะขาดตลาดจากคลังกลาง" onChange={(event) => setPauseNote(event.target.value)} />
+          <button className="rounded-md bg-amber-700 px-3 py-2 text-sm text-white" disabled={pending}>ยืนยันพักชั่วคราว</button>
+        </form>
+      ) : null}
       {archiveTarget ? (
         <form className="grid gap-2 rounded-xl border bg-white p-4" onSubmit={(event) => {
           event.preventDefault();

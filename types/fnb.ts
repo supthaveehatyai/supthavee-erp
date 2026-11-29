@@ -355,6 +355,8 @@ export type FnbPrepBaseRow = {
   shelf_life_hours: number | null;
   is_active: boolean;
   archive_reason: string;
+  availability_mode: string;
+  shortage_pause_note: string;
 };
 
 export type FnbMenuRow = {
@@ -735,7 +737,7 @@ export type FnbWipBatchRow = {
 };
 
 export type FnbWipBoard = {
-  bases: { base_code: string; base_name_th: string; yield_qty_ml: number; sort_order: number }[];
+  bases: { base_code: string; base_name_th: string; yield_qty_ml: number; sort_order: number; availability_mode: string; shortage_pause_note: string }[];
   items: { id: string; short_code: string; name_th: string; count_uom: string; alias_codes: string[]; external_code: string | null; allow_decimal_count_qty: boolean; item_category: string; has_open_shelf_rule: boolean; is_catch_weight_produce?: boolean; piece_uom_label?: string; avg_gross_grams_per_piece?: number; prep_yield_pct?: number }[];
   brews: FnbWipBatchRow[];
   containers: FnbWipBatchRow[];
@@ -895,6 +897,8 @@ export type FnbSauceWatch = {
   sticker: string | null;
   batches: FnbOpenContainer[];
   activeLot: { id: string; openedDate: string; expiresDate: string; daysLeft: number; expired: boolean; openMode: string } | null;
+  availabilityMode: string;
+  shortageNote: string;
 };
 
 export type FnbStoreDayBoard = {
@@ -1285,6 +1289,21 @@ export type FnbLivePrepBase = {
   baseNameTh: string;
   yieldQtyMl: number;
   sortOrder: number;
+  availabilityMode: string;
+  shortageNote: string;
+};
+
+export type FnbDailyShortage = {
+  targetKey: string;
+  targetCode: string;
+  targetName: string;
+  reason: string;
+  note: string;
+  status: string;
+  menus: string[];
+  mismatch: boolean;
+  stockQty: number;
+  hint: string;
 };
 
 export type FnbLiveZoneStock = {
@@ -1479,6 +1498,7 @@ export type FnbLiveSnapshot = {
   rosters: FnbShiftRoster[];
   confirmations: FnbStageConfirmation[];
   prepBases: FnbLivePrepBase[];
+  shortages: FnbDailyShortage[];
   lemonItemId: string;
   wipBatches: { id: string; batchKind: string; prepBaseCode: string; itemId: string; packsDeducted: number; openedByName: string; batchStatus: string; photoUrls: string[] }[];
   calibration: FnbStoreDayBoard["calibration"];

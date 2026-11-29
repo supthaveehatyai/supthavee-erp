@@ -52,6 +52,8 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         shelf_life_hours: row.shelf_life_hours == null ? null : num(row.shelf_life_hours),
         is_active: row.is_active !== false,
         archive_reason: text(row.archive_reason),
+        availability_mode: text(row.availability_mode) || "AVAILABLE",
+        shortage_pause_note: text(row.shortage_pause_note),
       })),
       menus: asRows(menus.data).map((row) => ({
         id: text(row.id),

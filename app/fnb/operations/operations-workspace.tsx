@@ -16,6 +16,7 @@ import { MenuSalesPanel } from "@/components/fnb/menu-sales-panel";
 import { SopBoard } from "@/components/fnb/sop-board";
 import { SectionPhotoDrawer } from "@/components/fnb/section-photo-drawer";
 import { ExecutiveInspector } from "@/components/fnb/executive-inspector";
+import { ShortageOpsBanner } from "@/components/fnb/shortage-ops-banner";
 import { ProduceWasteForm } from "@/components/fnb/produce-waste-form";
 import { MiddayShortcuts, NightCloseCount, OpeningChecklist } from "@/components/fnb/store-day-board";
 import { getMonthLockAction } from "@/lib/actions/fnb-audit";
@@ -215,6 +216,7 @@ export function OperationsWorkspace({
           </label>
         </div>
       )}
+      <ShortageOpsBanner brand={brand} workDate={workDate} />
       <LiveBranchProvider key={`${branch}|${workDate}`} branch={branch} workDate={workDate} shiftSlot={shiftSlot} pinSlot={sessionShift} showCrewChrome={!(superAdmin && viewMode === "EXECUTIVE_INSPECTOR")}>
       {superAdmin && viewMode === "EXECUTIVE_INSPECTOR" ? (
         <ExecutiveInspector brand={brand} workDate={workDate} branch={branch} stage={tab} onStage={setTab} onPickBranch={pickBranch} actorName={staffName} roster={<DualShiftRoster interactive={false} />} />

@@ -2,7 +2,7 @@
 
 import { loadEodWasteBreakdown } from "@/lib/fnb/eod-waste-server";
 import { posSoldQtyByItem } from "@/lib/fnb/pos-sold";
-import { readingsFromCalibration } from "@/lib/fnb/equipment-heads";
+import { equipmentReadingLine, isSyrupHead, photoIdentity, readingsFromCalibration } from "@/lib/fnb/equipment-heads";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { bangkokWeekday, sectionNumber } from "@/lib/fnb/stage-progress";
@@ -359,14 +359,13 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     const sauceLines = openRows.length > 0 ? openRows.map((row) => `${row.label} · ${row.qtyLabel} · ${row.expiryLabel}`) : ["ยังไม่มีภาชนะเปิดใช้"];
     const headReadings = readingsFromCalibration(equip ?? null);
     const headLines = headReadings.heads.length > 0
-      ? headReadings.heads.map((head) => head.headType === "COFFEE"
-        ? `${head.label}: โดส ${head.doseG} g × ${head.shots} ช็อต · ${head.extractSec} วิ · ${head.yieldG} g${head.warning ? ` · ${head.warning}` : ""}`
-        : `${head.label}: จอ ${head.randomG} g · ชั่ง ${head.actualG} g · ${head.disposition === "DISCARD" ? "เททิ้ง" : "เทกลับ"}`)
+      ? headReadings.heads.map((head) => `${equipmentReadingLine(head)}${!isSyrupHead(head) && head.warning ? ` · ${head.warning}` : ""}`)
       : [metric(dose, band.doseMin, band.doseMax, "โดส", "g"), metric(seconds, band.timeMin, band.timeMax, "เวลาช็อต", "s"), metric(shot, band.yieldMin, band.yieldMax, "น้ำหนักช็อต", "g"), `เครื่องน้ำเชื่อม ${syrupTarget ?? "-"} g · ชั่งจริง ${syrupActual ?? "-"} g`];
-    const headPhotos = headReadings.heads.filter((head) => head.photoUrl.startsWith("http")).map((head) => ({ url: head.photoUrl, caption: head.label }));
+    const headPhotos = [...new Map(headReadings.heads.filter((head) => head.photoUrl.startsWith("http")).map((head) => [photoIdentity(head.photoUrl), { url: head.photoUrl, caption: head.label }])).values()];
+    const section2Photos = [...headPhotos, ...photoCards(sec2, "หมวด 2"), ...photoCards(equip, "หมวด 2")].filter((photo, index, list) => list.findIndex((item) => photoIdentity(item.url) === photoIdentity(photo.url)) === index);
     const openingCards: FnbInspectorOpeningCard[] = [
       { no: 1, title: "หมวดที่ 1: เตรียมวัตถุดิบเบสและหั่นเลมอน", staff: text(sec1?.confirmed_by_name), at: text(sec1?.confirmed_at), lines: prepLines.length ? prepLines : ["ยังไม่บันทึก"], zeroNote: "", photos: photoCards(sec1, "หมวด 1") },
-      { no: 2, title: "หมวดที่ 2: มาตรฐานอุปกรณ์", staff: text(sec2?.confirmed_by_name), at: text(sec2?.confirmed_at), lines: [...headLines, ...headReadings.warnings], zeroNote: "", photos: [...headPhotos, ...photoCards(sec2, "หมวด 2"), ...photoCards(equip, "หมวด 2")] },
+      { no: 2, title: "หมวดที่ 2: มาตรฐานอุปกรณ์", staff: text(sec2?.confirmed_by_name), at: text(sec2?.confirmed_at), lines: [...headLines, ...headReadings.warnings], zeroNote: "", photos: section2Photos },
       { no: 3, title: "หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์", staff: text(sectionRow("SEC_3_SAUCE")?.confirmed_by_name), at: text(sectionRow("SEC_3_SAUCE")?.confirmed_at), lines: sauceLines, zeroNote: "", photos: photoCards(sectionRow("SEC_3_SAUCE"), "หมวด 3") },
       { no: 4, title: "หมวดที่ 4: ตู้แช่เบเกอรี่และไอศกรีม", staff: text(sec4?.confirmed_by_name), at: text(sec4?.confirmed_at), lines: sec4Summary.lines, zeroNote: sec4Summary.zeroNote, photos: photoCards(sec4, "หมวด 4") },
       { no: 5, title: "หมวดที่ 5: ชั้นโชว์ของพรีเมียม", staff: text(sec5?.confirmed_by_name), at: text(sec5?.confirmed_at), lines: sec5Summary.lines, zeroNote: sec5Summary.zeroNote, photos: photoCards(sec5, "หมวด 5") },

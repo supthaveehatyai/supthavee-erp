@@ -1,5 +1,43 @@
 import type { FnbEquipmentHead, FnbEquipmentReading } from "@/types/fnb";
 
+export function isSyrupHead(input: { headType?: string; headCode?: string }): boolean {
+  const type = (input.headType || "").toUpperCase();
+  const code = (input.headCode || "").toUpperCase();
+  return type === "SYRUP" || type === "SYRUP_RANDOM_HEAD" || code.startsWith("SYRUP");
+}
+
+export function dbHeadType(kind: "COFFEE" | "SYRUP"): string {
+  return kind === "SYRUP" ? "SYRUP_RANDOM_HEAD" : "ESPRESSO_HEAD";
+}
+
+export function espressoBounds(head: { minExtractSec: number; maxExtractSec: number; minYieldG: number; maxYieldG: number }): { minSec: number; maxSec: number; minYield: number; maxYield: number } {
+  return {
+    minSec: head.minExtractSec > 0 ? head.minExtractSec : 20,
+    maxSec: head.maxExtractSec > 0 ? head.maxExtractSec : 30,
+    minYield: head.minYieldG > 0 ? head.minYieldG : 38,
+    maxYield: head.maxYieldG > 0 ? head.maxYieldG : 40,
+  };
+}
+
+export function syrupToleranceG(head: { syrupToleranceG: number }): number {
+  return head.syrupToleranceG > 0 ? head.syrupToleranceG : 0.5;
+}
+
+export function equipmentReadingLine(head: FnbEquipmentReading): string {
+  if (isSyrupHead(head)) return `${head.label}: จอ ${head.randomG} g · ชั่ง ${head.actualG} g · ${head.disposition === "DISCARD" ? "เททิ้ง" : "เทกลับ"}`;
+  return `${head.label}: โดส ${head.doseG} g × ${head.shots || 1} ช็อต · ${head.extractSec} วิ · ${head.yieldG} g`;
+}
+
+export function photoIdentity(url: string): string {
+  const bare = url.split("?")[0] || url;
+  const markers = ["/fnb_operations/", "/object/public/fnb_operations/", "/object/sign/fnb_operations/"];
+  for (const marker of markers) {
+    const index = bare.indexOf(marker);
+    if (index >= 0) return decodeURIComponent(bare.slice(index + marker.length));
+  }
+  return bare;
+}
+
 export function standardEquipmentHeads(brand: string): FnbEquipmentHead[] {
   const coffee = (code: string, label: string): FnbEquipmentHead => ({
     id: "",
@@ -9,8 +47,8 @@ export function standardEquipmentHeads(brand: string): FnbEquipmentHead[] {
     linkedItemCode: "CF",
     linkedItemId: null,
     targetDoseG: 20,
-    minExtractSec: 22,
-    maxExtractSec: 28,
+    minExtractSec: 20,
+    maxExtractSec: 30,
     minYieldG: 38,
     maxYieldG: 40,
     syrupToleranceG: 0,
@@ -51,7 +89,7 @@ export function readingsFromCalibration(row: Record<string, unknown> | null): { 
       const parsed = JSON.parse(notes) as { heads?: FnbEquipmentReading[]; warnings?: string[]; coffeeDeductedG?: number; discarded?: Record<string, number> };
       if (Array.isArray(parsed.heads) && parsed.heads.length > 0) {
         return {
-          heads: parsed.heads,
+          heads: parsed.heads.map((head) => ({ ...head, headType: isSyrupHead(head) ? "SYRUP" as const : "COFFEE" as const })),
           warnings: Array.isArray(parsed.warnings) ? parsed.warnings.filter(Boolean) : [],
           coffeeDeductedG: Number(parsed.coffeeDeductedG) || 0,
           discarded: parsed.discarded && typeof parsed.discarded === "object" ? parsed.discarded : {},
@@ -103,11 +141,12 @@ export function readingsFromCalibration(row: Record<string, unknown> | null): { 
 }
 
 export function headWarning(head: FnbEquipmentHead, reading: FnbEquipmentReading, branchCode: string): string {
-  if (reading.headType === "COFFEE") {
-    const timeOff = reading.extractSec < head.minExtractSec || reading.extractSec > head.maxExtractSec;
-    const yieldOff = reading.yieldG < head.minYieldG || reading.yieldG > head.maxYieldG;
-    if (timeOff) return `⚠️ ${branchCode} · ${head.label}: เวลาสกัด ${reading.extractSec} วินาที (เกณฑ์ ${head.minExtractSec}–${head.maxExtractSec})`;
-    if (yieldOff) return `⚠️ ${branchCode} · ${head.label}: น้ำหนักช็อต ${reading.yieldG} g (เกณฑ์ ${head.minYieldG}–${head.maxYieldG} g)`;
+  if (!isSyrupHead(head) && !isSyrupHead(reading)) {
+    const bounds = espressoBounds(head);
+    const timeOff = reading.extractSec < bounds.minSec || reading.extractSec > bounds.maxSec;
+    const yieldOff = reading.yieldG < bounds.minYield || reading.yieldG > bounds.maxYield;
+    if (timeOff) return `⚠️ ${branchCode} · ${head.label}: เวลาสกัด ${reading.extractSec} วินาที (เกณฑ์ ${bounds.minSec}–${bounds.maxSec})`;
+    if (yieldOff) return `⚠️ ${branchCode} · ${head.label}: น้ำหนักช็อต ${reading.yieldG} g (เกณฑ์ ${bounds.minYield}–${bounds.maxYield} g)`;
   }
   return "";
 }

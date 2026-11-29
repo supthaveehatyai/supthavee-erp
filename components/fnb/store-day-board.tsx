@@ -27,7 +27,8 @@ import { confirmStageSectionAction, listStageConfirmationsAction } from "@/lib/a
 import { findSection, LockedSectionCard, UnsavedDraftBar } from "@/components/fnb/section-confirm-card";
 import { crewAssist, useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { barItemLabel, barOpenItems, itemMatches, prepBaseLabel } from "@/lib/fnb/item-search";
-import { EquipmentHeadsForm } from "@/components/fnb/equipment-heads-form";
+import { EquipmentHeadsForm, EquipLockedSummary } from "@/components/fnb/equipment-heads-form";
+import { FranchisePauseBanner, ShortageMenuBox, ShortagePicker } from "@/components/fnb/shortage-picker";
 import { OpeningSauceCards, sauceDeskSummary } from "@/components/fnb/opening-sauce-cards";
 import type { FnbBrandCode, FnbStageConfirmation, FnbStoreDayBoard, FnbZoneCountLine } from "@/types/fnb";
 
@@ -78,7 +79,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
   const live = useLiveBranch();
   const { board, error, reload } = useBoard(props.branch, props.workDate, props.actorSource, brand);
   const [busy, start] = useTransition();
-  const [bases, setBases] = useState<{ base_code: string; base_name_th?: string; yield_qty_ml: number; sort_order?: number }[]>([]);
+  const [bases, setBases] = useState<{ base_code: string; base_name_th?: string; yield_qty_ml: number; sort_order?: number; availability_mode?: string; shortage_pause_note?: string }[]>([]);
   const [fruits, setFruits] = useState<{ id: string; short_code: string; name_th: string; is_catch_weight_produce?: boolean; piece_uom_label?: string; avg_gross_grams_per_piece?: number; prep_yield_pct?: number }[]>([]);
   const [portion, setPortion] = useState<Record<string, string>>({});
   const [slices, setSlices] = useState<Record<string, { pieces: string; grams: string }>>({});
@@ -104,7 +105,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
     });
   }, [props.branch, props.workDate, props.actorSource, props.brandLock]);
   const openingConfirms = live.snapshot ? live.snapshot.confirmations.filter((row) => row.stageCode === "OPENING") : confirms;
-  const shownBases = live.snapshot?.prepBases.length ? live.snapshot.prepBases.map((base) => ({ base_code: base.baseCode, base_name_th: base.baseNameTh, yield_qty_ml: base.yieldQtyMl, sort_order: base.sortOrder })) : bases;
+  const shownBases = live.snapshot?.prepBases.length ? live.snapshot.prepBases.map((base) => ({ base_code: base.baseCode, base_name_th: base.baseNameTh, yield_qty_ml: base.yieldQtyMl, sort_order: base.sortOrder, availability_mode: base.availabilityMode, shortage_note: base.shortageNote })) : bases.map((base) => ({ base_code: base.base_code, base_name_th: base.base_name_th, yield_qty_ml: base.yield_qty_ml, sort_order: base.sort_order, availability_mode: base.availability_mode || "AVAILABLE", shortage_note: base.shortage_pause_note || "" }));
   const prepSaved = findSection(openingConfirms, ["SEC_1_PREP"]);
   const equipSaved = findSection(openingConfirms, ["SEC_2_EQUIP", "SEC_2_EQUIPMENT"]);
   const sauceSaved = findSection(openingConfirms, ["SEC_3_SAUCE"]);
@@ -166,19 +167,27 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
       <article className="space-y-2">
         <h3 className="font-semibold">หมวดที่ 1: เตรียมวัตถุดิบเบสและหั่นเลมอน</h3>
         {prepSaved && reopen !== "SEC_1_PREP" ? <LockedSectionCard row={prepSaved} summary={prepSummary(prepSaved)} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_1_PREP"); } : undefined} /> : <div className="space-y-2">
-          {[...shownBases].sort((left, right) => (left.sort_order ?? 0) - (right.sort_order ?? 0) || left.base_code.localeCompare(right.base_code)).map((base) => (
-            <div key={base.base_code} ref={(node) => { rowRefs.current[base.base_code] = node; }} className={`flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 p-2 text-sm ${missingBase === base.base_code ? "ring-2 ring-red-600" : ""}`}>
+          {[...shownBases].sort((left, right) => (left.sort_order ?? 0) - (right.sort_order ?? 0) || left.base_code.localeCompare(right.base_code)).map((base) => {
+            const paused = base.availability_mode === "FRANCHISE_SHORTAGE_PAUSED";
+            const shortage = (live.snapshot?.shortages ?? []).find((row) => row.status !== "RESTOCKED_RESOLVED" && row.targetCode === base.base_code);
+            return (
+            <div key={base.base_code} ref={(node) => { rowRefs.current[base.base_code] = node; }} className={`space-y-2 rounded-lg bg-slate-50 p-2 text-sm ${missingBase === base.base_code ? "ring-2 ring-red-600" : ""}`}>
+              <div className="flex flex-wrap items-center gap-2">
               <div className="min-w-44">
                 <p className="font-bold">{base.base_code} · {base.base_name_th || base.base_code}</p>
                 <p className="text-xs text-slate-500">(เต็มสูตร {base.yield_qty_ml.toLocaleString("th-TH", { maximumFractionDigits: 0 })} ml)</p>
               </div>
-              {["0.25", "0.5", "0.75", "1", "SKIP_EXISTING"].map((part) => (
+              {paused ? <FranchisePauseBanner note={base.shortage_note} /> : ["0.25", "0.5", "0.75", "1", "SKIP_EXISTING"].map((part) => (
                 <button key={part} type="button" className={`rounded-full px-3 py-1 ${portionOf(base.base_code) === part ? "bg-[#DC2626] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => { setMissingBase(""); setPortion((current) => ({ ...current, [base.base_code]: part })); }}>
                   {part === "SKIP_EXISTING" ? "มีของเดิม/ยังไม่ต้ม" : `${Math.round(Number(part) * 100)}% (${Math.round(base.yield_qty_ml * Number(part))} ml)`}
                 </button>
               ))}
+              </div>
+              {paused ? null : <ShortagePicker branch={props.branch} brand={brand} workDate={props.workDate} actorSource={props.actorSource} section="SEC_1" targetKey={base.base_code} code={base.base_code} name={base.base_name_th || base.base_code} />}
+              {shortage ? <ShortageMenuBox menus={shortage.menus} mismatch={shortage.mismatch} stockQty={shortage.stockQty} hint={shortage.hint} /> : null}
             </div>
-          ))}
+            );
+          })}
           {fruits.map((item) => {
             const profile = produceProfile(item);
             const row = slices[item.id] ?? { pieces: "0", grams: "" };
@@ -193,6 +202,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
                   onPieces={(value) => setSlices((current) => ({ ...current, [item.id]: { pieces: value, grams: current[item.id]?.grams ?? "" } }))}
                   onGrams={(value) => setSlices((current) => ({ ...current, [item.id]: { pieces: current[item.id]?.pieces ?? "0", grams: value } }))}
                 />
+                <ShortagePicker branch={props.branch} brand={brand} workDate={props.workDate} actorSource={props.actorSource} section="SEC_1" targetKey={item.short_code} itemId={item.id} code={item.short_code} name={item.name_th} />
               </div>
             );
           })}
@@ -200,7 +210,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
             <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="เตรียมเบสและหั่นเลมอน" liveCameraOnly onUploaded={(url) => { setPhotoMissing(false); setPrepPhoto(url); writeSectionDraft(props.branch, props.workDate, "SEC_1_PREP", { photo: url }); }} />
           </div>
           <button type="button" className="rounded-md bg-[#DC2626] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy} onClick={() => start(async () => {
-            const missing = shownBases.find((base) => !portionOf(base.base_code));
+            const missing = shownBases.find((base) => base.availability_mode !== "FRANCHISE_SHORTAGE_PAUSED" && !(live.snapshot?.shortages ?? []).some((row) => row.status !== "RESTOCKED_RESOLVED" && row.targetCode === base.base_code) && !portionOf(base.base_code));
             if (missing) {
               setMissingBase(missing.base_code);
               rowRefs.current[missing.base_code]?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -274,18 +284,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
       <article className="space-y-2">
         <h3 className="font-semibold">หมวดที่ 2: ตรวจสอบมาตรฐานอุปกรณ์</h3>
         {equipSaved && reopen !== "SEC_2_EQUIP" ? (
-          <div className="space-y-2">
-            {(live.snapshot?.calibration?.warnings ?? []).map((warning) => <p key={warning} className="rounded-md bg-red-100 px-2 py-1 text-sm text-red-900">{warning}</p>)}
-            <div className="flex flex-wrap gap-2">
-              {(live.snapshot?.calibration?.heads ?? []).filter((head) => head.photoUrl).map((head) => (
-                <figure key={head.headCode} className="w-24 text-center text-xs">
-                  <img src={head.photoUrl} alt={head.label} className="h-20 w-full rounded object-cover" />
-                  <figcaption>{head.label}</figcaption>
-                </figure>
-              ))}
-            </div>
-            <LockedSectionCard row={equipSaved} summary={(live.snapshot?.calibration?.heads ?? []).map((head) => head.label).join(" · ") || "บันทึกมาตรฐานอุปกรณ์แล้ว"} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_2_EQUIP"); } : undefined} />
-          </div>
+          <EquipLockedSummary row={equipSaved} heads={live.snapshot?.calibration?.heads ?? []} warnings={live.snapshot?.calibration?.warnings ?? []} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_2_EQUIP"); } : undefined} />
         ) : <EquipmentHeadsForm branch={props.branch} workDate={props.workDate} brand={brand} actorSource={props.actorSource} staffName={props.staffName} heads={board?.equipmentHeads ?? []} saved={board?.calibration?.heads ?? []} assist={assist} onDone={() => { void live.refresh(); bump(); }} />}
       </article>
       <article className="space-y-2">
@@ -363,11 +362,11 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
   const live = useLiveBranch();
   const [open, setOpen] = useState<"base" | "sauce" | "lemon" | "move" | null>(null);
   const [pct, setPct] = useState(1);
-  const [bases, setBases] = useState<{ base_code: string; base_name_th?: string; yield_qty_ml: number; sort_order?: number }[]>([]);
   const [items, setItems] = useState<{ id: string; short_code: string; name_th: string; count_uom?: string; alias_codes: string[]; external_code: string | null; item_category?: string; has_open_shelf_rule?: boolean; is_catch_weight_produce?: boolean; piece_uom_label?: string; avg_gross_grams_per_piece?: number; prep_yield_pct?: number }[]>([]);
   const [query, setQuery] = useState("");
   const [sauceId, setSauceId] = useState("");
   const [baseCode, setBaseCode] = useState("JT");
+  const [bases, setBases] = useState<{ base_code: string; base_name_th?: string; yield_qty_ml: number; sort_order?: number; availability_mode?: string; shortage_pause_note?: string }[]>([]);
   useEffect(() => {
     void listWipBoardAction({ branch_code: props.branch, work_date: props.workDate, actor_source: props.actorSource, brand_lock: props.brand }).then((loaded) => {
       setBases(loaded.data?.bases ?? []);
@@ -420,7 +419,8 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
               <button key={part} type="button" className={`rounded-full px-3 py-1 text-sm ${pct === part ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setPct(part)}>{Math.round(part * 100)}% ({Math.round((selected?.yield_qty_ml ?? 0) * part)} ml)</button>
             ))}
           </div>
-          <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => brew("PREP_BASE", { prep: baseCode, pack: pct })}>บันทึกต้มเบส {Math.round(pct * 100)}%</button>
+          {selected?.availability_mode === "FRANCHISE_SHORTAGE_PAUSED" ? <FranchisePauseBanner note={selected.shortage_pause_note} /> : <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => brew("PREP_BASE", { prep: baseCode, pack: pct })}>บันทึกต้มเบส {Math.round(pct * 100)}%</button>}
+          {selected ? <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="MIDDAY" targetKey={selected.base_code} code={selected.base_code} name={selected.base_name_th || selected.base_code} /> : null}
         </div>
       ) : null}
       {open === "lemon" ? (
@@ -444,6 +444,7 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
             if (!item) return;
             brew("OPEN_ITEM", { itemId: item.id, pack: 1, notes: "เทซอสขวดใหม่" });
           }}>{`เทขวดใหม่ ${sauceItem?.short_code ?? ""}`}</button>
+          {sauceItem ? <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="SEC_3" targetKey={sauceItem.id} itemId={sauceItem.id} code={sauceItem.short_code} name={sauceItem.name_th} /> : null}
         </div>
       ) : null}
       {open === "move" && back && front ? (
@@ -674,7 +675,11 @@ function BaseWasteList(props: { branch: string; workDate: string; staffName: str
   const live = useLiveBranch();
   return (
     <div className="space-y-2">
-      {NIGHT_WASTE.map((item) => <BaseWasteRow key={item.code} {...item} {...props} savedQty={(live.snapshot?.waste ?? []).find((row) => row.itemCode === item.code)?.qty ?? 0} savedPhoto={(live.snapshot?.waste ?? []).find((row) => row.itemCode === item.code)?.photoUrl ?? ""} />)}
+      {NIGHT_WASTE.map((item) => {
+        const shortage = (live.snapshot?.shortages ?? []).find((row) => row.status !== "RESTOCKED_RESOLVED" && row.targetCode === item.code);
+        if (shortage) return <p key={item.code} className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600">{item.code} · เททิ้ง 0 {item.uom} · ของหมดคลังสาขา</p>;
+        return <BaseWasteRow key={item.code} {...item} {...props} savedQty={(live.snapshot?.waste ?? []).find((row) => row.itemCode === item.code)?.qty ?? 0} savedPhoto={(live.snapshot?.waste ?? []).find((row) => row.itemCode === item.code)?.photoUrl ?? ""} />;
+      })}
     </div>
   );
 }

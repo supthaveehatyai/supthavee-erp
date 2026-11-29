@@ -192,7 +192,7 @@ export async function listWipBoardAction(input: {
     const brand = input.brand_lock ?? actor.actor.brandCode;
     const db = schemaAdmin().schema("fnb");
     const [bases, items, batches, rules] = await Promise.all([
-      db.from("prep_bases").select("base_code, base_name_th, yield_qty_ml, brand_code, is_active, sort_order").eq("is_active", true).limit(40),
+      db.from("prep_bases").select("base_code, base_name_th, yield_qty_ml, brand_code, is_active, sort_order, availability_mode, shortage_pause_note").eq("is_active", true).limit(40),
       db.from("items").select("id, short_code, alias_codes, external_code, name_th, count_uom, allow_decimal_count_qty, brand_scope, item_category, is_catch_weight_produce, piece_uom_label, avg_gross_grams_per_piece, prep_yield_pct").eq("is_active", true).order("short_code", { ascending: true }).limit(2000),
       db.from("bar_wip_batches").select("*").eq("branch_code", input.branch_code).limit(500),
       db.from("item_open_shelf_life_rules").select("item_id").limit(2000),
@@ -208,7 +208,7 @@ export async function listWipBoardAction(input: {
     const ruled = new Set(asRows(rules.data).map((row) => text(row.item_id)));
     return result({
       bases: brandBases
-        .map((row) => ({ base_code: text(row.base_code), base_name_th: text(row.base_name_th), yield_qty_ml: num(row.yield_qty_ml), sort_order: num(row.sort_order) }))
+        .map((row) => ({ base_code: text(row.base_code), base_name_th: text(row.base_name_th), yield_qty_ml: num(row.yield_qty_ml), sort_order: num(row.sort_order), availability_mode: text(row.availability_mode) || "AVAILABLE", shortage_pause_note: text(row.shortage_pause_note) }))
         .sort((left, right) => left.sort_order - right.sort_order || left.base_code.localeCompare(right.base_code)),
       items: asRows(items.data)
         .filter((row) => keepsBrand(`${text(row.short_code)} ${text(row.name_th)}`, text(row.brand_scope), brand))
@@ -265,17 +265,28 @@ export async function issueWipBatchAction(formData: FormData): Promise<FnbAction
     if (saved.error) return fail(blank, saved.error, "เบิกขึ้นบาร์ไม่สำเร็จ");
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
     if (body.ok === false) return result({ ...blank, message: text(body.error) }, text(body.error) || "เบิกขึ้นบาร์ไม่สำเร็จ");
+    const brandCode = actor.actor.brandCode || text(formData.get("brand_lock"));
+    const workDate = text(formData.get("work_date")) || todayBangkok();
     if (text(formData.get("batch_kind")) === "OPEN_ITEM" && text(formData.get("item_id"))) {
       const { syncBarSauceLotFromIssue } = await import("@/lib/actions/fnb-opening-precision");
       await syncBarSauceLotFromIssue({
         branchCode: text(formData.get("branch_code")),
-        brandCode: actor.actor.brandCode || text(formData.get("brand_lock")),
+        brandCode,
         itemId: text(formData.get("item_id")),
-        workDate: text(formData.get("work_date")) || todayBangkok(),
+        workDate,
         actorName: actor.actor.name,
         actorId: actor.actor.userId || "",
       });
     }
+    const { resolveShortageAfterRestock } = await import("@/lib/actions/fnb-shortage");
+    await resolveShortageAfterRestock({
+      branchCode: text(formData.get("branch_code")),
+      brandCode,
+      workDate,
+      targetKey: text(formData.get("prep_base_code")) || text(formData.get("item_id")),
+      itemId: text(formData.get("item_id")),
+      actorName: actor.actor.name,
+    });
     return result({ ok: true, sticker: text(body.sticker_label_text) || null, message: null });
   } catch (error) {
     return caught(blank, error, "เบิกขึ้นบาร์ไม่สำเร็จ");

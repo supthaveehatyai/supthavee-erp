@@ -1,6 +1,6 @@
 "use server";
 
-import { headWarning, readingsFromCalibration, standardEquipmentHeads } from "@/lib/fnb/equipment-heads";
+import { dbHeadType, headWarning, isSyrupHead, readingsFromCalibration, standardEquipmentHeads, syrupToleranceG } from "@/lib/fnb/equipment-heads";
 import { resolveFnbActor } from "@/lib/fnb/actor";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
@@ -24,7 +24,7 @@ function mapHead(row: Record<string, unknown>): FnbEquipmentHead {
   return {
     id: text(row.id),
     headCode: text(row.head_code),
-    headType: text(row.head_type) === "SYRUP" ? "SYRUP" : "COFFEE",
+    headType: isSyrupHead({ headType: text(row.head_type), headCode: text(row.head_code) }) ? "SYRUP" : "COFFEE",
     label: text(row.head_label_th),
     linkedItemCode: text(row.linked_item_code),
     linkedItemId: row.linked_item_id == null ? null : text(row.linked_item_id),
@@ -78,7 +78,7 @@ export async function saveEquipmentHeadAction(input: {
       brand_code: input.brandCode,
       branch_code: input.branchCode || null,
       head_code: input.headCode.trim().toUpperCase(),
-      head_type: input.headType,
+      head_type: dbHeadType(input.headType),
       head_label_th: input.label.trim(),
       linked_item_code: input.linkedItemCode.trim(),
       linked_item_id: text((item?.data as { id?: string }[] | null)?.[0]?.id) || null,
@@ -166,13 +166,13 @@ export async function savePrecisionCalibrationAction(input: {
     for (const head of heads) {
       const reading = input.readings.find((row) => row.headCode === head.headCode);
       if (!reading || !reading.photoUrl) return result({ ok: false, warnings: [] }, `ถ่ายรูป${head.label}ก่อนส่ง`);
-      if (head.headType === "COFFEE" && (!(reading.doseG > 0) || !(reading.extractSec > 0) || !(reading.yieldG > 0) || !(reading.shots >= 1))) {
+      if (!isSyrupHead(head) && (!(reading.doseG > 0) || !(reading.extractSec > 0) || !(reading.yieldG > 0) || !(reading.shots >= 1))) {
         return result({ ok: false, warnings: [] }, `กรอกโดส เวลา น้ำหนัก และจำนวนช็อตของ${head.label}`);
       }
-      if (head.headType === "SYRUP") {
+      if (isSyrupHead(head)) {
         if (!(reading.randomG > 0) || !(reading.actualG > 0)) return result({ ok: false, warnings: [] }, `กรอกตัวเลขเครื่องและน้ำหนักชั่งของ${head.label}`);
         const gap = Math.abs(reading.actualG - reading.randomG);
-        if (gap > (head.syrupToleranceG || 0) && !reading.adjusted) {
+        if (gap > syrupToleranceG(head) && !reading.adjusted) {
           return result({ ok: false, warnings: [] }, `${head.label}: น้ำหนักไม่ตรงหน้าจอเครื่อง กรุณากดปรับแก้บนเครื่องก่อนส่ง`);
         }
         if (reading.disposition === "DISCARD" && reading.discardNote.trim().length < 2) return result({ ok: false, warnings: [] }, `ระบุหมายเหตุการเททิ้งของ${head.label}`);
@@ -183,7 +183,7 @@ export async function savePrecisionCalibrationAction(input: {
     const db = schemaAdmin().schema("fnb");
     const existing = await db.from("daily_equipment_calibrations").select("id,notes").eq("branch_code", input.branchCode).eq("work_date", input.workDate).maybeSingle();
     const previous = readingsFromCalibration((existing.data as Record<string, unknown> | null) ?? null);
-    const coffee = input.readings.filter((row) => row.headType === "COFFEE");
+    const coffee = input.readings.filter((row) => !isSyrupHead(row));
     const nextCoffee = coffee.reduce((sum, row) => sum + row.shots * row.doseG, 0);
     const coffeeDelta = Math.round((nextCoffee - previous.coffeeDeductedG) * 100) / 100;
     const discarded = { ...previous.discarded };
@@ -210,7 +210,7 @@ export async function savePrecisionCalibrationAction(input: {
         if (cut.error) return fail({ ok: false, warnings }, cut.error, "ตัดสต็อกเมล็ดกาแฟไม่สำเร็จ");
       }
     }
-    for (const reading of input.readings.filter((row) => row.headType === "SYRUP" && row.disposition === "DISCARD")) {
+    for (const reading of input.readings.filter((row) => isSyrupHead(row) && row.disposition === "DISCARD")) {
       const head = heads.find((row) => row.headCode === reading.headCode);
       const already = Number(discarded[reading.headCode] || 0);
       const delta = Math.round((reading.actualG - already) * 100) / 100;
@@ -238,7 +238,7 @@ export async function savePrecisionCalibrationAction(input: {
       }
     }
     const leftCoffee = coffee[0];
-    const leftSyrup = input.readings.find((row) => row.headType === "SYRUP");
+    const leftSyrup = input.readings.find((row) => isSyrupHead(row));
     const payload = {
       branch_code: input.branchCode,
       work_date: input.workDate,
@@ -269,7 +269,7 @@ export async function savePrecisionCalibrationAction(input: {
   }
 }
 
-export async function listBarSauceConfigsAction(brandCode: string): Promise<FnbActionResult<{ id: string; itemId: string; code: string; nameTh: string; container: string; openedDays: number; unopenedDays: number; qtyBase: number; isActive: boolean; archiveReason: string }[]>> {
+export async function listBarSauceConfigsAction(brandCode: string): Promise<FnbActionResult<{ id: string; itemId: string; code: string; nameTh: string; container: string; openedDays: number; unopenedDays: number; qtyBase: number; isActive: boolean; archiveReason: string; availabilityMode: string; shortageNote: string }[]>> {
   try {
     await requireAnyFnbModule(["sop_shift_settings", "master_items_bom", "store_portal"]);
     const db = schemaAdmin().schema("fnb");
@@ -292,6 +292,8 @@ export async function listBarSauceConfigsAction(brandCode: string): Promise<FnbA
         qtyBase: num(row.qty_base_per_container),
         isActive: row.is_active !== false,
         archiveReason: text(row.archive_reason),
+        availabilityMode: text(row.availability_mode) || "AVAILABLE",
+        shortageNote: text(row.shortage_pause_note),
       };
     }).filter((row) => row.code !== "LEM"));
   } catch (error) {
@@ -542,6 +544,15 @@ export async function confirmSauceLotAction(input: {
       stock_deducted_base_qty: baseQty,
       acted_by_user_id: actor.actor.userId,
       acted_by_name: actor.actor.name,
+    });
+    const { resolveShortageAfterRestock } = await import("@/lib/actions/fnb-shortage");
+    await resolveShortageAfterRestock({
+      branchCode: input.branchCode,
+      brandCode: input.brandCode,
+      workDate: today,
+      targetKey: input.itemId,
+      itemId: input.itemId,
+      actorName: actor.actor.name,
     });
     return result({ ok: true, expiresDate: expires });
   } catch (error) {

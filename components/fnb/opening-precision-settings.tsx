@@ -3,11 +3,13 @@
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { archiveBarSauceConfigAction, archiveEquipmentHeadAction, listBarSauceConfigsAction, listEquipmentHeadsAction, saveBarSauceConfigAction, saveEquipmentHeadAction } from "@/lib/actions/fnb-opening-precision";
+import { setBarSauceAvailabilityAction } from "@/lib/actions/fnb-shortage";
 import type { FnbEquipmentHead } from "@/types/fnb";
 
 export function OpeningPrecisionSettings(props: { brand: string; branch: string; items: { id: string; short_code: string; name_th: string }[] }) {
   const [heads, setHeads] = useState<FnbEquipmentHead[]>([]);
-  const [sauces, setSauces] = useState<{ id: string; itemId: string; code: string; nameTh: string; container: string; openedDays: number; unopenedDays: number; isActive: boolean; archiveReason: string }[]>([]);
+  const [sauces, setSauces] = useState<{ id: string; itemId: string; code: string; nameTh: string; container: string; openedDays: number; unopenedDays: number; isActive: boolean; archiveReason: string; availabilityMode: string; shortageNote: string }[]>([]);
+  const [pauseNote, setPauseNote] = useState("");
   const [reason, setReason] = useState("");
   const [target, setTarget] = useState("");
   const [pending, start] = useTransition();
@@ -126,23 +128,32 @@ export function OpeningPrecisionSettings(props: { brand: string; branch: string;
           <button className="rounded-md bg-[var(--fnb-brand)] px-3 text-sm text-white" disabled={pending}>เพิ่ม</button>
         </form>
         {activeSauces.map((sauce) => (
-          <p key={sauce.id} className="flex flex-wrap items-center gap-2 text-sm">{sauce.code} · {sauce.nameTh} · {sauce.container} · เปิดแล้ว {sauce.openedDays} วัน<button type="button" className="underline" onClick={() => setTarget(`sauce:${sauce.id}`)}>ระงับ</button></p>
+          <p key={sauce.id} className="flex flex-wrap items-center gap-2 text-sm">{sauce.code} · {sauce.nameTh} · {sauce.container} · เปิดแล้ว {sauce.openedDays} วัน
+            {sauce.availabilityMode === "FRANCHISE_SHORTAGE_PAUSED" ? <span className="text-amber-800">⏸️ {sauce.shortageNote}</span> : null}
+            {sauce.availabilityMode === "FRANCHISE_SHORTAGE_PAUSED" ? <button type="button" className="underline" onClick={() => start(async () => { const saved = await setBarSauceAvailabilityAction({ id: sauce.id, mode: "AVAILABLE" }); if (saved.error) toast.error(saved.error); else { toast.success("เปิดกลับมาขายปกติแล้ว"); reload(); } })}>▶️ เปิดกลับมาขายปกติ</button> : <button type="button" className="underline" onClick={() => setTarget(`pause:${sauce.id}`)}>⏸️ พักชั่วคราว</button>}
+            <button type="button" className="underline" onClick={() => setTarget(`sauce:${sauce.id}`)}>🚫 ระงับถาวร</button>
+          </p>
         ))}
         {archivedSauces.length > 0 ? <p className="text-xs text-slate-400">ซอสที่ระงับการใช้ ({archivedSauces.length}): {archivedSauces.map((sauce) => `${sauce.code} · ${sauce.nameTh} (สาเหตุ: ${sauce.archiveReason || "-"})`).join(" · ")}</p> : null}
       </section>
       {target ? (
         <form className="grid gap-2 rounded-xl border bg-white p-4" onSubmit={(event) => {
           event.preventDefault();
-          if (reason.trim().length < 3) { toast.error("กรอกสาเหตุการระงับ"); return; }
           const [kind, id] = target.split(":");
+          const note = kind === "pause" ? pauseNote : reason;
+          if (note.trim().length < 2) { toast.error(kind === "pause" ? "ระบุหมายเหตุของขาดจากแฟรนไชส์" : "กรอกสาเหตุการระงับ"); return; }
           start(async () => {
-            const saved = kind === "head" ? await archiveEquipmentHeadAction({ id, reason }) : await archiveBarSauceConfigAction({ id, reason });
+            const saved = kind === "pause"
+              ? await setBarSauceAvailabilityAction({ id, mode: "FRANCHISE_SHORTAGE_PAUSED", note: pauseNote })
+              : kind === "head" ? await archiveEquipmentHeadAction({ id, reason }) : await archiveBarSauceConfigAction({ id, reason });
             if (saved.error) toast.error(saved.error);
-            else { toast.success("ระงับแล้ว"); setTarget(""); setReason(""); reload(); }
+            else { toast.success(kind === "pause" ? "พักชั่วคราวแล้ว" : "ระงับแล้ว"); setTarget(""); setReason(""); setPauseNote(""); reload(); }
           });
         }}>
-          <label className="text-sm">สาเหตุการลบ/ระงับการใช้งาน<input className="mt-1 h-10 w-full rounded-md border px-2" value={reason} required onChange={(event) => setReason(event.target.value)} /></label>
-          <button className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" disabled={pending}>ยืนยันระงับ</button>
+          <label className="text-sm">{target.startsWith("pause:") ? "หมายเหตุของขาดจากแฟรนไชส์" : "สาเหตุการลบ/ระงับการใช้งาน"}
+            <input className="mt-1 h-10 w-full rounded-md border px-2" value={target.startsWith("pause:") ? pauseNote : reason} required onChange={(event) => target.startsWith("pause:") ? setPauseNote(event.target.value) : setReason(event.target.value)} />
+          </label>
+          <button className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" disabled={pending}>{target.startsWith("pause:") ? "ยืนยันพักชั่วคราว" : "ยืนยันระงับ"}</button>
         </form>
       ) : null}
     </div>
