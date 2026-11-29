@@ -29,6 +29,7 @@ function mapItem(row: Record<string, unknown>): FnbItemRow {
     is_front_back_checked: row.is_front_back_checked === true,
     front_back_group: row.front_back_group == null ? null : text(row.front_back_group),
     is_active: row.is_active !== false,
+    is_uom_locked: row.is_uom_locked === true,
     shelf_life_months: row.shelf_life_months == null ? null : num(row.shelf_life_months),
     requires_expiry_tracking: row.requires_expiry_tracking !== false,
     alias_codes: Array.isArray(row.alias_codes) ? row.alias_codes.map((code) => text(code)).filter(Boolean) : [],

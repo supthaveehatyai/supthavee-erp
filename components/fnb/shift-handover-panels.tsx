@@ -5,11 +5,10 @@ import { toast } from "sonner";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import { ShiftIncidentBlock } from "@/components/fnb/shift-incident-block";
 import { extractFnbPosSlipOcrAction, listBranchMenusForSalesAction } from "@/lib/actions/fnb-pos-ocr";
-import { acknowledgeMorningCashHandoverAction, submitShiftClosingAndMenuSalesAction } from "@/lib/actions/fnb-shift-handover";
+import { acknowledgeMorningCashHandoverAction, resubmitMorningDrawerAction, returnMorningCashForFixAction, submitShiftClosingAndMenuSalesAction } from "@/lib/actions/fnb-shift-handover";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { postFnbInstantSave, readSectionDraft, writeSectionDraft } from "@/lib/fnb/instant-client";
 import { bangkokClock } from "@/lib/fnb/stage-progress";
-import { drawerCustody } from "@/lib/utils/fnb-cash";
 import { FNB_NOTE_VALUES, type FnbBrandCode, type FnbPosMenuSlipLine, type FnbShiftHandoverInput } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
@@ -202,8 +201,8 @@ export function MorningHandoverPanel(props: { branch: string; workDate: string; 
   const [promo, setPromo] = useState(0);
   const [deliveryDisc, setDeliveryDisc] = useState(0);
   const [storeDisc, setStoreDisc] = useState(0);
-  const [cashMode, setCashMode] = useState<"ABOVE" | "FULL">("ABOVE");
   const [manualCash, setManualCash] = useState(0);
+  const [confirmHigh, setConfirmHigh] = useState(false);
   const [noWaste, setNoWaste] = useState(false);
   const [notes, setNotes] = useState<Record<number, number>>({});
   const [lines, setLines] = useState<FnbPosMenuSlipLine[]>([]);
@@ -214,11 +213,11 @@ export function MorningHandoverPanel(props: { branch: string; workDate: string; 
   const [busy, setBusy] = useState("");
   const hydrated = useRef(false);
   const morning = live.snapshot?.closings.find((row) => row.shiftType === "MORNING");
-  const enteredCash = countedOf(notes) || manualCash;
-  const drawer = cashMode === "ABOVE" ? float + enteredCash : enteredCash;
+  const actualDrawer = manualCash || countedOf(notes);
   const expected = float + cash;
-  const diff = drawer - expected;
-  const handoverCash = Math.max(0, drawer - float);
+  const salesCash = Math.round((actualDrawer - float) * 100) / 100;
+  const diff = actualDrawer - expected;
+  const returned = morning?.handoverStatus === "RETURNED_FOR_FIX";
 
   useEffect(() => {
     if (hydrated.current || !morning) return;
@@ -322,6 +321,22 @@ export function MorningHandoverPanel(props: { branch: string; workDate: string; 
 
   async function submit() {
     if (!noWaste) { toast.error("ยืนยันว่ากะเช้าไม่มีการทำเมนูผิดหรือของเสียหายเพิ่มเติม หรือบันทึกรายการเสียหายก่อน"); return; }
+    let allowHigh = confirmHigh;
+    if (diff > 900 && !allowHigh) {
+      const accepted = window.confirm(`⚠️ ยอดเงินในเก๊ะสูงกว่ายอดขาย POS ถึง +${money(diff)} บาท! กรุณาตรวจสอบว่าไม่ได้เผลอบวกเงินทอน ${money(float)} ซ้ำ หรือนับรวมซองเงินรอฝากของเมื่อวาน`);
+      if (!accepted) return;
+      allowHigh = true;
+      setConfirmHigh(true);
+    }
+    if (returned) {
+      setBusy("save");
+      const resent = await resubmitMorningDrawerAction({ branchCode: props.branch, workDate: props.workDate, actualDrawer, openingFloat: float, cashPos: cash, brandLock: props.brandLock });
+      setBusy("");
+      if (resent.error || !resent.data.ok) { toast.error(resent.error || "ส่งยอดที่แก้แล้วไม่สำเร็จ"); return; }
+      toast.success("ส่งยอดที่แก้ไขแล้วให้กะบ่ายยืนยันรับอีกครั้ง");
+      void live.refresh();
+      return;
+    }
     setBusy("save");
     const payload: FnbShiftHandoverInput = {
       branchCode: props.branch,
@@ -337,7 +352,10 @@ export function MorningHandoverPanel(props: { branch: string; workDate: string; 
       lineman,
       grab,
       webapp,
-      drawerTotal: drawer,
+      drawerTotal: actualDrawer,
+      openingFloat: float,
+      actualDrawerTotal: actualDrawer,
+      confirmHighDrawer: allowHigh || diff <= 900,
       breakdown: FNB_NOTE_VALUES.map((face) => ({ face, qty: notes[face] ?? 0 })),
       kshopApp: kshop,
       linemanApp,
@@ -399,20 +417,18 @@ export function MorningHandoverPanel(props: { branch: string; workDate: string; 
           <label>หัก GP Grab<input className={field} type="number" step="0.01" value={grabGp || ""} onChange={(event) => setGrabGp(Number(event.target.value) || 0)} /></label>
         </div>
       </details>
-      <div className="flex flex-wrap gap-2 text-sm">
-        <button type="button" className={`rounded-full px-3 py-1 ${cashMode === "ABOVE" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setCashMode("ABOVE")}>กรอกเงินสดขายที่นับได้เหนือเงินทอน {money(float)}</button>
-        <button type="button" className={`rounded-full px-3 py-1 ${cashMode === "FULL" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setCashMode("FULL")}>กรอกรวมทั้งเก๊ะ</button>
-      </div>
-      <NoteCounter notes={notes} onChange={setNotes} />
-      <label className="text-sm">หรือพิมพ์ยอด{cashMode === "ABOVE" ? "เงินสดขายเหนือเงินทอน" : "รวมทั้งเก๊ะ"}<input className={field} type="number" step="0.01" value={manualCash || ""} onChange={(event) => setManualCash(Number(event.target.value) || 0)} /></label>
+      {returned ? <p className="rounded-lg bg-orange-100 px-3 py-2 text-sm text-orange-950">กะบ่ายตีกลับให้แก้ยอด: {morning?.handoverReturnReason || "ตรวจยอดในเก๊ะอีกครั้ง"}</p> : null}
       <article className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
-        <p>เงินทอนตั้งต้นติดเก๊ะ ({money(float)} ฿) + ขายเงินสดกะเช้าตาม POS ({money(cash)} ฿) = <strong>ควรมีเงินสดในเก๊ะรวม {money(expected)} ฿</strong></p>
-        <p className="font-semibold">รวมเงินในเก๊ะจริง {money(drawer)} ฿ = {money(float)} + ขายสดที่นับได้ {money(handoverCash)} ฿</p>
-        <p>ส่วนต่างเทียบ POS: {money(diff)} ฿ · เงินสดขายส่งต่อกะบ่าย {money(handoverCash)} ฿</p>
+        <p>1) เงินทอนตั้งต้นในเก๊ะเมื่อเช้า: {money(float)} ฿</p>
+        <p>2) ยอดขายเงินสดกะเช้าตามสลิป POS (Cash): {money(cash)} ฿</p>
+        <p className="font-semibold">➡️ ยอดเงินสดรวมที่ควรมีในเก๊ะตอนนี้ (1 + 2): {money(expected)} ฿</p>
       </article>
+      <NoteCounter notes={notes} onChange={setNotes} />
+      <label className="text-sm">ยอดเงินสดรวมทั้งหมดที่นับได้จริงในเก๊ะตอนนี้ (รวมเงินทอน {money(float)} ฿ แล้ว)<input className={field} type="number" step="0.01" value={manualCash || ""} onChange={(event) => { setManualCash(Number(event.target.value) || 0); setConfirmHigh(false); }} /></label>
+      <p className="text-sm">ควรมีในเก๊ะ: {money(expected)} ฿ (เงินทอน {money(float)} + ขายสด POS {money(cash)}) • กะเช้านับรวมในเก๊ะจริง: {money(actualDrawer)} ฿ • ส่วนต่างกะเช้า: {money(diff)} ฿ {Math.abs(diff) < 0.5 ? "(ครบตรงเป๊ะ)" : ""} • เงินสดขายที่บันทึก: {money(salesCash)} ฿</p>
       <MenuEditor lines={lines} menus={menus} cumulative={false} slipUrl={menuUrls[0]} onChange={setLines} />
       <ShiftIncidentBlock branch={props.branch} workDate={props.workDate} brand={props.brand} actorSource={props.actorSource === "liff" ? "liff" : "desktop"} staffName={live.snapshot?.viewer.name || "พนักงาน"} shiftType="MORNING" confirmed={noWaste} onConfirmed={setNoWaste} />
-      <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-4 py-2 text-sm font-semibold text-white" onClick={() => { void submit(); }}>{busy === "save" ? "กำลังบันทึก..." : "📤 บันทึกส่งยอดกะเช้า & ส่งมอบเงินสดในเก๊ะให้กะบ่าย"}</button>
+      <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-4 py-2 text-sm font-semibold text-white" onClick={() => { void submit(); }}>{busy === "save" ? "กำลังบันทึก..." : returned ? "📨 ส่งยอดที่แก้ไขแล้วให้กะบ่ายยืนยันรับอีกครั้ง" : "📤 บันทึกส่งยอดกะเช้า & ส่งมอบเงินสดในเก๊ะให้กะบ่าย"}</button>
     </section>
   );
 }
@@ -621,17 +637,34 @@ export function AfternoonHandoverPanel(props: { branch: string; workDate: string
       <article className="space-y-3 rounded-xl border border-sky-200 bg-sky-50 p-4">
         <h2 className="font-semibold">🤝 ตรวจสอบและกดรับยอดเงินสดในเก๊ะจากกะเช้า</h2>
         {morning ? (
-          <p className="text-sm">ผู้ส่งกะเช้า: {morning.staffName || "-"} · รวมเงินในเก๊ะจริง {money(drawerCustody(morning.openingFloat || float, morning.drawerTotal, morning.cashHandover).total)} ฿ (เงินทอน {money(morning.openingFloat || float)} + ขายสดเช้า {money(morning.cashPosAmount)} ฿)</p>
+          <>
+            <p className="text-sm">ยอดรวมในเก๊ะที่ควรมีตาม POS: {money((morning.openingFloat || float) + morning.cashPosAmount)} ฿ (เงินทอน {money(morning.openingFloat || float)} + ขายสดเช้า {money(morning.cashPosAmount)})</p>
+            <p className="text-sm">ยอดรวมในเก๊ะที่กะเช้าแจ้งส่งไว้: {money(morning.actualDrawer || morning.drawerTotal)} ฿</p>
+            {morning.handoverStatus === "RETURNED_FOR_FIX" ? <p className="rounded-md bg-orange-100 px-2 py-1 text-sm">ตีกลับแล้ว: {morning.handoverReturnReason}</p> : null}
+          </>
         ) : <p className="text-sm">ทีมกะเช้ายังไม่ได้กดส่งสรุปยอดเงินสดของวันนี้</p>}
         {morning?.handoverStatus === "ACCEPTED_BY_AFTERNOON" ? <p className="text-sm font-semibold">ผู้รับตรวจสอบ: {morning.handoverAcceptedByName} · เวลา {acceptedClock}</p> : null}
         <label className="block text-sm">ยอดเงินสดในเก๊ะที่กะบ่ายนับรับจริง (฿)
           <input className={field} type="number" step="0.01" value={counted || ""} onChange={(event) => setCounted(Number(event.target.value) || 0)} />
+          <span className="mt-1 block text-xs text-slate-600">นับเงินสดทั้งหมดที่อยู่ในเก๊ะรวมเงินทอน {money(float)} บาท (ยังไม่ต้องแยกซองเงินขายออก)</span>
         </label>
         <label className="block text-sm">หมายเหตุ (จำเป็นเมื่อยอดไม่ตรง)
           <input className={field} value={ackNote} onChange={(event) => setAckNote(event.target.value)} />
         </label>
         <SlipCapture label="รูปเงินในเก๊ะ (ถ้ามี)" action="แนบรูปเก๊ะ" onFile={(file) => { void storeSlip(props.branch, file).then(setAckPhoto).catch((error: Error) => toast.error(error.message)); }} />
-        <button type="button" className="rounded-md bg-sky-700 px-4 py-2 text-sm font-semibold text-white" onClick={() => { void acknowledge(); }}>{busy === "ack" ? "กำลังบันทึก..." : "✅ ยืนยันตรวจนับและรับมอบเงินสดกะเช้า"}</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="rounded-md bg-sky-700 px-4 py-2 text-sm font-semibold text-white" onClick={() => { void acknowledge(); }}>{busy === "ack" ? "กำลังบันทึก..." : "✅ ยืนยันตรวจนับและรับมอบเงินสดกะเช้า"}</button>
+          <button type="button" className="rounded-md border border-orange-400 bg-orange-50 px-4 py-2 text-sm font-semibold text-orange-950" onClick={() => {
+            const reason = window.prompt("สาเหตุที่ตีกลับให้กะเช้าแก้ เช่น กะเช้าคีย์บวกเงินทอนซ้ำ ยอดในเก๊ะจริงคือ 1,479 บาท") || "";
+            if (reason.trim().length < 3) { toast.error("ระบุสาเหตุสั้นๆ ก่อนตีกลับ"); return; }
+            setBusy("return");
+            void returnMorningCashForFixAction({ branchCode: props.branch, workDate: props.workDate, reason, brandLock: props.brandLock }).then((saved) => {
+              setBusy("");
+              if (saved.error || !saved.data.ok) toast.error(saved.error || "ตีกลับไม่สำเร็จ");
+              else { toast.success("ตีกลับให้กะเช้าแก้ไขยอดแล้ว"); void live.refresh(); }
+            });
+          }}>{busy === "return" ? "กำลังตีกลับ..." : "↩️ ตีกลับให้กะเช้าแก้ไขยอดที่คีย์ผิด"}</button>
+        </div>
       </article>
       <article className="space-y-3 rounded-xl border bg-white p-4">
         <h2 className="font-semibold">ปิดยอดกะบ่าย และรวบฝาก 7-Eleven ครั้งเดียวหลังปิดร้าน</h2>
@@ -663,8 +696,8 @@ export function AfternoonHandoverPanel(props: { branch: string; workDate: string
         ) : null}
         <NoteCounter notes={notes} onChange={(next) => { setNotes(next); setCounted(countedOf(next)); }} />
         <article className="rounded-lg bg-emerald-50 p-3 text-sm">
-          <p>เงินสดรวมทั้งเก๊ะก่อนปิดร้าน {money(drawer)} ฿ − หักเก็บเงินทอนติดเก๊ะไว้พรุ่งนี้ ({money(float)} ฿)</p>
-          <p className="font-semibold">💵 ยอดเงินสดขายรวมทั้งวันที่ต้องนำฝาก 7-Eleven ครั้งเดียว ({money(morningSalesCash + afternoonSalesCash)} ฿)</p>
+          <p>ยอดเงินสดรวมทั้งวันในเก๊ะ {money(drawer)} ฿ − หักเก็บเงินทอนติดเก๊ะไว้พรุ่งนี้ {money(float)} ฿</p>
+          <p className="font-semibold">💵 ยอดเงินสดขายรวม (เช้า + บ่าย) ที่ต้องนำไปฝาก 7-Eleven: {money(Math.max(0, drawer - float))} ฿</p>
           <p>ขายสดเช้า {money(morningSalesCash)} + ขายสดบ่าย {money(afternoonSalesCash)}</p>
         </article>
         <div className="space-y-2 text-sm">

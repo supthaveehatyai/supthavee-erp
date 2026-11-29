@@ -1,0 +1,231 @@
+"use server";
+
+import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
+import { schemaAdmin } from "@/lib/holding/schema-db";
+import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
+import type { FnbActionResult } from "@/types/fnb";
+
+export async function listZoneCountDeskAction(branchCode: string, countDate: string): Promise<FnbActionResult<{
+  zones: { code: string; name: string; allowOpen: boolean }[];
+  items: { id: string; code: string; name: string; category: string; image: string; countUom: string; recipeUom: string; recipePer: number; locked: boolean }[];
+  conversions: { id: string; itemId: string; label: string; shortName: string; multiplier: number; zones: string[] }[];
+  saved: { itemId: string; zone: string; summary: string; total: number; at: string }[];
+}>> {
+  const empty = { zones: [], items: [], conversions: [], saved: [] };
+  try {
+    const access = await requireFnbStoreOperationAccess(branchCode);
+    if (!access.ok) return result(empty, access.error);
+    const db = schemaAdmin().schema("fnb");
+    const branch = await db.from("branches").select("brand_code").eq("branch_code", branchCode).maybeSingle();
+    const brand = text((branch.data as { brand_code?: string } | null)?.brand_code);
+    const [zones, items, conversions, saved] = await Promise.all([
+      db.from("branch_storage_zones").select("zone_code,zone_name_th,allow_open_pack_weight,sort_order,is_active").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
+      db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,recipe_per_count_uom,is_uom_locked,is_active,brand_scope").eq("brand_scope", brand).eq("is_active", true).order("short_code", { ascending: true }).limit(800),
+      db.from("item_uom_conversions").select("id,item_id,uom_label,unit_short_name,multiplier_to_count_uom,default_zone_codes,is_active").eq("is_active", true).limit(2000),
+      db.from("zone_stock_counts").select("item_id,zone_code,location_code,breakdown_summary_text,total_full_packs_qty,counted_at").eq("branch_code", branchCode).eq("count_date", countDate).limit(800),
+    ]);
+    if (items.error) return fail(empty, items.error, "อ่านสินค้าไม่สำเร็จ");
+    const itemIds = new Set(asRows(items.data).map((row) => text(row.id)));
+    return result({
+      zones: asRows(zones.data).map((row) => ({ code: text(row.zone_code), name: text(row.zone_name_th), allowOpen: row.allow_open_pack_weight === true })),
+      items: asRows(items.data).map((row) => ({
+        id: text(row.id),
+        code: text(row.short_code),
+        name: text(row.name_th),
+        category: text(row.item_category),
+        image: text(row.image_url) || (Array.isArray(row.image_urls) ? text(row.image_urls[0]) : ""),
+        countUom: text(row.count_uom) || "ชิ้น",
+        recipeUom: text(row.recipe_uom) || "g",
+        recipePer: num(row.recipe_per_count_uom) || 1,
+        locked: row.is_uom_locked === true,
+      })),
+      conversions: asRows(conversions.data).filter((row) => itemIds.has(text(row.item_id))).map((row) => ({
+        id: text(row.id),
+        itemId: text(row.item_id),
+        label: text(row.uom_label) || text(row.unit_short_name),
+        shortName: text(row.unit_short_name),
+        multiplier: num(row.multiplier_to_count_uom) || 1,
+        zones: Array.isArray(row.default_zone_codes) ? row.default_zone_codes.map((code) => text(code)) : [],
+      })),
+      saved: asRows(saved.data).map((row) => ({
+        itemId: text(row.item_id),
+        zone: text(row.zone_code) || text(row.location_code),
+        summary: text(row.breakdown_summary_text),
+        total: num(row.total_full_packs_qty),
+        at: text(row.counted_at),
+      })),
+    });
+  } catch (error) {
+    return caught(empty, error, "อ่านหน้านับสต็อกไม่สำเร็จ");
+  }
+}
+
+export async function saveZoneItemCountAction(input: {
+  branchCode: string;
+  countDate: string;
+  zoneCode: string;
+  itemId: string;
+  rows: { qty: number; label: string; multiplier: number }[];
+  openWeight: number;
+  lotPacks: number;
+  stage: string;
+}): Promise<FnbActionResult<{ ok: boolean; at: string; incomplete: boolean }>> {
+  const blank = { ok: false, at: "", incomplete: false };
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result(blank, access.error);
+    const total = input.rows.reduce((sum, row) => sum + (Number(row.qty) || 0) * (Number(row.multiplier) || 1), 0);
+    const summary = input.rows.filter((row) => row.qty > 0).map((row) => `${row.qty} ${row.label}`).join(" + ");
+    const missing = Math.max(0, total - (Number(input.lotPacks) || 0));
+    const incomplete = total > 0 && (Number(input.lotPacks) || 0) < total;
+    const db = schemaAdmin().schema("fnb");
+    const item = await db.from("items").select("recipe_per_count_uom").eq("id", input.itemId).limit(1);
+    const per = num(asRows(item.data)[0]?.recipe_per_count_uom) || 1;
+    const found = await db.from("zone_stock_counts").select("id").eq("branch_code", input.branchCode).eq("count_date", input.countDate).eq("item_id", input.itemId).eq("zone_code", input.zoneCode).limit(1);
+    const payload = {
+      branch_code: input.branchCode,
+      location_code: input.zoneCode,
+      zone_code: input.zoneCode,
+      count_date: input.countDate || todayBangkok(),
+      count_stage: input.stage || "CLOSING",
+      item_id: input.itemId,
+      counted_qty: total,
+      sealed_pack_qty: total,
+      total_full_packs_qty: total,
+      total_recipe_qty: total * per,
+      open_pack_weight_g: Number(input.openWeight) || 0,
+      uom_breakdown_json: input.rows,
+      breakdown_summary_text: summary ? `${summary} = ${total}` : `${total}`,
+      lot_specified_packs_qty: Number(input.lotPacks) || 0,
+      missing_lot_packs_qty: missing,
+      has_incomplete_expiry_lots: incomplete,
+      counted_by_name: access.displayActorName,
+      counted_by_user_id: access.userId,
+      counted_at: new Date().toISOString(),
+      staff_name: access.displayActorName,
+    };
+    const id = text(asRows(found.data)[0]?.id);
+    const saved = id
+      ? await db.from("zone_stock_counts").update(payload).eq("id", id)
+      : await db.from("zone_stock_counts").insert(payload);
+    if (saved.error) return fail(blank, saved.error, "บันทึกรายการนับไม่สำเร็จ");
+    return result({ ok: true, at: payload.counted_at, incomplete });
+  } catch (error) {
+    return caught(blank, error, "บันทึกรายการนับไม่สำเร็จ");
+  }
+}
+
+export async function setItemCoverFromUploadAction(itemId: string, imageUrl: string, storagePath: string): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer"]);
+    const saved = await schemaAdmin().schema("fnb").from("items").update({ image_url: imageUrl, image_storage_path: storagePath }).eq("id", itemId);
+    if (saved.error) return fail({ ok: false }, saved.error, "บันทึกรูปสินค้าไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกรูปสินค้าไม่สำเร็จ");
+  }
+}
+
+export async function saveItemUomLadderAction(input: {
+  brand: string;
+  branchCode: string;
+  itemId: string;
+  countUom: string;
+  recipeUom: string;
+  recipePer: number;
+  rows: { name: string; qty: number }[];
+  reason: string;
+}): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const gate = input.branchCode ? await requireFnbStoreOperationAccess(input.branchCode) : null;
+    if (gate && !gate.ok) return result({ ok: false }, gate.error);
+    const ctx = gate?.ok ? gate.ctx : await requireFnbModuleAccess("master_items_bom");
+    const actorName = gate?.ok ? gate.displayActorName : ctx.displayActorName;
+    const actorId = gate?.ok ? gate.userId : ctx.userId;
+    if (input.reason.trim().length < 3) return result({ ok: false }, "กรอกเหตุผลการตั้งค่าหน่วยนับ");
+    const db = schemaAdmin().schema("fnb");
+    const item = await db.from("items").select("id,is_uom_locked,short_code,name_th").eq("id", input.itemId).limit(1);
+    const row = asRows(item.data)[0];
+    if (!row) return result({ ok: false }, "ไม่พบสินค้า");
+    if (row.is_uom_locked === true && !ctx.isSuperAdmin) return result({ ok: false }, "หน่วยนับนี้ถูกล็อกแล้ว");
+    const before = await db.from("item_uom_conversions").select("unit_short_name,uom_label,multiplier_to_count_uom,is_active").eq("item_id", input.itemId).limit(40);
+    const next = input.rows.filter((line) => line.name.trim() && line.qty > 0).map((line, index) => ({
+      item_id: input.itemId,
+      uom_code: `${text(row.short_code)}-${index + 1}`.slice(0, 40),
+      unit_short_name: line.name.trim(),
+      uom_label: `${line.name.trim()} (${line.qty} ${input.countUom})`,
+      qty_per_parent: line.qty,
+      multiplier_to_count_uom: line.qty,
+      recipe_qty_per_unit: line.qty * (input.recipePer || 1),
+      is_base_count_unit: false,
+      sort_order: index + 1,
+      is_active: true,
+      updated_by_name: actorName,
+    }));
+    await db.from("item_uom_conversions").update({ is_active: false }).eq("item_id", input.itemId);
+    if (next.length > 0) {
+      const inserted = await db.from("item_uom_conversions").insert(next);
+      if (inserted.error) return fail({ ok: false }, inserted.error, "บันทึกหน่วยนับไม่สำเร็จ");
+    }
+    const logged = await db.from("item_uom_conversion_logs").insert({
+      brand_code: input.brand,
+      branch_code: input.branchCode,
+      item_id: input.itemId,
+      action_type: "UPSERT_LADDER",
+      before_json: asRows(before.data),
+      after_json: next,
+      change_summary_th: next.map((line) => line.uom_label).join(", ") || "ล้างหน่วยบรรจุ",
+      reason: input.reason.trim(),
+      actor_user_id: actorId,
+      actor_name: actorName,
+      review_status: "PENDING_ADMIN_REVIEW",
+    });
+    if (logged.error) return fail({ ok: false }, logged.error, "บันทึกประวัติหน่วยนับไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกหน่วยนับไม่สำเร็จ");
+  }
+}
+
+export async function listUomReviewQueueAction(brand: string): Promise<FnbActionResult<{ id: string; itemId: string; summary: string; reason: string; actor: string; branch: string; status: string }[]>> {
+  try {
+    await requireFnbModuleAccess("master_items_bom");
+    const listed = await schemaAdmin().schema("fnb").from("item_uom_conversion_logs").select("id,item_id,change_summary_th,reason,actor_name,branch_code,review_status,brand_code").eq("brand_code", brand).order("created_at", { ascending: false }).limit(40);
+    if (listed.error) return fail([], listed.error, "อ่านประวัติหน่วยนับไม่สำเร็จ");
+    return result(asRows(listed.data).map((row) => ({
+      id: text(row.id),
+      itemId: text(row.item_id),
+      summary: text(row.change_summary_th),
+      reason: text(row.reason),
+      actor: text(row.actor_name),
+      branch: text(row.branch_code),
+      status: text(row.review_status),
+    })));
+  } catch (error) {
+    return caught([], error, "อ่านประวัติหน่วยนับไม่สำเร็จ");
+  }
+}
+
+export async function lockItemUomAction(input: { itemId: string; lock: boolean }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารล็อกหรือปลดล็อกหน่วยนับได้");
+    const db = schemaAdmin().schema("fnb");
+    const saved = await db.from("items").update({
+      is_uom_locked: input.lock,
+      uom_locked_by: input.lock ? ctx.userId : null,
+      uom_locked_by_name: input.lock ? ctx.displayActorName : null,
+      uom_locked_at: input.lock ? new Date().toISOString() : null,
+    }).eq("id", input.itemId);
+    if (saved.error) return fail({ ok: false }, saved.error, "ล็อกหน่วยนับไม่สำเร็จ");
+    await db.from("item_uom_conversion_logs").update({
+      review_status: input.lock ? "REVIEWED_LOCKED" : "PENDING_ADMIN_REVIEW",
+      reviewed_by: ctx.userId,
+      reviewed_by_name: ctx.displayActorName,
+      reviewed_at: new Date().toISOString(),
+    }).eq("item_id", input.itemId).eq("review_status", input.lock ? "PENDING_ADMIN_REVIEW" : "REVIEWED_LOCKED");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "ล็อกหน่วยนับไม่สำเร็จ");
+  }
+}

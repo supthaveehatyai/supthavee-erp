@@ -18,6 +18,7 @@ import { ProduceWasteForm } from "@/components/fnb/produce-waste-form";
 import { produceProfile } from "@/lib/utils/fnb-format";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import { CashFloatConfirm } from "@/components/fnb/cash-float-confirm";
+import { ZoneCountDesk } from "@/components/fnb/zone-count-desk";
 import { CleaningSpots } from "@/components/fnb/cleaning-spots";
 import { CoworkerBanner } from "@/components/fnb/coworker-banner";
 import { DisplayCabinetGrid } from "@/components/fnb/display-cabinet-grid";
@@ -493,64 +494,11 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
   useEffect(() => {
     void listStageConfirmationsAction(props.branch, props.workDate, "CLOSING", props.actorSource, brand).then((loaded) => setConfirms(loaded.data));
   }, [props.branch, props.workDate, props.actorSource, brand, confirmTick]);
-  const [showAll, setShowAll] = useState(false);
-  const [qty, setQty] = useState<Record<string, string>>({});
-  const [busy, start] = useTransition();
-  const front = board?.locations.find((row) => row.zoneType === "FRONT_DISPLAY");
-  const back = board?.locations.find((row) => row.zoneType === "BACKROOM");
-  const backLines = (board?.backroomLines ?? []).filter((line) => showAll || line.dueTonight);
-  function save(stage: "CLOSING" | "CYCLE_COUNT", lines: FnbZoneCountLine[], locationCode: string) {
-    start(async () => {
-      const payload = lines.filter((line) => qty[`${locationCode}|${line.itemId}`] !== undefined && qty[`${locationCode}|${line.itemId}`] !== "").map((line) => ({
-        itemId: line.itemId,
-        locationCode,
-        countedQty: Number(qty[`${locationCode}|${line.itemId}`]),
-        nearestExpiry: line.nearestExpiry,
-        openingQty: line.openingQty,
-        replenishedQty: line.replenishedQty,
-        posSoldQty: line.posSoldQty,
-      }));
-      const assist = crewAssist(live);
-      if (stage === "CLOSING" && locationCode === front?.locationCode) {
-        const saved = await saveDisplaySectionCountsAction({
-          branchCode: props.branch,
-          workDate: props.workDate,
-          stageCode: "CLOSING",
-          sectionKey: "CLOSE_3_FRONT",
-          sectionTitle: "หมวดที่ 3 ปิดร้าน: นับของหน้าร้าน",
-          items: payload.map((line) => ({ itemId: line.itemId, countedQty: line.countedQty })),
-          actorSource: props.actorSource,
-          brandLock: brand,
-          isEdit: confirms.some((row) => row.sectionKey === "CLOSE_3_FRONT"),
-          editReason: assist.editReason || (confirms.some((row) => row.sectionKey === "CLOSE_3_FRONT") ? "นับปิดร้านรอบนี้" : ""),
-        });
-        if (saved.error || saved.data.ok !== true) { toast.error(saved.error || "บันทึกยอดนับไม่สำเร็จ"); return; }
-        toast.success("บันทึกยอดนับแล้ว");
-        void live.refresh();
-        setConfirmTick((value) => value + 1);
-        reload();
-        return;
-      }
-      const saved = await saveZoneCountsAction({ branchCode: props.branch, workDate: props.workDate, stage, actorSource: props.actorSource, brandLock: brand, lines: payload });
-      if (saved.error || !saved.data.ok) toast.error(saved.error || "บันทึกยอดนับไม่สำเร็จ");
-      else {
-        if (stage === "CLOSING" && locationCode !== front?.locationCode) {
-          const confirmed = await confirmStageSectionAction({ branchCode: props.branch, workDate: props.workDate, stageCode: "CLOSING", sectionKey: "CLOSE_4_BACKROOM", sectionTitle: "หมวดที่ 4 ปิดร้าน: นับหลังร้านและของเสีย", actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_2", payload: { lines: payload }, ...assist });
-          if (confirmed.error || !confirmed.data.ok) { toast.error(confirmed.error || "ยืนยันหมวดที่ 4 ไม่สำเร็จ"); return; }
-        }
-        toast.success("บันทึกยอดนับแล้ว");
-        void live.refresh();
-      }
-      setConfirmTick((value) => value + 1);
-      reload();
-    });
-  }
   return (
     <section className="space-y-4 rounded-xl border border-red-100 bg-white p-4">
       {props.warehouseOnly ? null : <CoworkerBanner branch={props.branch} workDate={props.workDate} stage="CLOSING" actorSource={props.actorSource} brandLock={brand} reloadToken={confirmTick} />}
       <h2 className="text-lg font-semibold">{props.warehouseOnly ? "รอบนับโกดัง" : "ช่วงที่ 4 — ปิดร้านและจับของหาย"}</h2>
       {error ? <p className="text-sm text-red-700">{error}</p> : null}
-      {Object.values(qty).some((value) => value !== "") ? <UnsavedDraftBar sectionNo={3} /> : null}
       {props.warehouseOnly ? null : (
         <article className="space-y-2">
           <h3 className="font-semibold">หมวดที่ 1 ปิดร้าน: เงินสดคงเหลือติดเก๊ะ</h3>
@@ -558,43 +506,7 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
         </article>
       )}
       {props.warehouseOnly ? null : <CleaningSpots title="หมวด 2 ความสะอาดและล้างอุปกรณ์ปิดร้าน" stage="CLOSING" spots={board?.closingSpots ?? []} confirmations={confirms} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} onDone={() => setConfirmTick((value) => value + 1)} />}
-      {props.warehouseOnly ? null : (
-        <article className="space-y-2">
-          <h3 className="font-semibold">โซนหน้าร้าน — นับทุกคืน</h3>
-          {(board?.frontLines ?? []).map((line) => (
-            <CountRow key={line.itemId} line={line} qty={qty} setQty={setQty} instant={{ branch: props.branch, workDate: props.workDate, stage: "CLOSING" }} onRetro={back && front ? (gap) => {
-              void replenishZoneAction({
-                branchCode: props.branch, workDate: props.workDate, fromLocationCode: back.locationCode, toLocationCode: front.locationCode, itemId: line.itemId, qty: gap, actorSource: props.actorSource, brandLock: brand, autoReconciled: true, notes: "บันทึกเบิกเติมย้อนหลังจากยอดนับปิดร้าน",
-              }).then((saved) => {
-                if (saved.error || !saved.data.ok) toast.error(saved.error || "บันทึกเบิกย้อนหลังไม่สำเร็จ");
-                else toast.success("บันทึกเบิกเติมย้อนหลังแล้ว");
-                reload();
-              });
-            } : undefined} />
-          ))}
-          <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" disabled={busy || !front} onClick={() => front && save("CLOSING", board?.frontLines ?? [], front.locationCode)}>บันทึกยอดปิดหน้าร้าน</button>
-        </article>
-      )}
-      {props.warehouseOnly ? null : (
-        <article className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-semibold">คลังหลังร้านและวัสดุสิ้นเปลืองที่ถึงรอบคืนนี้</h3>
-            <label className="text-sm"><input type="checkbox" checked={showAll} onChange={(event) => setShowAll(event.target.checked)} /> แสดงรายการนอกรอบทั้งหมด</label>
-          </div>
-          {backLines.map((line) => <CountRow key={line.itemId} line={line} qty={qty} setQty={setQty} instant={{ branch: props.branch, workDate: props.workDate, stage: "CLOSING" }} />)}
-          <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" disabled={busy || !back} onClick={() => back && save("CLOSING", backLines, back.locationCode)}>บันทึกยอดหลังร้าน</button>
-        </article>
-      )}
-      {board?.warehouseDue || props.warehouseOnly ? (
-        <article className="space-y-2">
-          <h3 className="font-semibold">โกดัง {board?.locations.find((row) => row.zoneType === "WAREHOUSE")?.locationNameTh ?? ""}</h3>
-          {(board?.warehouseLines ?? []).map((line) => <CountRow key={line.itemId} line={line} qty={qty} setQty={setQty} instant={{ branch: props.branch, workDate: props.workDate, stage: "CLOSING" }} />)}
-          <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" disabled={busy} onClick={() => {
-            const warehouse = board?.locations.find((row) => row.zoneType === "WAREHOUSE");
-            if (warehouse) save("CYCLE_COUNT", board?.warehouseLines ?? [], warehouse.locationCode);
-          }}>บันทึกยอดโกดัง</button>
-        </article>
-      ) : <p className="text-sm text-slate-500">โกดังยังไม่ถึงรอบนับคืนนี้ — นับได้จากแท็บรอบนับในคลังสินค้า</p>}
+      <ZoneCountDesk branch={props.branch} workDate={props.workDate} brand={brand || "LUCKY_CUP"} staffName={props.staffName} stage="CLOSING" />
       {props.warehouseOnly ? null : (
         <article className="space-y-2">
           <EodWasteBreakdown breakdown={live.snapshot?.eodWaste ?? null} showCost={live.snapshot?.viewer.canViewCostPrice === true} />

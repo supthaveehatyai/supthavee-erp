@@ -14,6 +14,7 @@ import { ClosingWipBanner } from "@/components/fnb/closing-wip-banner";
 import { WipPanel } from "@/components/fnb/wip-panel";
 import { MenuSalesPanel } from "@/components/fnb/menu-sales-panel";
 import { PosShiftDesk } from "@/components/fnb/pos-shift-desk";
+import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
 import { SopBoard } from "@/components/fnb/sop-board";
 import { SectionPhotoDrawer } from "@/components/fnb/section-photo-drawer";
 import { ExecutiveInspector } from "@/components/fnb/executive-inspector";
@@ -217,6 +218,7 @@ export function OperationsWorkspace({
         </div>
       )}
       <ShortageOpsBanner brand={brand} workDate={workDate} />
+      <UomReviewBanner brand={brand} admin={superAdmin} />
       <LiveBranchProvider key={`${branch}|${workDate}`} branch={branch} workDate={workDate} shiftSlot={shiftSlot} pinSlot={sessionShift} showCrewChrome={!(superAdmin && viewMode === "EXECUTIVE_INSPECTOR")}>
       {superAdmin && viewMode === "EXECUTIVE_INSPECTOR" ? (
         <ExecutiveInspector brand={brand} workDate={workDate} branch={branch} stage={tab} onStage={setTab} onPickBranch={pickBranch} actorName={staffName} roster={<DualShiftRoster interactive={false} />} />

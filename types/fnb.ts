@@ -308,6 +308,7 @@ export type FnbItemRow = {
   is_front_back_checked: boolean;
   front_back_group: string | null;
   is_active: boolean;
+  is_uom_locked?: boolean;
   shelf_life_months: number | null;
   requires_expiry_tracking: boolean;
   alias_codes: string[];
@@ -1407,6 +1408,9 @@ export type FnbShiftHandoverInput = {
   deliveryDiscount?: number;
   storeManualDiscount?: number;
   noShiftWasteConfirmed?: boolean;
+  openingFloat?: number;
+  actualDrawerTotal?: number;
+  confirmHighDrawer?: boolean;
   menuLines: { raw_menu_name: string; cup_size: string; qty_sold: number; sales_amount: number; pos_category_name: string }[];
   note: string;
   overrideReason: string;
@@ -1439,6 +1443,9 @@ export type FnbLiveShiftClosing = {
   webappAmount: number;
   drawerTotal: number;
   cashHandover: number;
+  actualDrawer: number;
+  expectedDrawer: number;
+  handoverReturnReason: string;
   handoverStatus: string;
   handoverAcceptedByName: string;
   handoverAcceptedAt: string;

@@ -19,6 +19,12 @@ export async function submitShiftClosingAndMenuSalesAction(input: FnbShiftHandov
     if (locked) return result({ ok: false, createdMenus: 0 }, locked);
     const supervisor = gate.ctx.isSuperAdmin || gate.ctx.workspaceRole === "FNB_BRANCH_MANAGER";
     const override = supervisor && input.overrideReason.trim().length >= 3 ? input.overrideReason.trim() : "";
+    const float = input.openingFloat && input.openingFloat > 0 ? input.openingFloat : 1200;
+    const actualDrawer = input.shiftType === "MORNING" && input.actualDrawerTotal != null ? input.actualDrawerTotal : input.drawerTotal;
+    const expectedDrawer = float + input.cashPos;
+    if (input.shiftType === "MORNING" && actualDrawer > expectedDrawer + 900 && input.confirmHighDrawer !== true) {
+      return result({ ok: false, createdMenus: 0 }, `ยอดเงินในเก๊ะสูงกว่ายอดที่ควรมี ${Math.round(actualDrawer - expectedDrawer)} บาท กรุณายืนยันว่าไม่ได้บวกเงินทอนซ้ำ`);
+    }
     const saved = await callFnbRpc("submit_shift_closing_and_menu_sales_atomic", {
       p_branch_code: input.branchCode,
       p_work_date: input.workDate,
@@ -33,7 +39,7 @@ export async function submitShiftClosingAndMenuSalesAction(input: FnbShiftHandov
       p_lineman_input: input.lineman,
       p_grab_input: input.grab,
       p_webapp_input: input.webapp,
-      p_drawer_total_cash_counted: input.drawerTotal,
+      p_drawer_total_cash_counted: actualDrawer,
       p_cash_breakdown_json: input.breakdown,
       p_kshop_app_amount: input.kshopApp,
       p_lineman_app_amount: input.linemanApp,
@@ -65,6 +71,15 @@ export async function submitShiftClosingAndMenuSalesAction(input: FnbShiftHandov
       pos_store_manual_discount: input.storeManualDiscount ?? 0,
       no_shift_waste_confirmed: input.noShiftWasteConfirmed === true,
       closed_by_name: gate.displayActorName,
+      ...(input.shiftType === "MORNING" ? {
+        opening_float_amount: float,
+        expected_drawer_cash: expectedDrawer,
+        actual_drawer_total_cash: actualDrawer,
+        cash_counted_amount: Math.round((actualDrawer - float) * 100) / 100,
+        drawer_total_cash_counted: actualDrawer,
+        cash_handover_to_next_shift: Math.round((actualDrawer - float) * 100) / 100,
+        handover_status: "PENDING_HANDOVER",
+      } : {}),
     }).eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_type", input.shiftType);
     return result({ ok: true, createdMenus: num(body.auto_created_new_menus) });
   } catch (error) {
@@ -93,6 +108,59 @@ export async function acknowledgeMorningCashHandoverAction(input: FnbCashHandove
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "กดรับยอดเงินสดไม่สำเร็จ");
+  }
+}
+
+export async function returnMorningCashForFixAction(input: { branchCode: string; workDate: string; reason: string; brandLock: string | null }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const gate = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!gate.ok) return result({ ok: false }, gate.error);
+    if (input.reason.trim().length < 3) return result({ ok: false }, "ระบุสาเหตุที่ตีกลับอย่างน้อย 3 ตัวอักษร");
+    const db = schemaAdmin().schema("fnb");
+    const current = await db.from("shift_closings").select("id,handover_audit_trail_json,actual_drawer_total_cash").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_type", "MORNING").limit(1);
+    const row = asRows(current.data)[0];
+    if (!row) return result({ ok: false }, "ยังไม่มียอดกะเช้าให้ตีกลับ");
+    const trail = Array.isArray(row.handover_audit_trail_json) ? row.handover_audit_trail_json : [];
+    const updated = await db.from("shift_closings").update({
+      handover_status: "RETURNED_FOR_FIX",
+      handover_return_reason: input.reason.trim(),
+      handover_returned_by_name: gate.displayActorName,
+      handover_returned_at: new Date().toISOString(),
+      handover_audit_trail_json: [...trail, { at: new Date().toISOString(), by: gate.displayActorName, action: "RETURNED_FOR_FIX", reason: input.reason.trim(), actual: num(row.actual_drawer_total_cash) }],
+    }).eq("id", text(row.id));
+    if (updated.error) return result({ ok: false }, updated.error.message || "ตีกลับยอดกะเช้าไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "ตีกลับยอดกะเช้าไม่สำเร็จ");
+  }
+}
+
+export async function resubmitMorningDrawerAction(input: { branchCode: string; workDate: string; actualDrawer: number; openingFloat: number; cashPos: number; brandLock: string | null }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const gate = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!gate.ok) return result({ ok: false }, gate.error);
+    const float = input.openingFloat > 0 ? input.openingFloat : 1200;
+    const expected = float + input.cashPos;
+    const salesCash = Math.round((input.actualDrawer - float) * 100) / 100;
+    const db = schemaAdmin().schema("fnb");
+    const current = await db.from("shift_closings").select("id,handover_audit_trail_json").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_type", "MORNING").limit(1);
+    const row = asRows(current.data)[0];
+    if (!row) return result({ ok: false }, "ยังไม่มียอดกะเช้าให้ส่งใหม่");
+    const trail = Array.isArray(row.handover_audit_trail_json) ? row.handover_audit_trail_json : [];
+    const updated = await db.from("shift_closings").update({
+      opening_float_amount: float,
+      expected_drawer_cash: expected,
+      actual_drawer_total_cash: input.actualDrawer,
+      cash_counted_amount: salesCash,
+      drawer_total_cash_counted: input.actualDrawer,
+      cash_handover_to_next_shift: salesCash,
+      handover_status: "PENDING_HANDOVER",
+      handover_audit_trail_json: [...trail, { at: new Date().toISOString(), by: gate.displayActorName, action: "RESUBMIT_PENDING_HANDOVER", actual: input.actualDrawer, expected }],
+    }).eq("id", text(row.id));
+    if (updated.error) return result({ ok: false }, updated.error.message || "ส่งยอดที่แก้แล้วไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "ส่งยอดที่แก้แล้วไม่สำเร็จ");
   }
 }
 

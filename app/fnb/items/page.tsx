@@ -21,7 +21,7 @@ export default async function FnbItemsPage({
   return (
     <div className={`space-y-4 ${fnbToneClass(brand)}`}>
       <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} /></Suspense>
-      <ItemsWorkspace items={items} packs={listed.data.packs.filter((pack) => itemIds.has(pack.item_id))} initialTab={params.tab ?? ""} brand={brand} />
+      <ItemsWorkspace items={items} packs={listed.data.packs.filter((pack) => itemIds.has(pack.item_id))} initialTab={params.tab ?? ""} brand={brand} admin={ctx.isSuperAdmin} />
     </div>
   );
 }

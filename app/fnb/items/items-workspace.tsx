@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { OpenShelfLifePanel } from "@/components/fnb/open-shelf-life-panel";
+import { UomLadderModal } from "@/components/fnb/uom-ladder-modal";
+import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
 import { commitFnbPriceExcelAction, previewFnbPriceExcelAction, saveFnbItemAction, saveFnbVendorPackAction, uploadFnbItemPhotoAction } from "@/lib/actions/fnb-items";
 import { dateStampMode, shelfLifeLabel, shelfLifeUnit } from "@/lib/utils/fnb-expiry";
 import { itemMatches } from "@/lib/fnb/item-search";
@@ -11,7 +13,7 @@ import { FNB_BACKROOM_SCHEDULE_LABEL, FNB_BACKROOM_SCHEDULES, FNB_CATEGORY_LABEL
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
 
-export function ItemsWorkspace({ items, packs, initialTab = "items", brand }: { items: FnbItemRow[]; packs: FnbVendorPackRow[]; initialTab?: string; brand: "LUCKY_CUP" | "CHATORN" }) {
+export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admin = false }: { items: FnbItemRow[]; packs: FnbVendorPackRow[]; initialTab?: string; brand: "LUCKY_CUP" | "CHATORN"; admin?: boolean }) {
   const [tab, setTab] = useState(initialTab === "shelf" ? "shelf" : "items");
   const [category, setCategory] = useState("ALL");
   const [selected, setSelected] = useState(items[0]?.id ?? "");
@@ -38,6 +40,8 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand }: { 
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold text-slate-900">วัตถุดิบหลายแหล่งซื้อ</h1>
+      <UomReviewBanner brand={brand} admin={admin} />
+      {item ? <UomItemButton item={item} brand={brand} admin={admin} /> : null}
       {message ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{message}</p> : null}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "items" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("items")}>รายการวัตถุดิบ</button>
@@ -348,5 +352,15 @@ function PackForm({
       </div>
       <button className="rounded-md bg-[var(--fnb-brand)] px-4 py-2 text-sm text-white" disabled={pending}>เพิ่มแหล่งซื้อ</button>
     </form>
+  );
+}
+
+function UomItemButton(props: { item: FnbItemRow; brand: "LUCKY_CUP" | "CHATORN"; admin: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => setOpen(true)}>{props.item.is_uom_locked && !props.admin ? "🔒 ล็อกหน่วยนับมาตรฐานแล้ว" : "⚙️ ตั้งค่า/แก้หน่วยนับ"}</button>
+      {open ? <UomLadderModal brand={props.brand} branch="" itemId={props.item.id} code={props.item.short_code} name={props.item.name_th} countUom={props.item.count_uom} recipeUom={props.item.recipe_uom} recipePer={props.item.recipe_per_count_uom} locked={props.item.is_uom_locked === true} admin={props.admin} onClose={() => setOpen(false)} onSaved={() => setOpen(false)} /> : null}
+    </>
   );
 }

@@ -7,6 +7,7 @@ import { Package, RotateCcw, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { BranchPills, fnbBranchStorageKey, useStoredBranch } from "@/components/fnb/branch-pills";
+import { ZoneCountDesk } from "@/components/fnb/zone-count-desk";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import { ItemSlideShowPreview } from "@/components/fnb/item-slide-show";
 import { emptyExpiryLot, MfdExpiryLotEditor, resolvedExpiry, type ExpiryLotDraft } from "@/components/fnb/mfd-expiry-lot-editor";
@@ -223,7 +224,8 @@ export function InventoryWorkspace({
       {message ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{message}</p> : null}
       <FnbStockCardSheet open={sheetOpen} onOpenChange={setSheetOpen} branch={branch} itemId={cardItem} category={items.find((item) => item.id === cardItem)?.item_category || overview?.items.find((item) => item.item_id === cardItem)?.item_category || ""} zones={zones} fromDate={ledgerFrom} toDate={ledgerTo} />
       {tab === "work" && lens === "executive" ? <ExecutiveOverview overview={overview} zones={zones} zoneRows={zoneRows} showCost={showCost} fromDate={ledgerFrom} toDate={ledgerTo} onDates={(from, to) => { setLedgerFrom(from); setLedgerTo(to); }} onOpen={(itemId) => { setCardItem(itemId); setSheetOpen(true); }} /> : null}
-      {tab === "work" && lens === "count" ? (
+      {tab === "work" && lens === "count" ? <ZoneCountDesk branch={branch} workDate={workDate} brand={brand} staffName={actorName} stage="CLOSING" admin={showCost} /> : null}
+      {false ? (
         <section className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" className={`rounded-full px-3 py-1 text-sm ${view === "focus" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setView("focus")}>🎯 โหมดนับทีละ 1 รายการ</button>
