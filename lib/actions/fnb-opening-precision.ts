@@ -1,5 +1,6 @@
 "use server";
 
+import { addFnbCalendarDays, correctOpenedExpiry, formatFnbDateYYMMDD, positiveShelfDays } from "@/lib/fnb/date-format";
 import { dbHeadType, headWarning, isSyrupHead, readingsFromCalibration, standardEquipmentHeads, syrupToleranceG } from "@/lib/fnb/equipment-heads";
 import { resolveFnbActor } from "@/lib/fnb/actor";
 import { callFnbRpc } from "@/lib/fnb/rpc";
@@ -9,9 +10,7 @@ import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
 import type { FnbActionResult, FnbEquipmentHead, FnbEquipmentReading } from "@/types/fnb";
 
 function addDays(iso: string, days: number): string {
-  const date = new Date(`${iso}T12:00:00+07:00`);
-  date.setDate(date.getDate() + days);
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(date);
+  return addFnbCalendarDays(iso, positiveShelfDays(days, 0));
 }
 
 function daysBetween(from: string, to: string): number {
@@ -393,8 +392,8 @@ export async function confirmSauceLotAction(input: {
     const config = configRow.data as Record<string, unknown> | null;
     const item = await db.from("items").select("short_code").eq("id", input.itemId).maybeSingle();
     if (text((item.data as { short_code?: string } | null)?.short_code) === "LEM") return result(blank, "เลมอนสดไม่อยู่ในหมวดซอสหน้าบาร์");
-    const openedDays = config ? num(config.opened_shelf_life_days) || 7 : 7;
-    const unopenedDays = config ? num(config.unopened_shelf_life_days) || openedDays : openedDays;
+    const openedDays = positiveShelfDays(config?.opened_shelf_life_days, 7);
+    const unopenedDays = positiveShelfDays(config?.unopened_shelf_life_days, openedDays);
     const active = await db.from("bar_active_sauce_lots").select("*").eq("branch_code", input.branchCode).eq("item_id", input.itemId).eq("lot_status", "ACTIVE").limit(1);
     const lot = asRows(active.data)[0] ?? null;
     const today = input.workDate || todayBangkok();
@@ -566,12 +565,14 @@ export async function confirmSauceLotAction(input: {
   }
 }
 
-export async function syncBarSauceLotFromIssue(input: { branchCode: string; brandCode: string; itemId: string; workDate: string; actorName: string; actorId: string }): Promise<void> {
+export async function syncBarSauceLotFromIssue(input: { branchCode: string; brandCode: string; itemId: string; workDate: string; actorName: string; actorId: string }): Promise<string> {
   const db = schemaAdmin().schema("fnb");
-  const config = await db.from("bar_sauce_configs").select("opened_shelf_life_days,container_unit_label,qty_base_per_container").eq("item_id", input.itemId).eq("is_active", true).limit(1);
-  const row = asRows(config.data)[0];
-  if (!row) return;
-  const days = num(row.opened_shelf_life_days) || 1;
+  const config = await db.from("bar_sauce_configs").select("brand_code,opened_shelf_life_days,container_unit_label,qty_base_per_container").eq("item_id", input.itemId).eq("is_active", true).limit(8);
+  const rows = asRows(config.data);
+  const row = rows.find((item) => text(item.brand_code) === input.brandCode && positiveShelfDays(item.opened_shelf_life_days) > 0) ?? rows.find((item) => positiveShelfDays(item.opened_shelf_life_days) > 0);
+  if (!row) return "";
+  const days = positiveShelfDays(row.opened_shelf_life_days);
+  if (days <= 0) return "";
   const expires = addDays(input.workDate, days);
   const current = await db.from("bar_active_sauce_lots").select("id").eq("branch_code", input.branchCode).eq("item_id", input.itemId).eq("lot_status", "ACTIVE").limit(5);
   for (const lot of asRows(current.data)) {
@@ -591,12 +592,36 @@ export async function syncBarSauceLotFromIssue(input: { branchCode: string; bran
     opened_by_name: input.actorName,
     opened_by_user_id: input.actorId || null,
   });
+  const sticker = `หมดอายุ ${formatFnbDateYYMMDD(expires)}`;
+  const batches = await db.from("bar_wip_batches").select("id,created_at").eq("branch_code", input.branchCode).eq("item_id", input.itemId).eq("work_date", input.workDate).eq("batch_kind", "OPEN_ITEM").limit(20);
+  const latest = asRows(batches.data).sort((left, right) => text(right.created_at).localeCompare(text(left.created_at)))[0];
+  if (latest) {
+    await db.from("bar_wip_batches").update({
+      expires_at: `${expires}T16:59:59+07:00`,
+      sticker_label_text: sticker,
+      shelf_life_mode: "DAYS_AFTER_OPEN",
+    }).eq("id", text(latest.id));
+  }
+  return expires;
 }
 
 export async function sauceLotsForBoard(branchCode: string, brandCode: string, workDate: string): Promise<{ itemId: string; openedDate: string; expiresDate: string; daysLeft: number; expired: boolean; lotId: string; openMode: string }[]> {
-  const listed = await schemaAdmin().schema("fnb").from("bar_active_sauce_lots").select("id,item_id,opened_date,bar_expires_date,lot_status,open_mode").eq("branch_code", branchCode).eq("lot_status", "ACTIVE").limit(40);
+  const db = schemaAdmin().schema("fnb");
+  const [listed, configs] = await Promise.all([
+    db.from("bar_active_sauce_lots").select("id,item_id,opened_date,bar_expires_date,lot_status,open_mode").eq("branch_code", branchCode).eq("lot_status", "ACTIVE").limit(40),
+    db.from("bar_sauce_configs").select("item_id,brand_code,opened_shelf_life_days").eq("is_active", true).limit(80),
+  ]);
+  const daysByItem = new Map<string, number>();
+  for (const row of asRows(configs.data)) {
+    const days = positiveShelfDays(row.opened_shelf_life_days);
+    const itemId = text(row.item_id);
+    const current = daysByItem.get(itemId) ?? 0;
+    if (text(row.brand_code) === brandCode && days > 0) daysByItem.set(itemId, days);
+    else if (days > current) daysByItem.set(itemId, days);
+  }
   return asRows(listed.data).map((row) => {
-    const expires = text(row.bar_expires_date);
+    const itemId = text(row.item_id);
+    const expires = correctOpenedExpiry(text(row.opened_date), text(row.bar_expires_date), daysByItem.get(itemId) ?? 0);
     return {
       itemId: text(row.item_id),
       lotId: text(row.id),

@@ -1,0 +1,284 @@
+"use server";
+
+import { resolveFnbActor } from "@/lib/fnb/actor";
+import { addFnbCalendarDays } from "@/lib/fnb/date-format";
+import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
+import { posSoldQtyByItem } from "@/lib/fnb/pos-sold";
+import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
+import { schemaAdmin, type SchemaTable } from "@/lib/holding/schema-db";
+import type { FnbActionResult, FnbClosingCabinet, FnbClosingCountMode, FnbClosingSaveStatus, FnbClosingShowcaseBoard, FnbClosingShowcaseItem } from "@/types/fnb";
+
+const GROUPS: { code: FnbClosingCabinet; title: string; mode: FnbClosingCountMode }[] = [
+  { code: "BAKERY_SHOWCASE", title: "🥐 ตู้แช่โชว์เบเกอรี่", mode: "PIECE_RECONCILE" },
+  { code: "ICE_CREAM_FREEZER", title: "🍦 ตู้แช่แข็งไอศกรีม", mode: "FULL_BOX_PAR_CHECK" },
+  { code: "PREMIUM_SHELF", title: "🎁 ชั้นโชว์ของพรีเมียม", mode: "PIECE_RECONCILE" },
+];
+
+const REASONS = new Set(["FORGOT_MIDDAY_RESTOCK_LOG", "FORGOT_WASTE_LOG", "REMADE_OR_SAMPLE", "UNEXPLAINED_SHRINKAGE"]);
+
+function blankBoard(): FnbClosingShowcaseBoard {
+  return { posFinalized: false, groups: GROUPS.map((group) => ({ code: group.code, title: group.title, items: [] })) };
+}
+
+async function movement(branchCode: string, workDate: string) {
+  const db = schemaAdmin().schema("fnb");
+  const yesterday = addFnbCalendarDays(workDate, -1);
+  const [locations, openings, transfers, writeOffs, prior, afternoon, sold] = await Promise.all([
+    db.from("storage_locations").select("location_code,zone_type").eq("branch_code", branchCode).eq("is_active", true).limit(20),
+    db.from("zone_stock_counts").select("item_id,location_code,counted_qty,count_stage").eq("branch_code", branchCode).eq("count_date", workDate).eq("count_stage", "OPENING").limit(2000),
+    db.from("internal_zone_transfers").select("item_id,to_location_code,qty_in_count_uom,notes").eq("branch_code", branchCode).eq("work_date", workDate).limit(500),
+    db.from("item_write_offs").select("item_id,qty_in_count_uom").eq("branch_code", branchCode).eq("work_date", workDate).limit(500),
+    db.from("daily_shelf_checks").select("item_id,actual_closing_front_qty").eq("branch_code", branchCode).eq("check_date", yesterday).limit(500),
+    db.from("shift_closings").select("id,verification_status").eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", "AFTERNOON").maybeSingle(),
+    posSoldQtyByItem(branchCode, workDate),
+  ]);
+  const front = asRows(locations.data).find((row) => text(row.zone_type) === "FRONT_DISPLAY");
+  const frontCode = text(front?.location_code);
+  const opening = new Map<string, number>();
+  for (const row of asRows(openings.data)) {
+    if (frontCode && text(row.location_code) !== frontCode) continue;
+    opening.set(text(row.item_id), num(row.counted_qty));
+  }
+  for (const row of asRows(prior.data)) {
+    const itemId = text(row.item_id);
+    if (!opening.has(itemId) && row.actual_closing_front_qty != null) opening.set(itemId, num(row.actual_closing_front_qty));
+  }
+  const restock = new Map<string, number>();
+  for (const row of asRows(transfers.data)) {
+    if (text(row.notes).startsWith("CANCELLED|")) continue;
+    if (frontCode && text(row.to_location_code) !== frontCode) continue;
+    const itemId = text(row.item_id);
+    restock.set(itemId, (restock.get(itemId) ?? 0) + num(row.qty_in_count_uom));
+  }
+  const waste = new Map<string, number>();
+  for (const row of asRows(writeOffs.data)) {
+    const itemId = text(row.item_id);
+    waste.set(itemId, (waste.get(itemId) ?? 0) + num(row.qty_in_count_uom));
+  }
+  const shift = afternoon.data as { id?: string; verification_status?: string } | null;
+  const status = text(shift?.verification_status).toUpperCase();
+  const posFinalized = Boolean(shift?.id) && (status === "PENDING_CO_WORKER" || status === "PENDING_MANAGER_SOLO" || status === "VERIFIED_BY_CO_WORKER");
+  return { frontCode, opening, restock, waste, sold, posFinalized };
+}
+
+function itemOf(row: Record<string, unknown>, move: Awaited<ReturnType<typeof movement>>, saved: Record<string, unknown> | undefined): FnbClosingShowcaseItem {
+  const itemId = text(row.id);
+  const mode: FnbClosingCountMode = text(row.closing_count_mode) === "FULL_BOX_PAR_CHECK" ? "FULL_BOX_PAR_CHECK" : "PIECE_RECONCILE";
+  const opening = move.opening.get(itemId) ?? 0;
+  const restock = move.restock.get(itemId) ?? 0;
+  const sold = move.sold.get(itemId) ?? 0;
+  const waste = move.waste.get(itemId) ?? 0;
+  const expected = mode === "FULL_BOX_PAR_CHECK" ? opening : opening + restock - sold - waste;
+  const actual = saved && saved.actual_closing_front_qty != null ? num(saved.actual_closing_front_qty) : null;
+  return {
+    itemId,
+    code: text(row.short_code),
+    name: text(row.name_th),
+    imageUrl: text(row.image_url) || (Array.isArray(row.image_urls) ? text(row.image_urls[0]) : ""),
+    unitLabel: mode === "FULL_BOX_PAR_CHECK" ? (text(row.carton_uom_label) || "กล่องเต็ม") : (text(row.count_uom) || "ชิ้น"),
+    mode,
+    opening,
+    restock,
+    sold,
+    waste,
+    expected,
+    actual,
+    recountAttempts: num(saved?.recount_attempts),
+    reasonCode: text(saved?.variance_reason_code),
+    note: text(saved?.variance_note),
+  };
+}
+
+export async function listClosingShowcaseAction(branchCode: string, workDate: string, actorSource: string, brandLock: string): Promise<FnbActionResult<FnbClosingShowcaseBoard>> {
+  try {
+    const actor = await resolveFnbActor({ actorSource, brandLock, branchCode });
+    if (!actor.ok) return result(blankBoard(), actor.error);
+    const db = schemaAdmin().schema("fnb");
+    const [items, checks, move] = await Promise.all([
+      db.from("items").select("id,short_code,name_th,count_uom,carton_uom_label,image_url,image_urls,closing_cabinet_group,closing_count_mode,brand_scope,display_walk_order").eq("is_active", true).limit(800),
+      db.from("daily_shelf_checks").select("item_id,actual_closing_front_qty,recount_attempts,variance_reason_code,variance_note").eq("branch_code", branchCode).eq("check_date", workDate).limit(500),
+      movement(branchCode, workDate),
+    ]);
+    if (items.error) return fail(blankBoard(), items.error, "อ่านตู้ปิดร้านไม่สำเร็จ");
+    const saved = new Map(asRows(checks.data).map((row) => [text(row.item_id), row]));
+    const brand = actor.actor.brandCode || brandLock;
+    const catalog = asRows(items.data).filter((row) => {
+      const group = text(row.closing_cabinet_group);
+      if (!group) return false;
+      const scope = text(row.brand_scope);
+      return !brand || !scope || scope === brand || scope === "ALL";
+    });
+    return result({
+      posFinalized: move.posFinalized,
+      groups: GROUPS.map((group) => ({
+        code: group.code,
+        title: group.title,
+        items: catalog
+          .filter((row) => text(row.closing_cabinet_group) === group.code)
+          .sort((left, right) => num(left.display_walk_order) - num(right.display_walk_order) || text(left.short_code).localeCompare(text(right.short_code)))
+          .map((row) => itemOf(row, move, saved.get(text(row.id)))),
+      })),
+    });
+  } catch (error) {
+    return caught(blankBoard(), error, "อ่านตู้ปิดร้านไม่สำเร็จ");
+  }
+}
+
+export async function saveClosingShowcaseItemAction(input: {
+  branchCode: string;
+  workDate: string;
+  itemId: string;
+  actualQty: number;
+  actorSource: string;
+  brandLock: string;
+  reasonCode?: string;
+  note?: string;
+}): Promise<FnbActionResult<{ ok: boolean; status: FnbClosingSaveStatus; recountAttempts: number }>> {
+  const blank = { ok: false, status: "WAITING_POS" as FnbClosingSaveStatus, recountAttempts: 0 };
+  try {
+    const actor = await resolveFnbActor({ actorSource: input.actorSource, brandLock: input.brandLock, branchCode: input.branchCode });
+    if (!actor.ok) return result(blank, actor.error);
+    const locked = await fnbMonthLockMessage(input.branchCode, input.workDate, input.brandLock);
+    if (locked) return result(blank, locked);
+    const actual = Math.round(Number(input.actualQty) * 100) / 100;
+    if (!Number.isFinite(actual) || actual < 0) return result(blank, "กรอกยอดนับจริงที่เป็นตัวเลข");
+    const db = schemaAdmin().schema("fnb");
+    const itemRow = await db.from("items").select("id,closing_cabinet_group,closing_count_mode,count_uom").eq("id", input.itemId).maybeSingle();
+    const item = itemRow.data as Record<string, unknown> | null;
+    if (!item || !text(item.closing_cabinet_group)) return result(blank, "สินค้านี้ไม่ได้อยู่ในตู้ปิดร้าน");
+    const mode = text(item.closing_count_mode) === "FULL_BOX_PAR_CHECK" ? "FULL_BOX_PAR_CHECK" : "PIECE_RECONCILE";
+    const move = await movement(input.branchCode, input.workDate);
+    const opening = move.opening.get(input.itemId) ?? 0;
+    const restock = move.restock.get(input.itemId) ?? 0;
+    const sold = move.sold.get(input.itemId) ?? 0;
+    const waste = move.waste.get(input.itemId) ?? 0;
+    const expected = mode === "FULL_BOX_PAR_CHECK" ? opening : opening + restock - sold - waste;
+    const found = await db.from("daily_shelf_checks").select("id,recount_attempts,actual_closing_front_qty").eq("branch_code", input.branchCode).eq("check_date", input.workDate).eq("item_id", input.itemId).maybeSingle();
+    if (found.error) return fail(blank, found.error, "บันทึกยอดนับไม่สำเร็จ");
+    const current = found.data as Record<string, unknown> | null;
+    const attempts = num(current?.recount_attempts);
+    const mismatch = mode === "PIECE_RECONCILE" && move.posFinalized && actual !== expected;
+    const blind = input.actorSource === "liff";
+    const reason = text(input.reasonCode);
+    if (mismatch && blind && attempts === 0) {
+      const written = await writeCheck({ db, current, input, actorName: actor.actor.name, mode, group: text(item.closing_cabinet_group), opening, restock, sold, waste, expected, actual, attempts: 1, posFinalized: true, reason: "", note: "" });
+      if (written) return fail(blank, written, "บันทึกยอดนับไม่สำเร็จ");
+      return result({ ok: true, status: "RECOUNT", recountAttempts: 1 });
+    }
+    if (mismatch && blind && !REASONS.has(reason)) {
+      return result({ ok: true, status: "NEED_REASON", recountAttempts: Math.max(attempts, 1) });
+    }
+    const nextAttempts = mismatch ? Math.max(attempts, 1) : attempts;
+    const written = await writeCheck({
+      db,
+      current,
+      input,
+      actorName: actor.actor.name,
+      mode,
+      group: text(item.closing_cabinet_group),
+      opening,
+      restock,
+      sold,
+      waste,
+      expected,
+      actual,
+      attempts: nextAttempts,
+      posFinalized: move.posFinalized,
+      reason: mismatch && REASONS.has(reason) ? reason : "",
+      note: text(input.note),
+    });
+    if (written) return fail(blank, written, "บันทึกยอดนับไม่สำเร็จ");
+    const existingZone = move.frontCode
+      ? await db.from("zone_stock_counts").select("id").eq("branch_code", input.branchCode).eq("location_code", move.frontCode).eq("count_date", input.workDate).eq("count_stage", "CLOSING").eq("item_id", input.itemId).maybeSingle()
+      : { data: null, error: null };
+    if (move.frontCode && !existingZone.error) {
+      const zoneId = text((existingZone.data as { id?: string } | null)?.id);
+      const zonePayload = {
+        branch_code: input.branchCode,
+        location_code: move.frontCode,
+        item_id: input.itemId,
+        count_date: input.workDate,
+        count_stage: "CLOSING",
+        counted_qty: actual,
+        expected_qty: expected,
+        opening_qty_ref: opening,
+        replenished_in_qty: restock,
+        pos_sold_qty: sold,
+        shrinkage_diff_qty: expected - actual,
+        staff_name: actor.actor.name,
+        count_uom: text(item.count_uom) || "ชิ้น",
+      };
+      const zoneWritten = zoneId
+        ? await db.from("zone_stock_counts").update(zonePayload).eq("id", zoneId)
+        : await db.from("zone_stock_counts").insert(zonePayload);
+      if (zoneWritten.error) return fail(blank, zoneWritten.error, "บันทึกยอดนับไม่สำเร็จ");
+    }
+    if (mode === "FULL_BOX_PAR_CHECK") return result({ ok: true, status: "BOX_SAVED", recountAttempts: nextAttempts });
+    if (!move.posFinalized) return result({ ok: true, status: "WAITING_POS", recountAttempts: nextAttempts });
+    if (!mismatch) return result({ ok: true, status: "MATCHED", recountAttempts: nextAttempts });
+    return result({ ok: true, status: "LOGGED", recountAttempts: nextAttempts });
+  } catch (error) {
+    return caught(blank, error, "บันทึกยอดนับไม่สำเร็จ");
+  }
+}
+
+async function writeCheck(input: {
+  db: { from: (table: string) => SchemaTable };
+  current: Record<string, unknown> | null;
+  input: { branchCode: string; workDate: string; itemId: string };
+  actorName: string;
+  mode: string;
+  group: string;
+  opening: number;
+  restock: number;
+  sold: number;
+  waste: number;
+  expected: number;
+  actual: number;
+  attempts: number;
+  posFinalized: boolean;
+  reason: string;
+  note: string;
+}): Promise<{ message?: string } | null> {
+  const payload = {
+    branch_code: input.input.branchCode,
+    check_date: input.input.workDate,
+    staff_name: input.actorName,
+    item_id: input.input.itemId,
+    sold_qty: input.sold,
+    front_qty: input.actual,
+    cabinet_group: input.group,
+    count_mode: input.mode,
+    opening_front_qty: input.opening,
+    midday_restock_qty: input.restock,
+    pos_sold_qty: input.sold,
+    waste_discard_qty: input.waste,
+    expected_closing_qty: input.expected,
+    actual_closing_front_qty: input.actual,
+    is_pos_finalized: input.posFinalized,
+    recount_attempts: input.attempts,
+    variance_reason_code: input.reason || null,
+    variance_note: input.note || null,
+    counted_by_name: input.actorName,
+    updated_at: new Date().toISOString(),
+  };
+  const written = input.current?.id
+    ? await input.db.from("daily_shelf_checks").update(payload).eq("id", text(input.current.id))
+    : await input.db.from("daily_shelf_checks").insert({ ...payload, back_qty: 0 });
+  return written.error;
+}
+
+export async function listOvernightCarryAction(branchCode: string, workDate: string, actorSource: string, brandLock: string): Promise<FnbActionResult<{ itemId: string; nightQty: number }[]>> {
+  try {
+    const actor = await resolveFnbActor({ actorSource, brandLock, branchCode });
+    if (!actor.ok) return result([], actor.error);
+    const listed = await schemaAdmin().schema("fnb").from("daily_shelf_checks").select("item_id,actual_closing_front_qty").eq("branch_code", branchCode).eq("check_date", addFnbCalendarDays(workDate, -1)).limit(500);
+    if (listed.error) return fail([], listed.error, "อ่านยอดปิดร้านเมื่อคืนไม่สำเร็จ");
+    return result(asRows(listed.data).flatMap((row) => {
+      if (row.actual_closing_front_qty == null) return [];
+      return [{ itemId: text(row.item_id), nightQty: num(row.actual_closing_front_qty) }];
+    }));
+  } catch (error) {
+    return caught([], error, "อ่านยอดปิดร้านเมื่อคืนไม่สำเร็จ");
+  }
+}

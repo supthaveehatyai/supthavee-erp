@@ -115,7 +115,7 @@ export const FNB_WRITE_OFF_REASONS = [
   { code: "STAFF_HANDLING_DROP", label: "ตกหล่น / เสียหายระหว่างทำงานหน้าร้าน" },
 ] as const;
 export const FNB_SAUCE_OPEN_DAYS: Record<string, number> = {
-  SB: 2, MB: 5, CS: 6, BS: 14, PF: 4, PS: 4, X: 9, CJ: 6, WMK: 3, CW: 1, CWT: 1, CMK: 1,
+  SB: 2, MB: 5, CS: 6, BS: 14, PF: 4, PS: 4, X: 9, CJ: 6, WMK: 3, CW: 1, CWT: 1, CMK: 1, MP: 15,
 };
 export const FNB_PREP_BASES = [
   { code: "JT", yieldMl: 1950, label: "น้ำชามะลิ JT" },
@@ -979,7 +979,51 @@ export type FnbInspectorOpeningCard = {
   at: string;
   lines: string[];
   zeroNote: string;
+  zeroNames?: string[];
   photos: { url: string; caption: string }[];
+};
+
+export type FnbClosingCabinet = "BAKERY_SHOWCASE" | "ICE_CREAM_FREEZER" | "PREMIUM_SHELF";
+export type FnbClosingCountMode = "PIECE_RECONCILE" | "FULL_BOX_PAR_CHECK";
+export type FnbClosingSaveStatus = "WAITING_POS" | "MATCHED" | "RECOUNT" | "NEED_REASON" | "LOGGED" | "BOX_SAVED";
+
+export type FnbClosingShowcaseItem = {
+  itemId: string;
+  code: string;
+  name: string;
+  imageUrl: string;
+  unitLabel: string;
+  mode: FnbClosingCountMode;
+  opening: number;
+  restock: number;
+  sold: number;
+  waste: number;
+  expected: number;
+  actual: number | null;
+  recountAttempts: number;
+  reasonCode: string;
+  note: string;
+};
+
+export type FnbClosingShowcaseGroup = {
+  code: FnbClosingCabinet;
+  title: string;
+  items: FnbClosingShowcaseItem[];
+};
+
+export type FnbClosingShowcaseBoard = {
+  posFinalized: boolean;
+  groups: FnbClosingShowcaseGroup[];
+};
+
+export type FnbShowcaseMove = {
+  id: string;
+  itemId: string;
+  item: string;
+  qty: number;
+  at: string;
+  staff: string;
+  cancelled: boolean;
 };
 
 export type FnbInspectorReportPhoto = { group: string; url: string };
@@ -1105,7 +1149,7 @@ export type FnbInspectorDetail = {
   wip: { label: string; portion: string; staff: string; at: string; sticker: string; photos: string[] }[];
   prepRows: { id: string; label: string; portion: string; yieldLabel: string; qtyLabel: string; sourceRefType: string; staff: string; at: string; badge: string; photos: string[] }[];
   openRows: { id: string; label: string; qtyLabel: string; badge: string; expiryLabel: string; sourceRefType: string; staff: string; at: string; photos: string[] }[];
-  replenishments: { item: string; qty: number; at: string; staff: string; photo: string }[];
+  replenishments: FnbShowcaseMove[];
   writeOffs: { id: string; item: string; reason: string; qty: number; shift: string; cost: number; staff: string; at: string; photos: string[] }[];
   voidedWip: FnbInspectorVoidRow[];
   remakes: FnbInspectorRemake[];

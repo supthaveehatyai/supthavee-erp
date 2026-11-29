@@ -1,6 +1,7 @@
 "use server";
 
 import { resolveFnbActor } from "@/lib/fnb/actor";
+import { correctOpenedExpiry, formatFnbDateYYMMDD, positiveShelfDays } from "@/lib/fnb/date-format";
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
@@ -206,6 +207,17 @@ export async function listWipBoardAction(input: {
       batch: mapBatch(row, text(row.prep_base_code) ? baseNames.get(text(row.prep_base_code)) || text(row.prep_base_code) : names.get(text(row.item_id)) || "วัตถุดิบ"),
     }));
     const ruled = new Set(asRows(rules.data).map((row) => text(row.item_id)));
+    const [sauceLots, sauceConfigs] = await Promise.all([
+      db.from("bar_active_sauce_lots").select("item_id,opened_date,bar_expires_date").eq("branch_code", input.branch_code).eq("lot_status", "ACTIVE").limit(40),
+      db.from("bar_sauce_configs").select("item_id,opened_shelf_life_days").eq("is_active", true).limit(80),
+    ]);
+    const sauceDays = new Map(asRows(sauceConfigs.data).map((row) => [text(row.item_id), positiveShelfDays(row.opened_shelf_life_days)]));
+    const sauceExpiry = new Map(asRows(sauceLots.data).map((row) => [text(row.item_id), correctOpenedExpiry(text(row.opened_date), text(row.bar_expires_date), sauceDays.get(text(row.item_id)) ?? 0)]));
+    const withSauceExpiry = (batch: FnbWipBatchRow): FnbWipBatchRow => {
+      const expires = batch.item_id ? sauceExpiry.get(batch.item_id) : "";
+      if (!expires) return batch;
+      return { ...batch, expires_at: `${expires}T16:59:59+07:00`, shelf_life_mode: batch.shelf_life_mode === "HOURS_AFTER_OPEN" ? batch.shelf_life_mode : "DAYS_AFTER_OPEN" };
+    };
     return result({
       bases: brandBases
         .map((row) => ({ base_code: text(row.base_code), base_name_th: text(row.base_name_th), yield_qty_ml: num(row.yield_qty_ml), sort_order: num(row.sort_order), availability_mode: text(row.availability_mode) || "AVAILABLE", shortage_pause_note: text(row.shortage_pause_note) }))
@@ -228,7 +240,7 @@ export async function listWipBoardAction(input: {
           prep_yield_pct: num(row.prep_yield_pct) || 80,
         })),
       brews: rows.filter((row) => row.batch.batch_kind === "PREP_BASE" && row.work_date === input.work_date).map((row) => row.batch),
-      containers: rows.filter((row) => row.batch.batch_status === "ACTIVE" && (row.batch.shelf_life_mode === "HOURS_AFTER_OPEN" || row.batch.shelf_life_mode === "DAYS_AFTER_OPEN")).map((row) => row.batch),
+      containers: rows.filter((row) => row.batch.batch_status === "ACTIVE" && (row.batch.shelf_life_mode === "HOURS_AFTER_OPEN" || row.batch.shelf_life_mode === "DAYS_AFTER_OPEN" || (row.batch.item_id != null && sauceExpiry.has(row.batch.item_id)))).map((row) => withSauceExpiry(row.batch)),
     });
   } catch (error) {
     return caught(empty, error, "อ่านงานขึ้นบาร์ไม่สำเร็จ");
@@ -267,9 +279,10 @@ export async function issueWipBatchAction(formData: FormData): Promise<FnbAction
     if (body.ok === false) return result({ ...blank, message: text(body.error) }, text(body.error) || "เบิกขึ้นบาร์ไม่สำเร็จ");
     const brandCode = actor.actor.brandCode || text(formData.get("brand_lock"));
     const workDate = text(formData.get("work_date")) || todayBangkok();
+    let sauceExpiry = "";
     if (text(formData.get("batch_kind")) === "OPEN_ITEM" && text(formData.get("item_id"))) {
       const { syncBarSauceLotFromIssue } = await import("@/lib/actions/fnb-opening-precision");
-      await syncBarSauceLotFromIssue({
+      sauceExpiry = await syncBarSauceLotFromIssue({
         branchCode: text(formData.get("branch_code")),
         brandCode,
         itemId: text(formData.get("item_id")),
@@ -287,7 +300,8 @@ export async function issueWipBatchAction(formData: FormData): Promise<FnbAction
       itemId: text(formData.get("item_id")),
       actorName: actor.actor.name,
     });
-    return result({ ok: true, sticker: text(body.sticker_label_text) || null, message: null });
+    const sticker = sauceExpiry ? `หมดอายุ ${formatFnbDateYYMMDD(sauceExpiry)}` : text(body.sticker_label_text) || null;
+    return result({ ok: true, sticker, message: null });
   } catch (error) {
     return caught(blank, error, "เบิกขึ้นบาร์ไม่สำเร็จ");
   }

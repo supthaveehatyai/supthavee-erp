@@ -3,34 +3,16 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { confirmSauceLotAction } from "@/lib/actions/fnb-opening-precision";
+import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
 import { FranchisePauseBanner, ShortagePicker } from "@/components/fnb/shortage-picker";
 import type { FnbSauceWatch } from "@/types/fnb";
-
-function thaiDate(iso: string): string {
-  if (!iso) return "-";
-  const date = new Date(iso.length <= 10 ? `${iso}T12:00:00+07:00` : iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
-}
-
-function shortDate(iso: string): string {
-  if (!iso) return "-";
-  const [year, month, day] = iso.slice(0, 10).split("-");
-  return year && month && day ? `${day}/${month}/${year}` : iso;
-}
-
-function fullDate(iso: string): string {
-  if (!iso) return "-";
-  const [year, month, day] = iso.slice(0, 10).split("-");
-  return year && month && day ? `${day}/${month}/${year}` : iso;
-}
 
 export type SauceDeskRow = { code: string; name: string; badge: string; tone: "green" | "blue" | "slate" | "orange" | "red"; date: string };
 
 export function sauceDeskRows(sauces: FnbSauceWatch[], workDate: string, shortageCodes: string[] = []): SauceDeskRow[] {
   return sauces.filter((sauce) => sauce.code !== "LEM").map((sauce) => {
     const lot = sauce.activeLot;
-    const date = fullDate(lot?.expiresDate || sauce.expiresAt || "");
+    const date = formatFnbDateYYMMDD(lot?.expiresDate || sauce.expiresAt || "");
     const days = lot?.expiresDate ? Math.ceil((Date.parse(`${lot.expiresDate.slice(0, 10)}T12:00:00+07:00`) - Date.parse(`${workDate}T12:00:00+07:00`)) / 86400000) : 99;
     if (shortageCodes.includes(sauce.code) || shortageCodes.includes(sauce.itemId || "")) return { code: sauce.code, name: sauce.nameTh, badge: "วัตถุดิบหมดคลัง", tone: "red", date };
     if (!lot) return { code: sauce.code, name: sauce.nameTh, badge: "ตั้งค่าเริ่มต้น", tone: "slate", date };
@@ -120,7 +102,7 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
     });
     setBusy(false);
     if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกขวดซอสไม่สำเร็จ"); return; }
-    if (saved.data.expiresDate) toast.success(`${name} หมดอายุ ${thaiDate(saved.data.expiresDate)} — เขียนแปะขวด`);
+    if (saved.data.expiresDate) toast.success(`${name} หมดอายุ ${formatFnbDateYYMMDD(saved.data.expiresDate)} — เขียนแปะขวด`);
     else toast.success(`บันทึก ${name} แล้ว`);
     props.onDone();
   }
@@ -128,7 +110,7 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
     <article className="space-y-2 rounded-xl border bg-white p-3 text-sm">
       <p className="font-semibold">{name}</p>
       {lot?.expired ? <p className="rounded-md bg-red-100 px-2 py-1 text-red-900">⚠️ ขวดเดิมหมดอายุแล้ว — ห้ามใช้ขาย</p> : null}
-      {lot && !lot.expired ? <p>เปิดเมื่อ {shortDate(lot.openedDate)} • หมดอายุ {thaiDate(lot.expiresDate)} (เหลืออีก {lot.daysLeft} วัน)</p> : null}
+      {lot && !lot.expired ? <p>เปิดเมื่อ {formatFnbDateYYMMDD(lot.openedDate)} • หมดอายุ {formatFnbDateYYMMDD(lot.expiresDate)} (เหลืออีก {lot.daysLeft} วัน)</p> : null}
       {!lot ? <p className="text-slate-600">🛠️ ตั้งค่าขวดที่เปิดค้างอยู่หน้าบาร์เริ่มต้น (ไม่ตัดสต็อกคลังซ้ำ)</p> : null}
       {mode === "SEED" || !lot ? (
         <div className="grid gap-2">

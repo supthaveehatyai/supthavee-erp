@@ -19,6 +19,7 @@ import { SopBoard } from "@/components/fnb/sop-board";
 import { SectionPhotoDrawer } from "@/components/fnb/section-photo-drawer";
 import { ExecutiveInspector } from "@/components/fnb/executive-inspector";
 import { ShortageOpsBanner } from "@/components/fnb/shortage-ops-banner";
+import { ClosingShowcaseDesk } from "@/components/fnb/closing-showcase-desk";
 import { ProduceWasteForm } from "@/components/fnb/produce-waste-form";
 import { MiddayShortcuts, NightCloseCount, OpeningChecklist } from "@/components/fnb/store-day-board";
 import { getMonthLockAction } from "@/lib/actions/fnb-audit";
@@ -30,13 +31,10 @@ import {
   previewPosExcelAction,
   recordNightWasteAction,
   recordShiftClosingAction,
-  saveShelfChecksAction,
   settlePlatformPayoutAction,
 } from "@/lib/actions/fnb-operations";
 import { submitStaffReimbursementAction } from "@/lib/actions/fnb-procurement";
 import {
-  FNB_FRONT_GROUP_LABEL,
-  FNB_FRONT_GROUPS,
   FNB_NOTE_VALUES,
   type FnbBranchOption,
   type FnbBrandCode,
@@ -237,8 +235,8 @@ export function OperationsWorkspace({
       {tab === "SHIFT_2" ? <AfternoonHandoverPanel branch={branch} workDate={workDate} brand={brand} brandLock={brandLock} actorSource={actorSource} cashFloat={selected?.standard_cash_float ?? 1200} /> : null}
       {tab === "SHIFT_3" ? <Shift3Panel brandLock={brandLock} branch={branch} workDate={workDate} actorSource={actorSource} busy={busy === "shift3"} run={run} /> : null}
       {tab === "WIP" ? <WipPanel branch={branch} workDate={workDate} brand={brand} actorSource={actorSource} actorName={staffName} enableShift3={Boolean(selected?.enable_shift_3)} /> : null}
-      {tab === "CLOSING" ? <><ClosingWipBanner branch={branch} workDate={workDate} /><WastePanel brand={brand} brandLock={brandLock} branch={branch} workDate={workDate} staffName={staffName} actorSource={actorSource} shelfItems={shelfItems} day={day} busy={busy} run={run} /><MenuSalesPanel branch={branch} workDate={workDate} brand={brand} actorSource={actorSource} /><NightCloseCount branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brand} staffName={staffName} cashFloat={selected?.standard_cash_float} /></> : null}
-      {tab === "SHIFT_1" || tab === "SHIFT_2" ? <SopBoard branch={branch} workDate={workDate} stage={tab} brandLock={brandLock} actorSource={actorSource} actorName={staffName} superAdmin={superAdmin} /> : null}
+      {tab === "CLOSING" ? <><ClosingWipBanner branch={branch} workDate={workDate} /><WastePanel brand={brand} brandLock={brandLock} branch={branch} workDate={workDate} staffName={staffName} actorSource={actorSource} day={day} busy={busy} run={run} /><MenuSalesPanel branch={branch} workDate={workDate} brand={brand} actorSource={actorSource} /><NightCloseCount branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brand} staffName={staffName} cashFloat={selected?.standard_cash_float} /></> : null}
+      {tab === "SHIFT_1" ? <SopBoard branch={branch} workDate={workDate} stage={tab} brandLock={brandLock} actorSource={actorSource} actorName={staffName} superAdmin={superAdmin} /> : null}
       {brand === "LUCKY_CUP" && superAdmin && tab === "SHIFT_2" ? <PosExcelBox branches={branches.filter((item) => item.brand_code === "LUCKY_CUP")} branch={branch} onBranch={pickBranch} /> : null}
       {brandLock ? <ReimburseBox brand={brand} brandLock={brandLock} branch={branch} workDate={workDate} staffName={staffName} actorSource={actorSource} busy={busy === "reimburse"} run={run} /> : null}
       {superAdmin ? <SectionPhotoDrawer workDate={workDate} brand={brand} /> : null}
@@ -464,7 +462,6 @@ function WastePanel({
   workDate,
   staffName,
   actorSource,
-  shelfItems,
   day,
   busy,
   run,
@@ -475,16 +472,12 @@ function WastePanel({
   workDate: string;
   staffName: string;
   actorSource: "desktop" | "liff";
-  shelfItems: FnbItemRow[];
   day: FnbDayState | null;
   busy: string | null;
   run: (key: string, task: () => Promise<{ error: string | null; data: FnbSubmitResult }>, success: string) => void;
 }) {
   const [editingWaste, setEditingWaste] = useState(false);
-  const [editingShelf, setEditingShelf] = useState(false);
-  const [group, setGroup] = useState<(typeof FNB_FRONT_GROUPS)[number]>("BAKERY_CAKE");
   const [waste, setWaste] = useState<Record<string, string>>({ JT: "", BT: "", MMK: "", ML: "" });
-  const visible = shelfItems.filter((item) => item.front_back_group === group);
   return (
     <div className="space-y-4">
       <section className="space-y-3 rounded-xl border bg-white p-4">
@@ -517,53 +510,7 @@ function WastePanel({
           </form>
         )}
       </section>
-      <section className="space-y-3 rounded-xl border bg-white p-4">
-        {day?.shelf && !editingShelf ? (
-          <div className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
-            บันทึกเช็กของหน้า-หลังวันนี้เรียบร้อยแล้ว — บันทึกได้วันละ 1 ครั้ง
-            <p>{day.shelf.item_count} รายการ · {day.shelf.staff_name}</p>
-            <button type="button" className="mt-2 rounded-md border px-3 py-1" onClick={() => setEditingShelf(true)}>แก้ไขข้อมูล</button>
-          </div>
-        ) : (
-          <form className="space-y-3" onSubmit={(event) => {
-            event.preventDefault();
-            const form = new FormData(event.currentTarget);
-            const lines = shelfItems.map((item) => ({
-              item_id: item.id,
-              sold_qty: Number(form.get(`sold_${item.id}`) ?? 0),
-              front_qty: Number(form.get(`front_${item.id}`) ?? 0),
-              back_qty: Number(form.get(`back_${item.id}`) ?? 0),
-              expiry_date: String(form.get(`exp_${item.id}`) ?? ""),
-            })).filter((line) => line.sold_qty || line.front_qty || line.back_qty || line.expiry_date);
-            run("shelf", () => saveShelfChecksAction({
-              branch_code: branch,
-              check_date: workDate,
-              staff_name: staffName,
-              actor_source: actorSource,
-              brand_lock: brandLock,
-              is_edit: Boolean(day?.shelf),
-              edit_reason: String(form.get("edit_reason") ?? ""),
-              lines,
-            }), "บันทึกเช็กของเรียบร้อยแล้ว");
-            setEditingShelf(false);
-          }}>
-            <div className="flex flex-wrap gap-2">
-              {FNB_FRONT_GROUPS.map((key) => <TabButton key={key} active={group === key} onClick={() => setGroup(key)}>{brand === "CHATORN" && key === "MERCHANDISE" ? "ของพรีเมียม" : FNB_FRONT_GROUP_LABEL[key]}</TabButton>)}
-            </div>
-            {visible.map((item) => (
-              <div key={item.id} className="grid gap-2 rounded-md bg-slate-50 p-2 md:grid-cols-5">
-                <p className="text-sm">{item.short_code} {item.name_th}</p>
-                <input className={field} name={`sold_${item.id}`} type="number" placeholder="ขายไป" />
-                <input className={field} name={`front_${item.id}`} type="number" placeholder="หน้าตู้" />
-                <input className={field} name={`back_${item.id}`} type="number" placeholder="สต็อกหลัง" />
-                <input className={field} name={`exp_${item.id}`} type="date" />
-              </div>
-            ))}
-            {day?.shelf ? <label className="block text-sm">สาเหตุการแก้ไข *<input className={field} name="edit_reason" required minLength={3} /></label> : null}
-            <SaveButton busy={busy === "shelf"}>บันทึกเช็กของ</SaveButton>
-          </form>
-        )}
-      </section>
+      <ClosingShowcaseDesk branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brandLock ?? ""} />
     </div>
   );
 }

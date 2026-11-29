@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { LiveWatermarkCamera } from "@/components/fnb/live-watermark-camera";
 import { issueCatchWeightProduceSliceAction } from "@/lib/actions/fnb-produce";
 import { closeWipBatchAction, issueWipBatchAction, listWipBoardAction } from "@/lib/actions/fnb-wip";
+import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
 import { produceProfile } from "@/lib/utils/fnb-format";
 import { ProduceSliceFields } from "@/components/fnb/produce-slice-form";
 import { barItemLabel, barOpenItems, itemMatches, prepBaseLabel } from "@/lib/fnb/item-search";
@@ -243,7 +244,7 @@ function ContainerCard(props: {
         <p className="font-medium">{props.row.item_label} · เปิดโดย {props.row.opened_by_name}</p>
         <span className={`rounded-full px-2 py-1 text-xs ${state.className}`}>{state.label}</span>
       </div>
-      <p>หมดอายุ {new Date(props.row.expires_at).toLocaleString("th-TH", { timeZone: "Asia/Bangkok" })} · {props.row.sticker_label_text}</p>
+      <p>หมดอายุ {formatFnbDateYYMMDD(props.row.expires_at)} · {props.row.sticker_label_text}</p>
       <button type="button" className="rounded-md border px-3 py-1" onClick={() => close("CONSUMED_EMPTY", 0)}>ใช้หมดเกลี้ยงแล้ว (0 ของเสีย)</button>
       <button type="button" className="ml-2 rounded-md border px-3 py-1" onClick={() => setDump(true)}>ครบอายุ — ชั่งของเหลือเคลียร์ทิ้ง</button>
       {dump ? (

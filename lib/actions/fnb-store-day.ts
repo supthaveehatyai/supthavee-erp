@@ -6,6 +6,7 @@ import { listEquipmentHeadsAction, sauceLotsForBoard } from "@/lib/actions/fnb-o
 import { posSoldQtyByItem } from "@/lib/fnb/pos-sold";
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { isBackroomDue } from "@/lib/fnb/item-search";
+import { positiveShelfDays } from "@/lib/fnb/date-format";
 import { bangkokHour } from "@/lib/fnb/stage-progress";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
@@ -17,6 +18,7 @@ import {
   type FnbActionResult,
   type FnbCleaningSpot,
   type FnbStorageZone,
+  type FnbShowcaseMove,
   type FnbStoreDayBoard,
   type FnbZoneCountLine,
 } from "@/types/fnb";
@@ -284,7 +286,7 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
       db.from("display_chiller_lots").select("id,item_id,remaining_qty,display_expiry_date,effective_day_1,lot_status").eq("branch_code", branchCode).eq("lot_status", "ACTIVE").limit(500),
       db.from("item_write_offs").select("item_id,location_code,qty_in_count_uom").eq("branch_code", branchCode).eq("work_date", workDate).limit(500),
       db.from("zone_stock_counts").select("item_id,location_code,count_stage,count_date,counted_qty,nearest_expiry_date").eq("branch_code", branchCode).gte("count_date", shiftDate(workDate, -14)).lte("count_date", workDate).limit(4000),
-      db.from("internal_zone_transfers").select("item_id,to_location_code,qty_in_count_uom").eq("branch_code", branchCode).eq("work_date", workDate).limit(500),
+      db.from("internal_zone_transfers").select("item_id,to_location_code,qty_in_count_uom,notes").eq("branch_code", branchCode).eq("work_date", workDate).limit(500),
       db.from("daily_menu_sales_lines").select("menu_name_th,qty_sold").eq("branch_code", branchCode).eq("work_date", workDate).limit(2000),
       db.from("bar_wip_batches").select("id,item_id,prep_base_code,expires_at,sticker_label_text,batch_status,packs_deducted,pack_uom").eq("branch_code", branchCode).eq("batch_status", "ACTIVE").limit(200),
       db.from("daily_equipment_calibrations").select("grinder_dose_g,calibration_shots,espresso_time_sec,espresso_yield_g,syrup_random_target_g,syrup_measured_actual_g,syrup_adjusted_ok,photo_urls,notes").eq("branch_code", branchCode).eq("work_date", workDate).maybeSingle(),
@@ -349,6 +351,7 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
     for (const [itemId, qty] of await posSoldQtyByItem(branchCode, workDate)) sold.set(itemId, qty);
     const moved = new Map<string, number>();
     for (const row of asRows(transfers.data)) {
+      if (text(row.notes).startsWith("CANCELLED|")) continue;
       const key = `${text(row.to_location_code)}|${text(row.item_id)}`;
       moved.set(key, (moved.get(key) ?? 0) + num(row.qty_in_count_uom));
     }
@@ -407,13 +410,20 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
     const cal = calibration.data as Record<string, unknown> | null;
     const sauceByCode = new Map(catalog.map((item) => [item.shortCode, item]));
     const active = asRows(batches.data);
-    const sauceCodes = ["SB", "MB", "CS", "BS", "PF", "X", "CJ", "WMK", "CW", "CMK"] as const;
+    const sauceConfigRows = await db.from("bar_sauce_configs").select("item_id,opened_shelf_life_days,unopened_shelf_life_days,container_unit_label,availability_mode,shortage_pause_note,is_active").eq("brand_code", actor.actor.brandCode || "").eq("is_active", true).limit(40);
+    const sauceConfigByItem = new Map(asRows(sauceConfigRows.data).map((row) => [text(row.item_id), row]));
+    const sauceCodes = new Set<string>(["SB", "MB", "CS", "BS", "PF", "X", "CJ", "WMK", "CW", "CMK", "MP"]);
+    for (const itemId of sauceConfigByItem.keys()) {
+      const item = catalog.find((row) => row.id === itemId);
+      if (item?.shortCode) sauceCodes.add(item.shortCode);
+    }
     const sauceLots = await sauceLotsForBoard(branchCode, actor.actor.brandCode || "", workDate);
     const lotByItem = new Map(sauceLots.map((lot) => [lot.itemId, lot]));
     const heads = await listEquipmentHeadsAction(actor.actor.brandCode || "LUCKY_CUP", branchCode);
-    const sauces = sauceCodes.map((code) => {
-      const openDays = FNB_SAUCE_OPEN_DAYS[code];
+    const sauces = [...sauceCodes].map((code) => {
       const item = sauceByCode.get(code);
+      const config = item ? sauceConfigByItem.get(item.id) : undefined;
+      const openDays = positiveShelfDays(config?.opened_shelf_life_days, FNB_SAUCE_OPEN_DAYS[code] || 7);
       const batches = (item ? active.filter((row) => text(row.item_id) === item.id) : []).map((row) => ({
         id: text(row.id),
         qty: num(row.packs_deducted) || 1,
@@ -421,7 +431,8 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
         expiresAt: text(row.expires_at) || null,
         sticker: text(row.sticker_label_text) || null,
       }));
-      const soonest = batches.map((row) => row.expiresAt).filter((value): value is string => Boolean(value)).sort()[0] ?? null;
+      const lot = item ? lotByItem.get(item.id) : undefined;
+      const soonest = lot?.expiresDate || batches.map((row) => row.expiresAt).filter((value): value is string => Boolean(value)).sort()[0] || null;
       return {
         code,
         itemId: item?.id ?? null,
@@ -432,10 +443,10 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
         expiresAt: soonest,
         sticker: batches[0]?.sticker ?? null,
         batches,
-        unopenedDays: openDays,
-        containerLabel: item?.countUom || "ขวด",
-        availabilityMode: "AVAILABLE",
-        shortageNote: "",
+        unopenedDays: positiveShelfDays(config?.unopened_shelf_life_days, openDays),
+        containerLabel: text(config?.container_unit_label) || item?.countUom || "ขวด",
+        availabilityMode: text(config?.availability_mode) || "AVAILABLE",
+        shortageNote: text(config?.shortage_pause_note),
         activeLot: item && lotByItem.get(item.id) ? {
           id: lotByItem.get(item.id)?.lotId || "",
           openedDate: lotByItem.get(item.id)?.openedDate || "",
@@ -446,12 +457,7 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
         } : null,
       };
     });
-    const sauceConfigRows = await db.from("bar_sauce_configs").select("item_id,availability_mode,shortage_pause_note").eq("brand_code", actor.actor.brandCode || "").limit(40);
-    const sauceMode = new Map(asRows(sauceConfigRows.data).map((row) => [text(row.item_id), row]));
-    const visibleSauces = sauces.map((row) => {
-      const config = row.itemId ? sauceMode.get(row.itemId) : undefined;
-      return { ...row, availabilityMode: text(config?.availability_mode) || row.availabilityMode, shortageNote: text(config?.shortage_pause_note) };
-    });
+    const visibleSauces = sauces;
     const cleaning = asRows(spots.data).map(spotOf);
     const warehouseDue = warehouse ? isBackroomDue(warehouse.defaultCountSchedule === "WEEKLY_1X" ? "WEEKLY_1X" : warehouse.defaultCountSchedule === "EVERY_3_DAYS" ? "EVERY_3_DAYS" : "WEEKLY_1X", warehouse.countWeekdays, workDate) || warehouse.defaultCountSchedule.startsWith("DAILY") : false;
     return result({
@@ -668,6 +674,120 @@ export async function replenishZoneAction(input: {
     return result({ ok: true, transferNo: text(body.transfer_no) || null, expiryDate: text(body.display_expiry_date) || null });
   } catch (error) {
     return caught({ ok: false, transferNo: null, expiryDate: null }, error, "บันทึกเบิกเติมไม่สำเร็จ");
+  }
+}
+
+export async function saveShowcaseRestockBatchAction(input: {
+  branchCode: string;
+  workDate: string;
+  fromLocationCode: string;
+  toLocationCode: string;
+  actorSource: string;
+  brandLock: string;
+  lines: { itemId: string; qty: number }[];
+}): Promise<FnbActionResult<{ ok: boolean; saved: number; pieces: number }>> {
+  const blank = { ok: false, saved: 0, pieces: 0 };
+  try {
+    const lines = input.lines.filter((line) => line.itemId && line.qty > 0);
+    if (lines.length === 0) return result(blank, "เลือกอย่างน้อย 1 รายการที่จำนวนมากกว่า 0");
+    let saved = 0;
+    let pieces = 0;
+    for (const line of lines) {
+      const written = await replenishZoneAction({
+        branchCode: input.branchCode,
+        workDate: input.workDate,
+        fromLocationCode: input.fromLocationCode,
+        toLocationCode: input.toLocationCode,
+        itemId: line.itemId,
+        qty: line.qty,
+        actorSource: input.actorSource,
+        brandLock: input.brandLock,
+        notes: "เบิกเติมตู้โชว์ระหว่างวัน",
+      });
+      if (written.error || !written.data.ok) return result({ ok: false, saved, pieces }, written.error || "บันทึกเบิกเติมไม่สำเร็จ");
+      saved += 1;
+      pieces += line.qty;
+    }
+    return result({ ok: true, saved, pieces });
+  } catch (error) {
+    return caught(blank, error, "บันทึกเบิกเติมไม่สำเร็จ");
+  }
+}
+
+export async function listShowcaseMovesAction(branchCode: string, workDate: string, actorSource: string, brandLock: string): Promise<FnbActionResult<FnbShowcaseMove[]>> {
+  try {
+    const actor = await actorName(branchCode, actorSource, brandLock);
+    if (!actor.ok) return result([], actor.error);
+    const db = schemaAdmin().schema("fnb");
+    const [moves, items] = await Promise.all([
+      db.from("internal_zone_transfers").select("id,item_id,qty_in_count_uom,created_at,staff_name,notes").eq("branch_code", branchCode).eq("work_date", workDate).limit(500),
+      db.from("items").select("id,short_code,name_th").eq("is_active", true).limit(800),
+    ]);
+    if (moves.error) return fail([], moves.error, "อ่านรายการเบิกเติมไม่สำเร็จ");
+    const names = new Map(asRows(items.data).map((row) => [text(row.id), `${text(row.short_code)} · ${text(row.name_th)}`]));
+    return result(asRows(moves.data).filter((row) => !text(row.notes).startsWith("CANCELLED|")).map((row) => ({
+      id: text(row.id),
+      itemId: text(row.item_id),
+      item: names.get(text(row.item_id)) || "สินค้า",
+      qty: num(row.qty_in_count_uom),
+      at: text(row.created_at),
+      staff: text(row.staff_name),
+      cancelled: false,
+    })));
+  } catch (error) {
+    return caught([], error, "อ่านรายการเบิกเติมไม่สำเร็จ");
+  }
+}
+
+export async function cancelShowcaseRestockAction(input: { transferId: string; reason: string; actorSource: string; brandLock: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const reason = input.reason.trim();
+    if (reason.length < 3) return result({ ok: false }, "ระบุสาเหตุสั้นๆ");
+    const db = schemaAdmin().schema("fnb");
+    const found = await db.from("internal_zone_transfers").select("id,branch_code,work_date,item_id,notes").eq("id", input.transferId).maybeSingle();
+    const row = found.data as Record<string, unknown> | null;
+    if (!row) return result({ ok: false }, "ไม่พบรายการเบิกเติม");
+    const actor = await actorName(text(row.branch_code), input.actorSource, input.brandLock);
+    if (!actor.ok) return result({ ok: false }, actor.error);
+    if (text(row.notes).startsWith("CANCELLED|")) return result({ ok: true });
+    const ledger = await db.from("stock_ledger").select("id,qty_delta,location_code,piece_qty_delta,notes,tx_type").eq("ref_table", "internal_zone_transfers").eq("ref_id", input.transferId).limit(20);
+    const moves = asRows(ledger.data);
+    const originals = moves.filter((item) => !text(item.notes).startsWith("ยกเลิกเบิกเติม"));
+    const reversed = moves.filter((item) => text(item.notes).startsWith("ยกเลิกเบิกเติม"));
+    if (reversed.length < originals.length) {
+      for (const move of originals) {
+        const delta = num(move.qty_delta);
+        const inserted = await db.from("stock_ledger").insert({
+          branch_code: text(row.branch_code),
+          item_id: text(row.item_id),
+          tx_date: text(row.work_date),
+          tx_type: delta < 0 ? "TRANSFER_IN" : "TRANSFER_OUT",
+          qty_delta: -delta,
+          location_code: text(move.location_code),
+          piece_qty_delta: move.piece_qty_delta == null ? null : -num(move.piece_qty_delta),
+          ref_table: "internal_zone_transfers",
+          ref_id: input.transferId,
+          notes: `ยกเลิกเบิกเติม: ${reason}`,
+          actor_name: actor.name,
+        });
+        if (inserted.error) return fail({ ok: false }, inserted.error, "คืนสต็อกไม่สำเร็จ");
+      }
+    }
+    const note = `CANCELLED|${reason}`;
+    const stamped = await db.from("internal_zone_transfers").update({
+      notes: note,
+      is_cancelled: true,
+      cancel_reason: reason,
+      cancelled_at: new Date().toISOString(),
+      cancelled_by_name: actor.name,
+    }).eq("id", input.transferId);
+    if (stamped.error) {
+      const fallback = await db.from("internal_zone_transfers").update({ notes: note }).eq("id", input.transferId);
+      if (fallback.error) return fail({ ok: false }, fallback.error, "ยกเลิกรายการไม่สำเร็จ");
+    }
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "ยกเลิกรายการไม่สำเร็จ");
   }
 }
 

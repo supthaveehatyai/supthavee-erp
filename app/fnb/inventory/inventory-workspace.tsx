@@ -16,6 +16,7 @@ import { getExecutiveInventoryOverviewAction, listZoneCountBoardAction, saveItem
 import { listBranchZonesAction } from "@/lib/actions/fnb-store-day";
 import { branchForBrand } from "@/lib/fnb/brand-branch";
 import { hidesOpenPackWeight, openPackNetQty } from "@/lib/utils/fnb-expiry";
+import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
 import { formatFnbQty, formatShortDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
 import { FNB_OVERVIEW_CATEGORIES, inventorySections } from "@/lib/utils/fnb-inventory-groups";
 import { locationShortLabel } from "@/lib/utils/fnb-location-label";
@@ -492,7 +493,7 @@ function ExecutiveOverview(props: {
       หน่วย: row.count_uom,
       ทุนต่อหน่วย: props.showCost ? row.unit_cost_per_count_uom ?? "" : "",
       มูลค่า: props.showCost ? row.total_stock_value_thb ?? "" : "",
-      หมดอายุใกล้สุด: formatShortDateTH(row.nearest_expiry_date),
+      หมดอายุใกล้สุด: formatFnbDateYYMMDD(row.nearest_expiry_date),
       นับล่าสุด: formatShortDateTH(row.last_counted_at),
       ผู้บันทึก: row.last_counted_by,
     })));
@@ -619,7 +620,7 @@ function ExecutiveOverview(props: {
                                 {props.showCost ? <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">฿{(row.unit_cost_per_count_uom ?? 0).toFixed(2)}{row.is_reference_cost_fallback ? <span className="block text-[10px] font-normal text-slate-400">อ้างอิง</span> : null}</td> : null}
                                 {props.showCost ? <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900">฿{(row.total_stock_value_thb ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td> : null}
                                 <td className="px-3 py-2.5 whitespace-nowrap">
-                                  {row.nearest_expiry_date ? <span className={expiryTone(row.nearest_expiry_date)}>{formatShortDateTH(row.nearest_expiry_date)}</span> : row.shelf_life_text && row.shelf_life_text !== "-" ? <span className="text-slate-400">อายุ {row.shelf_life_text}</span> : "—"}
+                                  {row.nearest_expiry_date ? <span className={expiryTone(row.nearest_expiry_date)}>{formatFnbDateYYMMDD(row.nearest_expiry_date)}</span> : row.shelf_life_text && row.shelf_life_text !== "-" ? <span className="text-slate-400">อายุ {row.shelf_life_text}</span> : "—"}
                                   {row.active_lot_count > 1 ? <span className="block text-[11px] text-slate-400">({row.active_lot_count} ล็อต)</span> : null}
                                 </td>
                                 <td className="px-3 py-2.5 whitespace-nowrap">

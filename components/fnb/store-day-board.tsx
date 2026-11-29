@@ -6,11 +6,14 @@ import { EodWasteBreakdown } from "@/components/fnb/eod-waste-breakdown";
 import { LiveWatermarkCamera } from "@/components/fnb/live-watermark-camera";
 import { postFnbInstantSave, readSectionDraft, writeSectionDraft } from "@/lib/fnb/instant-client";
 import {
+  cancelShowcaseRestockAction,
   getStoreDayBoardAction,
-  replenishZoneAction,
+  listShowcaseMovesAction,
   saveDisplaySectionCountsAction,
+  saveShowcaseRestockBatchAction,
   saveZoneCountsAction,
 } from "@/lib/actions/fnb-store-day";
+import { ShowcaseRestockList } from "@/components/fnb/showcase-restock-list";
 import { issueCatchWeightProduceSliceAction } from "@/lib/actions/fnb-produce";
 import { issueWipBatchAction, listWipBoardAction } from "@/lib/actions/fnb-wip";
 import { ProduceSliceFields, ProduceSliceForm } from "@/components/fnb/produce-slice-form";
@@ -31,7 +34,7 @@ import { barItemLabel, barOpenItems, itemMatches, prepBaseLabel } from "@/lib/fn
 import { EquipmentHeadsForm, EquipLockedSummary } from "@/components/fnb/equipment-heads-form";
 import { FranchisePauseBanner, ShortageMenuBox, ShortagePicker } from "@/components/fnb/shortage-picker";
 import { OpeningSauceCards, SauceZebraList, sauceDeskRows } from "@/components/fnb/opening-sauce-cards";
-import type { FnbBrandCode, FnbStageConfirmation, FnbStoreDayBoard, FnbZoneCountLine } from "@/types/fnb";
+import type { FnbBrandCode, FnbShowcaseMove, FnbStageConfirmation, FnbStoreDayBoard, FnbZoneCountLine } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
 
@@ -377,7 +380,6 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
   const orderedBases = [...bases].sort((left, right) => (left.sort_order ?? 0) - (right.sort_order ?? 0) || left.base_code.localeCompare(right.base_code));
   const selected = orderedBases.find((base) => base.base_code === baseCode) ?? orderedBases[0];
   const barItems = barOpenItems(items).filter((item) => itemMatches(query, item));
-  const visible = items.filter((item) => itemMatches(query, item)).slice(0, 40);
   const sauceItem = barItems.find((item) => item.id === sauceId) ?? barItems[0];
   const front = board?.locations.find((row) => row.zoneType === "FRONT_DISPLAY");
   const back = board?.locations.find((row) => row.zoneType === "BACKROOM");
@@ -449,38 +451,99 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
         </div>
       ) : null}
       {open === "move" && back && front ? (
-        <MoveForm items={visible} query={query} setQuery={setQuery} fromCode={warehouse?.locationCode || back.locationCode} toChoices={(board?.locations ?? []).filter((row, index, list) => list.findIndex((item) => item.locationCode === row.locationCode) === index)} onSave={(itemId, qty, fromCode, toCode) => {
-          void replenishZoneAction({ branchCode: props.branch, workDate: props.workDate, fromLocationCode: fromCode, toLocationCode: toCode, itemId, qty, actorSource: props.actorSource, brandLock, notes: "เบิกเติมระหว่างวัน" }).then((saved) => {
-            if (saved.error || !saved.data.ok) toast.error(saved.error || "เบิกเติมไม่สำเร็จ");
-            else toast.success(saved.data.transferNo || "บันทึกเบิกเติมแล้ว");
-            reload();
-          });
-        }} />
+        <ShowcaseMoveForm
+          items={items}
+          branch={props.branch}
+          workDate={props.workDate}
+          actorSource={props.actorSource}
+          brandLock={brandLock}
+          fromCode={warehouse?.locationCode || back.locationCode}
+          toCode={front.locationCode}
+          onDone={reload}
+        />
       ) : null}
     </section>
   );
 }
 
-function MoveForm(props: {
-  items: { id: string; short_code: string; name_th: string }[];
-  query: string;
-  setQuery: (value: string) => void;
+const SHOWCASE_GROUPS = [
+  { title: "🥐 ตู้แช่เบเกอรี่", categories: ["BAKERY_FROZEN"] },
+  { title: "🍦 ตู้แช่ไอศกรีม", categories: ["ICE_CREAM", "CONE"] },
+  { title: "🎁 ชั้นโชว์ของพรีเมียม", categories: ["MERCHANDISE"] },
+];
+
+function ShowcaseMoveForm(props: {
+  items: { id: string; short_code: string; name_th: string; item_category?: string }[];
+  branch: string;
+  workDate: string;
+  actorSource: "desktop" | "liff";
+  brandLock: string;
   fromCode: string;
-  toChoices: { locationCode: string; locationNameTh: string }[];
-  onSave: (itemId: string, qty: number, fromCode: string, toCode: string) => void;
+  toCode: string;
+  onDone: () => void;
 }) {
-  const [itemId, setItemId] = useState(props.items[0]?.id ?? "");
-  const [fromCode, setFromCode] = useState(props.fromCode);
-  const [toCode, setToCode] = useState(props.toChoices[0]?.locationCode ?? "");
-  const [qty, setQty] = useState("1");
+  const [qty, setQty] = useState<Record<string, number>>({});
+  const [moves, setMoves] = useState<FnbShowcaseMove[]>([]);
+  const [busy, setBusy] = useState(false);
+  function reloadMoves() {
+    void listShowcaseMovesAction(props.branch, props.workDate, props.actorSource, props.brandLock).then((listed) => setMoves(listed.data));
+  }
+  useEffect(() => { reloadMoves(); }, [props.branch, props.workDate, props.actorSource, props.brandLock]);
+  const chosen = props.items.filter((item) => (qty[item.id] ?? 0) > 0);
+  const pieces = chosen.reduce((sum, item) => sum + (qty[item.id] ?? 0), 0);
+  function bump(id: string, delta: number) {
+    setQty((current) => ({ ...current, [id]: Math.max(0, (current[id] ?? 0) + delta) }));
+  }
   return (
-    <div className="grid gap-2 md:grid-cols-2">
-      <input className={field} value={props.query} placeholder="ค้นรหัสย่อ ชื่อ หรือรหัสเรียก" onChange={(event) => props.setQuery(event.target.value)} />
-      <select className={field} value={itemId} onChange={(event) => setItemId(event.target.value)}>{props.items.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}</select>
-      <select className={field} value={fromCode} onChange={(event) => setFromCode(event.target.value)}>{props.toChoices.map((row) => <option key={row.locationCode} value={row.locationCode}>จาก {row.locationNameTh}</option>)}</select>
-      <select className={field} value={toCode} onChange={(event) => setToCode(event.target.value)}>{props.toChoices.map((row) => <option key={row.locationCode} value={row.locationCode}>ไป {row.locationNameTh}</option>)}</select>
-      <input className={field} type="number" step="0.01" value={qty} onChange={(event) => setQty(event.target.value)} />
-      <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => props.onSave(itemId, Number(qty) || 0, fromCode, toCode)}>บันทึกเบิกย้ายจุด</button>
+    <div className="space-y-3">
+      {SHOWCASE_GROUPS.map((group) => {
+        const rows = props.items.filter((item) => group.categories.includes(item.item_category || ""));
+        if (rows.length === 0) return null;
+        return (
+          <div key={group.title}>
+            <p className="text-sm font-semibold">{group.title}</p>
+            {rows.map((item) => (
+              <div key={item.id} className="mt-1 flex items-center justify-between gap-2 rounded-lg bg-white px-2 py-1 text-sm">
+                <span className="min-w-0 flex-1">{item.short_code} · {item.name_th}</span>
+                <span className="flex items-center gap-1">
+                  <button type="button" className="h-9 w-9 rounded-md border" onClick={() => bump(item.id, -1)}>-</button>
+                  <span className="w-8 text-center font-semibold">{qty[item.id] ?? 0}</span>
+                  <button type="button" className="h-9 w-9 rounded-md border" onClick={() => bump(item.id, 1)}>+</button>
+                </span>
+              </div>
+            ))}
+          </div>
+        );
+      })}
+      <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy || chosen.length === 0} onClick={() => {
+        setBusy(true);
+        void saveShowcaseRestockBatchAction({
+          branchCode: props.branch,
+          workDate: props.workDate,
+          fromLocationCode: props.fromCode,
+          toLocationCode: props.toCode,
+          actorSource: props.actorSource,
+          brandLock: props.brandLock,
+          lines: chosen.map((item) => ({ itemId: item.id, qty: qty[item.id] ?? 0 })),
+        }).then((saved) => {
+          setBusy(false);
+          if (saved.error || !saved.data.ok) toast.error(saved.error || "บันทึกเบิกเติมไม่สำเร็จ");
+          else {
+            toast.success(`บันทึกเบิกเติม ${saved.data.saved} รายการ`);
+            setQty({});
+            reloadMoves();
+            props.onDone();
+          }
+        });
+      }}>{busy ? "กำลังบันทึก..." : `📦 บันทึกเบิกเติมตู้โชว์ (${chosen.length} รายการ รวม ${pieces} ชิ้น)`}</button>
+      <ShowcaseRestockList rows={moves} onCancel={(row) => {
+        const reason = window.prompt("สาเหตุที่ยกเลิกรายการเบิกเติม", "");
+        if (!reason || reason.trim().length < 3) { toast.error("ระบุสาเหตุสั้นๆ"); return; }
+        void cancelShowcaseRestockAction({ transferId: row.id, reason, actorSource: props.actorSource, brandLock: props.brandLock }).then((saved) => {
+          if (saved.error || !saved.data.ok) toast.error(saved.error || "ยกเลิกรายการไม่สำเร็จ");
+          else { toast.success("ยกเลิกรายการเบิกเติมแล้ว"); reloadMoves(); props.onDone(); }
+        });
+      }} />
     </div>
   );
 }

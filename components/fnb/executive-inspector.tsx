@@ -2,7 +2,9 @@
 
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { ShowcaseRestockList } from "@/components/fnb/showcase-restock-list";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
+import { cancelShowcaseRestockAction } from "@/lib/actions/fnb-store-day";
 import { VoidBarBatchButton } from "@/components/fnb/void-bar-batch-modal";
 import { mistakeLabel } from "@/components/fnb/shift-incident-block";
 import { EodWasteBreakdown } from "@/components/fnb/eod-waste-breakdown";
@@ -351,10 +353,15 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
         </div>
         <div className="grid gap-4 lg:grid-cols-2">
           <section className="rounded-xl border p-3 text-sm">
-            <h3 className="font-semibold">🔄 เบิกของหลังร้านเติมตู้โชว์ระหว่างวัน</h3>
-            {(detail?.replenishments.length ?? 0) === 0 ? <p className="text-slate-500">ยังไม่มีการเบิกเติม</p> : detail?.replenishments.map((row) => (
-              <p key={`${row.item}-${row.at}`}>{row.item} · {row.qty} · {row.staff} · {hm(row.at)} น.</p>
-            ))}
+            <h3 className="font-semibold">📦 เบิกของหลังร้านเติมตู้โชว์ระหว่างวัน</h3>
+            <ShowcaseRestockList rows={detail?.replenishments ?? []} onCancel={(row) => {
+              const reason = window.prompt("สาเหตุที่ยกเลิกรายการเบิกเติม", "");
+              if (!reason || reason.trim().length < 3) { toast.error("ระบุสาเหตุสั้นๆ"); return; }
+              void cancelShowcaseRestockAction({ transferId: row.id, reason, actorSource: "desktop", brandLock: "" }).then((saved) => {
+                if (saved.error || !saved.data.ok) toast.error(saved.error || "ยกเลิกรายการไม่สำเร็จ");
+                else { toast.success("ยกเลิกรายการเบิกเติมและคืนสต็อกแล้ว"); props.onTick(); }
+              });
+            }} />
           </section>
           <section className="rounded-xl border p-3 text-sm">
             <h3 className="font-semibold">🗑️ แจ้งตัดของเสีย / แตกหัก / ขึ้นรา</h3>
@@ -517,7 +524,17 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
               </ul>
             ) : card.lines.map((line) => <p key={line} className={line.includes("นอกช่วง") ? "font-semibold text-red-700" : ""}>{line}</p>)}
           </div>
-          {card.zeroNote ? <p className="mt-1 text-xs text-slate-500">{card.zeroNote}</p> : null}
+          {card.zeroNote ? (
+            <div className={`mt-1 text-xs ${card.zeroNames?.length ? "font-semibold text-orange-800" : "text-slate-500"}`}>
+              <p>{card.zeroNote}</p>
+              {card.zeroNames?.length ? (
+                <details>
+                  <summary className="cursor-pointer">ดูรายการที่หมดหน้าตู้</summary>
+                  <p className="mt-1 font-normal">{card.zeroNames.join(", ")}</p>
+                </details>
+              ) : null}
+            </div>
+          ) : null}
           <ZoomThumbs photos={card.photos.map((photo) => ({ url: photo.url, caption: photo.caption, staff: card.staff, at: card.at }))} />
           <p className="mt-2 text-xs text-slate-600">{card.staff ? `${card.staff} · ${hm(card.at)} น.` : "ยังไม่บันทึก"}</p>
         </section>

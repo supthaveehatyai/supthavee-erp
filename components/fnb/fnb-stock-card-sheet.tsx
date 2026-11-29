@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { getFnbItemStockCardAction } from "@/lib/actions/fnb-inventory";
+import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
 import { formatShortDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
 import { locationShortLabel } from "@/lib/utils/fnb-location-label";
 import type { FnbStockCard, FnbStorageZone } from "@/types/fnb";
@@ -133,7 +134,7 @@ export function FnbStockCardSheet(props: {
           {(card?.expiry_lots.length ?? 0) > 0 ? (
             <div className="flex flex-wrap gap-2 text-xs">
               {card?.expiry_lots.map((lot) => (
-                <span key={`${lot.location_code}-${lot.expiry_date}-${lot.qty}`} className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 whitespace-nowrap">{formatShortDateTH(lot.expiry_date)} · {qty(lot.qty)} {lot.uom}</span>
+                <span key={`${lot.location_code}-${lot.expiry_date}-${lot.qty}`} className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 whitespace-nowrap">{formatFnbDateYYMMDD(lot.expiry_date)} · {qty(lot.qty)} {lot.uom}</span>
               ))}
             </div>
           ) : null}

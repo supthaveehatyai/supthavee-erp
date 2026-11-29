@@ -5,6 +5,7 @@ import { posSoldQtyByItem } from "@/lib/fnb/pos-sold";
 import { equipmentReadingLine, isSyrupHead, photoIdentity, readingsFromCalibration } from "@/lib/fnb/equipment-heads";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
+import { addFnbCalendarDays, formatFnbDateYYMMDD, correctOpenedExpiry, positiveShelfDays } from "@/lib/fnb/date-format";
 import { bangkokWeekday, sectionNumber } from "@/lib/fnb/stage-progress";
 import { formatFnbQty, formatPrepPortionPct } from "@/lib/utils/fnb-format";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -45,9 +46,28 @@ function urls(value: unknown): string[] {
 }
 
 function dayLabel(iso: string): string {
-  const [year, month, day] = iso.slice(0, 10).split("-");
-  if (!year || !month || !day) return iso;
-  return `${Number(day)}/${Number(month)}/${year}`;
+  return formatFnbDateYYMMDD(iso);
+}
+
+function frontStockNote(rows: { name: string; qty: number; uom: string; cabinet?: "BAKERY" | "ICE" }[], confirmed: boolean): { lines: string[]; zeroNote: string; zeroNames: string[] } {
+  if (rows.length === 0) return { lines: [confirmed ? "ยืนยันตรวจนับแล้ว" : "ยังไม่บันทึกยอดนับ"], zeroNote: "", zeroNames: [] };
+  const positive = rows.filter((row) => row.qty > 0);
+  const zeros = rows.filter((row) => row.qty <= 0);
+  const lineOf = (row: { name: string; qty: number; uom: string }) => `${row.name}: ${formatFnbQty(row.qty, row.uom, false)}`;
+  const bakery = rows.filter((row) => row.cabinet !== "ICE");
+  const ice = rows.filter((row) => row.cabinet === "ICE");
+  const lines = rows.some((row) => row.cabinet)
+    ? [
+        "🥐 ตู้แช่โชว์เบเกอรี่",
+        ...(bakery.filter((row) => row.qty > 0).map(lineOf).length ? bakery.filter((row) => row.qty > 0).map(lineOf) : ["ยังไม่มียอดหน้าตู้"]),
+        "🍦 ตู้แช่แข็งไอศกรีม & โคน",
+        ...(ice.filter((row) => row.qty > 0).map(lineOf).length ? ice.filter((row) => row.qty > 0).map(lineOf) : ["ยังไม่มียอดหน้าตู้"]),
+      ]
+    : positive.map(lineOf);
+  const zeroNote = zeros.length === 0
+    ? `(มีของหน้าตู้ครบทั้ง ${rows.length} รายการ)`
+    : `(มีของหน้าตู้ ${positive.length}/${rows.length} รายการ · หมดหน้าตู้ ${zeros.length} รายการ)`;
+  return { lines, zeroNote, zeroNames: zeros.map((row) => row.name) };
 }
 
 function clock(iso: string): string {
@@ -84,17 +104,11 @@ function moneyLabel(value: number): string {
   return `${value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท`;
 }
 
-function countSummary(rows: { name: string; qty: number; uom: string }[], confirmed: boolean): { lines: string[]; zeroNote: string } {
-  const positive = rows.filter((row) => row.qty > 0);
-  const zeros = rows.filter((row) => row.qty <= 0);
-  if (positive.length === 0) return { lines: [confirmed || rows.length > 0 ? "ยืนยันตรวจนับแล้ว: หน้าตู้ 0 ชิ้นทุกรายการ" : "ยังไม่บันทึกยอดนับ"], zeroNote: "" };
-  return {
-    lines: positive.map((row) => `${row.name}: ${formatFnbQty(row.qty, row.uom, false)}`),
-    zeroNote: `(มีของหน้าตู้ ${positive.length} รายการ · 0 ชิ้น ${zeros.length} รายการ)`,
-  };
+function countSummary(rows: { name: string; qty: number; uom: string; cabinet?: "BAKERY" | "ICE" }[], confirmed: boolean): { lines: string[]; zeroNote: string; zeroNames: string[] } {
+  return frontStockNote(rows, confirmed);
 }
 
-function openingCountRows(payload: unknown, fallback: { id: string; name: string; qty: number; uom: string }[]): { name: string; qty: number; uom: string }[] {
+function openingCountRows(payload: unknown, fallback: { id: string; name: string; qty: number; uom: string }[]): { id: string; name: string; qty: number; uom: string }[] {
   const raw = Array.isArray(recordOf(payload).items) ? recordOf(payload).items as unknown[] : [];
   const parsed = raw.flatMap((item) => {
     const rec = recordOf(item);
@@ -121,7 +135,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       db.from("branches").select("branch_code,branch_name_th,brand_code,branch_status,coffee_dose_min_g,coffee_dose_max_g,espresso_time_min_s,espresso_time_max_s,espresso_yield_min_g,espresso_yield_max_g").eq("brand_code", scope).neq("branch_status", "INACTIVE").limit(20),
       db.from("daily_stage_section_confirmations").select("id,branch_code,stage_code,section_key,section_title_th,status_flag,numeric_amount,expected_amount,confirmed_by_name,confirmed_at,photo_urls,payload_json").eq("work_date", workDate).limit(2000),
       db.from("bar_wip_batches").select("id,branch_code,batch_kind,prep_base_code,item_id,brew_portion_mode,packs_deducted,pack_uom,opened_at,opened_by_name,expires_at,sticker_label_text,open_photo_urls,batch_status,notes,is_voided_duplicate,sliced_piece_count,actual_usable_qty,is_estimated_net_weight,source_ref_type,voided_at,voided_by_name,void_reason,stock_reversed_summary").eq("work_date", workDate).limit(1000),
-      db.from("internal_zone_transfers").select("branch_code,item_id,qty_in_count_uom,created_at,staff_name,photo_url,from_location_code,to_location_code").eq("work_date", workDate).limit(1000),
+      db.from("internal_zone_transfers").select("id,branch_code,item_id,qty_in_count_uom,created_at,staff_name,photo_url,from_location_code,to_location_code,notes").eq("work_date", workDate).limit(1000),
       db.from("shift_closings").select("branch_code,shift_type,staff_name,closed_by_name,status,cash_variance,created_at,order_count,gross_sales,net_sales_inc_vat,cash_pos_amount,qr_amount,kshop_app_amount,lineman_gross_amount,lineman_app_amount,grab_gross_amount,grab_gp_amount,grab_net_payout_amount,webapp_amount,opening_float_amount,drawer_total_cash_counted,cash_handover_to_next_shift,handover_status,handover_accepted_by_name,handover_accepted_at,handover_counted_drawer_cash,handover_ack_note,deposit_channel,seven_eleven_deposit_amount,seven_eleven_fee_thb,seven_eleven_slip_url,total_cash_for_eod_deposit,slip_image_urls,menu_slip_image_urls,app_screen_image_urls,handover_ack_photo_url,report_attachments_json,pos_promo_coupon_discount,delivery_price_diff_discount,pos_store_manual_discount,maker_name,checker_name,checker_method").eq("work_date", workDate).limit(200),
       db.from("daily_menu_sales_headers").select("branch_code,created_at").eq("work_date", workDate).limit(50),
       db.from("daily_equipment_calibrations").select("branch_code,grinder_dose_g,calibration_shots,espresso_time_sec,espresso_yield_g,syrup_random_target_g,syrup_measured_actual_g,photo_urls,notes").eq("work_date", workDate).limit(20),
@@ -266,12 +280,20 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const prev = openSeen.get(key);
       if (!prev || text(row.opened_at) > text(prev.opened_at)) openSeen.set(key, row);
     }
+    const sauceDayRows = asRows((await db.from("bar_sauce_configs").select("item_id,opened_shelf_life_days").eq("is_active", true).limit(80)).data);
+    const sauceDays = new Map(sauceDayRows.map((row) => [text(row.item_id), positiveShelfDays(row.opened_shelf_life_days)]));
+    const activeSauce = asRows((await db.from("bar_active_sauce_lots").select("item_id,open_mode,opened_date,bar_expires_date").eq("branch_code", focus).eq("lot_status", "ACTIVE").limit(40)).data);
+    const sauceExpiry = new Map(activeSauce.map((row) => {
+      const itemId = text(row.item_id);
+      return [itemId, correctOpenedExpiry(text(row.opened_date), text(row.bar_expires_date), sauceDays.get(itemId) ?? 0)] as const;
+    }));
     const openRows = [...openSeen.values()].filter((row) => {
       const label = itemName.get(text(row.item_id)) || "";
       return !label.startsWith("LEM") && !label.includes("เลมอน");
     }).map((row) => {
       const note = text(row.notes);
-      const expiry = text(row.expires_at);
+      const itemId = text(row.item_id);
+      const expiry = sauceExpiry.get(itemId) || correctOpenedExpiry(text(row.opened_at), text(row.expires_at), sauceDays.get(itemId) ?? 0);
       const sticker = text(row.sticker_label_text);
       return {
         id: text(row.id),
@@ -334,8 +356,20 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     });
     const sec4 = sectionRow("SEC_4_BAKERY_ICE");
     const sec5 = sectionRow("SEC_5_MERCH");
-    const sec4Summary = countSummary(openingCountRows(sec4?.payload_json, zoneFallback(["BAKERY_FROZEN", "ICE_CREAM", "CONE"])), Boolean(sec4));
-    const sec5Summary = countSummary(openingCountRows(sec5?.payload_json, zoneFallback(["MERCHANDISE"])), Boolean(sec5));
+    const priorChecks = asRows((await db.from("daily_shelf_checks").select("item_id,actual_closing_front_qty").eq("branch_code", focus).eq("check_date", addFnbCalendarDays(workDate, -1)).limit(500)).data);
+    const nightQty = new Map(priorChecks.flatMap((row) => row.actual_closing_front_qty == null ? [] : [[text(row.item_id), num(row.actual_closing_front_qty)] as const]));
+    const carryName = (row: { id: string; name: string; qty: number }) => {
+      const night = nightQty.get(row.id);
+      if (night == null || Math.abs(night - row.qty) < 0.001) return row.name;
+      return `${row.name} (เมื่อคืนปิดร้านนับได้ ${night} -> เช้านี้ ${row.qty})`;
+    };
+    const withCabinet = (rows: { id: string; name: string; qty: number; uom: string }[]) => rows.map((row) => {
+      const meta = itemMeta.get(row.id);
+      const ice = meta?.category === "ICE_CREAM" || meta?.category === "CONE" || (meta?.subgroup || "").includes("ไอศกรีม") || (meta?.subgroup || "").includes("โคน");
+      return { ...row, cabinet: ice ? "ICE" as const : "BAKERY" as const };
+    });
+    const sec4Summary = countSummary(withCabinet(openingCountRows(sec4?.payload_json, zoneFallback(["BAKERY_FROZEN", "ICE_CREAM", "CONE"])).map((row) => ({ ...row, name: carryName(row) }))), Boolean(sec4));
+    const sec5Summary = countSummary(openingCountRows(sec5?.payload_json, zoneFallback(["MERCHANDISE"])).map((row) => ({ ...row, name: carryName(row) })), Boolean(sec5));
     const sec6 = sectionRow("SEC_6_CASH_FLOAT");
     const weekday = bangkokWeekday(workDate);
     const openingSpots = asRows(cleaningSpots.data).filter((row) => {
@@ -356,13 +390,12 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     }
     urls(sec7?.photo_urls).forEach((url) => { if (!sec7Photos.has(url)) sec7Photos.set(url, "หมวด 7"); });
     const sec7Total = Math.max(openingSpots.length, sec7PayloadSpots.length, sec7Photos.size);
-    const lotRows = asRows((await db.from("bar_active_sauce_lots").select("item_id,open_mode,opened_date,bar_expires_date").eq("branch_code", focus).eq("lot_status", "ACTIVE").limit(40)).data);
+    const lotRows = activeSauce;
     const sauceLines = lotRows.length > 0 ? lotRows.map((row) => {
       const meta = itemMeta.get(text(row.item_id));
       const mode = text(row.open_mode);
-      const expiry = text(row.bar_expires_date);
-      const [year, month, day] = expiry.slice(0, 10).split("-");
-      const date = year && month && day ? `${day}/${month}/${year}` : "-";
+      const expiry = sauceExpiry.get(text(row.item_id)) || text(row.bar_expires_date);
+      const date = formatFnbDateYYMMDD(expiry);
       const fresh = text(row.opened_date) === workDate && (mode === "NEW_BOTTLE_STOCK_DEDUCT" || mode === "FRESH_ISSUE");
       const badge = fresh ? "แกะใหม่" : mode === "INITIAL_BAR_SETUP_NO_DEDUCT" || mode === "BASELINE" ? "ตั้งค่าเริ่มต้น" : "พร้อมใช้";
       return `${meta?.code || "ซอส"}\t${meta?.name || "ซอส"}\t${badge}\t${date}`;
@@ -380,8 +413,8 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       { no: 1, title: "หมวดที่ 1: เตรียมวัตถุดิบเบสและหั่นเลมอน", staff: text(sec1?.confirmed_by_name), at: text(sec1?.confirmed_at), lines: prepLines.length ? prepLines : ["ยังไม่บันทึก"], zeroNote: "", photos: photoCards(sec1, "หมวด 1") },
       { no: 2, title: "หมวดที่ 2: มาตรฐานอุปกรณ์", staff: text(sec2?.confirmed_by_name), at: text(sec2?.confirmed_at), lines: [...headLines, ...headReadings.warnings], zeroNote: "", photos: section2Photos },
       { no: 3, title: "หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์", staff: text(sectionRow("SEC_3_SAUCE")?.confirmed_by_name), at: text(sectionRow("SEC_3_SAUCE")?.confirmed_at), lines: sauceLines, zeroNote: "", photos: photoCards(sectionRow("SEC_3_SAUCE"), "หมวด 3") },
-      { no: 4, title: "หมวดที่ 4: ตู้แช่เบเกอรี่และไอศกรีม", staff: text(sec4?.confirmed_by_name), at: text(sec4?.confirmed_at), lines: sec4Summary.lines, zeroNote: sec4Summary.zeroNote, photos: photoCards(sec4, "หมวด 4") },
-      { no: 5, title: "หมวดที่ 5: ชั้นโชว์ของพรีเมียม", staff: text(sec5?.confirmed_by_name), at: text(sec5?.confirmed_at), lines: sec5Summary.lines, zeroNote: sec5Summary.zeroNote, photos: photoCards(sec5, "หมวด 5") },
+      { no: 4, title: "หมวดที่ 4: ตู้แช่เบเกอรี่และไอศกรีม", staff: text(sec4?.confirmed_by_name), at: text(sec4?.confirmed_at), lines: sec4Summary.lines, zeroNote: sec4Summary.zeroNote, zeroNames: sec4Summary.zeroNames, photos: photoCards(sec4, "หมวด 4") },
+      { no: 5, title: "หมวดที่ 5: ชั้นโชว์ของพรีเมียม", staff: text(sec5?.confirmed_by_name), at: text(sec5?.confirmed_at), lines: sec5Summary.lines, zeroNote: sec5Summary.zeroNote, zeroNames: sec5Summary.zeroNames, photos: photoCards(sec5, "หมวด 5") },
       { no: 6, title: "หมวดที่ 6: เงินสดในเก๊ะ", staff: text(sec6?.confirmed_by_name), at: text(sec6?.confirmed_at), lines: [sec6 ? moneyLabel(num(sec6.numeric_amount)) : "ยังไม่บันทึกเงินสด"], zeroNote: "", photos: photoCards(sec6, "หมวด 6") },
       { no: 7, title: "หมวดที่ 7: ความสะอาดเปิดร้าน", staff: text(sec7?.confirmed_by_name) || text(openingLogs[0]?.checked_by_name), at: text(sec7?.confirmed_at) || text(openingLogs[0]?.checked_at), lines: [sec7 ? `ยืนยันแล้ว ${sec7Photos.size} / ${sec7Total} จุด` : `ถ่ายแล้ว ${openingLogs.length} / ${openingSpots.length} จุด`], zeroNote: "", photos: [...sec7Photos.entries()].map(([url, caption]) => ({ url, caption })) },
     ];
@@ -501,7 +534,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
         if (num(row.replenished_in_qty) > 0 || num(row.waste_qty) > 0) bucket.fromSheet = true;
       }
     }
-    for (const row of asRows(transfers.data).filter((item) => text(item.branch_code) === focus)) {
+    for (const row of asRows(transfers.data).filter((item) => text(item.branch_code) === focus && !text(item.notes).startsWith("CANCELLED|"))) {
       const bucket = shrinkRow(text(row.item_id));
       if (bucket && !bucket.fromSheet) bucket.replenished += num(row.qty_in_count_uom);
     }
@@ -571,12 +604,14 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
         wip,
         prepRows,
         openRows,
-        replenishments: asRows(transfers.data).filter((row) => text(row.branch_code) === focus).map((row) => ({
+        replenishments: asRows(transfers.data).filter((row) => text(row.branch_code) === focus && !text(row.notes).startsWith("CANCELLED|")).map((row) => ({
+          id: text(row.id),
+          itemId: text(row.item_id),
           item: itemName.get(text(row.item_id)) || "สินค้า",
           qty: num(row.qty_in_count_uom),
           at: text(row.created_at),
           staff: text(row.staff_name),
-          photo: text(row.photo_url),
+          cancelled: false,
         })),
         writeOffs: focusWriteOffs,
         voidedWip,
