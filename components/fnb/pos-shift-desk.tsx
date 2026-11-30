@@ -23,7 +23,7 @@ const photoSlots = [
 async function uploadWebp(file: File, branch: string): Promise<string> {
   const webp = await fileToWebp(file);
   const body = new FormData();
-  body.set("file", new File([webp.blob], "slip.webp", { type: "image/webp" }));
+  body.set("file", new File([webp.blob], "slip.jpg", { type: "image/jpeg" }));
   body.set("branchCode", branch);
   const response = await fetch("/api/fnb/upload-photo", { method: "POST", body });
   const data = await response.json() as { publicUrl?: string; error?: string };

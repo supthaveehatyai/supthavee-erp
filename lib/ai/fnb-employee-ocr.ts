@@ -64,7 +64,7 @@ async function readImage(base64: string, prompt: string): Promise<Record<string,
     modelCascade: [...OCR_MODEL_CASCADE],
     parts: [
       { text: prompt },
-      { inlineData: { mimeType: "image/webp", data: base64.replace(/^data:image\/\w+;base64,/, "") } },
+      { inlineData: { mimeType: base64.startsWith("data:image/png") ? "image/png" : base64.startsWith("data:image/webp") ? "image/webp" : "image/jpeg", data: base64.replace(/^data:image\/\w+;base64,/, "") } },
     ],
   });
   return jsonObject(generated.text);

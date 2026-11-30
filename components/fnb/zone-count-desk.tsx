@@ -77,7 +77,7 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
   async function cover(itemId: string, file: File) {
     const webp = await fileToWebp(file);
     const body = new FormData();
-    body.set("file", new File([webp.blob], "cover.webp", { type: "image/webp" }));
+    body.set("file", new File([webp.blob], "cover.jpg", { type: "image/jpeg" }));
     body.set("branchCode", props.branch);
     const response = await fetch("/api/fnb/upload-photo", { method: "POST", body });
     const data = await response.json() as { publicUrl?: string; error?: string };

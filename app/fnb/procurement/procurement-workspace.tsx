@@ -139,7 +139,7 @@ function ScanTab({
   function read(file: File) {
     setBusy(true);
     start(async () => {
-      const image = file.type.startsWith("image/") ? new File([await compressToWebpBlob(file)], "bill.webp", { type: "image/webp" }) : file;
+      const image = file.type.startsWith("image/") ? new File([await compressToWebpBlob(file)], "bill.jpg", { type: "image/jpeg" }) : file;
       const body = new FormData();
       body.set("file", image);
       if (file.name.toLowerCase().endsWith(".xlsx") || file.name.toLowerCase().endsWith(".xls")) {
@@ -351,7 +351,7 @@ export function ManualReceive({
           for (const file of files) {
             const blob = file.type.startsWith("image/") ? await compressToWebpBlob(file) : file;
             const body = new FormData();
-            body.set("file", new File([blob], file.type.startsWith("image/") ? "photo.webp" : file.name, { type: file.type.startsWith("image/") ? "image/webp" : file.type }));
+            body.set("file", new File([blob], file.type.startsWith("image/") ? "photo.jpg" : file.name, { type: file.type.startsWith("image/") ? "image/jpeg" : file.type }));
             body.set("branchCode", receiveBranch);
             const data = await fetch("/api/fnb/upload-photo", { method: "POST", body }).then((response) => response.json()) as { publicUrl?: string };
             if (data.publicUrl) setPhotoUrls((current) => [...current, data.publicUrl!]);
@@ -476,7 +476,7 @@ function PayoutQueue({ payouts, setMessage }: { payouts: FnbReimbursementRow[]; 
     }}>
       <h2 className="font-semibold">คิวโอนคืน 7-Eleven 15 บาท และเบิกซื้อด่วน</h2>
       {payouts.map((row) => <label key={row.id} className="flex gap-2 text-sm"><input type="checkbox" checked={picked.includes(row.id)} onChange={(event) => setPicked((current) => event.target.checked ? [...current, row.id] : current.filter((id) => id !== row.id))} />{row.reimb_no} · {row.staff_name} · {row.reimb_mode} · {row.total_amount.toFixed(2)}</label>)}
-      <input name="slip" type="file" accept="image/*" className="text-base" onChange={(event) => { const input = event.currentTarget; const file = input.files?.[0]; if (!file || !file.type.startsWith("image/")) return; void compressToWebpBlob(file).then((blob) => { const next = new DataTransfer(); next.items.add(new File([blob], "slip.webp", { type: "image/webp" })); input.files = next.files; }); }} />
+      <input name="slip" type="file" accept="image/*" className="text-base" onChange={(event) => { const input = event.currentTarget; const file = input.files?.[0]; if (!file || !file.type.startsWith("image/")) return; void compressToWebpBlob(file).then((blob) => { const next = new DataTransfer(); next.items.add(new File([blob], "slip.jpg", { type: "image/jpeg" })); input.files = next.files; }); }} />
       <SaveButton busy={busy}>ทำเครื่องหมายว่าโอนแล้ว</SaveButton>
     </form>
   );

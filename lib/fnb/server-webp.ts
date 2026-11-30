@@ -1,26 +1,31 @@
 import "server-only";
 
-import sharp from "sharp";
-
-function isPassthrough(mimeType: string): boolean {
-  const mime = mimeType.toLowerCase();
-  return mime === "application/pdf" || mime.includes("spreadsheet") || mime.includes("excel") || mime === "application/vnd.ms-excel";
-}
-
-export async function toServerWebp(input: Buffer, mimeType?: string, opts?: { maxEdge?: number; quality?: number }): Promise<{ buffer: Buffer; contentType: string; ext: string }> {
-  const mime = (mimeType || "").toLowerCase();
-  if (isPassthrough(mime)) {
-    const ext = mime === "application/pdf" ? "pdf" : mime.includes("sheet") ? "xlsx" : "xls";
-    return { buffer: input, contentType: mime, ext };
+export async function toServerWebp(
+  input: Buffer,
+  mimeType = "image/jpeg",
+  opts?: { maxEdge?: number; quality?: number },
+): Promise<{ buffer: Buffer; contentType: string; ext: string }> {
+  if (!mimeType.startsWith("image/") || mimeType === "image/svg+xml") {
+    const ext = mimeType === "application/pdf" ? "pdf" : "bin";
+    return { buffer: input, contentType: mimeType || "application/octet-stream", ext };
   }
-  if (mime && !mime.startsWith("image/")) {
-    return { buffer: input, contentType: mime, ext: "bin" };
+  try {
+    const mod = await import("sharp");
+    const sharpFn = mod.default ?? (mod as unknown as typeof import("sharp"));
+    const webpBuffer = await sharpFn(input, { failOn: "none" })
+      .rotate()
+      .resize({
+        width: opts?.maxEdge ?? 1280,
+        height: opts?.maxEdge ?? 1280,
+        fit: "inside",
+        withoutEnlargement: true,
+      })
+      .webp({ quality: opts?.quality ?? 78, effort: 4 })
+      .toBuffer();
+    return { buffer: webpBuffer, contentType: "image/webp", ext: "webp" };
+  } catch (err) {
+    console.warn("[fnb/server-webp] sharp unavailable on this runtime, falling back to compressed client image:", err);
+    const ext = mimeType === "image/webp" ? "webp" : mimeType === "image/png" ? "png" : "jpg";
+    return { buffer: input, contentType: mimeType || "image/jpeg", ext };
   }
-  const edge = opts?.maxEdge ?? 1280;
-  const buffer = await sharp(input, { failOn: "none" })
-    .rotate()
-    .resize({ width: edge, height: edge, fit: "inside", withoutEnlargement: true })
-    .webp({ quality: opts?.quality ?? 78, effort: 4 })
-    .toBuffer();
-  return { buffer, contentType: "image/webp", ext: "webp" };
 }

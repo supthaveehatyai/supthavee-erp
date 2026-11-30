@@ -1,7 +1,6 @@
 "use server";
 
 import { parseLuckyCupPriceWorkbook } from "@/lib/fnb/excel";
-import { toServerWebp } from "@/lib/fnb/server-webp";
 import { shelfLifeLabel, shelfLifeUnit, dateStampMode } from "@/lib/utils/fnb-expiry";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -240,11 +239,10 @@ export async function uploadFnbItemPhotoAction(formData: FormData): Promise<FnbA
     const brand = text(formData.get("brand_code")).replace(/[^A-Za-z0-9]/g, "") || "BRAND";
     const code = text(formData.get("short_code")).replace(/[^A-Za-z0-9]/g, "").slice(0, 24) || "ITEM";
     const index = Math.max(0, Math.trunc(Number(formData.get("index")) || 0));
-    const raw = Buffer.from(await file.arrayBuffer());
-    const prepared = file.type.startsWith("image/") || !file.type ? await toServerWebp(raw, file.type || "image/jpeg") : { buffer: raw, contentType: file.type, ext: "bin" };
-    const path = `items/${brand}/${code}-${Date.now()}-${index}.${prepared.ext}`;
-    const uploaded = await schemaAdmin().storage.from("fnb_operations").upload(path, prepared.buffer, {
-      contentType: prepared.contentType,
+    const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+    const path = `items/${brand}/${code}-${Date.now()}-${index}.${ext}`;
+    const uploaded = await schemaAdmin().storage.from("fnb_operations").upload(path, Buffer.from(await file.arrayBuffer()), {
+      contentType: file.type || "image/jpeg",
       upsert: false,
     });
     if (uploaded.error) return result({ url: "" }, uploaded.error.message || "อัปโหลดรูปไม่สำเร็จ");

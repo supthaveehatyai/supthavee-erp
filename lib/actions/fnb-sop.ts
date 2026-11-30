@@ -3,7 +3,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { resolveFnbActor } from "@/lib/fnb/actor";
-import { toServerWebp } from "@/lib/fnb/server-webp";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { issueOpeningPrepFromSopAction } from "@/lib/actions/fnb-wip";
@@ -359,8 +358,8 @@ export async function uploadFnbEvidenceAction(formData: FormData): Promise<FnbAc
       if (existing.data) return result({ url: "", hash }, "รูปนี้ถูกใช้แล้ว ห้ามส่งภาพหน้าจอซ้ำ");
     }
     const branch = text(formData.get("branch_code"));
-    const prepared = file.type.startsWith("image/") || !file.type ? await toServerWebp(bytes, file.type || "image/jpeg") : { buffer: bytes, contentType: file.type || "application/octet-stream", ext: "bin" };
-    const url = await storeBuffer(branch, live ? "live" : "photo", prepared.buffer, prepared.ext, prepared.contentType);
+    const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+    const url = await storeBuffer(branch, live ? "live" : "photo", bytes, ext, file.type || "image/jpeg");
     const recorded = await db.from("uploaded_media_hashes").insert({
       sha256_hash: hash,
       branch_code: branch,
@@ -611,16 +610,11 @@ async function readDesktopName(): Promise<string> {
 }
 
 async function storePhoto(branch: string, kind: string, file: File): Promise<string> {
-  const raw = Buffer.from(await file.arrayBuffer());
-  if (file.type.startsWith("image/") || !file.type) {
-    const prepared = await toServerWebp(raw, file.type || "image/jpeg");
-    return storeBuffer(branch, kind, prepared.buffer, prepared.ext, prepared.contentType);
-  }
-  const ext = (file.name.split(".").pop() || "bin").toLowerCase().replace(/[^a-z0-9]/g, "") || "bin";
-  return storeBuffer(branch, kind, raw, ext, file.type || "application/octet-stream");
+  const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+  return storeBuffer(branch, kind, Buffer.from(await file.arrayBuffer()), ext, file.type || "application/octet-stream");
 }
 
-async function storeBuffer(branch: string, kind: string, bytes: Buffer, ext: string, contentType = "image/webp"): Promise<string> {
+async function storeBuffer(branch: string, kind: string, bytes: Buffer, ext: string, contentType = "application/octet-stream"): Promise<string> {
   const path = `fnb/${branch.replace(/[^A-Za-z0-9_-]/g, "") || "branch"}/${kind}_${randomUUID()}.${ext}`;
   const uploaded = await schemaAdmin().storage.from("fnb_operations").upload(path, bytes, { contentType, upsert: false });
   if (uploaded.error) throw new Error(uploaded.error.message || "อัปโหลดไฟล์ไม่สำเร็จ");

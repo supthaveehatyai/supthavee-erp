@@ -29,7 +29,7 @@ function stopDrag(event: React.DragEvent) {
 
 async function uploadVault(blob: Blob, kind: "idcard" | "bankbook", brand: string) {
   const body = new FormData();
-  body.set("file", new File([blob], `${kind}.webp`, { type: "image/webp" }));
+  body.set("file", new File([blob], `${kind}.jpg`, { type: "image/jpeg" }));
   body.set("kind", kind);
   body.set("brand", brand);
   const response = await fetch("/api/fnb/onboarding-file", { method: "POST", body });

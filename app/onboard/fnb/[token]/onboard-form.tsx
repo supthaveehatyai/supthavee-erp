@@ -50,7 +50,7 @@ export function PublicOnboardForm({ token, mode, brand }: { token: string; mode:
     setError("");
     const image = await fileToWebp(file);
     const body = new FormData();
-    body.set("file", new File([image.blob], `${kind}.webp`, { type: "image/webp" }));
+    body.set("file", new File([image.blob], `${kind}.jpg`, { type: "image/jpeg" }));
     body.set("kind", kind);
     body.set("token", token);
     const response = await fetch("/api/fnb/onboarding-file", { method: "POST", body });

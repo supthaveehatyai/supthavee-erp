@@ -96,7 +96,7 @@ export function ShiftDrinkRemakeModal(props: {
             if (!file) return;
             void compressToWebpBlob(file).then((blob) => {
             const body = new FormData();
-            body.set("file", new File([blob], "damage.webp", { type: blob.type === "image/webp" ? "image/webp" : blob.type || "image/webp" }));
+            body.set("file", new File([blob], "damage.jpg", { type: "image/jpeg" }));
             body.set("live_capture", "true");
             body.set("branch_code", props.branch);
             body.set("actor_source", props.actorSource);

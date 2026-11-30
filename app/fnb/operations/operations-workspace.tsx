@@ -575,14 +575,14 @@ async function replaceWithWebp(input: HTMLInputElement) {
     if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) { next.items.add(file); continue; }
     if (!file.type.startsWith("image/")) { next.items.add(file); continue; }
     const blob = await compressToWebpBlob(file);
-    next.items.add(new File([blob], "photo.webp", { type: "image/webp" }));
+    next.items.add(new File([blob], "photo.jpg", { type: "image/jpeg" }));
   }
   input.files = next.files;
 }
 
 function PhotoDrop({ name, label, camera, onFile }: { name: string; label: string; camera?: boolean; onFile?: (file: File) => void }) {
   return (
-    <label className="block rounded-lg border border-dashed border-red-200 p-3 text-sm" onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const file = event.dataTransfer.files?.[0]; if (file && onFile) void compressToWebpBlob(file).then((blob) => onFile(new File([blob], "photo.webp", { type: "image/webp" }))); }}>
+    <label className="block rounded-lg border border-dashed border-red-200 p-3 text-sm" onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const file = event.dataTransfer.files?.[0]; if (file && onFile) void compressToWebpBlob(file).then((blob) => onFile(new File([blob], "photo.jpg", { type: "image/jpeg" }))); }}>
       {label}
       <input className="mt-2 block w-full text-base" name={name} type="file" accept="image/*" capture={camera ? "environment" : undefined} multiple={name === "photos" || name === "slips"} onChange={(event) => {
         const input = event.currentTarget;
