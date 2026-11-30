@@ -1,4 +1,5 @@
 import { callFnbRpc } from "@/lib/fnb/rpc";
+import { lookupFnbStaffNickname } from "@/lib/fnb/actor";
 import { getCurrentAuthUser } from "@/lib/auth/current-user";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +13,7 @@ export async function POST(request: Request) {
   if (!user) return Response.json({ ok: false, error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
   const body = await request.json().catch(() => null) as Record<string, unknown> | null;
   if (!body) return Response.json({ ok: false, error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
-  const staffName = user.displayName || user.email || "พนักงาน";
+  const staffName = (await lookupFnbStaffNickname(user.userId)) || user.displayName || user.email || "พนักงาน";
   const action = text(body.action);
   const branchCode = text(body.branchCode);
   const workDate = text(body.workDate);

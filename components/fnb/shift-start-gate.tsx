@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { signOut } from "@/lib/actions/auth.actions";
 import { checkInShiftCrewAction, getLiveBranchShiftSnapshotAction, leaveUnusedShiftCrewSeatAction } from "@/lib/actions/fnb-live-sync";
 import type { FnbBranchOption, FnbBrandCode, FnbLiveSnapshot } from "@/types/fnb";
 
@@ -165,8 +166,11 @@ function StartGate(props: {
     };
     load();
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") load();
-    }, 10000);
+      const tag = document.activeElement?.tagName;
+      if (document.visibilityState !== "visible") return;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      load();
+    }, window.location.pathname.includes("/liff") ? 20000 : 10000);
     return () => { active = false; window.clearInterval(timer); };
   }, [branchCode, props.workDate]);
 
@@ -267,16 +271,16 @@ function PinnedShiftCard(props: {
     };
     load();
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") load();
-    }, 10000);
+      const tag = document.activeElement?.tagName;
+      if (document.visibilityState !== "visible") return;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      load();
+    }, window.location.pathname.includes("/liff") ? 20000 : 10000);
     return () => { active = false; window.clearInterval(timer); };
   }, [props.lock.branchCode, props.workDate]);
 
   const mine = rosterOf(snapshot, props.lock.shiftSlot);
-  const otherSlot: FnbShiftLock["shiftSlot"] = props.lock.shiftSlot === "SHIFT_1" ? "SHIFT_2" : "SHIFT_1";
-  const other = rosterOf(snapshot, otherSlot);
   const myNames = mine?.members.map((member) => member.staffName).filter(Boolean).join(" · ") || props.actorName;
-  const otherNames = other?.members.map((member) => member.staffName).filter(Boolean).join(", ") || "";
   const count = `${mine?.members.length ?? 0}/${mine?.maxSeats ?? 2}`;
 
   async function leaveWrongPick() {
@@ -305,13 +309,20 @@ function PinnedShiftCard(props: {
     toast.success("ล็อกกะใหม่แล้ว");
   }
 
+  const shiftName = props.lock.shiftSlot === "SHIFT_1" ? "☀️ กะเช้า" : "🌤️ กะบ่าย";
   return (
-    <section className="relative rounded-2xl bg-white p-4 shadow-sm" data-brand={props.brand}>
-      <button type="button" className="absolute right-3 top-3 text-xs font-semibold text-slate-600 underline" onClick={() => setDialog("menu")}>⚙️ เปลี่ยนกะ / แก้ไขกรณีเลือกสาขาผิด</button>
-      <p className="pr-28 text-sm font-semibold">🔒 สาขาที่ล็อกไว้: {props.lock.branchCode} {branch?.branch_name_th || ""}</p>
-      <p className="mt-2 text-lg font-bold">{props.lock.shiftSlot === "SHIFT_1" ? "☀️" : "🌤️"} ผู้ปฏิบัติงาน{props.lock.shiftSlot === "SHIFT_1" ? "กะเช้า" : "กะบ่าย"} ({count}): {myNames.split(" · ").map((name) => `👤 ${name}`).join(" · ")}</p>
-      <p className="mt-1 text-xs text-slate-500">(เครื่องนี้: {props.actorName})</p>
-      {otherNames ? <p className="mt-2 rounded-lg bg-slate-100 px-2 py-1 text-xs text-slate-700">{otherSlot === "SHIFT_2" ? "🌤️" : "☀️"} พนักงาน{otherSlot === "SHIFT_2" ? "กะบ่าย" : "กะเช้า"}ที่เข้างานในร้านแล้ว: {otherNames} (แยกหน้าทำงานคนละกะ)</p> : null}
+    <section className="relative rounded-2xl bg-white p-3 shadow-sm" data-brand={props.brand}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-red-800">{props.brand === "LUCKY_CUP" ? "🔴 Lucky Cup" : "🟠 ชาทรตะโหมด"} · {props.lock.branchCode}</p>
+          <p className="mt-1 text-base font-bold">{shiftName} {count}: {myNames}</p>
+          <p className="text-xs text-slate-500">{props.workDate}</p>
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <button type="button" className="text-xs font-semibold text-slate-600 underline" onClick={() => setDialog("menu")}>⚙️ สลับกะ</button>
+          <button type="button" className="rounded-lg bg-slate-900 px-2 py-1 text-xs font-semibold text-white" onClick={() => { void signOut(); }}>ออกจากระบบ</button>
+        </div>
+      </div>
       {dialog === "closed" ? null : (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center">
           <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-4">

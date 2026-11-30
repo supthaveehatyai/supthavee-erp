@@ -5,7 +5,6 @@ import { usePathname, useRouter } from "next/navigation";
 import { branchForBrand } from "@/lib/fnb/brand-branch";
 import { BranchPills, fnbBranchStorageKey, useStoredBranch } from "@/components/fnb/branch-pills";
 import { DualShiftRoster } from "@/components/fnb/dual-shift-roster";
-import { AfternoonHandoverPanel, MorningHandoverPanel } from "@/components/fnb/shift-handover-panels";
 import { CrewLockedFieldset, LiveBranchProvider } from "@/components/fnb/shift-crew-bar";
 import { toast } from "sonner";
 import { ApprovalQueue } from "@/app/fnb/approval-queue";
@@ -15,7 +14,6 @@ import { WipPanel } from "@/components/fnb/wip-panel";
 import { MenuSalesPanel } from "@/components/fnb/menu-sales-panel";
 import { PosShiftDesk } from "@/components/fnb/pos-shift-desk";
 import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
-import { SopBoard } from "@/components/fnb/sop-board";
 import { SectionPhotoDrawer } from "@/components/fnb/section-photo-drawer";
 import { ExecutiveInspector } from "@/components/fnb/executive-inspector";
 import { ShortageOpsBanner } from "@/components/fnb/shortage-ops-banner";
@@ -184,18 +182,18 @@ export function OperationsWorkspace({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      {actorSource === "liff" ? null : <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-semibold text-red-700">{brandLock ? "LIFF" : "ผู้จัดการ"}</p>
+          <p className="text-xs font-semibold text-red-700">ผู้จัดการ</p>
           <h1 className="text-2xl font-bold text-slate-900">{heading}</h1>
-          {brandLock ? null : <p className="text-sm text-slate-500">มือถือพนักงานของสาขานี้ใช้ {brand === "LUCKY_CUP" ? "/liff/luckycup" : "/liff/chatorn"}</p>}
+          <p className="text-sm text-slate-500">มือถือพนักงานของสาขานี้ใช้ {brand === "LUCKY_CUP" ? "/liff/luckycup" : "/liff/chatorn"}</p>
         </div>
         {superAdmin ? (
           <button type="button" className="rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-sm" onClick={() => setViewMode((mode) => mode === "EXECUTIVE_INSPECTOR" ? "STAFF_ASSIST" : "EXECUTIVE_INSPECTOR")}>
             {viewMode === "EXECUTIVE_INSPECTOR" ? "✍️ เข้าโหมดกรอกข้อมูลแทนพนักงาน" : "กลับสู่โหมดผู้บริหาร Read-Only"}
           </button>
         ) : null}
-      </div>
+      </div>}
       {monthLocked ? <p className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white">{lockLabel || "🔒 งวดเดือนนี้ถูกล็อกปิดงวดแล้ว (อ่านอย่างเดียว)"}</p> : null}
       {superAdmin && viewMode === "STAFF_ASSIST" ? <p className="rounded-lg bg-amber-100 px-3 py-2 text-sm text-amber-950">กำลังอยู่ในโหมดคีย์ข้อมูลแทนพนักงาน — กลับสู่โหมดผู้บริหาร Read-Only</p> : null}
       {message ? <p className={`rounded-lg px-3 py-2 text-sm ${message.includes("รออนุมัติ") ? "bg-amber-50 text-amber-900" : message.includes("เรียบร้อย") || message.includes("แล้ว") ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"}`}>{message}</p> : null}
@@ -206,7 +204,7 @@ export function OperationsWorkspace({
           <span className="shrink-0 font-medium">วันที่ตรวจสอบ</span>
           <input className={field} type="date" value={workDate} onChange={(event) => setWorkDate(event.target.value)} />
         </label>
-      ) : (
+      ) : actorSource === "liff" ? null : (
         <div className="grid gap-3 rounded-xl border border-red-100 bg-white p-4 md:grid-cols-2">
           <p className="flex h-10 items-center rounded-md bg-red-50 px-3 text-sm text-red-900">ผู้ปฏิบัติงาน: {staffName || "บัญชีที่ล็อกอิน"}</p>
           <label className="flex h-10 items-center gap-2 text-sm text-slate-800">
@@ -217,11 +215,11 @@ export function OperationsWorkspace({
       )}
       <ShortageOpsBanner brand={brand} workDate={workDate} />
       <UomReviewBanner brand={brand} admin={superAdmin} />
-      <LiveBranchProvider key={`${branch}|${workDate}`} branch={branch} workDate={workDate} shiftSlot={shiftSlot} pinSlot={sessionShift} showCrewChrome={!(superAdmin && viewMode === "EXECUTIVE_INSPECTOR")}>
+      <LiveBranchProvider key={`${branch}|${workDate}`} branch={branch} workDate={workDate} shiftSlot={shiftSlot} pinSlot={sessionShift} showCrewChrome={actorSource !== "liff" && !(superAdmin && viewMode === "EXECUTIVE_INSPECTOR")}>
       {superAdmin && viewMode === "EXECUTIVE_INSPECTOR" ? (
         <ExecutiveInspector brand={brand} workDate={workDate} branch={branch} stage={tab} onStage={setTab} onPickBranch={pickBranch} actorName={staffName} roster={<DualShiftRoster interactive={false} />} />
       ) : <CrewLockedFieldset monthLocked={monthLocked}>
-      <DualShiftRoster interactive />
+      {actorSource === "liff" ? null : <DualShiftRoster interactive />}
       <div className="flex flex-wrap gap-2">
         <TabButton active={tab === "OPENING"} onClick={() => setTab("OPENING")}>1. เปิดร้าน</TabButton>
         <TabButton active={tab === "WIP"} onClick={() => setTab("WIP")}>🫖 ต้มเบสเพิ่ม & เบิกเปิดของขึ้นบาร์</TabButton>
@@ -229,16 +227,15 @@ export function OperationsWorkspace({
         <TabButton active={tab === "SHIFT_2"} onClick={() => setTab("SHIFT_2")}>3. รับเงินกะเช้า & ปิดยอดกะสอง (รวบฝาก 7-11)</TabButton>
         <TabButton active={tab === "CLOSING"} onClick={() => setTab("CLOSING")}>4. ปิดร้าน & เช็คของหาย</TabButton>
       </div>
-      <MiddayShortcuts branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brandLock} staffName={staffName} brand={brand} />
+      {tab === "WIP" ? <MiddayShortcuts branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brandLock} staffName={staffName} brand={brand} /> : null}
       {tab === "OPENING" ? <OpeningChecklist branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brand} staffName={staffName} cashFloat={selected?.standard_cash_float} /> : null}
-      {tab === "SHIFT_1" ? <MorningHandoverPanel branch={branch} workDate={workDate} brand={brand} brandLock={brandLock} actorSource={actorSource} cashFloat={selected?.standard_cash_float ?? 1200} /> : null}
-      {tab === "SHIFT_2" ? <AfternoonHandoverPanel branch={branch} workDate={workDate} brand={brand} brandLock={brandLock} actorSource={actorSource} cashFloat={selected?.standard_cash_float ?? 1200} /> : null}
+      {tab === "SHIFT_1" ? <PosShiftDesk branch={branch} workDate={workDate} brand={brand} shiftType="MORNING" staffName={staffName} actorSource={actorSource} cashFloat={selected?.standard_cash_float ?? 1200} /> : null}
+      {tab === "SHIFT_2" ? <PosShiftDesk branch={branch} workDate={workDate} brand={brand} shiftType="AFTERNOON" staffName={staffName} actorSource={actorSource} cashFloat={selected?.standard_cash_float ?? 1200} /> : null}
       {tab === "SHIFT_3" ? <Shift3Panel brandLock={brandLock} branch={branch} workDate={workDate} actorSource={actorSource} busy={busy === "shift3"} run={run} /> : null}
       {tab === "WIP" ? <WipPanel branch={branch} workDate={workDate} brand={brand} actorSource={actorSource} actorName={staffName} enableShift3={Boolean(selected?.enable_shift_3)} /> : null}
       {tab === "CLOSING" ? <><ClosingWipBanner branch={branch} workDate={workDate} /><WastePanel brand={brand} brandLock={brandLock} branch={branch} workDate={workDate} staffName={staffName} actorSource={actorSource} day={day} busy={busy} run={run} /><MenuSalesPanel branch={branch} workDate={workDate} brand={brand} actorSource={actorSource} /><NightCloseCount branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brand} staffName={staffName} cashFloat={selected?.standard_cash_float} /></> : null}
-      {tab === "SHIFT_1" ? <SopBoard branch={branch} workDate={workDate} stage={tab} brandLock={brandLock} actorSource={actorSource} actorName={staffName} superAdmin={superAdmin} /> : null}
       {brand === "LUCKY_CUP" && superAdmin && tab === "SHIFT_2" ? <PosExcelBox branches={branches.filter((item) => item.brand_code === "LUCKY_CUP")} branch={branch} onBranch={pickBranch} /> : null}
-      {brandLock ? <ReimburseBox brand={brand} brandLock={brandLock} branch={branch} workDate={workDate} staffName={staffName} actorSource={actorSource} busy={busy === "reimburse"} run={run} /> : null}
+      {brandLock && actorSource !== "liff" ? <ReimburseBox brand={brand} brandLock={brandLock} branch={branch} workDate={workDate} staffName={staffName} actorSource={actorSource} /> : null}
       {superAdmin ? <SectionPhotoDrawer workDate={workDate} brand={brand} /> : null}
       {superAdmin ? <SettlementPanel shifts={day?.shifts ?? []} busy={busy === "settle"} run={run} /> : null}
       </CrewLockedFieldset>}
@@ -590,7 +587,8 @@ function PosExcelBox({ branches, branch, onBranch }: { branches: FnbBranchOption
   }
 }
 
-function ReimburseBox(props: { brand: FnbBrandCode; brandLock: FnbBrandCode | null; branch: string; workDate: string; staffName: string; actorSource: "desktop" | "liff"; busy: boolean; run: (key: string, task: () => Promise<{ error: string | null; data: FnbSubmitResult }>, success: string) => void }) {
+export function ReimburseBox(props: { brand: FnbBrandCode; brandLock: FnbBrandCode | null; branch: string; workDate: string; staffName: string; actorSource: "desktop" | "liff" }) {
+  const [busy, setBusy] = useState(false);
   return (
     <form className="space-y-3 rounded-xl border bg-white p-4" onSubmit={(event) => {
       event.preventDefault();
@@ -599,10 +597,12 @@ function ReimburseBox(props: { brand: FnbBrandCode; brandLock: FnbBrandCode | nu
       body.set("brand_lock", props.brandLock ?? "");
       body.set("actor_source", props.actorSource);
       body.set("staff_name", props.staffName);
-      props.run("reimburse", async () => {
-        const saved = await submitStaffReimbursementAction(body);
-        return { error: saved.error, data: { ok: !saved.error, mode: null, request_no: saved.data.reimb_no, message: saved.error } };
-      }, "ส่งคำขอให้คุณจวงแล้ว");
+      setBusy(true);
+      void submitStaffReimbursementAction(body).then((saved) => {
+        setBusy(false);
+        if (saved.error) toast.error(saved.error);
+        else toast.success("ส่งคำขอให้คุณจวงแล้ว");
+      });
     }}>
       <h2 className="font-semibold">ขอโอนคืน / จ่ายตรง</h2>
       <select className={field} name="reimb_mode" defaultValue="STAFF_ADVANCE_REIMBURSE"><option value="STAFF_ADVANCE_REIMBURSE">สำรองจ่ายยอดเล็ก</option><option value="HQ_DIRECT_PAY">ให้คุณจวงโอนตรงร้านค้า</option></select>
@@ -610,7 +610,7 @@ function ReimburseBox(props: { brand: FnbBrandCode; brandLock: FnbBrandCode | nu
       <input className={field} name="total_amount" type="number" step="0.01" placeholder="ยอดบาท" required />
       <input className={field} name="payee_bank_info" placeholder="บัญชีรับเงิน" />
       <PhotoDrop name="photos" camera label="รูปบิล" />
-      <SaveButton busy={props.busy}>ส่งให้คุณจวง</SaveButton>
+      <SaveButton busy={busy}>ส่งให้คุณจวง</SaveButton>
     </form>
   );
 }

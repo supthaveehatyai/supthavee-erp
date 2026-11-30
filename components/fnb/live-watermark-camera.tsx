@@ -52,6 +52,13 @@ export function LiveWatermarkCamera({
   const [uploadState, setUploadState] = useState<"IDLE" | "UPLOADING" | "SAVED" | "FAILED_RETRY">("IDLE");
   const [pendingBlob, setPendingBlob] = useState<Blob | null>(null);
   const [error, setError] = useState("");
+  const [allowWebCamera, setAllowWebCamera] = useState(false);
+
+  useEffect(() => {
+    const coarse = window.matchMedia("(pointer: coarse)").matches;
+    const liff = window.location.pathname.includes("/liff");
+    setAllowWebCamera(!coarse && !liff);
+  }, []);
 
   useEffect(() => {
     if (clockLoaded) return;
@@ -102,21 +109,22 @@ export function LiveWatermarkCamera({
   }
 
   async function stampAndSend(file: File) {
-    const blobUrl = URL.createObjectURL(file);
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d");
+    let bitmap: ImageBitmap | null = null;
     try {
-      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => resolve(img);
-        img.onerror = () => reject(new Error("อ่านรูปไม่สำเร็จ"));
-        img.src = blobUrl;
-      });
-      const fitted = fitBox(image.naturalWidth, image.naturalHeight, 1280);
+      try {
+        bitmap = await createImageBitmap(file, { resizeWidth: 1280, resizeQuality: "medium" });
+      } catch {
+        bitmap = await createImageBitmap(file);
+      }
+      const fitted = fitBox(bitmap.width, bitmap.height, 1280);
       canvas.width = fitted.width;
       canvas.height = fitted.height;
       if (!ctx) throw new Error("เตรียมภาพไม่สำเร็จ");
-      ctx.drawImage(image, 0, 0, fitted.width, fitted.height);
+      ctx.drawImage(bitmap, 0, 0, fitted.width, fitted.height);
+      bitmap.close();
+      bitmap = null;
       const stamped = new Intl.DateTimeFormat("th-TH", {
         timeZone: "Asia/Bangkok",
         year: "numeric",
@@ -134,13 +142,15 @@ export function LiveWatermarkCamera({
       ctx.font = `${Math.max(12, Math.round(bar * 0.38))}px sans-serif`;
       ctx.fillText(label, 12, fitted.height - Math.round(bar * 0.32), fitted.width - 24);
       const jpeg = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("บันทึกรูปไม่สำเร็จ")), "image/jpeg", 0.8));
-      setPreviewUrl((current) => {
-        if (current) URL.revokeObjectURL(current);
-        return URL.createObjectURL(jpeg);
-      });
+      if (!hidePreview) {
+        setPreviewUrl((current) => {
+          if (current) URL.revokeObjectURL(current);
+          return URL.createObjectURL(jpeg);
+        });
+      }
       await send(jpeg);
     } finally {
-      URL.revokeObjectURL(blobUrl);
+      bitmap?.close();
       ctx?.clearRect(0, 0, canvas.width, canvas.height);
       canvas.width = 0;
       canvas.height = 0;
@@ -218,7 +228,7 @@ export function LiveWatermarkCamera({
         {uploadState === "UPLOADING" ? "⏳ กำลังบันทึกรูปจุดนี้..." : (buttonLabel || "📸 เปิดกล้องถ่ายรูปสด")}
         <input id={inputId} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(event) => { void handleNativeCapture(event); }} />
       </label>
-      <button type="button" className="text-xs font-semibold text-slate-600 underline" onClick={() => { void openWebCamera(); }}>🎥 กล้องสดบนเว็บ</button>
+      {allowWebCamera ? <button type="button" className="text-xs font-semibold text-slate-600 underline" onClick={() => { void openWebCamera(); }}>🎥 กล้องสดบนเว็บ</button> : null}
       {uploadState === "SAVED" ? <p className="text-xs font-medium text-emerald-700">☁️ อัปโหลดรูปนี้แล้ว</p> : null}
       {uploadState === "FAILED_RETRY" && pendingBlob ? (
         <button type="button" className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950" onClick={() => { void send(pendingBlob); }}>⚠️ เน็ตสะดุด — แตะส่งรูปนี้ซ้ำ (ไม่ต้องถ่ายใหม่!)</button>

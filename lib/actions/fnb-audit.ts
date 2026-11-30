@@ -6,6 +6,7 @@ import { equipmentReadingLine, isSyrupHead, photoIdentity, readingsFromCalibrati
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { addFnbCalendarDays, formatFnbDateYYMMDD, correctOpenedExpiry, positiveShelfDays } from "@/lib/fnb/date-format";
+import { compareDisplayFamily } from "@/lib/fnb/display-order";
 import { bangkokWeekday, sectionNumber } from "@/lib/fnb/stage-progress";
 import { formatFnbQty, formatPrepPortionPct } from "@/lib/utils/fnb-format";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -143,7 +144,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       db.from("zone_stock_counts").select("branch_code,item_id,counted_qty,shrinkage_diff_qty,count_stage,staff_name,opening_qty_ref,replenished_in_qty,pos_sold_qty,waste_qty,expected_qty").eq("count_date", workDate).limit(2000),
       db.from("items").select("id,short_code,name_th,item_category,count_uom,brand_scope,display_walk_order,display_sub_group").eq("is_active", true).limit(2000),
       db.from("shift_crew_rosters").select("branch_code,shift_slot,crew_members_json").eq("work_date", workDate).limit(40),
-      db.from("prep_bases").select("base_code,base_name_th,yield_qty_ml").eq("brand_code", scope).limit(40),
+      db.from("prep_bases").select("base_code,base_name_th,yield_qty_ml,is_active").eq("brand_code", scope).limit(40),
       db.from("daily_cleaning_spot_logs").select("branch_code,stage_code,spot_id,spot_name_th,photo_url,checked_by_name,checked_at").eq("work_date", workDate).limit(2000),
       db.from("branch_cleaning_spots").select("id,branch_code,stage_code,schedule_type,schedule_weekdays,is_active").eq("is_active", true).limit(500),
       db.from("shift_menu_sales").select("branch_code,shift_type,raw_menu_name,cup_size,qty_sold,sales_amount").eq("work_date", workDate).limit(2000),
@@ -233,7 +234,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       seenPhotos.add(photo.url);
       photos.push(photo);
     }
-    const baseName = new Map(asRows(bases.data).map((row) => [text(row.base_code), { name: text(row.base_name_th), yieldMl: num(row.yield_qty_ml) }]));
+    const baseName = new Map(asRows(bases.data).map((row) => [text(row.base_code), { name: text(row.base_name_th), yieldMl: num(row.yield_qty_ml), active: row.is_active !== false }]));
     const sections = asRows(confirms.data).filter((row) => text(row.branch_code) === focus).map((row) => {
       const shot = urls(row.photo_urls);
       const sectionNo = sectionNumber(text(row.stage_code) === "CLOSING" ? "CLOSING" : "OPENING", text(row.section_key));
@@ -323,10 +324,12 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const rec = recordOf(item);
       const code = text(rec.code);
       if (!code) return [];
-      const portion = text(rec.portion);
-      const portionLabel = portion === "SKIP" || portion === "SKIP_EXISTING" ? "มีของเดิม" : formatPrepPortionPct(Number(portion), portion);
       const ml = num(rec.ml);
-      return [`${code} ${portionLabel}${ml > 0 ? ` · ${formatFnbQty(ml, "ml")}` : ""}`];
+      const meta = baseName.get(code);
+      if (meta && meta.active === false && ml <= 0) return [];
+      const portion = text(rec.portion);
+      const badge = portion === "SKIP" || portion === "SKIP_EXISTING" ? "มีของเดิม" : `${formatPrepPortionPct(Number(portion), portion)}${ml > 0 ? ` · ${formatFnbQty(ml, "ml")}` : ""}`;
+      return [`${code}\t${meta?.name || code}\t${badge}`];
     });
     if (Array.isArray(sec1Payload.produce)) {
       for (const item of sec1Payload.produce) {
@@ -368,7 +371,12 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const ice = meta?.category === "ICE_CREAM" || meta?.category === "CONE" || (meta?.subgroup || "").includes("ไอศกรีม") || (meta?.subgroup || "").includes("โคน");
       return { ...row, cabinet: ice ? "ICE" as const : "BAKERY" as const };
     });
-    const sec4Summary = countSummary(withCabinet(openingCountRows(sec4?.payload_json, zoneFallback(["BAKERY_FROZEN", "ICE_CREAM", "CONE"])).map((row) => ({ ...row, name: carryName(row) }))), Boolean(sec4));
+    const sec4Sorted = openingCountRows(sec4?.payload_json, zoneFallback(["BAKERY_FROZEN", "ICE_CREAM", "CONE"])).map((row) => ({ ...row, name: carryName(row) })).sort((left, right) => {
+      const a = itemMeta.get(left.id);
+      const b = itemMeta.get(right.id);
+      return compareDisplayFamily({ family: a?.subgroup || "", walk: a?.walk || 0, name: left.name }, { family: b?.subgroup || "", walk: b?.walk || 0, name: right.name });
+    });
+    const sec4Summary = countSummary(withCabinet(sec4Sorted), Boolean(sec4));
     const sec5Summary = countSummary(openingCountRows(sec5?.payload_json, zoneFallback(["MERCHANDISE"])).map((row) => ({ ...row, name: carryName(row) })), Boolean(sec5));
     const sec6 = sectionRow("SEC_6_CASH_FLOAT");
     const weekday = bangkokWeekday(workDate);

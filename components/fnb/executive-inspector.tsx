@@ -510,14 +510,14 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
         <section key={card.no} className="rounded-xl border p-3 text-sm">
           <h3 className="font-semibold">{card.title}</h3>
           <div className="mt-1 space-y-0.5">
-            {card.no === 3 && card.lines.some((line) => line.includes("\t")) ? (
+            {(card.no === 1 || card.no === 3) && card.lines.some((line) => line.includes("\t")) ? (
               <ul className="overflow-hidden rounded-lg border">
                 {card.lines.map((line) => {
                   const [code, name, badge, date] = line.split("\t");
                   return (
                     <li key={line} className="flex items-center justify-between gap-2 px-2 py-1.5 odd:bg-white even:bg-emerald-50/60">
                       <span><strong>{code}</strong> · {name}</span>
-                      <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs">{badge} · {date}</span>
+                      <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs">{date ? `${badge} · ${date}` : badge}</span>
                     </li>
                   );
                 })}

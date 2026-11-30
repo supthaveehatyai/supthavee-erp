@@ -7,7 +7,7 @@ import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
 import { postFnbInstantSave } from "@/lib/fnb/instant-client";
 import { hhmm } from "@/components/fnb/section-confirm-card";
 import { crewAssist, useLiveBranch } from "@/components/fnb/shift-crew-bar";
-import { bangkokWeekday } from "@/lib/fnb/stage-progress";
+import { bangkokWeekday, nicknameFromStaff } from "@/lib/fnb/stage-progress";
 import type { FnbCleaningSpot, FnbLiveCleaningLog, FnbStageConfirmation } from "@/types/fnb";
 
 function dueToday(spot: FnbCleaningSpot, workDate: string): boolean {
@@ -197,7 +197,9 @@ export function AtomicCleaningChecklist(props: {
 export const CleaningSpots = AtomicCleaningChecklist;
 
 function LockedCleaning(props: { row: FnbStageConfirmation; spots: FnbCleaningSpot[]; logs: FnbLiveCleaningLog[] }) {
+  const live = useLiveBranch();
   const [zoom, setZoom] = useState("");
+  const nick = (name: string) => nicknameFromStaff(name, live.snapshot?.staffOptions ?? []);
   const raw = Array.isArray(props.row.payload.spots) ? props.row.payload.spots : [];
   const fromPayload = raw.flatMap((item) => {
     const rec = item && typeof item === "object" ? item as Record<string, unknown> : null;
@@ -207,11 +209,11 @@ function LockedCleaning(props: { row: FnbStageConfirmation; spots: FnbCleaningSp
     const log = props.logs.find((row) => row.spotId === id || row.spotNameTh === spot?.spotNameTh);
     const photo = String(rec.photoUrl ?? rec.photo_url ?? rec.photo ?? log?.photoUrls[0] ?? "");
     const name = String(rec.name ?? rec.spotNameTh ?? rec.spot_name_th ?? spot?.spotNameTh ?? log?.spotNameTh ?? "");
-    return [{ name: name || spot?.spotNameTh || "จุดตรวจ", photo, by: String(rec.checkedByName ?? log?.checkedByName ?? props.row.confirmedByName) }];
+    return [{ name: name || spot?.spotNameTh || "จุดตรวจ", photo, by: nick(String(rec.checkedByName ?? log?.checkedByName ?? props.row.confirmedByName)) }];
   });
   const cards = fromPayload.length > 0 ? fromPayload : props.spots.map((spot) => {
     const log = props.logs.find((row) => row.spotId === spot.id);
-    return { name: log?.spotNameTh || spot.spotNameTh, photo: log?.photoUrls[0] || "", by: log?.checkedByName || props.row.confirmedByName };
+    return { name: log?.spotNameTh || spot.spotNameTh, photo: log?.photoUrls[0] || "", by: nick(log?.checkedByName || props.row.confirmedByName) };
   });
   return (
     <div className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-950">
@@ -224,7 +226,7 @@ function LockedCleaning(props: { row: FnbStageConfirmation; spots: FnbCleaningSp
           </button>
         ))}
       </div>
-      <p className="mt-2">✅ บันทึกยืนยันแล้วโดย: {props.row.confirmedByName} · {hhmm(props.row.confirmedAt)}</p>
+      <p className="mt-2">✅ บันทึกยืนยันแล้วโดย: {nick(props.row.confirmedByName)} · {hhmm(props.row.confirmedAt)}</p>
       {zoom ? <button type="button" className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => setZoom("")}><img src={zoom} alt="" className="max-h-full max-w-full rounded" /></button> : null}
     </div>
   );

@@ -408,20 +408,18 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
     const backItems = catalog.filter((item) => !front || item.trackFront === false || item.category === "CLEANING_SUPPLY" || item.category === "RAW_MATERIAL" || item.category === "PACKAGING");
     const dueBack = backItems;
     const cal = calibration.data as Record<string, unknown> | null;
-    const sauceByCode = new Map(catalog.map((item) => [item.shortCode, item]));
     const active = asRows(batches.data);
     const sauceConfigRows = await db.from("bar_sauce_configs").select("item_id,opened_shelf_life_days,unopened_shelf_life_days,container_unit_label,availability_mode,shortage_pause_note,is_active").eq("brand_code", actor.actor.brandCode || "").eq("is_active", true).limit(40);
     const sauceConfigByItem = new Map(asRows(sauceConfigRows.data).map((row) => [text(row.item_id), row]));
-    const sauceCodes = new Set<string>(["SB", "MB", "CS", "BS", "PF", "X", "CJ", "WMK", "CW", "CMK", "MP"]);
-    for (const itemId of sauceConfigByItem.keys()) {
-      const item = catalog.find((row) => row.id === itemId);
-      if (item?.shortCode) sauceCodes.add(item.shortCode);
-    }
     const sauceLots = await sauceLotsForBoard(branchCode, actor.actor.brandCode || "", workDate);
     const lotByItem = new Map(sauceLots.map((lot) => [lot.itemId, lot]));
     const heads = await listEquipmentHeadsAction(actor.actor.brandCode || "LUCKY_CUP", branchCode);
-    const sauces = [...sauceCodes].map((code) => {
-      const item = sauceByCode.get(code);
+    const sauceItems = [...sauceConfigByItem.keys()].flatMap((itemId) => {
+      const item = catalog.find((row) => row.id === itemId);
+      return item?.id ? [item] : [];
+    });
+    const sauces = sauceItems.map((item) => {
+      const code = item.shortCode;
       const config = item ? sauceConfigByItem.get(item.id) : undefined;
       const openDays = positiveShelfDays(config?.opened_shelf_life_days, FNB_SAUCE_OPEN_DAYS[code] || 7);
       const batches = (item ? active.filter((row) => text(row.item_id) === item.id) : []).map((row) => ({
@@ -436,7 +434,7 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
       return {
         code,
         itemId: item?.id ?? null,
-        nameTh: code === "PF" ? `${item?.nameTh || "PF"} (เรียกสำรอง PS)` : code === "CW" ? `${item?.nameTh || "CW"} (เรียกสำรอง CWT)` : item?.nameTh || code,
+        nameTh: code === "PF" ? `${item.nameTh || "PF"} (เรียกสำรอง PS)` : item.nameTh || code,
         countUom: item?.countUom || "ชิ้น",
         openDays,
         batchId: batches[0]?.id ?? null,

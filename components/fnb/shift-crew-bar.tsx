@@ -69,9 +69,13 @@ export function LiveBranchProvider(props: {
   }, [props.branch, props.workDate]);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
+    const liff = window.location.pathname.includes("/liff");
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
-    }, 10000);
+      const tag = document.activeElement?.tagName;
+      if (document.visibilityState !== "visible") return;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      void refresh();
+    }, liff ? 20000 : 10000);
     return () => window.clearInterval(timer);
   }, [refresh]);
   useEffect(() => { setViewSlot(props.shiftSlot); }, [props.shiftSlot]);
@@ -101,10 +105,23 @@ export function LiveBranchProvider(props: {
   }), [assistArmed, assistReason, inputsLocked, lockMessage, refresh, seatSlot, snapshot]);
   return (
     <LiveBranchContext.Provider value={value}>
-      {props.showCrewChrome === false ? null : <ShiftCrewChrome viewSlot={props.pinSlot || viewSlot} setViewSlot={setViewSlot} askAssist={askAssist} setAskAssist={setAskAssist} pinned={Boolean(props.pinSlot)} />}
+      <CrewChromeGate show={props.showCrewChrome !== false} viewSlot={props.pinSlot || viewSlot} setViewSlot={setViewSlot} askAssist={askAssist} setAskAssist={setAskAssist} pinned={Boolean(props.pinSlot)} />
       {props.children}
     </LiveBranchContext.Provider>
   );
+}
+
+function CrewChromeGate(props: {
+  show: boolean;
+  viewSlot: "SHIFT_1" | "SHIFT_2";
+  setViewSlot: (slot: "SHIFT_1" | "SHIFT_2") => void;
+  askAssist: boolean;
+  setAskAssist: (open: boolean) => void;
+  pinned: boolean;
+}) {
+  const live = useLiveBranch();
+  if (!props.show && !live.lockMessage) return null;
+  return <ShiftCrewChrome viewSlot={props.viewSlot} setViewSlot={props.setViewSlot} askAssist={props.askAssist} setAskAssist={props.setAskAssist} pinned={props.pinned} />;
 }
 
 function ShiftCrewChrome(props: {

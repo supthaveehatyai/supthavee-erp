@@ -21,12 +21,12 @@ export function UnsavedDraftBar({ sectionNo }: { sectionNo: number }) {
   );
 }
 
-export function LockedSectionCard({ row, summary, onRevise }: { row: FnbStageConfirmation; summary: ReactNode; onRevise?: () => void }) {
+export function LockedSectionCard({ row, summary, onRevise, hideTitle }: { row: FnbStageConfirmation; summary: ReactNode; onRevise?: () => void; hideTitle?: boolean }) {
   const overrideName = typeof row.payload.override_by_name === "string" ? row.payload.override_by_name : "";
   const overrideReason = typeof row.payload.override_reason === "string" ? row.payload.override_reason : row.lastEditReason || "";
   return (
     <div className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-950">
-      <p className="font-semibold">{row.sectionTitle}</p>
+      {hideTitle ? null : <p className="font-semibold">{row.sectionTitle}</p>}
       <div className="mt-1 whitespace-pre-line">{summary}</div>
       {row.photoUrls.length > 0 ? (
         <div className="mt-2 flex flex-wrap gap-2">

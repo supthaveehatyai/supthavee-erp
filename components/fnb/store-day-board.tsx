@@ -53,15 +53,18 @@ function useBoard(branch: string, workDate: string, actorSource: string, brandLo
   return { board, error, reload: () => void getStoreDayBoardAction(branch, workDate, actorSource, brandLock).then((loaded) => { setBoard(loaded.data); setError(loaded.error ?? ""); }) };
 }
 
-function prepSummary(row: FnbStageConfirmation) {
+function prepLines(row: FnbStageConfirmation, activeCodes: Set<string>, names: Map<string, string>) {
   const bases = Array.isArray(row.payload.bases) ? row.payload.bases : [];
-  const parts = bases.flatMap((item) => {
+  const lines = bases.flatMap((item) => {
     if (!item || typeof item !== "object") return [];
     const rec = item as Record<string, unknown>;
     const code = String(rec.code ?? "");
-    if (rec.portion === "SKIP" || rec.portion === "SKIP_EXISTING") return [`${code} มีของเดิม`];
+    const ml = Number(rec.ml) || 0;
+    if (activeCodes.size > 0 && !activeCodes.has(code) && ml <= 0) return [];
+    const name = names.get(code) || String(rec.name ?? code);
+    if (rec.portion === "SKIP" || rec.portion === "SKIP_EXISTING") return [{ code, name, badge: "มีของเดิม" }];
     const pct = Math.round(Number(rec.portion) * 100);
-    return [`${code} ${pct}% (${Number(rec.ml) || 0} ml)`];
+    return [{ code, name, badge: `${pct}% · ${ml} ml` }];
   });
   const produce = Array.isArray(row.payload.produce) ? row.payload.produce : [];
   if (produce.length > 0) {
@@ -69,13 +72,26 @@ function prepSummary(row: FnbStageConfirmation) {
       if (!item || typeof item !== "object") continue;
       const rec = item as Record<string, unknown>;
       const pieces = Number(rec.pieces) || 0;
-      if (pieces > 0) parts.push(`${String(rec.name || "ผลไม้")} ${pieces} ${String(rec.label || "ลูก")}`);
+      if (pieces > 0) lines.push({ code: String(rec.code || "LEM"), name: String(rec.name || "เลมอนสด"), badge: `${pieces} ${String(rec.label || "ลูก")}` });
     }
   } else {
     const lemons = Number(row.payload.lemons);
-    if (Number.isFinite(lemons)) parts.push(lemons > 0 ? `เลมอน ${lemons} ลูก` : "เลมอน มีของเดิม/ยังไม่หั่น");
+    if (Number.isFinite(lemons) && lemons > 0) lines.push({ code: "LEM", name: "เลมอนสด", badge: `${lemons} ลูก` });
   }
-  return parts.join(", ") || row.sectionTitle;
+  return lines;
+}
+
+function PrepLineList(props: { lines: { code: string; name: string; badge: string }[] }) {
+  return (
+    <ul className="overflow-hidden rounded-lg border border-emerald-200">
+      {props.lines.map((line) => (
+        <li key={`${line.code}-${line.badge}`} className="flex items-center justify-between gap-2 px-2 py-1.5 odd:bg-white even:bg-emerald-50/60">
+          <span><strong>{line.code}</strong> · {line.name}</span>
+          <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold">{line.badge}</span>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export function OpeningChecklist(props: { branch: string; workDate: string; actorSource: "desktop" | "liff"; brandLock: FnbBrandCode | null; staffName: string; cashFloat?: number }) {
@@ -170,7 +186,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
       {error ? <p className="text-sm text-red-700">{error}</p> : null}
       <article className="space-y-2">
         <h3 className="font-semibold">หมวดที่ 1: เตรียมวัตถุดิบเบสและหั่นเลมอน</h3>
-        {prepSaved && reopen !== "SEC_1_PREP" ? <LockedSectionCard row={prepSaved} summary={prepSummary(prepSaved)} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_1_PREP"); } : undefined} /> : <div className="space-y-2">
+        {prepSaved && reopen !== "SEC_1_PREP" ? <LockedSectionCard hideTitle row={prepSaved} summary={<PrepLineList lines={prepLines(prepSaved, new Set(shownBases.map((base) => base.base_code)), new Map(shownBases.map((base) => [base.base_code, base.base_name_th || base.base_code])))} />} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_1_PREP"); } : undefined} /> : <div className="space-y-2">
           {[...shownBases].sort((left, right) => (left.sort_order ?? 0) - (right.sort_order ?? 0) || left.base_code.localeCompare(right.base_code)).map((base) => {
             const paused = base.availability_mode === "FRANCHISE_SHORTAGE_PAUSED";
             const shortage = (live.snapshot?.shortages ?? []).find((row) => row.status !== "RESTOCKED_RESOLVED" && row.targetCode === base.base_code);
@@ -288,12 +304,12 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
       <article className="space-y-2">
         <h3 className="font-semibold">หมวดที่ 2: ตรวจสอบมาตรฐานอุปกรณ์</h3>
         {equipSaved && reopen !== "SEC_2_EQUIP" ? (
-          <EquipLockedSummary row={equipSaved} heads={live.snapshot?.calibration?.heads ?? []} warnings={live.snapshot?.calibration?.warnings ?? []} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_2_EQUIP"); } : undefined} />
+          <EquipLockedSummary hideTitle row={equipSaved} heads={live.snapshot?.calibration?.heads ?? []} warnings={live.snapshot?.calibration?.warnings ?? []} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_2_EQUIP"); } : undefined} />
         ) : <EquipmentHeadsForm branch={props.branch} workDate={props.workDate} brand={brand} actorSource={props.actorSource} staffName={props.staffName} heads={board?.equipmentHeads ?? []} saved={board?.calibration?.heads ?? []} assist={assist} onDone={() => { void live.refresh(); bump(); }} />}
       </article>
       <article className="space-y-2">
         <h3 className="font-semibold">หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์</h3>
-        {sauceSaved && reopen !== "SEC_3_SAUCE" ? <LockedSectionCard row={sauceSaved} summary={<SauceZebraList rows={sauceDeskRows(board?.sauces ?? [], props.workDate, (live.snapshot?.shortages ?? []).filter((row) => row.status !== "RESTOCKED_RESOLVED").map((row) => row.targetCode))} />} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_3_SAUCE"); } : undefined} /> : <>
+        {sauceSaved && reopen !== "SEC_3_SAUCE" ? <LockedSectionCard hideTitle row={sauceSaved} summary={<SauceZebraList rows={sauceDeskRows(board?.sauces ?? [], props.workDate, (live.snapshot?.shortages ?? []).filter((row) => row.status !== "RESTOCKED_RESOLVED").map((row) => row.targetCode))} />} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_3_SAUCE"); } : undefined} /> : <>
         <OpeningSauceCards sauces={board?.sauces ?? []} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} onDone={bump} />
         <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => start(async () => {
           const saved = await confirmStageSectionAction({ branchCode: props.branch, workDate: props.workDate, stageCode: "OPENING", sectionKey: "SEC_3_SAUCE", sectionTitle: "หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์", actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_1", payload: { sauces: (board?.sauces ?? []).map((sauce) => ({ code: sauce.code, name: sauce.nameTh, expiresAt: sauce.expiresAt })) }, ...assist() });

@@ -149,7 +149,7 @@ export async function getLiveBranchShiftSnapshotAction(input: { branchCode: stri
     const staffOptions = asRows(people.data).filter((row) => {
       const codes = Array.isArray(row.allowed_branch_codes) ? row.allowed_branch_codes.map((code) => text(code)) : [];
       return text(row.primary_branch_code) === input.branchCode || codes.includes(input.branchCode);
-    }).map((row) => ({ userId: text(row.user_id), name: text(row.nickname) || text(row.full_name_th) })).filter((row) => row.userId);
+    }).map((row) => ({ userId: text(row.user_id), name: text(row.nickname) || text(row.full_name_th), fullName: text(row.full_name_th) })).filter((row) => row.userId);
     const catalogById = new Map(asRows(catalog.data).filter((row) => {
       const scope = text(row.brand_scope);
       return !scope || scope === brand || scope === "ALL";

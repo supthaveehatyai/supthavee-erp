@@ -3,7 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { blockWindowFileDrop, fileToWebp } from "@/lib/fnb/client-webp";
+import { ShiftIncidentBlock } from "@/components/fnb/shift-incident-block";
+import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
+import { acknowledgeMorningCashHandoverAction, resubmitMorningDrawerAction, returnMorningCashForFixAction } from "@/lib/actions/fnb-shift-handover";
 import { listPosAliasDeskAction, listPosSlipCatalogAction, listShiftCheckersAction, loadCurrentShiftDeskAction, loadMorningShiftFiguresAction, queueUnmappedMenuAction, returnShiftForEditAction, submitPosShiftAction, verifyShiftByPinAction, verifyShiftBySessionAction } from "@/lib/actions/fnb-pos-shift";
+import type { FnbBrandCode } from "@/types/fnb";
 
 type Catalog = Awaited<ReturnType<typeof listPosSlipCatalogAction>>["data"];
 type Qty = { r: string; l: string };
@@ -27,7 +31,7 @@ async function uploadWebp(file: File, branch: string): Promise<string> {
   return data.publicUrl;
 }
 
-export function PosShiftDesk(props: { branch: string; workDate: string; brand: string; shiftType: "MORNING" | "AFTERNOON"; staffName: string }) {
+export function PosShiftDesk(props: { branch: string; workDate: string; brand: string; shiftType: "MORNING" | "AFTERNOON"; staffName: string; actorSource?: "desktop" | "liff"; cashFloat?: number }) {
   const [catalog, setCatalog] = useState<Catalog>({ categories: [], rows: [] });
   const [morning, setMorning] = useState<Awaited<ReturnType<typeof loadMorningShiftFiguresAction>>["data"] | null>(null);
   const [desk, setDesk] = useState<Awaited<ReturnType<typeof loadCurrentShiftDeskAction>>["data"]>(null);
@@ -44,6 +48,15 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const [pinOpen, setPinOpen] = useState(false);
   const [aliasText, setAliasText] = useState("");
   const [busy, setBusy] = useState(false);
+  const [drawer, setDrawer] = useState("");
+  const [confirmHigh, setConfirmHigh] = useState(false);
+  const [noWaste, setNoWaste] = useState(false);
+  const [deposit, setDeposit] = useState<"SEVEN_ELEVEN_EOD" | "BANK_DIRECT" | "SAFE_OVERNIGHT">("SEVEN_ELEVEN_EOD");
+  const live = useLiveBranch();
+  const float = props.cashFloat || 1200;
+  const brandCode: FnbBrandCode = props.brand === "CHATORN" ? "CHATORN" : "LUCKY_CUP";
+  const morningClose = live.snapshot?.closings.find((row) => row.shiftType === "MORNING");
+  const returned = props.shiftType === "MORNING" && morningClose?.handoverStatus === "RETURNED_FOR_FIX";
   useEffect(() => blockWindowFileDrop(), []);
   useEffect(() => {
     void listPosSlipCatalogAction(props.brand).then((loaded) => setCatalog(loaded.data));
@@ -71,9 +84,27 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       toast.error(error instanceof Error ? error.message : "อัปโหลดรูปไม่สำเร็จ");
     }
   }
+  const actualDrawer = Number(drawer) || 0;
+  const expectedDrawer = float + netOf(money.cash, morning?.cash || 0);
+  const depositCash = Math.max(0, actualDrawer - float);
   async function submit(mode: "PENDING_CO_WORKER" | "PENDING_MANAGER_SOLO") {
     if (!balanced) { toast.error("รวม 4 ช่องทางรับเงินต้องเท่ากับยอดขายสุทธิ"); return; }
     if (!makerId) { toast.error("เลือกชื่อผู้คีย์ก่อนส่ง"); return; }
+    if (!noWaste) { toast.error("ยืนยันรายการทำเมนูผิดหรือติ๊กว่าไม่มีของเสียหายก่อนส่ง"); return; }
+    if (props.shiftType === "MORNING" && actualDrawer > expectedDrawer + 900 && !confirmHigh) {
+      toast.error("ยอดเงินในเก๊ะสูงกว่ายอดที่ควรมีเกิน 900 บาท กรุณากดยืนยันว่าไม่ได้บวกเงินทอนซ้ำ");
+      setConfirmHigh(true);
+      return;
+    }
+    if (returned) {
+      setBusy(true);
+      const resent = await resubmitMorningDrawerAction({ branchCode: props.branch, workDate: props.workDate, actualDrawer, openingFloat: float, cashPos: number(money.cash), brandLock: props.brand });
+      setBusy(false);
+      if (resent.error || !resent.data.ok) { toast.error(resent.error || "ส่งยอดที่แก้แล้วไม่สำเร็จ"); return; }
+      toast.success("ส่งยอดที่แก้ไขแล้วให้กะบ่ายยืนยันรับอีกครั้ง");
+      void live.refresh();
+      return;
+    }
     setBusy(true);
     const saved = await submitPosShiftAction({
       branchCode: props.branch,
@@ -91,13 +122,17 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       qr: number(money.qr),
       lineman: number(money.lineman),
       grab: number(money.grab),
-      cashCounted: number(money.counted),
+      cashCounted: props.shiftType === "MORNING" ? Math.max(0, actualDrawer - float) : number(money.counted),
       cashReason: money.reason,
       footerQty: number(money.footer),
-      lines: catalog.rows.map((row) => ({ key: row.key, label: row.label, menuIdR: row.menuIdR, menuIdL: row.menuIdL, itemId: row.itemId, qtyR: number(qty[row.key]?.r || ""), qtyL: number(qty[row.key]?.l || "") })),
+      lines: catalog.rows.map((row) => ({ key: row.key, label: row.label, menuIdR: row.menuIdR, menuIdL: row.menuIdL, itemId: row.itemId, qtyR: number(qty[row.key]?.r || ""), qtyL: number(qty[row.key]?.l || ""), categoryCode: row.categoryCode, categoryName: catalog.categories.find((category) => category.code === row.categoryCode)?.name || "" })),
       photos: { pos: photos.pos || [], menu: photos.menu || [], lineman: photos.lineman || [], grab: photos.grab || [], seven: photos.seven || [] },
       mode,
       makerEmployeeId: makerId,
+      brandCode: props.brand,
+      openingFloat: float,
+      actualDrawer,
+      depositChannel: deposit,
     });
     setBusy(false);
     if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกไม่สำเร็จ"); return; }
@@ -111,6 +146,14 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       {desk?.status === "VERIFIED_BY_CO_WORKER" ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">บันทึกโดย: {desk.makerName} • ตรวจอนุมัติโดย: {desk.checkerName} ({desk.checkerMethod === "SAME_DEVICE_PIN" ? "PIN" : "เครื่องตัวเอง"})</p> : null}
       {pending ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">⏳ รอคุณตรวจทานยืนยันยอดร่วมกับ {desk?.makerName}</p> : null}
       {props.shiftType === "AFTERNOON" ? (
+        <article className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
+          <p className="font-semibold">🤝 ตรวจสอบและกดรับยอดเงินสดในเก๊ะจากกะเช้า</p>
+          <p>กะเช้านับในเก๊ะ {((morningClose?.actualDrawer || morningClose?.drawerTotal || 0)).toLocaleString()} บาท · สถานะ {morningClose?.handoverStatus || "ยังไม่ส่ง"}</p>
+          <button type="button" className="w-full rounded-md bg-emerald-700 px-3 py-2 text-sm text-white" onClick={() => { void acknowledgeMorningCashHandoverAction({ branchCode: props.branch, workDate: props.workDate, countedDrawerCash: morningClose?.actualDrawer || morningClose?.drawerTotal || 0, photoUrl: "", note: "", brandLock: brandCode, actorSource: props.actorSource || "desktop" }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "รับยอดไม่สำเร็จ") : (toast.success("รับมอบเงินสดกะเช้าแล้ว"), void live.refresh())); }}>✅ ยืนยันตรวจนับและรับมอบเงินสดกะเช้า</button>
+          <button type="button" className="w-full rounded-md border px-3 py-2 text-sm" onClick={() => { const reason = window.prompt("สาเหตุที่ตีกลับให้กะเช้าแก้", "") || ""; void returnMorningCashForFixAction({ branchCode: props.branch, workDate: props.workDate, reason, brandLock: props.brand }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "ตีกลับไม่สำเร็จ") : (toast.success("ตีกลับให้กะเช้าแล้ว"), void live.refresh())); }}>↩️ ตีกลับให้กะเช้าแก้ไขยอดที่คีย์ผิด</button>
+        </article>
+      ) : null}
+      {props.shiftType === "AFTERNOON" ? (
         <div className="flex flex-wrap gap-2">
           <button type="button" className={`rounded-full px-3 py-1 text-sm ${scope === "SHIFT_ONLY" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setScope("SHIFT_ONLY")}>🌤️ สลิปเฉพาะช่วงกะบ่าย</button>
           <button type="button" className={`rounded-full px-3 py-1 text-sm ${scope === "FULL_DAY" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setScope("FULL_DAY")}>📊 สลิปยอดรวมทั้งวัน (00:00–23:59)</button>
@@ -119,7 +162,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       {scope === "FULL_DAY" ? <p className="text-sm text-sky-900">{morning?.verified ? `ยอดทั้งวัน − กะเช้า = ยอดสุทธิกะบ่าย (หักยอดสุทธิกะเช้า ${morning.net.toLocaleString()} บาท)` : "กะเช้ายังไม่ถูกตรวจอนุมัติ จึงยังไม่หักออก"}</p> : null}
       <MakerSelect branch={props.branch} value={makerId} onChange={setMakerId} />
       <div className="grid gap-2">
-        {photoSlots.map(([slot, label]) => (
+        {photoSlots.filter(([slot]) => props.shiftType === "AFTERNOON" || slot !== "seven").map(([slot, label]) => (
           <label key={slot} className="rounded-lg border border-dashed p-3 text-sm" onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const file = event.dataTransfer.files[0]; if (file) void addPhoto(slot, file); }}>
             {label} ({(photos[slot] || []).length} รูป)
             <input className="mt-1 block" type="file" accept="image/*" capture="environment" onChange={(event) => { const file = event.target.files?.[0]; if (file) void addPhoto(slot, file); }} />
@@ -138,9 +181,23 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         <Money label="2. เงินโอน (THAI QR)" value={money.qr} onChange={(value) => setMoney({ ...money, qr: value })} />
         <Money label="3. LINEMAN" value={money.lineman} onChange={(value) => setMoney({ ...money, lineman: value })} />
         <Money label="4. GRABFOOD" value={money.grab} onChange={(value) => setMoney({ ...money, grab: value })} />
-        <Money label="เงินสดนับจริงในลิ้นชัก" value={money.counted} onChange={(value) => setMoney({ ...money, counted: value })} />
+        <Money label="ยอดเงินสดรวมทั้งหมดที่นับได้จริงในเก๊ะ (รวมเงินทอน 1,200 ฿ แล้ว)" value={drawer} onChange={(value) => { setDrawer(value); setConfirmHigh(false); }} />
         <Money label="จำนวนสินค้ารวมท้ายสลิป" value={money.footer} onChange={(value) => setMoney({ ...money, footer: value })} />
       </div>
+      {props.shiftType === "MORNING" ? (
+        <article className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+          <p>เงินทอนตั้งต้น {float.toLocaleString()} ฿ + ขายสด POS (Cash) {netOf(money.cash, 0).toLocaleString()} ฿ = ยอดเงินสดรวมที่ควรมีในเก๊ะ {expectedDrawer.toLocaleString()} ฿</p>
+          {returned ? <p className="mt-1 rounded-md bg-orange-100 px-2 py-1">กะบ่ายตีกลับให้แก้ยอด: {morningClose?.handoverReturnReason || "ตรวจยอดในเก๊ะอีกครั้ง"}</p> : null}
+          {confirmHigh ? <p className="mt-1 font-semibold">ยืนยันแล้วว่าไม่ได้บวกเงินทอนซ้ำ กดส่งอีกครั้ง</p> : null}
+        </article>
+      ) : (
+        <article className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+          <p>ยอดเงินสดรวมทั้งวันในเก๊ะ {actualDrawer.toLocaleString()} ฿ - เก็บเงินทอนติดเก๊ะไว้พรุ่งนี้ {float.toLocaleString()} ฿ = ยอดเงินสดขายรวม (เช้า + บ่าย) ที่ต้องนำไปฝาก {depositCash.toLocaleString()} ฿</p>
+          <label className="flex gap-2"><input type="radio" checked={deposit === "SEVEN_ELEVEN_EOD"} onChange={() => setDeposit("SEVEN_ELEVEN_EOD")} />ฝาก 7-Eleven หลังปิดร้าน ค่าธรรมเนียม 15 ฿</label>
+          <label className="flex gap-2"><input type="radio" checked={deposit === "BANK_DIRECT"} onChange={() => setDeposit("BANK_DIRECT")} />ฝากธนาคาร</label>
+          <label className="flex gap-2"><input type="radio" checked={deposit === "SAFE_OVERNIGHT"} onChange={() => setDeposit("SAFE_OVERNIGHT")} />เก็บตู้เซฟ</label>
+        </article>
+      )}
       <p className={`rounded-md px-2 py-1 text-sm ${balanced ? "bg-emerald-50 text-emerald-900" : "bg-red-50 font-semibold text-red-800"}`}>รวม 4 ช่องทางรับเงิน {tenders.toLocaleString()} {balanced ? "เท่ากับยอดขายสุทธิ" : `ไม่เท่ากับยอดขายสุทธิ ${netSales.toLocaleString()}`}</p>
       {Math.abs(number(money.counted) - netOf(money.cash, morning?.cash || 0)) >= 0.5 ? <input className="h-10 w-full rounded-md border px-2 text-sm" placeholder="สาเหตุส่วนต่างเงินสด" value={money.reason} onChange={(event) => setMoney({ ...money, reason: event.target.value })} /> : null}
       <input className="h-10 w-full rounded-md border px-3 text-sm" placeholder="🔍 ค้นหาด่วน (พิมพ์ชื่อเมนูหรือรหัสย่อ)" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -156,8 +213,8 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
               <div key={row.key} className="flex items-center justify-between gap-2 border-t px-3 py-2 text-sm odd:bg-white even:bg-slate-50">
                 <span><strong>{row.shortCode}</strong> {row.label}</span>
                 <span className="flex gap-2">
-                  <label>R <input className="h-9 w-14 rounded-md border px-1" type="number" min={0} value={qty[row.key]?.r || ""} onChange={(event) => setQty((current) => ({ ...current, [row.key]: { r: event.target.value, l: current[row.key]?.l || "" } }))} /></label>
-                  {row.menuIdL ? <label>L <input className="h-9 w-14 rounded-md border px-1" type="number" min={0} value={qty[row.key]?.l || ""} onChange={(event) => setQty((current) => ({ ...current, [row.key]: { r: current[row.key]?.r || "", l: event.target.value } }))} /></label> : null}
+                  <label>R <input className="h-10 w-16 rounded-md border px-1 text-base" type="text" inputMode="numeric" value={qty[row.key]?.r || ""} onChange={(event) => setQty((current) => ({ ...current, [row.key]: { r: event.target.value, l: current[row.key]?.l || "" } }))} /></label>
+                  {row.menuIdL ? <label>L <input className="h-10 w-16 rounded-md border px-1 text-base" type="text" inputMode="numeric" value={qty[row.key]?.l || ""} onChange={(event) => setQty((current) => ({ ...current, [row.key]: { r: current[row.key]?.r || "", l: event.target.value } }))} /></label> : null}
                 </span>
               </div>
             )) : null}
@@ -169,7 +226,8 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         <input className="h-10 rounded-md border px-2 text-sm" placeholder="ชื่อบนสลิปที่ยังจับคู่ไม่ได้" value={aliasText} onChange={(event) => setAliasText(event.target.value)} />
         <button type="button" className="rounded-md border px-3 text-sm" onClick={() => { if (!aliasText.trim()) return; void queueUnmappedMenuAction({ brand: props.brand, branchCode: props.branch, workDate: props.workDate, label: aliasText, categoryCode: catalog.categories[0]?.code || "OTHER", qty: 0 }).then((saved) => saved.error ? toast.error(saved.error) : toast.success("ส่งเข้าคิวให้ผู้บริหารผูกสูตรแล้ว")); }}>+ แจ้งเมนูใหม่บนสลิป</button>
       </div>
-      <button type="button" className="w-full rounded-md bg-[#DC2626] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy} onClick={() => void submit("PENDING_CO_WORKER")}>{busy ? "กำลังบันทึก..." : "📨 บันทึกข้อมูล & ส่งให้คู่กะตรวจทาน"}</button>
+      <ShiftIncidentBlock branch={props.branch} workDate={props.workDate} brand={brandCode} actorSource={props.actorSource === "liff" ? "liff" : "desktop"} staffName={props.staffName} shiftType={props.shiftType} confirmed={noWaste} onConfirmed={setNoWaste} />
+      <button type="button" className="w-full rounded-md bg-[#DC2626] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy} onClick={() => void submit("PENDING_CO_WORKER")}>{busy ? "กำลังบันทึก..." : returned ? "📨 ส่งยอดที่แก้ไขแล้วให้กะบ่ายยืนยันรับอีกครั้ง" : "📨 บันทึกข้อมูล & ส่งให้คู่กะตรวจทาน"}</button>
       <button type="button" className="w-full rounded-md border px-3 py-2 text-sm" disabled={busy} onClick={() => void submit("PENDING_MANAGER_SOLO")}>ยืนยันส่งกะกรณีปฏิบัติงานคนเดียว (ส่งให้หัวหน้าสาขา/ฝ่ายบัญชีตรวจรูปอนุมัติ)</button>
       {pending ? (
         <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
@@ -193,7 +251,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
 }
 
 function Money(props: { label: string; value: string; hint?: string; onChange: (value: string) => void }) {
-  return <label className="text-sm">{props.label}<input className="mt-1 h-10 w-full rounded-md border px-2" type="number" step="0.01" value={props.value} onChange={(event) => props.onChange(event.target.value)} />{props.hint ? <span className="text-xs text-sky-800">{props.hint}</span> : null}</label>;
+  return <label className="text-sm">{props.label}<input className="mt-1 h-10 w-full rounded-md border px-2 text-base" type="text" inputMode="decimal" value={props.value} onChange={(event) => props.onChange(event.target.value)} />{props.hint ? <span className="text-xs text-sky-800">{props.hint}</span> : null}</label>;
 }
 
 function MakerSelect(props: { branch: string; value: string; onChange: (id: string) => void }) {

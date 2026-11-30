@@ -3,6 +3,7 @@
 import { addFnbCalendarDays, correctOpenedExpiry, formatFnbDateYYMMDD, positiveShelfDays } from "@/lib/fnb/date-format";
 import { dbHeadType, headWarning, isSyrupHead, readingsFromCalibration, standardEquipmentHeads, syrupToleranceG } from "@/lib/fnb/equipment-heads";
 import { resolveFnbActor } from "@/lib/fnb/actor";
+import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -271,6 +272,157 @@ export async function savePrecisionCalibrationAction(input: {
     return result({ ok: true, warnings });
   } catch (error) {
     return caught({ ok: false, warnings: [] }, error, "บันทึกมาตรฐานอุปกรณ์ไม่สำเร็จ");
+  }
+}
+
+function photosOfReading(reading: FnbEquipmentReading | undefined): string[] {
+  return (reading?.photoUrls?.length ? reading.photoUrls : reading?.photoUrl ? [reading.photoUrl] : []).filter(Boolean);
+}
+
+function readingComplete(head: FnbEquipmentHead, reading: FnbEquipmentReading | undefined): boolean {
+  const photos = photosOfReading(reading).slice(0, head.maxPhotos || 4);
+  if (!reading || photos.length < 1 || photos.length > (head.maxPhotos || 4)) return false;
+  if (!isSyrupHead(head)) return reading.doseG > 0 && reading.extractSec > 0 && reading.yieldG > 0 && reading.shots >= 1;
+  if (!(reading.randomG > 0) || !(reading.actualG > 0)) return false;
+  if (Math.abs(reading.actualG - reading.randomG) > syrupToleranceG(head) && !reading.adjusted) return false;
+  if (reading.disposition === "DISCARD" && reading.discardNote.trim().length < 2) return false;
+  return true;
+}
+
+export async function saveSingleEquipmentHeadAction(input: {
+  branchCode: string;
+  workDate: string;
+  brandCode: string;
+  actorSource: string;
+  brandLock: string;
+  headCode: string;
+  reading: FnbEquipmentReading;
+}): Promise<FnbActionResult<{ ok: boolean; warnings: string[]; confirmed: boolean; savedAt: string }>> {
+  const blank = { ok: false, warnings: [] as string[], confirmed: false, savedAt: "" };
+  try {
+    const actor = await resolveFnbActor({ actorSource: input.actorSource, brandLock: input.brandLock, branchCode: input.branchCode });
+    if (!actor.ok) return result(blank, actor.error);
+    const listed = await listEquipmentHeadsAction(input.brandCode, input.branchCode);
+    const heads = (listed.data || []).filter((head) => head.isActive);
+    const head = heads.find((row) => row.headCode === input.headCode);
+    if (!head) return result(blank, "ไม่พบหัวอุปกรณ์นี้");
+    const photos = photosOfReading(input.reading).slice(0, head.maxPhotos || 4);
+    const reading: FnbEquipmentReading = { ...input.reading, headCode: head.headCode, headType: isSyrupHead(head) ? "SYRUP" : "COFFEE", label: head.label, photoUrls: photos, photoUrl: photos[0] || "" };
+    if (photos.length < 1) return result(blank, `ถ่ายรูป${head.label}อย่างน้อย 1 รูปก่อนส่ง`);
+    if (!readingComplete(head, reading)) {
+      if (!isSyrupHead(head)) return result(blank, `กรอกโดส เวลา น้ำหนัก และจำนวนช็อตของ${head.label}`);
+      if (reading.disposition === "DISCARD" && reading.discardNote.trim().length < 2) return result(blank, `ระบุหมายเหตุการเททิ้งของ${head.label}`);
+      if (Math.abs(reading.actualG - reading.randomG) > syrupToleranceG(head) && !reading.adjusted) return result(blank, `${head.label}: น้ำหนักไม่ตรงหน้าจอเครื่อง กรุณากดปรับแก้บนเครื่องก่อนส่ง`);
+      return result(blank, `กรอกตัวเลขเครื่องและน้ำหนักชั่งของ${head.label}`);
+    }
+    const warning = headWarning(head, reading, input.branchCode);
+    const db = schemaAdmin().schema("fnb");
+    const existing = await db.from("daily_equipment_calibrations").select("id,notes").eq("branch_code", input.branchCode).eq("work_date", input.workDate).maybeSingle();
+    const previous = readingsFromCalibration((existing.data as Record<string, unknown> | null) ?? null);
+    const savedAt = new Date().toISOString();
+    const merged = [
+      ...previous.heads.filter((row) => row.headCode !== head.headCode),
+      { ...reading, warning: warning || "", savedAt },
+    ];
+    const location = await stockLocation(input.branchCode);
+    const priorCoffee = previous.heads.filter((row) => row.headCode === head.headCode && !isSyrupHead(row)).reduce((sum, row) => sum + row.shots * row.doseG, 0);
+    const nextCoffee = isSyrupHead(head) ? 0 : reading.shots * reading.doseG;
+    const coffeeDelta = Math.round((nextCoffee - priorCoffee) * 100) / 100;
+    if (coffeeDelta > 0.05 && location) {
+      const itemId = await itemByCode("CF");
+      if (itemId) {
+        const cut = await callFnbRpc("record_item_write_off", {
+          p_branch_code: input.branchCode,
+          p_location_code: location,
+          p_work_date: input.workDate,
+          p_item_id: itemId,
+          p_write_off_reason: "CALIBRATION_TEST",
+          p_qty_in_count_uom: coffeeDelta,
+          p_display_lot_id: null,
+          p_observed_expiry_date: null,
+          p_is_destroyed_verified: true,
+          p_is_vendor_claimable: false,
+          p_photo_urls: photos,
+          p_staff_name: actor.actor.name,
+          p_user_id: actor.actor.userId,
+          p_notes: "ทดสอบหัวชงกาแฟ",
+        });
+        if (cut.error) return fail(blank, cut.error, "ตัดสต็อกเมล็ดกาแฟไม่สำเร็จ");
+      }
+    }
+    const discarded = { ...previous.discarded };
+    if (isSyrupHead(head) && reading.disposition === "DISCARD") {
+      const already = Number(discarded[head.headCode] || 0);
+      const delta = Math.round((reading.actualG - already) * 100) / 100;
+      if (delta > 0.05 && location) {
+        const itemId = head.linkedItemId || await itemByCode(head.linkedItemCode);
+        if (itemId) {
+          await callFnbRpc("record_item_write_off", {
+            p_branch_code: input.branchCode,
+            p_location_code: location,
+            p_work_date: input.workDate,
+            p_item_id: itemId,
+            p_write_off_reason: "CONTAMINATED",
+            p_qty_in_count_uom: delta,
+            p_display_lot_id: null,
+            p_observed_expiry_date: null,
+            p_is_destroyed_verified: true,
+            p_is_vendor_claimable: false,
+            p_photo_urls: photos,
+            p_staff_name: actor.actor.name,
+            p_user_id: actor.actor.userId,
+            p_notes: reading.discardNote || "พบเศษสกปรกตกใส่",
+          });
+          discarded[head.headCode] = already + delta;
+        }
+      }
+    }
+    const coffee = merged.filter((row) => !isSyrupHead(row));
+    const leftCoffee = coffee[0];
+    const leftSyrup = merged.find((row) => isSyrupHead(row));
+    const warnings = [...previous.warnings.filter((item) => !item.includes(head.label)), ...(warning ? [warning] : [])];
+    const payload = {
+      branch_code: input.branchCode,
+      work_date: input.workDate,
+      grinder_dose_g: leftCoffee?.doseG ?? null,
+      calibration_shots: coffee.reduce((sum, row) => sum + row.shots, 0),
+      espresso_time_sec: leftCoffee?.extractSec ?? null,
+      espresso_yield_g: leftCoffee?.yieldG ?? null,
+      syrup_random_target_g: leftSyrup?.randomG ?? null,
+      syrup_measured_actual_g: leftSyrup?.actualG ?? null,
+      syrup_adjusted_ok: leftSyrup?.adjusted === true,
+      staff_name: actor.actor.name,
+      photo_urls: merged.flatMap((row) => photosOfReading(row)),
+      notes: JSON.stringify({
+        heads: merged,
+        warnings,
+        coffeeDeductedG: previous.coffeeDeductedG + Math.max(coffeeDelta, 0),
+        discarded,
+      }),
+    };
+    const id = text((existing.data as { id?: string } | null)?.id);
+    const saved = id
+      ? await db.from("daily_equipment_calibrations").update(payload).eq("id", id)
+      : await db.from("daily_equipment_calibrations").insert(payload);
+    if (saved.error) return fail(blank, saved.error, "บันทึกมาตรฐานอุปกรณ์ไม่สำเร็จ");
+    const confirmed = heads.length > 0 && heads.every((item) => readingComplete(item, merged.find((row) => row.headCode === item.headCode)));
+    if (confirmed) {
+      await confirmStageSectionAction({
+        branchCode: input.branchCode,
+        workDate: input.workDate,
+        stageCode: "OPENING",
+        sectionKey: "SEC_2_EQUIP",
+        sectionTitle: "หมวดที่ 2: ตรวจสอบมาตรฐานอุปกรณ์",
+        photoUrls: merged.flatMap((row) => photosOfReading(row)),
+        actorSource: input.actorSource,
+        brandLock: input.brandLock,
+        shiftSlot: "SHIFT_1",
+        payload: { heads: merged, warnings },
+      });
+    }
+    return result({ ok: true, warnings, confirmed, savedAt });
+  } catch (error) {
+    return caught(blank, error, "บันทึกมาตรฐานอุปกรณ์ไม่สำเร็จ");
   }
 }
 

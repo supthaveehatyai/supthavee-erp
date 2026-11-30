@@ -15,6 +15,16 @@ function brandOf(value: string | null): FnbBrandCode | null {
   return value === "LUCKY_CUP" || value === "CHATORN" ? value : null;
 }
 
+export async function lookupFnbStaffNickname(userId: string | null): Promise<string> {
+  if (!userId) return "";
+  const employee = await schemaAdmin().schema("fnb").from("employees").select("nickname").eq("user_id", userId).limit(1);
+  const rows = Array.isArray(employee.data) ? employee.data : employee.data ? [employee.data] : [];
+  const nick = text((rows[0] as { nickname?: string } | undefined)?.nickname);
+  if (nick) return nick;
+  const grant = await schemaAdmin().schema("holding").from("user_workspace_grants").select("staff_nickname").eq("user_id", userId).maybeSingle();
+  return text((grant.data as { staff_nickname?: string } | null)?.staff_nickname);
+}
+
 export async function readLiffActor(): Promise<{ actor: FnbActor | null; error: string | null }> {
   const jar = await cookies();
   const lineUserId = jar.get(FNB_LIFF_COOKIE)?.value?.trim() ?? "";
@@ -50,7 +60,8 @@ export async function readDesktopActor(): Promise<{ actor: FnbActor | null; erro
   const session = await requireSessionUserId();
   if (!session.ok) return { actor: null, error: session.error };
   const profile = await createClient().from("user_profiles").select("full_name").eq("id", session.userId).maybeSingle();
-  const name = text((profile.data as { full_name?: string | null } | null)?.full_name) || "ผู้ใช้งาน";
+  const nick = await lookupFnbStaffNickname(session.userId);
+  const name = nick || text((profile.data as { full_name?: string | null } | null)?.full_name) || "ผู้ใช้งาน";
   return {
     actor: { name, lineUserId: null, userId: session.userId, branchCode: null, brandCode: null, source: "desktop" },
     error: null,
@@ -68,10 +79,11 @@ export async function resolveFnbActor(input: {
   if (expected && !gate.ctx.isSuperAdmin && gate.ctx.assignedBrandCode && gate.ctx.assignedBrandCode !== expected) {
     return { ok: false, error: "บัญชีนี้ไม่ได้รับสิทธิ์แบรนด์นี้" };
   }
+  const nick = await lookupFnbStaffNickname(gate.userId);
   return {
     ok: true,
     actor: {
-      name: gate.displayActorName,
+      name: nick || gate.displayActorName,
       lineUserId: null,
       userId: gate.userId,
       branchCode: input.branchCode,

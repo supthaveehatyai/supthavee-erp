@@ -27,12 +27,13 @@ export function CoworkerBanner(props: {
     return () => { active = false; };
   }, [props.branch, props.workDate, props.stage, props.actorSource, props.brandLock, tick, props.reloadToken, live.snapshot]);
   useEffect(() => {
+    if (live.snapshot) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") setTick((value) => value + 1);
     }, 10000);
     return () => window.clearInterval(timer);
-  }, []);
-  const summary = progressSummary(props.stage, shared ?? rows);
+  }, [live.snapshot]);
+  const summary = progressSummary(props.stage, shared ?? rows, live.snapshot?.staffOptions ?? []);
   return (
     <div className="rounded-xl bg-slate-900 p-3 text-sm text-white">
       <p className="font-semibold">ความคืบหน้า: เสร็จแล้ว {summary.done} / {summary.total} หมวด</p>

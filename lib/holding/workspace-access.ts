@@ -56,12 +56,15 @@ async function fallbackAccess(userId: string): Promise<UserAccessContext | null>
   const row = (grant.data ?? null) as Record<string, unknown> | null;
   const superEmail = email === SUPER_ADMIN_EMAIL;
   const nickname = String(row?.staff_nickname ?? "").trim();
+  const employee = await admin.schema("fnb").from("employees").select("nickname").eq("user_id", userId).limit(1);
+  const employeeRows = Array.isArray(employee.data) ? employee.data : [];
+  const employeeNick = String((employeeRows[0] as { nickname?: string } | undefined)?.nickname ?? "").trim();
   return parseAccessPayload({
     found: true,
     user_id: person.id,
     email,
     full_name: person.full_name,
-    display_actor_name: nickname || person.full_name || email,
+    display_actor_name: employeeNick || nickname || person.full_name || email,
     role_code: roleCode,
     is_active: person.is_active !== false && row?.is_active !== false,
     is_super_admin: row ? row.is_super_admin === true : superEmail,

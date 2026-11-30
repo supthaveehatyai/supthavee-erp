@@ -11,6 +11,7 @@ import { crewAssist, useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
 import { addDays, bangkokHour } from "@/lib/fnb/stage-progress";
 import { formatFnbQty } from "@/lib/utils/fnb-format";
+import { compareDisplayFamily } from "@/lib/fnb/display-order";
 import { FNB_DISPLAY_SUB_GROUPS, type FnbDisplayLot, type FnbLiveZoneStock, type FnbStageConfirmation, type FnbZoneCountLine } from "@/types/fnb";
 
 const BAKERY_GROUPS = new Set(["CROISSANT", "PUFF_PIE", "CAKE_MOUSSE", "HANJUKU"]);
@@ -107,7 +108,7 @@ function CabinetRows(props: {
       {blocks.map((group) => (
         <div key={group.code}>
           <p className="text-xs font-semibold text-slate-500">{group.label}</p>
-          {group.lines.sort((left, right) => left.displayWalkOrder - right.displayWalkOrder).map((line) => {
+          {group.lines.slice().sort((left, right) => compareDisplayFamily({ family: groupOf(left), walk: left.displayWalkOrder, name: left.nameTh }, { family: groupOf(right), walk: right.displayWalkOrder, name: right.nameTh })).map((line) => {
             const life = line.shelfLifeDays || 4;
             const start = props.evening ? addDays(props.today, 1) : props.today;
             const expiry = addDays(start, life - 1);
@@ -155,7 +156,7 @@ function CountLockedCard(props: { sectionNo: number; row: FnbStageConfirmation; 
             return (
               <div key={block.title || "all"} className="mb-2">
                 {block.title ? <p className="mb-1 font-semibold">{block.title}</p> : null}
-                <div className="grid gap-1 sm:grid-cols-2">
+                <div className="space-y-1">
                   {shown.map((item) => <p key={item.key} className="rounded-full bg-white px-2 py-1 font-semibold">{item.name}: {formatFnbQty(item.qty, item.uom, false)}</p>)}
                 </div>
               </div>
@@ -328,6 +329,23 @@ export function DisplayCabinetGrid(props: {
       return { ...item, name: `${item.name} (เมื่อคืนปิดร้านนับได้ ${prior} -> เช้านี้ ${item.qty})` };
     });
   }
+  function familyBlocks(items: CountItem[], lines: FnbZoneCountLine[]) {
+    const titles = new Map<string, string>(FNB_DISPLAY_SUB_GROUPS.map((group) => [group.code, group.label]));
+    const sorted = items.slice().sort((left, right) => {
+      const a = lines.find((line) => line.itemId === left.key);
+      const b = lines.find((line) => line.itemId === right.key);
+      return compareDisplayFamily({ family: a ? groupOf(a) : "", walk: a?.displayWalkOrder || 0, name: left.name }, { family: b ? groupOf(b) : "", walk: b?.displayWalkOrder || 0, name: right.name });
+    });
+    const groups: { title: string; items: CountItem[] }[] = [];
+    for (const item of sorted) {
+      const line = lines.find((row) => row.itemId === item.key);
+      const title = titles.get(line ? groupOf(line) : "") || "รายการอื่น";
+      const block = groups.find((group) => group.title === title);
+      if (block) block.items.push(item);
+      else groups.push({ title, items: [item] });
+    }
+    return groups;
+  }
   const sec4Items = shownItems(sec4, bakeryIce);
   const sec5Items = shownItems(sec5, merch);
   return (
@@ -335,7 +353,7 @@ export function DisplayCabinetGrid(props: {
       <article className="space-y-2 rounded-xl border p-3">
         <h3 className="font-semibold">หมวดที่ 4: ตู้แช่เบเกอรี่และตู้ไอศกรีมหน้าร้าน</h3>
         {sec4 && props.reopen !== "SEC_4_BAKERY_ICE" ? (
-          <CountLockedCard sectionNo={4} row={sec4} items={sec4Items.length ? sec4Items : stockItems(stock, bakeryIce)} groups={[{ title: "🥐 ตู้แช่โชว์เบเกอรี่", items: (sec4Items.length ? sec4Items : stockItems(stock, bakeryIce)).filter((item) => bakery.some((line) => line.itemId === item.key)) }, { title: "🍦 ตู้แช่แข็งไอศกรีม & โคน", items: (sec4Items.length ? sec4Items : stockItems(stock, bakeryIce)).filter((item) => ice.some((line) => line.itemId === item.key)) }]} onRevise={props.onRevise ? () => props.onRevise?.("SEC_4_BAKERY_ICE") : undefined} />
+          <CountLockedCard sectionNo={4} row={sec4} items={sec4Items.length ? sec4Items : stockItems(stock, bakeryIce)} groups={familyBlocks(sec4Items.length ? sec4Items : stockItems(stock, bakeryIce), bakeryIce)} onRevise={props.onRevise ? () => props.onRevise?.("SEC_4_BAKERY_ICE") : undefined} />
         ) : (
           <>
             <h4 className="font-semibold">🥐 ตู้แช่โชว์เบเกอรี่</h4>

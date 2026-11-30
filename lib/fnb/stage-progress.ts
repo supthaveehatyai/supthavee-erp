@@ -35,7 +35,17 @@ export function formatSectionList(numbers: number[]): string {
   return parts.join(", ");
 }
 
-export function progressSummary(stage: "OPENING" | "CLOSING", rows: FnbStageConfirmation[]): { done: number; total: number; badges: string[] } {
+export function nicknameFromStaff(name: string, staff: { name: string; fullName?: string }[]): string {
+  const raw = name.trim();
+  if (!raw) return raw;
+  const exact = staff.find((person) => person.fullName && person.fullName.trim() === raw && person.name.trim());
+  if (exact && exact.name.trim() !== raw) return exact.name.trim();
+  const nested = staff.find((person) => person.fullName && person.fullName.trim().length > 1 && raw.includes(person.fullName.trim()) && person.name.trim());
+  if (nested && nested.name.trim() !== raw) return nested.name.trim();
+  return raw;
+}
+
+export function progressSummary(stage: "OPENING" | "CLOSING", rows: FnbStageConfirmation[], staff: { name: string; fullName?: string }[] = []): { done: number; total: number; badges: string[] } {
   const total = stage === "OPENING" ? OPENING_SECTIONS.length : CLOSING_SECTIONS.length;
   const byStaff = new Map<string, number[]>();
   const done = new Set<number>();
@@ -43,9 +53,10 @@ export function progressSummary(stage: "OPENING" | "CLOSING", rows: FnbStageConf
     const number = sectionNumber(stage, row.sectionKey);
     if (!number) continue;
     done.add(number);
-    const list = byStaff.get(row.confirmedByName) ?? [];
+    const name = nicknameFromStaff(row.confirmedByName, staff);
+    const list = byStaff.get(name) ?? [];
     list.push(number);
-    byStaff.set(row.confirmedByName, list);
+    byStaff.set(name, list);
   }
   const badges = [...byStaff.entries()].map(([name, numbers]) => `👤 ${name}: หมวด ${formatSectionList(numbers)}`);
   return { done: done.size, total, badges };

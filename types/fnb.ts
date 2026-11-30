@@ -887,6 +887,7 @@ export type FnbEquipmentReading = {
   photoUrl: string;
   photoUrls: string[];
   warning: string;
+  savedAt?: string;
 };
 
 export type FnbSauceWatch = {
@@ -1570,5 +1571,5 @@ export type FnbLiveSnapshot = {
   eodWaste: FnbEodWasteBreakdown | null;
   writeOffs: { itemId: string; reason: string; qty: number; staffName: string; photoUrls: string[] }[];
   menuSales: { submittedByName: string; reportedTotalAmount: number } | null;
-  staffOptions: { userId: string; name: string }[];
+  staffOptions: { userId: string; name: string; fullName?: string }[];
 };

@@ -21,8 +21,9 @@ export function DualShiftRoster({ interactive }: { interactive: boolean }) {
   const live = useLiveBranch();
   const morningRoster = live.snapshot?.rosters.find((item) => item.shiftSlot === "SHIFT_1");
   const afternoonRoster = live.snapshot?.rosters.find((item) => item.shiftSlot === "SHIFT_2");
-  const opening = progressSummary("OPENING", (live.snapshot?.confirmations ?? []).filter((row) => row.stageCode === "OPENING"));
-  const closing = progressSummary("CLOSING", (live.snapshot?.confirmations ?? []).filter((row) => row.stageCode === "CLOSING"));
+  const staff = live.snapshot?.staffOptions ?? [];
+  const opening = progressSummary("OPENING", (live.snapshot?.confirmations ?? []).filter((row) => row.stageCode === "OPENING"), staff);
+  const closing = progressSummary("CLOSING", (live.snapshot?.confirmations ?? []).filter((row) => row.stageCode === "CLOSING"), staff);
   const morningClose = live.snapshot?.closings.find((row) => row.shiftType === "MORNING");
   const afternoonClose = live.snapshot?.closings.find((row) => row.shiftType === "AFTERNOON");
   const viewer = live.snapshot?.viewer;

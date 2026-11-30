@@ -105,7 +105,7 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
               <span>{group.label}</span><span>บันทึกแล้ว {done}/{rows.length}</span>
             </button>
             {opened ? rows.map((item) => {
-              const units = [{ label: item.countUom, multiplier: 1 }, ...desk.conversions.filter((row) => row.itemId === item.id).map((row) => ({ label: row.label, multiplier: row.multiplier }))];
+              const units = [{ label: item.countUom, multiplier: 1 }, ...desk.conversions.filter((row) => row.itemId === item.id).map((row) => ({ label: row.label, multiplier: row.multiplier }))].filter((unit, index, list) => list.findIndex((row) => row.label === unit.label) === index);
               const entry = rowsOf(item.id, item.countUom);
               const total = entry.reduce((sum, row) => sum + (Number(row.qty) || 0) * row.multiplier, 0);
               const clock = savedAt[`${zone}:${item.id}`] || (savedInZone.find((row) => row.itemId === item.id)?.at ? new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" }).format(new Date(savedInZone.find((row) => row.itemId === item.id)?.at || "")) : "");

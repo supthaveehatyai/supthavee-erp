@@ -107,7 +107,7 @@ export async function loadMorningShiftFiguresAction(branchCode: string, workDate
   }
 }
 
-type ShiftLine = { key: string; label: string; menuIdR: string | null; menuIdL: string | null; itemId: string | null; qtyR: number; qtyL: number };
+type ShiftLine = { key: string; label: string; menuIdR: string | null; menuIdL: string | null; itemId: string | null; qtyR: number; qtyL: number; categoryCode?: string; categoryName?: string };
 
 export async function submitPosShiftAction(input: {
   branchCode: string;
@@ -132,6 +132,10 @@ export async function submitPosShiftAction(input: {
   photos: { pos: string[]; menu: string[]; lineman: string[]; grab: string[]; seven: string[] };
   mode: "PENDING_CO_WORKER" | "PENDING_MANAGER_SOLO";
   makerEmployeeId: string;
+  brandCode?: string;
+  openingFloat?: number;
+  actualDrawer?: number;
+  depositChannel?: string;
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const access = await requireFnbStoreOperationAccess(input.branchCode);
@@ -151,6 +155,12 @@ export async function submitPosShiftAction(input: {
       return { ...line, qtyR: Math.max(0, line.qtyR - (prior?.qtyR || 0)), qtyL: Math.max(0, line.qtyL - (prior?.qtyL || 0)) };
     }).filter((line) => line.qtyR > 0 || line.qtyL > 0);
     const keyed = lines.reduce((sum, line) => sum + line.qtyR + line.qtyL, 0);
+    const float = input.openingFloat && input.openingFloat > 0 ? input.openingFloat : 1200;
+    const actualDrawer = Number(input.actualDrawer);
+    const salesCash = Number.isFinite(actualDrawer) ? Math.round((actualDrawer - float) * 100) / 100 : input.cashCounted;
+    if (input.shiftType === "MORNING" && Number.isFinite(actualDrawer) && actualDrawer > float + cash + 900) {
+      return result({ ok: false }, "ยอดเงินในเก๊ะสูงกว่ายอดที่ควรมีเกิน 900 บาท กรุณาตรวจว่าไม่ได้บวกเงินทอนซ้ำ");
+    }
     const saved = await callFnbRpc("record_shift_closing_transaction", {
       p_branch_code: input.branchCode,
       p_work_date: input.workDate || todayBangkok(),
@@ -163,7 +173,7 @@ export async function submitPosShiftAction(input: {
       p_delivery_price_diff_discount: input.deliveryGap,
       p_net_sales_inc_vat: sales,
       p_cash_pos_amount: cash,
-      p_cash_counted_amount: input.cashCounted,
+      p_cash_counted_amount: input.shiftType === "MORNING" && Number.isFinite(actualDrawer) ? salesCash : input.cashCounted,
       p_cash_variance_reason: input.cashReason,
       p_pos_qr_amount: qr,
       p_pos_lineman_amount: lineman,
@@ -187,12 +197,32 @@ export async function submitPosShiftAction(input: {
       free_bill_discount: input.freeBillDiscount,
       instant_pos_discount: input.instantDiscount,
       delivery_price_diff_discount: input.deliveryGap,
+      slip_image_urls: input.photos.pos,
       slip_photo_urls: input.photos.pos,
       pos_menu_slip_urls: input.photos.menu,
       menu_slip_image_urls: input.photos.menu,
+      report_attachments_json: { lineman: input.photos.lineman, grab: input.photos.grab },
       lineman_report_urls: input.photos.lineman,
       grab_report_urls: input.photos.grab,
-      seven_eleven_slip_url: input.photos.seven[0] || null,
+      seven_eleven_slip_url: input.shiftType === "AFTERNOON" ? (input.photos.seven[0] || null) : null,
+      ...(input.shiftType === "MORNING" && Number.isFinite(actualDrawer) ? {
+        opening_float_amount: float,
+        expected_drawer_cash: float + cash,
+        actual_drawer_total_cash: actualDrawer,
+        drawer_total_cash_counted: actualDrawer,
+        cash_counted_amount: salesCash,
+        cash_handover_to_next_shift: salesCash,
+        handover_status: "PENDING_HANDOVER",
+      } : {}),
+      ...(input.shiftType === "AFTERNOON" && Number.isFinite(actualDrawer) ? {
+        opening_float_amount: float,
+        actual_drawer_total_cash: actualDrawer,
+        drawer_total_cash_counted: actualDrawer,
+        total_cash_for_eod_deposit: Math.max(0, salesCash),
+        deposit_channel: input.depositChannel || "SEVEN_ELEVEN_EOD",
+        seven_eleven_deposit_amount: input.depositChannel === "BANK_DIRECT" || input.depositChannel === "SAFE_OVERNIGHT" ? 0 : Math.max(0, salesCash),
+        seven_eleven_fee_thb: input.depositChannel === "BANK_DIRECT" || input.depositChannel === "SAFE_OVERNIGHT" ? 0 : 15,
+      } : {}),
       pos_slip_footer_total_qty: input.footerQty,
       keyed_menu_total_qty: keyed,
       full_day_raw_snapshot_json: { raw: input, lines },
@@ -206,6 +236,33 @@ export async function submitPosShiftAction(input: {
       checker_verified_at: null,
     }).eq("id", id);
     if (updated.error) return fail({ ok: false }, updated.error, "บันทึกสถานะตรวจทานไม่สำเร็จ");
+    await db.from("shift_menu_sales").delete().eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_type", input.shiftType);
+    const menuRows = lines.flatMap((line) => {
+      const sizes = [
+        line.qtyR > 0 ? { size: "R", qty: line.qtyR, menuId: line.menuIdR } : null,
+        line.qtyL > 0 ? { size: "L", qty: line.qtyL, menuId: line.menuIdL } : null,
+      ].filter((row): row is { size: string; qty: number; menuId: string | null } => Boolean(row));
+      return sizes.map((size) => ({
+        shift_closing_id: id,
+        branch_code: input.branchCode,
+        work_date: input.workDate,
+        shift_type: input.shiftType,
+        brand_code: input.brandCode || "",
+        menu_id: size.menuId,
+        item_id: line.itemId,
+        linked_item_id: line.itemId,
+        raw_menu_name: line.label,
+        cup_size: size.size,
+        qty_sold: size.qty,
+        sales_amount: 0,
+        pos_category_code: line.categoryCode || "",
+        pos_category_name: line.categoryName || "",
+      }));
+    });
+    if (menuRows.length > 0) {
+      const inserted = await db.from("shift_menu_sales").insert(menuRows);
+      if (inserted.error) return fail({ ok: false }, inserted.error, "บันทึกรายการเมนูขายไม่สำเร็จ");
+    }
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกปิดกะไม่สำเร็จ");
