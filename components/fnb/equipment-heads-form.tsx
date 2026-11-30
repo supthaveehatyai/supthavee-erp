@@ -135,6 +135,23 @@ export function EquipmentHeadsForm(props: {
     setDrafts((current) => ({ ...current, [code]: { ...(current[code] as HeadDraft), ...next } }));
   }
 
+  function addPhoto(code: string, local: string, maxPhotos: number) {
+    dirtyHeads.current.add(code);
+    setDrafts((current) => {
+      const draft = current[code];
+      if (!draft || draft.photoUrls.includes(local)) return current;
+      return { ...current, [code]: { ...draft, photoUrls: [...draft.photoUrls, local].slice(0, maxPhotos) } };
+    });
+  }
+
+  function replacePhoto(code: string, local: string, remote: string) {
+    setDrafts((current) => {
+      const draft = current[code];
+      if (!draft) return current;
+      return { ...current, [code]: { ...draft, photoUrls: draft.photoUrls.map((item) => item === local ? remote : item) } };
+    });
+  }
+
   async function saveHead(head: FnbEquipmentHead) {
     const draft = drafts[head.headCode];
     if (!draft) return;
@@ -157,7 +174,7 @@ export function EquipmentHeadsForm(props: {
     setDrafts((current) => ({ ...current, [head.headCode]: { ...draft, savedAt: saved.data.savedAt } }));
     setOpen((current) => ({ ...current, [head.headCode]: false }));
     toast.success(saved.data.confirmed ? "บันทึกหัวนี้แล้ว และปิดหมวดที่ 2" : "บันทึกหัวนี้แล้ว");
-    props.onDone();
+    if (saved.data.confirmed) props.onDone();
   }
 
   return (
@@ -174,7 +191,7 @@ export function EquipmentHeadsForm(props: {
         if (saved) {
           return (
             <section key={head.headCode} className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-950">
-              <p>✅ {equipmentReadingLine(readingOf(head, draft))} · บันทึกแล้ว {draft.savedAt.includes("T") ? `${hhmm(draft.savedAt)} น.` : ""}</p>
+              <p>✅ {equipmentReadingLine(readingOf(head, draft))} · บันทึกแล้ว {draft.savedAt.includes("T") ? hhmm(draft.savedAt) : ""}</p>
               <button type="button" className="shrink-0 rounded-md border bg-white px-2 py-1 text-xs" onClick={() => setOpen((current) => ({ ...current, [head.headCode]: true }))}>✏️ แก้ไข</button>
             </section>
           );
@@ -208,16 +225,15 @@ export function EquipmentHeadsForm(props: {
               {draft.photoUrls.map((url) => (
                 <div key={url} className="relative shrink-0">
                   <button type="button" onClick={() => patch(head.headCode, { photoUrls: draft.photoUrls.filter((item) => item !== url) })} className="absolute right-0 top-0 rounded-bl bg-black/70 px-1 text-xs text-white">×</button>
+                  {url.startsWith("blob:") ? <span className="absolute bottom-0 left-0 animate-spin rounded-tr bg-black/70 px-1 text-[10px] text-white">⏳</span> : null}
                   <img src={url} alt={head.label} className="h-16 w-16 rounded object-cover" />
                 </div>
               ))}
             </div>
             {draft.photoUrls.length < (head.maxPhotos || 4) ? (
-              <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle={head.label} liveCameraOnly buttonLabel={`📸 ถ่ายรูปเพิ่ม (${draft.photoUrls.length}/${head.maxPhotos || 4})`} hidePreview onUploaded={(url) => {
-                patch(head.headCode, { photoUrls: [...draft.photoUrls, url].slice(0, head.maxPhotos || 4) });
-              }} />
+              <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle={head.label} liveCameraOnly buttonLabel={`📸 ถ่ายรูปเพิ่ม (${draft.photoUrls.length}/${head.maxPhotos || 4})`} hidePreview onLocalPreview={(local) => addPhoto(head.headCode, local, head.maxPhotos || 4)} onUploadReplaced={(local, remote) => replacePhoto(head.headCode, local, remote)} />
             ) : null}
-            <button type="button" className="rounded-md bg-[#DC2626] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy === head.headCode} onClick={() => { void saveHead(head); }}>{busy === head.headCode ? "กำลังบันทึก..." : "💾 บันทึกหัวนี้"}</button>
+            <button type="button" className="rounded-md bg-[#DC2626] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy === head.headCode || draft.photoUrls.some((url) => url.startsWith("blob:"))} onClick={() => { void saveHead(head); }}>{busy === head.headCode ? "กำลังบันทึก..." : draft.photoUrls.some((url) => url.startsWith("blob:")) ? "กำลังอัปโหลดรูป..." : "💾 บันทึกหัวนี้"}</button>
           </section>
         );
       })}

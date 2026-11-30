@@ -18,6 +18,7 @@ import { issueCatchWeightProduceSliceAction } from "@/lib/actions/fnb-produce";
 import { issueWipBatchAction, listWipBoardAction } from "@/lib/actions/fnb-wip";
 import { ProduceSliceFields, ProduceSliceForm } from "@/components/fnb/produce-slice-form";
 import { ProduceWasteForm } from "@/components/fnb/produce-waste-form";
+import { ClosingShowcaseDesk } from "@/components/fnb/closing-showcase-desk";
 import { produceProfile } from "@/lib/utils/fnb-format";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import { CashFloatConfirm } from "@/components/fnb/cash-float-confirm";
@@ -576,7 +577,7 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
   return (
     <section className="space-y-4 rounded-xl border border-red-100 bg-white p-4">
       {props.warehouseOnly ? null : <CoworkerBanner branch={props.branch} workDate={props.workDate} stage="CLOSING" actorSource={props.actorSource} brandLock={brand} reloadToken={confirmTick} />}
-      <h2 className="text-lg font-semibold">{props.warehouseOnly ? "รอบนับโกดัง" : "ช่วงที่ 4 — ปิดร้านและจับของหาย"}</h2>
+      <h2 className="text-lg font-semibold">{props.warehouseOnly ? "รอบนับโกดัง" : "🌙 ช่วงที่ 4 — ปิดร้านและตรวจนับสินค้า"}</h2>
       {error ? <p className="text-sm text-red-700">{error}</p> : null}
       {props.warehouseOnly ? null : (
         <article className="space-y-2">
@@ -584,13 +585,25 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
           <CashFloatConfirm title="หมวดที่ 1 ปิดร้าน: เงินสดคงเหลือติดเก๊ะ" sectionKey="CLOSE_1_CASH" stage="CLOSING" expected={props.cashFloat && props.cashFloat > 0 ? props.cashFloat : 1200} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} saved={confirms.find((row) => row.sectionKey === "CLOSE_1_CASH" || row.sectionKey === "SEC_1_CASH_FLOAT") ?? null} onDone={() => setConfirmTick((value) => value + 1)} />
         </article>
       )}
-      {props.warehouseOnly ? null : <CleaningSpots title="หมวด 2 ความสะอาดและล้างอุปกรณ์ปิดร้าน" stage="CLOSING" spots={board?.closingSpots ?? []} confirmations={confirms} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} onDone={() => setConfirmTick((value) => value + 1)} />}
-      <ZoneCountDesk branch={props.branch} workDate={props.workDate} brand={brand || "LUCKY_CUP"} staffName={props.staffName} stage="CLOSING" />
+      {props.warehouseOnly ? null : <CleaningSpots title={`หมวดที่ 2 ปิดร้าน: ความสะอาดและล้างอุปกรณ์ปิดร้าน (${board?.closingSpots.length ?? 0} จุด)`} stage="CLOSING" spots={board?.closingSpots ?? []} confirmations={confirms} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} onDone={() => setConfirmTick((value) => value + 1)} />}
+      {props.warehouseOnly ? <ZoneCountDesk branch={props.branch} workDate={props.workDate} brand={brand || "LUCKY_CUP"} staffName={props.staffName} stage="CLOSING" /> : (
+        <ClosingShowcaseDesk branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brandLock={brand} />
+      )}
       {props.warehouseOnly ? null : (
         <article className="space-y-2">
-          <EodWasteBreakdown breakdown={live.snapshot?.eodWaste ?? null} showCost={live.snapshot?.viewer.canViewCostPrice === true} />
-          <h3 className="font-semibold">ชั่งเททิ้งเบส JT, BT, MMK, ML และเลมอน LEM</h3>
-          <BaseWasteList branch={props.branch} workDate={props.workDate} staffName={props.staffName} />
+          <EodWasteBreakdown breakdown={live.snapshot?.eodWaste ?? null} showCost={props.actorSource !== "liff" && live.snapshot?.viewer.canViewCostPrice === true} />
+          <h3 className="font-semibold">หมวดที่ 4 ปิดร้าน: บันทึกเททิ้งเบส JT, BT, MMK, ML และเนื้อผลไม้หั่นเหลือ LEM</h3>
+          <BaseWasteList branch={props.branch} workDate={props.workDate} staffName={props.staffName} onSaved={() => {
+            void confirmStageSectionAction({
+              branchCode: props.branch,
+              workDate: props.workDate,
+              stageCode: "CLOSING",
+              sectionKey: "CLOSE_4_WASTE",
+              sectionTitle: "หมวดที่ 4 ปิดร้าน: บันทึกเททิ้งเบสและผลไม้",
+              actorSource: props.actorSource,
+              brandLock: brand,
+            }).then(() => setConfirmTick((value) => value + 1));
+          }} />
           <ProduceWasteForm branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} />
           <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} locations={board?.locations ?? []} onDone={() => { setConfirmTick((value) => value + 1); reload(); }} />
           {(board?.sauces ?? []).filter((sauce) => sauce.expiresAt && sauce.expiresAt.slice(0, 10) <= props.workDate).map((sauce) => (
@@ -662,20 +675,20 @@ const NIGHT_WASTE = [
   { code: "LEM", uom: "g" },
 ] as const;
 
-function BaseWasteList(props: { branch: string; workDate: string; staffName: string }) {
+function BaseWasteList(props: { branch: string; workDate: string; staffName: string; onSaved?: () => void }) {
   const live = useLiveBranch();
   return (
     <div className="space-y-2">
       {NIGHT_WASTE.map((item) => {
         const shortage = (live.snapshot?.shortages ?? []).find((row) => row.status !== "RESTOCKED_RESOLVED" && row.targetCode === item.code);
         if (shortage) return <p key={item.code} className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600">{item.code} · เททิ้ง 0 {item.uom} · ของหมดคลังสาขา</p>;
-        return <BaseWasteRow key={item.code} {...item} {...props} savedQty={(live.snapshot?.waste ?? []).find((row) => row.itemCode === item.code)?.qty ?? 0} savedPhoto={(live.snapshot?.waste ?? []).find((row) => row.itemCode === item.code)?.photoUrl ?? ""} />;
+        return <BaseWasteRow key={item.code} {...item} {...props} savedQty={(live.snapshot?.waste ?? []).find((row) => row.itemCode === item.code)?.qty ?? 0} savedPhoto={(live.snapshot?.waste ?? []).find((row) => row.itemCode === item.code)?.photoUrl ?? ""} onSaved={props.onSaved} />;
       })}
     </div>
   );
 }
 
-function BaseWasteRow(props: { code: string; uom: string; branch: string; workDate: string; staffName: string; savedQty: number; savedPhoto: string }) {
+function BaseWasteRow(props: { code: string; uom: string; branch: string; workDate: string; staffName: string; savedQty: number; savedPhoto: string; onSaved?: () => void }) {
   const draft = readSectionDraft(props.branch, props.workDate, `WASTE_${props.code}`);
   const [qty, setQty] = useState(props.savedQty > 0 ? String(props.savedQty) : draft.qty || "");
   const [photo, setPhoto] = useState(props.savedPhoto || draft.photo || "");
@@ -697,6 +710,7 @@ function BaseWasteRow(props: { code: string; uom: string; branch: string; workDa
     setBusy(false);
     if (!result.ok) { toast.error(result.error || "บันทึกเททิ้งไม่สำเร็จ"); return; }
     writeSectionDraft(props.branch, props.workDate, `WASTE_${props.code}`, { qty: nextQty, photo: nextPhoto, saved: "1" });
+    props.onSaved?.();
     setSaved(true);
   }
   return (

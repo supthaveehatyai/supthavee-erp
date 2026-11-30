@@ -6,6 +6,7 @@ import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import { WriteOffButton } from "@/components/fnb/write-off-panel";
 import { listBranchMenusForSalesAction } from "@/lib/actions/fnb-pos-ocr";
 import { uploadFnbEvidenceAction } from "@/lib/actions/fnb-sop";
+import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
 import { listShiftIncidentsAction, recordShiftDrinkRemakeAction } from "@/lib/actions/fnb-shift-incidents";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import type { FnbBrandCode, FnbShiftIncidentView } from "@/types/fnb";
@@ -93,8 +94,9 @@ export function ShiftDrinkRemakeModal(props: {
           <input className="mt-1 block text-sm" type="file" accept="image/*" capture="environment" onChange={(event) => {
             const file = event.target.files?.[0];
             if (!file) return;
+            void compressToWebpBlob(file).then((blob) => {
             const body = new FormData();
-            body.set("file", file);
+            body.set("file", new File([blob], "damage.webp", { type: blob.type === "image/webp" ? "image/webp" : blob.type || "image/webp" }));
             body.set("live_capture", "true");
             body.set("branch_code", props.branch);
             body.set("actor_source", props.actorSource);
@@ -102,6 +104,7 @@ export function ShiftDrinkRemakeModal(props: {
             void uploadFnbEvidenceAction(body).then((saved) => {
               if (saved.error || !saved.data.url) toast.error(saved.error || "อัปโหลดรูปไม่สำเร็จ");
               else setPhoto(saved.data.url);
+            });
             });
           }} />
         </label>

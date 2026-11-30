@@ -120,7 +120,7 @@ const STAGES: { id: FnbSopStageInstance | "WIP"; label: string }[] = [
   { id: "WIP", label: "🫖 ต้มเบสเพิ่ม & เบิกเปิดของขึ้นบาร์ (ระหว่างวัน)" },
   { id: "SHIFT_1", label: "💵 2. ส่งเงินกะแรก (สรุปยอดกะเช้าส่งมอบกะบ่าย)" },
   { id: "SHIFT_2", label: "🏦 3. รับเงินกะเช้า & ปิดยอดกะสอง (รวบฝาก 7-Eleven หลังปิดร้าน)" },
-  { id: "CLOSING", label: "🌙 4. ปิดร้าน & เช็คของหาย (เฉพาะงานปิดร้านช่วงค่ำจริง!)" },
+  { id: "CLOSING", label: "🌙 4. ปิดร้าน & ตรวจนับสินค้า (เฉพาะงานปิดร้านช่วงค่ำจริง!)" },
 ];
 
 export function ExecutiveInspector(props: {

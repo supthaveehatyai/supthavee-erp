@@ -11,14 +11,12 @@ import { ApprovalQueue } from "@/app/fnb/approval-queue";
 import { CashFloatNote } from "@/components/fnb/cash-float-note";
 import { ClosingWipBanner } from "@/components/fnb/closing-wip-banner";
 import { WipPanel } from "@/components/fnb/wip-panel";
-import { MenuSalesPanel } from "@/components/fnb/menu-sales-panel";
 import { PosShiftDesk } from "@/components/fnb/pos-shift-desk";
 import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
 import { SectionPhotoDrawer } from "@/components/fnb/section-photo-drawer";
 import { ExecutiveInspector } from "@/components/fnb/executive-inspector";
 import { ShortageOpsBanner } from "@/components/fnb/shortage-ops-banner";
-import { ClosingShowcaseDesk } from "@/components/fnb/closing-showcase-desk";
-import { ProduceWasteForm } from "@/components/fnb/produce-waste-form";
+import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
 import { MiddayShortcuts, NightCloseCount, OpeningChecklist } from "@/components/fnb/store-day-board";
 import { getMonthLockAction } from "@/lib/actions/fnb-audit";
 import { saveShift3HandoverAction } from "@/lib/actions/fnb-sop";
@@ -27,7 +25,6 @@ import {
   getFnbDayStateAction,
   listPendingShiftApprovalsAction,
   previewPosExcelAction,
-  recordNightWasteAction,
   recordShiftClosingAction,
   settlePlatformPayoutAction,
 } from "@/lib/actions/fnb-operations";
@@ -225,7 +222,7 @@ export function OperationsWorkspace({
         <TabButton active={tab === "WIP"} onClick={() => setTab("WIP")}>🫖 ต้มเบสเพิ่ม & เบิกเปิดของขึ้นบาร์</TabButton>
         <TabButton active={tab === "SHIFT_1"} onClick={() => setTab("SHIFT_1")}>2. ส่งเงินกะแรก (ส่งมอบกะบ่าย)</TabButton>
         <TabButton active={tab === "SHIFT_2"} onClick={() => setTab("SHIFT_2")}>3. รับเงินกะเช้า & ปิดยอดกะสอง (รวบฝาก 7-11)</TabButton>
-        <TabButton active={tab === "CLOSING"} onClick={() => setTab("CLOSING")}>4. ปิดร้าน & เช็คของหาย</TabButton>
+        <TabButton active={tab === "CLOSING"} onClick={() => setTab("CLOSING")}>4. ปิดร้าน & ตรวจนับสินค้า</TabButton>
       </div>
       {tab === "WIP" ? <MiddayShortcuts branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brandLock} staffName={staffName} brand={brand} /> : null}
       {tab === "OPENING" ? <OpeningChecklist branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brand} staffName={staffName} cashFloat={selected?.standard_cash_float} /> : null}
@@ -233,7 +230,7 @@ export function OperationsWorkspace({
       {tab === "SHIFT_2" ? <PosShiftDesk branch={branch} workDate={workDate} brand={brand} shiftType="AFTERNOON" staffName={staffName} actorSource={actorSource} cashFloat={selected?.standard_cash_float ?? 1200} /> : null}
       {tab === "SHIFT_3" ? <Shift3Panel brandLock={brandLock} branch={branch} workDate={workDate} actorSource={actorSource} busy={busy === "shift3"} run={run} /> : null}
       {tab === "WIP" ? <WipPanel branch={branch} workDate={workDate} brand={brand} actorSource={actorSource} actorName={staffName} enableShift3={Boolean(selected?.enable_shift_3)} /> : null}
-      {tab === "CLOSING" ? <><ClosingWipBanner branch={branch} workDate={workDate} /><WastePanel brand={brand} brandLock={brandLock} branch={branch} workDate={workDate} staffName={staffName} actorSource={actorSource} day={day} busy={busy} run={run} /><MenuSalesPanel branch={branch} workDate={workDate} brand={brand} actorSource={actorSource} /><NightCloseCount branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brand} staffName={staffName} cashFloat={selected?.standard_cash_float} /></> : null}
+      {tab === "CLOSING" ? <><ClosingWipBanner branch={branch} workDate={workDate} actorSource={actorSource} canViewCost={superAdmin} /><NightCloseCount branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brand} staffName={staffName} cashFloat={selected?.standard_cash_float} /></> : null}
       {brand === "LUCKY_CUP" && superAdmin && tab === "SHIFT_2" ? <PosExcelBox branches={branches.filter((item) => item.brand_code === "LUCKY_CUP")} branch={branch} onBranch={pickBranch} /> : null}
       {brandLock && actorSource !== "liff" ? <ReimburseBox brand={brand} brandLock={brandLock} branch={branch} workDate={workDate} staffName={staffName} actorSource={actorSource} /> : null}
       {superAdmin ? <SectionPhotoDrawer workDate={workDate} brand={brand} /> : null}
@@ -452,66 +449,6 @@ function Shift3Panel({
   );
 }
 
-function WastePanel({
-  brand,
-  brandLock,
-  branch,
-  workDate,
-  staffName,
-  actorSource,
-  day,
-  busy,
-  run,
-}: {
-  brand: FnbBrandCode;
-  brandLock: FnbBrandCode | null;
-  branch: string;
-  workDate: string;
-  staffName: string;
-  actorSource: "desktop" | "liff";
-  day: FnbDayState | null;
-  busy: string | null;
-  run: (key: string, task: () => Promise<{ error: string | null; data: FnbSubmitResult }>, success: string) => void;
-}) {
-  const [editingWaste, setEditingWaste] = useState(false);
-  const [waste, setWaste] = useState<Record<string, string>>({ JT: "", BT: "", MMK: "", ML: "" });
-  return (
-    <div className="space-y-4">
-      <section className="space-y-3 rounded-xl border bg-white p-4">
-        {day?.waste && !editingWaste ? (
-          <div className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
-            บันทึกของเหลือทิ้งวันนี้เรียบร้อยแล้ว — บันทึกได้วันละ 1 ครั้ง
-            <p>ทุนของทิ้ง {money(day.waste.total_waste_cost_thb)} บาท</p>
-            <button type="button" className="mt-2 rounded-md border px-3 py-1" onClick={() => setEditingWaste(true)}>แก้ไขข้อมูล</button>
-          </div>
-        ) : (
-          <form className="space-y-3" onSubmit={(event) => {
-            event.preventDefault();
-            const body = new FormData(event.currentTarget);
-            fillCommon(body, { brandLock, branch, workDate, staffName, actorSource });
-            body.set("is_edit", day?.waste ? "true" : "false");
-            body.set("waste_entries_json", JSON.stringify(Object.entries(waste).filter(([, qty]) => Number(qty) > 0).map(([code, qty]) => ({ code, qty: Number(qty) }))));
-            run("waste", () => recordNightWasteAction(body).then((saved) => {
-              if (saved.data.detail) setMessageSafe(JSON.stringify(saved.data.detail));
-              return saved;
-            }), "บันทึกของทิ้งเรียบร้อยแล้ว");
-            setEditingWaste(false);
-          }}>
-            <div className="grid gap-3 md:grid-cols-4">
-              {["JT", "BT", "MMK", "ML"].map((code) => <label key={code} className="text-sm">{code} (ml)<input className={field} value={waste[code] ?? ""} onChange={(event) => setWaste((current) => ({ ...current, [code]: event.target.value }))} /></label>)}
-            </div>
-            <ProduceWasteForm branch={branch} workDate={workDate} actorSource={actorSource} brand={brand} staffName={staffName} />
-            <PhotoDrop name="photos" camera label="ถ่ายของที่เททิ้ง" />
-            {day?.waste ? <label className="block text-sm">สาเหตุการแก้ไข *<input className={field} name="edit_reason" required minLength={3} /></label> : null}
-            <SaveButton busy={busy === "waste"}>บันทึกของทิ้ง</SaveButton>
-          </form>
-        )}
-      </section>
-      <ClosingShowcaseDesk branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brandLock ?? ""} />
-    </div>
-  );
-}
-
 function SettlementPanel({
   shifts,
   busy,
@@ -631,11 +568,27 @@ function Slip({ name, label }: { name: string; label: string }) {
   return <label className="text-sm">{label}<input className={field} name={name} type="number" step="0.01" defaultValue={0} /></label>;
 }
 
+async function replaceWithWebp(input: HTMLInputElement) {
+  const files = [...(input.files ?? [])];
+  if (files.length === 0) return;
+  const next = new DataTransfer();
+  for (const file of files) {
+    if (file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")) { next.items.add(file); continue; }
+    if (!file.type.startsWith("image/")) { next.items.add(file); continue; }
+    const blob = await compressToWebpBlob(file);
+    next.items.add(new File([blob], "photo.webp", { type: "image/webp" }));
+  }
+  input.files = next.files;
+}
+
 function PhotoDrop({ name, label, camera, onFile }: { name: string; label: string; camera?: boolean; onFile?: (file: File) => void }) {
   return (
-    <label className="block rounded-lg border border-dashed border-red-200 p-3 text-sm" onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const file = event.dataTransfer.files?.[0]; if (file && onFile) onFile(file); }}>
+    <label className="block rounded-lg border border-dashed border-red-200 p-3 text-sm" onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const file = event.dataTransfer.files?.[0]; if (file && onFile) void compressToWebpBlob(file).then((blob) => onFile(new File([blob], "photo.webp", { type: "image/webp" }))); }}>
       {label}
-      <input className="mt-2 block w-full text-sm" name={name} type="file" accept="image/*" capture={camera ? "environment" : undefined} multiple={name === "photos" || name === "slips"} onChange={(event) => { const file = event.target.files?.[0]; if (file && onFile) onFile(file); }} />
+      <input className="mt-2 block w-full text-base" name={name} type="file" accept="image/*" capture={camera ? "environment" : undefined} multiple={name === "photos" || name === "slips"} onChange={(event) => {
+        const input = event.currentTarget;
+        void replaceWithWebp(input).then(() => { const file = input.files?.[0]; if (file && onFile) onFile(file); });
+      }} />
     </label>
   );
 }

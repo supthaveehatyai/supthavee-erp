@@ -15,7 +15,8 @@ import {
   sendOnboardingLinkViaLineOaAction,
 } from "@/app/actions/fnb/employee-onboarding-actions";
 import { saveFnbEmployeeAction } from "@/lib/actions/fnb-people";
-import { blockWindowFileDrop, fileToWebp } from "@/lib/fnb/client-webp";
+import { blockWindowFileDrop } from "@/lib/fnb/client-webp";
+import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
 import { thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
 import type { FnbEmployeeCard, FnbPeoplePayload } from "@/types/iam";
 import type { FnbIdentityCheck, FnbOaKnownUser, FnbOnboardingMode, FnbOnboardingQueueItem, FnbVaultPreview } from "@/types/fnb-onboarding";
@@ -232,7 +233,14 @@ export function EmployeeEditor({ payload, editing, onClose }: { payload: FnbPeop
   async function scan(kind: "idcard" | "bankbook", file: File) {
     setScanning(kind);
     try {
-      const image = await fileToWebp(file);
+      const blob = await compressToWebpBlob(file);
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("อ่านรูปไม่สำเร็จ"));
+        reader.readAsDataURL(blob);
+      });
+      const image = { blob, base64 };
       const path = await uploadVault(image.blob, kind, brand);
       if (kind === "idcard") {
         setIdPath(path);

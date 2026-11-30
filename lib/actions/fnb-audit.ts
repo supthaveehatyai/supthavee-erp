@@ -534,11 +534,11 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const stage = text(row.count_stage);
       if (stage === "OPENING") bucket.opening += num(row.counted_qty);
       if (stage === "CLOSING") {
-        bucket.counted += num(row.counted_qty);
+        bucket.counted = num(row.counted_qty);
         bucket.hasCount = true;
-        bucket.replenished += num(row.replenished_in_qty);
-        bucket.sold += num(row.pos_sold_qty);
-        bucket.wasted += num(row.waste_qty);
+        bucket.replenished = num(row.replenished_in_qty);
+        bucket.sold = num(row.pos_sold_qty);
+        bucket.wasted = num(row.waste_qty);
         if (num(row.replenished_in_qty) > 0 || num(row.waste_qty) > 0) bucket.fromSheet = true;
       }
     }
@@ -550,6 +550,14 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const source = asRows(writeOffs.data).find((item) => text(item.id) === row.id);
       const bucket = source ? shrinkRow(text(source.item_id)) : null;
       if (bucket && !bucket.fromSheet) bucket.wasted += row.qty;
+    }
+    const shelfToday = await db.from("daily_shelf_checks").select("item_id,actual_closing_front_qty").eq("branch_code", focus).eq("check_date", workDate).limit(500);
+    for (const row of asRows(shelfToday.data)) {
+      if (row.actual_closing_front_qty == null || row.actual_closing_front_qty === "") continue;
+      const bucket = shrinkRow(text(row.item_id));
+      if (!bucket) continue;
+      bucket.counted = num(row.actual_closing_front_qty);
+      bucket.hasCount = true;
     }
     const soldFromPos = await posSoldQtyByItem(focus, workDate);
     for (const [itemId, qty] of soldFromPos) {

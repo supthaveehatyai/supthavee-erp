@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
+import { compressToWebpBlob, uploadFnbWebpPhoto } from "@/lib/fnb/webp-upload";
 
 const FIVE_MINUTES_MS = 300_000;
 let clockOffsetMs = 0;
@@ -12,15 +13,10 @@ function rememberClock(iso: string) {
   clockLoaded = true;
 }
 
-async function uploadJpeg(file: Blob, branchCode: string, signal: AbortSignal): Promise<string> {
-  const body = new FormData();
-  body.set("file", file, "capture.jpg");
-  body.set("branchCode", branchCode);
-  const response = await fetch("/api/fnb/upload-photo", { method: "POST", body, signal });
-  const data = await response.json().catch(() => ({})) as { ok?: boolean; publicUrl?: string; error?: string; serverTimeISO?: string };
-  if (data.serverTimeISO) rememberClock(data.serverTimeISO);
-  if (!response.ok || !data.ok || !data.publicUrl) throw new Error(data.error || "อัปโหลดรูปไม่สำเร็จ");
-  return data.publicUrl;
+async function uploadWebp(file: Blob, branchCode: string, signal: AbortSignal): Promise<string> {
+  const uploaded = await uploadFnbWebpPhoto(file, branchCode, signal);
+  rememberClock(uploaded.serverTimeISO);
+  return uploaded.publicUrl;
 }
 
 export function LiveWatermarkCamera({
@@ -33,6 +29,8 @@ export function LiveWatermarkCamera({
   hidePreview,
   onUploaded,
   onCapture,
+  onLocalPreview,
+  onUploadReplaced,
 }: {
   branchCode: string;
   stage: string;
@@ -43,6 +41,8 @@ export function LiveWatermarkCamera({
   hidePreview?: boolean;
   onUploaded?: (publicUrl: string) => void;
   onCapture?: (file: File, liveCapture: boolean) => void;
+  onLocalPreview?: (localBlobUrl: string) => void;
+  onUploadReplaced?: (localBlobUrl: string, remoteUrl: string) => void;
 }) {
   const inputId = useId();
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -77,14 +77,14 @@ export function LiveWatermarkCamera({
   useEffect(() => () => { stream?.getTracks().forEach((track) => track.stop()); }, [stream]);
   useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
 
-  async function send(blob: Blob) {
+  async function send(blob: Blob, localUrl = "") {
     setUploadState("UPLOADING");
     setError("");
     const attempt = async () => {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), 12_000);
       try {
-        return await uploadJpeg(blob, branchCode, controller.signal);
+        return await uploadWebp(blob, branchCode, controller.signal);
       } finally {
         window.clearTimeout(timer);
       }
@@ -99,8 +99,9 @@ export function LiveWatermarkCamera({
       }
       setPendingBlob(null);
       setUploadState("SAVED");
+      if (localUrl) onUploadReplaced?.(localUrl, url);
       onUploaded?.(url);
-      if (!onUploaded && onCapture) onCapture(new File([blob], `live-${stage}.jpg`, { type: "image/jpeg" }), true);
+      if (!onUploaded && onCapture) onCapture(new File([blob], `live-${stage}.webp`, { type: "image/webp" }), true);
     } catch (reason) {
       setPendingBlob(blob);
       setUploadState("FAILED_RETRY");
@@ -114,11 +115,11 @@ export function LiveWatermarkCamera({
     let bitmap: ImageBitmap | null = null;
     try {
       try {
-        bitmap = await createImageBitmap(file, { resizeWidth: 1280, resizeQuality: "medium" });
+        bitmap = await createImageBitmap(file, { resizeWidth: 1080, resizeQuality: "medium" });
       } catch {
         bitmap = await createImageBitmap(file);
       }
-      const fitted = fitBox(bitmap.width, bitmap.height, 1280);
+      const fitted = fitBox(bitmap.width, bitmap.height, 1080);
       canvas.width = fitted.width;
       canvas.height = fitted.height;
       if (!ctx) throw new Error("เตรียมภาพไม่สำเร็จ");
@@ -141,14 +142,17 @@ export function LiveWatermarkCamera({
       ctx.fillStyle = "#ffffff";
       ctx.font = `${Math.max(12, Math.round(bar * 0.38))}px sans-serif`;
       ctx.fillText(label, 12, fitted.height - Math.round(bar * 0.32), fitted.width - 24);
-      const jpeg = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("บันทึกรูปไม่สำเร็จ")), "image/jpeg", 0.8));
+      let webp = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("บันทึกรูปไม่สำเร็จ")), "image/webp", 0.78));
+      if (webp.type !== "image/webp") webp = await compressToWebpBlob(new File([webp], "capture.webp", { type: webp.type || "image/png" }), { maxEdge: 1080, quality: 0.78 });
+      const localUrl = URL.createObjectURL(webp);
+      onLocalPreview?.(localUrl);
       if (!hidePreview) {
         setPreviewUrl((current) => {
           if (current) URL.revokeObjectURL(current);
-          return URL.createObjectURL(jpeg);
+          return localUrl;
         });
       }
-      await send(jpeg);
+      await send(webp, localUrl);
     } finally {
       bitmap?.close();
       ctx?.clearRect(0, 0, canvas.width, canvas.height);

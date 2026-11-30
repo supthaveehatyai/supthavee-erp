@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
+import { UnifiedCountRow } from "@/components/fnb/unified-count-row";
 import { listOvernightCarryAction } from "@/lib/actions/fnb-closing-showcase";
 import { replenishZoneAction, saveDisplaySectionCountsAction } from "@/lib/actions/fnb-store-day";
 import { postFnbInstantSave } from "@/lib/fnb/instant-client";
@@ -113,11 +113,10 @@ function CabinetRows(props: {
             const start = props.evening ? addDays(props.today, 1) : props.today;
             const expiry = addDays(start, life - 1);
             return (
-              <div key={line.itemId} className="mt-1 flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-2 py-1.5 text-sm">
-                <p className="min-w-28 flex-1 font-medium">{line.nameTh}{props.night[line.itemId] != null && props.qty[line.itemId] !== "" && props.qty[line.itemId] != null && Number(props.qty[line.itemId]) !== props.night[line.itemId] ? <span className="mt-1 block text-xs font-semibold text-orange-800">(เมื่อคืนปิดร้านนับได้ {props.night[line.itemId]} -&gt; เช้านี้ {props.qty[line.itemId]})</span> : null}</p>
+              <div key={line.itemId} className="mt-1 space-y-1 rounded-lg bg-slate-50 px-2 py-1.5">
+                <UnifiedCountRow name={line.nameTh} code={line.shortCode} unit={line.countUom || "ชิ้น"} value={props.qty[line.itemId] ?? ""} mark={props.marks?.[line.itemId] || ""} onChange={(value) => props.onQty(line.itemId, value)} />
+                {props.night[line.itemId] != null && props.qty[line.itemId] !== "" && props.qty[line.itemId] != null && Number(props.qty[line.itemId]) !== props.night[line.itemId] ? <p className="text-xs font-semibold text-orange-800">(เมื่อคืนปิดร้านนับได้ {props.night[line.itemId]} -&gt; เช้านี้ {props.qty[line.itemId]})</p> : null}
                 {props.bakery ? <LotBadges lots={props.lots.filter((lot) => lot.itemId === line.itemId)} today={props.today} /> : null}
-                <FnbQtyInput className="h-10 w-20" value={props.qty[line.itemId] ?? ""} onChange={(value) => props.onQty(line.itemId, value)} unit={line.countUom || "ชิ้น"} />
-                {props.marks?.[line.itemId] ? <span className="text-xs text-emerald-700">{props.marks[line.itemId]}</span> : null}
                 {props.bakery ? (
                   <button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={() => {
                     const typed = window.prompt(`จำนวนที่เบิก ${line.nameTh} เข้าตู้`, "1");

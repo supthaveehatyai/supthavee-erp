@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { UnifiedCountRow } from "@/components/fnb/unified-count-row";
 import { listClosingShowcaseAction, saveClosingShowcaseItemAction } from "@/lib/actions/fnb-closing-showcase";
-import type { FnbClosingSaveStatus, FnbClosingShowcaseBoard, FnbClosingShowcaseItem } from "@/types/fnb";
+import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
+import type { FnbClosingSaveStatus, FnbClosingShowcaseBoard, FnbClosingShowcaseGroup, FnbClosingShowcaseItem } from "@/types/fnb";
 
 const REASONS = [
   { code: "FORGOT_MIDDAY_RESTOCK_LOG", label: "ลืมกดลงเบิกเติมตู้ระหว่างวัน" },
@@ -28,13 +30,14 @@ function statusBadge(status: FnbClosingSaveStatus | "", reason: string): { text:
 export function ClosingShowcaseDesk(props: { branch: string; workDate: string; actorSource: "desktop" | "liff"; brandLock: string }) {
   const blind = props.actorSource === "liff";
   const [board, setBoard] = useState<FnbClosingShowcaseBoard | null>(null);
-  const [tab, setTab] = useState(0);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [qty, setQty] = useState<Record<string, string>>({});
   const [marks, setMarks] = useState<Record<string, FnbClosingSaveStatus | "">>({});
-  const [busy, setBusy] = useState("");
+  const [pending, setPending] = useState<Record<string, boolean>>({});
   const [reasonFor, setReasonFor] = useState("");
   const [note, setNote] = useState("");
+  const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
+  const timers = useRef<Record<string, number>>({});
 
   function load() {
     void listClosingShowcaseAction(props.branch, props.workDate, props.actorSource, props.brandLock).then((listed) => {
@@ -58,17 +61,10 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
   useEffect(() => { load(); }, [props.branch, props.workDate, props.actorSource, props.brandLock]);
 
   const groups = board?.groups ?? [];
-  const active = groups[tab] ?? groups[0];
 
-  function remember(itemId: string, value: string) {
-    setQty((current) => ({ ...current, [itemId]: value }));
-    window.localStorage.setItem(draftKey(props.branch, props.workDate, itemId), value);
-  }
-
-  async function saveOne(item: FnbClosingShowcaseItem, reasonCode = "") {
-    const raw = qty[item.itemId];
-    if (raw == null || raw === "") { toast.error("กรอกยอดนับก่อนบันทึก"); return; }
-    setBusy(item.itemId);
+  async function saveOne(item: FnbClosingShowcaseItem, raw: string, reasonCode = "") {
+    if (raw === "") return;
+    setPending((current) => ({ ...current, [item.itemId]: true }));
     const saved = await saveClosingShowcaseItemAction({
       branchCode: props.branch,
       workDate: props.workDate,
@@ -79,40 +75,48 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
       reasonCode,
       note,
     });
-    setBusy("");
-    if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกยอดนับไม่สำเร็จ"); return; }
+    setPending((current) => ({ ...current, [item.itemId]: false }));
+    if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกยอดนับไม่สำเร็จ"); return saved; }
     setMarks((current) => ({ ...current, [item.itemId]: saved.data.status }));
     if (saved.data.status === "NEED_REASON") setReasonFor(item.itemId);
-    else setReasonFor("");
+    else if (reasonCode) setReasonFor("");
     if (saved.data.status === "RECOUNT") toast.warning("ยอดที่นับได้ไม่ตรงกับความเคลื่อนไหววันนี้ กรุณาก้มตรวจนับในตู้ซ้ำอีกครั้ง");
-    else if (saved.data.status === "MATCHED") toast.success("ยอดครบตรง");
-    else toast.success("บันทึกยอดนับแล้ว");
-    load();
+    return saved;
   }
 
-  async function saveGroup(items: FnbClosingShowcaseItem[]) {
-    const pending = items.filter((item) => qty[item.itemId] != null && qty[item.itemId] !== "");
-    if (pending.length === 0) { toast.error("ยังไม่มีรายการที่กรอกยอด"); return; }
-    setBusy("group");
-    let ask = "";
-    for (const item of pending) {
-      const saved = await saveClosingShowcaseItemAction({
+  function remember(item: FnbClosingShowcaseItem, value: string) {
+    setQty((current) => ({ ...current, [item.itemId]: value }));
+    window.localStorage.setItem(draftKey(props.branch, props.workDate, item.itemId), value);
+    setMarks((current) => ({ ...current, [item.itemId]: "" }));
+    window.clearTimeout(timers.current[item.itemId]);
+    timers.current[item.itemId] = window.setTimeout(() => { void saveOne(item, value); }, 700);
+  }
+
+  async function confirmCabinet(group: FnbClosingShowcaseGroup) {
+    let blocked = false;
+    for (const item of group.items) {
+      const raw = qty[item.itemId];
+      if (raw == null || raw === "") continue;
+      const saved = await saveOne(item, raw);
+      if (saved && !saved.error && saved.data.ok && (saved.data.status === "NEED_REASON" || saved.data.status === "RECOUNT")) blocked = true;
+    }
+    if (blocked) { toast.warning("มีรายการที่ต้องนับทวนหรือเลือกสาเหตุก่อนยืนยันตู้"); return; }
+    const next = { ...confirmed, [group.code]: true };
+    setConfirmed(next);
+    toast.success(`ยืนยันยอดนับ ${group.title} แล้ว`);
+    if (groups.every((row) => next[row.code])) {
+      const confirmedSection = await confirmStageSectionAction({
         branchCode: props.branch,
         workDate: props.workDate,
-        itemId: item.itemId,
-        actualQty: Number(qty[item.itemId]),
+        stageCode: "CLOSING",
+        sectionKey: "CLOSE_3_SHOWCASE",
+        sectionTitle: "หมวดที่ 3 ปิดร้าน: ตรวจนับสินค้าตู้หน้าร้าน",
         actorSource: props.actorSource,
         brandLock: props.brandLock,
       });
-      if (!saved.error && saved.data.ok) {
-        setMarks((current) => ({ ...current, [item.itemId]: saved.data.status }));
-        if (saved.data.status === "NEED_REASON" && !ask) ask = item.itemId;
-      }
+      if (confirmedSection.error) toast.error(confirmedSection.error);
+      else toast.success("ยืนยันหมวดตรวจนับตู้หน้าร้านครบ 3 ตู้แล้ว");
     }
-    if (ask) setReasonFor(ask);
-    setBusy("");
-    toast.success("บันทึกทั้งตู้แล้ว");
-    load();
   }
 
   function card(item: FnbClosingShowcaseItem) {
@@ -129,12 +133,11 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
               : "RECOUNT";
     const badge = statusBadge(marks[item.itemId] || stored, item.reasonCode);
     const variance = item.actual == null ? null : item.actual - item.expected;
+    const typed = qty[item.itemId] !== "" && qty[item.itemId] != null ? Number(qty[item.itemId]) : item.actual;
+    const mark = pending[item.itemId] ? "⏳" : badge ? "☁️ บันทึกแล้ว" : "";
     return (
       <article key={item.itemId} className="space-y-2 rounded-xl border bg-white p-3 text-sm">
-        <div className="flex items-center gap-2">
-          {item.imageUrl ? <img src={item.imageUrl} alt="" className="h-11 w-11 rounded-lg object-cover" /> : <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-amber-100 text-xs font-semibold text-amber-900">{item.code.slice(0, 2)}</span>}
-          <p className="min-w-0 flex-1"><strong>{item.code}</strong> · {item.name}</p>
-        </div>
+        <UnifiedCountRow name={item.name} code={item.code} imageUrl={item.imageUrl} unit={item.unitLabel} value={qty[item.itemId] ?? ""} mark={mark} onChange={(value) => remember(item, value)} />
         {blind ? null : item.mode === "FULL_BOX_PAR_CHECK" ? (
           <p>เปิดเช้า {item.opening} กล่องเต็ม • ปิดร้านเหลือ {qty[item.itemId] || item.actual || 0} กล่องเต็ม</p>
         ) : (
@@ -144,53 +147,36 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
         {blind ? null : board?.posFinalized && item.mode === "PIECE_RECONCILE" && variance != null && variance !== 0 ? (
           <p className={`rounded-md px-2 py-1 text-xs font-semibold ${variance < 0 ? "bg-red-100 text-red-800" : "bg-orange-100 text-orange-900"}`}>{variance < 0 ? `ขาด ${variance} ชิ้น` : `เกิน +${variance} ชิ้น`}{item.recountAttempts > 0 ? ` · นับทวน ${item.recountAttempts} ครั้ง` : ""}{item.reasonCode ? ` · ${REASONS.find((reason) => reason.code === item.reasonCode)?.label}` : ""}</p>
         ) : null}
-        {blind ? null : item.mode === "FULL_BOX_PAR_CHECK" && (qty[item.itemId] !== "" && qty[item.itemId] != null ? Number(qty[item.itemId]) : item.actual) === 0 ? <p className="rounded-md bg-orange-100 px-2 py-1 text-xs font-semibold text-orange-950">⚠️ เหลือ 0 กล่องเต็ม — เตรียมเบิกเติมพรุ่งนี้เช้า</p> : null}
-        <label className="block text-xs">{item.mode === "FULL_BOX_PAR_CHECK" ? "จำนวนกล่องเต็มในตู้หน้า (ยังไม่แกะ)" : "ยอดนับจริงหน้าตู้"}
-          <span className="mt-1 flex items-center gap-2">
-            <input className="h-10 w-24 rounded-md border px-2" type="number" min={0} value={qty[item.itemId] ?? ""} onChange={(event) => remember(item.itemId, event.target.value)} />
-            <span>{item.unitLabel}</span>
-          </span>
-        </label>
-        {badge ? <p className={`rounded-md px-2 py-1 text-xs ${badge.className}`}>{badge.text}</p> : null}
-        {reasonFor === item.itemId ? (
+        {item.mode === "FULL_BOX_PAR_CHECK" && typed === 0 ? <p className="rounded-md bg-orange-100 px-2 py-1 text-xs font-semibold text-orange-950">⚠️ เหลือ 0 กล่องเต็ม — เตรียมเบิกเติมพรุ่งนี้เช้า</p> : null}
+        {badge && (marks[item.itemId] === "RECOUNT" || marks[item.itemId] === "NEED_REASON" || stored === "RECOUNT") ? <p className={`rounded-md px-2 py-1 text-xs ${badge.className}`}>{badge.text}</p> : null}
+        {reasonFor === item.itemId || marks[item.itemId] === "NEED_REASON" ? (
           <div className="space-y-2 rounded-lg bg-orange-50 p-2">
             <p className="text-xs font-semibold text-orange-950">นับทวนแล้วยืนยันค่าเดิม — เลือกสาเหตุ</p>
             <div className="flex flex-wrap gap-1">
-              {REASONS.map((reason) => <button key={reason.code} type="button" className="rounded-full border bg-white px-2 py-1 text-xs" onClick={() => void saveOne(item, reason.code)}>{reason.label}</button>)}
+              {REASONS.map((reason) => <button key={reason.code} type="button" className="rounded-full border bg-white px-2 py-1 text-xs" onClick={() => void saveOne(item, qty[item.itemId] ?? "", reason.code)}>{reason.label}</button>)}
             </div>
-            <input className="h-10 w-full rounded-md border px-2 text-xs" placeholder="หมายเหตุเสริม" value={note} onChange={(event) => setNote(event.target.value)} />
+            <input className="h-10 w-full rounded-md border px-2 text-base" placeholder="หมายเหตุเสริม" value={note} onChange={(event) => setNote(event.target.value)} />
           </div>
         ) : null}
-        <button type="button" className="rounded-md border px-3 py-1" disabled={busy === item.itemId} onClick={() => void saveOne(item)}>{busy === item.itemId ? "กำลังบันทึก..." : "💾 บันทึก"}</button>
       </article>
-    );
-  }
-
-  if (blind) {
-    return (
-      <section className="space-y-3">
-        <div className="flex flex-wrap gap-2">
-          {groups.map((group, index) => {
-            const saved = group.items.filter((item) => item.actual != null).length;
-            return <button key={group.code} type="button" className={`rounded-full px-3 py-1 text-sm ${tab === index ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setTab(index)}>{group.title} ({saved}/{group.items.length})</button>;
-          })}
-        </div>
-        {(active?.items ?? []).map(card)}
-        <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" disabled={busy === "group"} onClick={() => void saveGroup(active?.items ?? [])}>{busy === "group" ? "กำลังบันทึก..." : "💾 บันทึกทั้งตู้"}</button>
-      </section>
     );
   }
 
   return (
     <section className="space-y-3">
-      <h3 className="font-semibold">โซนหน้าร้าน — นับทุกคืน</h3>
+      <h3 className="font-semibold">หมวดที่ 3 ปิดร้าน: ตรวจนับสินค้าตู้หน้าร้านประจำวัน</h3>
       {groups.map((group) => {
-        const saved = group.items.filter((item) => item.actual != null).length;
+        const saved = group.items.filter((item) => (qty[item.itemId] != null && qty[item.itemId] !== "") || item.actual != null).length;
         const shown = open[group.code] !== false;
         return (
           <div key={group.code} className="rounded-xl border">
-            <button type="button" className="flex w-full items-center justify-between px-3 py-2 text-left font-semibold" onClick={() => setOpen((current) => ({ ...current, [group.code]: !shown }))}>{group.title} ({saved}/{group.items.length})</button>
-            {shown ? <div className="space-y-2 border-t p-3">{group.items.map(card)}<button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" disabled={busy === "group"} onClick={() => void saveGroup(group.items)}>💾 บันทึกทั้งตู้</button></div> : null}
+            <button type="button" className="flex w-full items-center justify-between px-3 py-2 text-left font-semibold" onClick={() => setOpen((current) => ({ ...current, [group.code]: current[group.code] === false }))}>{group.title} ({saved}/{group.items.length})</button>
+            {shown ? (
+              <div className="space-y-2 border-t p-3">
+                {group.items.map(card)}
+                <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => void confirmCabinet(group)}>{confirmed[group.code] ? `ยืนยัน ${group.title} แล้ว` : `💾 บันทึกยืนยันยอดนับ ${group.title}`}</button>
+              </div>
+            ) : null}
           </div>
         );
       })}

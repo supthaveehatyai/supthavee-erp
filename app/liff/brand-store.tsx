@@ -4,9 +4,8 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { BranchMenuSales } from "@/app/liff/branch-menu-sales";
 import { OperationsWorkspace, ReimburseBox } from "@/app/fnb/operations/operations-workspace";
-import { InventoryWorkspace } from "@/app/fnb/inventory/inventory-workspace";
 import { ExpiryPanel, ManualReceive } from "@/app/fnb/procurement/procurement-workspace";
-import { listStoreCountItemsAction } from "@/lib/actions/fnb-inventory";
+import { ZoneCountDesk } from "@/components/fnb/zone-count-desk";
 import { StaffScheduleStrip } from "@/components/fnb/schedule/staff-schedule-strip";
 import { LiffShiftSession } from "@/components/fnb/shift-start-gate";
 import type { FnbBranchOption, FnbBrandCode, FnbExpiryLotRow, FnbItemRow, FnbUnpackLine } from "@/types/fnb";
@@ -74,12 +73,8 @@ export function BrandStore({
 }
 
 function LiffStockCount(props: { brand: FnbBrandCode; branches: FnbBranchOption[]; branchCode: string; actorName: string }) {
-  const [items, setItems] = useState<Awaited<ReturnType<typeof listStoreCountItemsAction>> extends { data: infer T } ? T : never>([]);
-  useEffect(() => {
-    void listStoreCountItemsAction(props.branchCode).then((loaded) => setItems(loaded.data));
-  }, [props.branchCode]);
-  const visible = props.branches.filter((item) => item.branch_code === props.branchCode);
-  return <InventoryWorkspace brand={props.brand} branches={visible.length ? visible : props.branches} balances={[]} items={items} initialBranch={props.branchCode} actorName={props.actorName} blindCount />;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+  return <ZoneCountDesk branch={props.branchCode} workDate={today} brand={props.brand} staffName={props.actorName} stage="CYCLE_COUNT" />;
 }
 
 function LineBrowserTip() {
