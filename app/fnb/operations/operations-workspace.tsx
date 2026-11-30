@@ -17,7 +17,7 @@ import { SectionPhotoDrawer } from "@/components/fnb/section-photo-drawer";
 import { ExecutiveInspector } from "@/components/fnb/executive-inspector";
 import { ShortageOpsBanner } from "@/components/fnb/shortage-ops-banner";
 import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
-import { MiddayShortcuts, NightCloseCount, OpeningChecklist } from "@/components/fnb/store-day-board";
+import { NightCloseCount, OpeningChecklist } from "@/components/fnb/store-day-board";
 import { getMonthLockAction } from "@/lib/actions/fnb-audit";
 import { saveShift3HandoverAction } from "@/lib/actions/fnb-sop";
 import {
@@ -219,12 +219,11 @@ export function OperationsWorkspace({
       {actorSource === "liff" ? null : <DualShiftRoster interactive />}
       <div className="flex flex-wrap gap-2">
         <TabButton active={tab === "OPENING"} onClick={() => setTab("OPENING")}>1. เปิดร้าน</TabButton>
-        <TabButton active={tab === "WIP"} onClick={() => setTab("WIP")}>🫖 ต้มเบสเพิ่ม & เบิกเปิดของขึ้นบาร์</TabButton>
+        <TabButton active={tab === "WIP"} onClick={() => setTab("WIP")}>🫖 ต้มเบส · เปิดซอส · เบิกของเติมตู้</TabButton>
         <TabButton active={tab === "SHIFT_1"} onClick={() => setTab("SHIFT_1")}>2. ส่งเงินกะแรก (ส่งมอบกะบ่าย)</TabButton>
         <TabButton active={tab === "SHIFT_2"} onClick={() => setTab("SHIFT_2")}>3. รับเงินกะเช้า & ปิดยอดกะสอง (รวบฝาก 7-11)</TabButton>
         <TabButton active={tab === "CLOSING"} onClick={() => setTab("CLOSING")}>4. ปิดร้าน & ตรวจนับสินค้า</TabButton>
       </div>
-      {tab === "WIP" ? <MiddayShortcuts branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brandLock} staffName={staffName} brand={brand} /> : null}
       {tab === "OPENING" ? <OpeningChecklist branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brand} staffName={staffName} cashFloat={selected?.standard_cash_float} /> : null}
       {tab === "SHIFT_1" ? <PosShiftDesk branch={branch} workDate={workDate} brand={brand} shiftType="MORNING" staffName={staffName} actorSource={actorSource} cashFloat={selected?.standard_cash_float ?? 1200} /> : null}
       {tab === "SHIFT_2" ? <PosShiftDesk branch={branch} workDate={workDate} brand={brand} shiftType="AFTERNOON" staffName={staffName} actorSource={actorSource} cashFloat={selected?.standard_cash_float ?? 1200} /> : null}

@@ -139,7 +139,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
       <article key={item.itemId} className="space-y-2 rounded-xl border bg-white p-3 text-sm">
         <UnifiedCountRow name={item.name} code={item.code} imageUrl={item.imageUrl} unit={item.unitLabel} value={qty[item.itemId] ?? ""} mark={mark} onChange={(value) => remember(item, value)} />
         {blind ? null : item.mode === "FULL_BOX_PAR_CHECK" ? (
-          <p>เปิดเช้า {item.opening} กล่องเต็ม • ปิดร้านเหลือ {qty[item.itemId] || item.actual || 0} กล่องเต็ม</p>
+          <p>เปิดเช้า {item.opening} + เบิกเติม {item.restock} = รวมเข้าตู้หน้า {item.opening + item.restock} กล่อง • ปิดร้านเหลือ {qty[item.itemId] || item.actual || 0} กล่องเต็ม</p>
         ) : (
           <p>เปิดเช้า {item.opening} + เบิกเติม {item.restock} - ขาย POS {item.sold} - ตัดเสีย {item.waste} = ควรเหลือ {item.expected}</p>
         )}

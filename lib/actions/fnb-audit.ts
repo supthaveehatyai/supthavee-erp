@@ -142,7 +142,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       db.from("daily_equipment_calibrations").select("branch_code,grinder_dose_g,calibration_shots,espresso_time_sec,espresso_yield_g,syrup_random_target_g,syrup_measured_actual_g,photo_urls,notes").eq("work_date", workDate).limit(20),
       db.from("item_write_offs").select("id,branch_code,item_id,write_off_reason,qty_in_count_uom,photo_urls,reported_by_name,created_at,shift_type,total_loss_cost_thb").eq("work_date", workDate).limit(500),
       db.from("zone_stock_counts").select("branch_code,item_id,counted_qty,shrinkage_diff_qty,count_stage,staff_name,opening_qty_ref,replenished_in_qty,pos_sold_qty,waste_qty,expected_qty").eq("count_date", workDate).limit(2000),
-      db.from("items").select("id,short_code,name_th,item_category,count_uom,brand_scope,display_walk_order,display_sub_group").eq("is_active", true).limit(2000),
+      db.from("items").select("id,short_code,name_th,item_category,count_uom,brand_scope,display_walk_order,display_sub_group,closing_count_mode").eq("is_active", true).limit(2000),
       db.from("shift_crew_rosters").select("branch_code,shift_slot,crew_members_json").eq("work_date", workDate).limit(40),
       db.from("prep_bases").select("base_code,base_name_th,yield_qty_ml,is_active").eq("brand_code", scope).limit(40),
       db.from("daily_cleaning_spot_logs").select("branch_code,stage_code,spot_id,spot_name_th,photo_url,checked_by_name,checked_at").eq("work_date", workDate).limit(2000),
@@ -159,7 +159,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       return !itemBrand || itemBrand === scope || itemBrand === "ALL";
     });
     const itemName = new Map(itemRows.map((row) => [text(row.id), `${text(row.short_code)} · ${text(row.name_th)}`]));
-    const itemMeta = new Map(itemRows.map((row) => [text(row.id), { name: text(row.name_th) || text(row.short_code), code: text(row.short_code), category: text(row.item_category), uom: text(row.count_uom) || "ชิ้น", walk: num(row.display_walk_order), subgroup: text(row.display_sub_group) }]));
+    const itemMeta = new Map(itemRows.map((row) => [text(row.id), { name: text(row.name_th) || text(row.short_code), code: text(row.short_code), category: text(row.item_category), uom: text(row.count_uom) || "ชิ้น", walk: num(row.display_walk_order), subgroup: text(row.display_sub_group), boxPar: text(row.item_category) === "ICE_CREAM" && text(row.short_code) !== "CONE" && (text(row.closing_count_mode) === "FULL_BOX_PAR_CHECK" || text(row.closing_count_mode) === "") }]));
     const displayIds = new Set(asRows(items.data).filter((row) => ["BAKERY_FROZEN", "ICE_CREAM", "MERCHANDISE"].includes(text(row.item_category))).map((row) => text(row.id)));
     const anomalies: FnbAuditAnomaly[] = [];
     const limits = new Map(branchRows.map((branch) => [text(branch.branch_code), {
@@ -190,7 +190,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     for (const row of asRows(confirms.data).filter((item) => codes.has(text(item.branch_code)) && text(item.status_flag) === "ISSUE_REPORTED")) {
       anomalies.push({ branchCode: text(row.branch_code), kind: "แจ้งซ่อม", detail: text(row.section_title_th) || "พบจุดชำรุด" });
     }
-    for (const row of asRows(counts.data).filter((item) => codes.has(text(item.branch_code)) && displayIds.has(text(item.item_id)) && num(item.shrinkage_diff_qty) > 0)) {
+    for (const row of asRows(counts.data).filter((item) => codes.has(text(item.branch_code)) && displayIds.has(text(item.item_id)) && num(item.shrinkage_diff_qty) > 0 && itemMeta.get(text(item.item_id))?.boxPar !== true)) {
       anomalies.push({ branchCode: text(row.branch_code), kind: "ของหาย", detail: `${itemName.get(text(row.item_id)) || "สินค้าโชว์"} หาย ${num(row.shrinkage_diff_qty)}` });
     }
     for (const row of asRows(writeOffs.data).filter((item) => codes.has(text(item.branch_code)))) {
@@ -515,7 +515,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       at: text(row.checked_at),
     })).filter((row) => row.url.startsWith("http"));
     const displayCats = new Set(["BAKERY_FROZEN", "ICE_CREAM", "MERCHANDISE", "CONE"]);
-    const shrinkMap = new Map<string, { item: string; uom: string; group: "BAKERY" | "ICE" | "MERCH"; walkOrder: number; opening: number; replenished: number; sold: number; wasted: number; counted: number; hasCount: boolean; fromSheet: boolean }>();
+    const shrinkMap = new Map<string, { item: string; uom: string; group: "BAKERY" | "ICE" | "MERCH"; walkOrder: number; opening: number; replenished: number; sold: number; wasted: number; counted: number; hasCount: boolean; fromSheet: boolean; boxPar: boolean }>();
     function shrinkGroup(category: string, subgroup: string): "BAKERY" | "ICE" | "MERCH" {
       if (category === "ICE_CREAM" || category === "CONE" || subgroup.includes("ไอศกรีม") || subgroup.includes("โคน")) return "ICE";
       if (category === "MERCHANDISE") return "MERCH";
@@ -524,7 +524,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     function shrinkRow(itemId: string) {
       const meta = itemMeta.get(itemId);
       if (!meta || !displayCats.has(meta.category)) return null;
-      const current = shrinkMap.get(itemId) ?? { item: meta.name, uom: meta.uom, group: shrinkGroup(meta.category, meta.subgroup), walkOrder: meta.walk, opening: 0, replenished: 0, sold: 0, wasted: 0, counted: 0, hasCount: false, fromSheet: false };
+      const current = shrinkMap.get(itemId) ?? { item: meta.name, uom: meta.uom, group: shrinkGroup(meta.category, meta.subgroup), walkOrder: meta.walk, opening: 0, replenished: 0, sold: 0, wasted: 0, counted: 0, hasCount: false, fromSheet: false, boxPar: meta.boxPar };
       shrinkMap.set(itemId, current);
       return current;
     }
@@ -565,8 +565,10 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       if (bucket) bucket.sold = qty;
     }
     const shrinkage = [...shrinkMap.values()].map((row) => {
-      const expected = row.opening + row.replenished - row.sold - row.wasted;
-      return { item: row.item, uom: row.uom, group: row.group, walkOrder: row.walkOrder, opening: row.opening, replenished: row.replenished, sold: row.sold, wasted: row.wasted, expected, counted: row.hasCount ? row.counted : null, missing: row.hasCount && row.counted + 0.001 < expected };
+      const brought = row.opening + row.replenished;
+      const expected = row.boxPar ? brought : brought - row.sold - row.wasted;
+      const missing = row.boxPar ? false : row.hasCount && row.counted + 0.001 < expected;
+      return { item: row.item, uom: row.uom, group: row.group, walkOrder: row.walkOrder, opening: row.opening, replenished: row.replenished, sold: row.sold, wasted: row.wasted, expected, counted: row.hasCount ? row.counted : null, missing, boxPar: row.boxPar };
     }).sort((left, right) => left.group.localeCompare(right.group) || left.walkOrder - right.walkOrder || left.item.localeCompare(right.item, "th"));
     const closingSpotTotal = asRows(cleaningSpots.data).filter((row) => text(row.branch_code) === focus && text(row.stage_code) === "CLOSING").length;
     const closingSpotDone = asRows(cleaningLogs.data).filter((row) => text(row.branch_code) === focus && text(row.stage_code) === "CLOSING").length;

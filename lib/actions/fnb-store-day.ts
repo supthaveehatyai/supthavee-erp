@@ -81,7 +81,16 @@ export async function listBranchZonesAction(branchCode?: string): Promise<FnbAct
         allowOpenPackWeight: row.allow_open_pack_weight === true,
         preferCartonInput: row.prefer_carton_input === true,
       })).filter((row) => !branchCode || row.branchCode === branchCode);
-      if (rows.length > 0) return result(rows);
+      if (rows.length > 0) {
+        const places = await schemaAdmin().schema("fnb").from("storage_locations").select("id,branch_code,location_code,location_name_th,zone_type,default_count_schedule,count_weekdays,is_default_gr_target,sort_order,is_active").eq("is_active", true).order("sort_order", { ascending: true }).limit(80);
+        const typed = asRows(places.data).map(zoneOf).filter((row) => !branchCode || row.branchCode === branchCode);
+        for (const place of typed) {
+          if (["BACKROOM", "WAREHOUSE", "FRONT_DISPLAY"].includes(place.zoneType) && !rows.some((row) => row.locationCode === place.locationCode || row.zoneType === place.zoneType)) {
+            rows.push({ ...place, allowOpenPackWeight: place.allowOpenPackWeight === true, preferCartonInput: place.preferCartonInput === true });
+          }
+        }
+        return result(rows);
+      }
     }
     const withShort = "id,branch_code,location_code,location_name_th,zone_type,default_count_schedule,count_weekdays,is_default_gr_target,sort_order,is_active,short_label";
     const baseColumns = "id,branch_code,location_code,location_name_th,zone_type,default_count_schedule,count_weekdays,is_default_gr_target,sort_order,is_active";
@@ -669,6 +678,16 @@ export async function replenishZoneAction(input: {
     if (saved.error) return fail({ ok: false, transferNo: null, expiryDate: null }, saved.error, "บันทึกเบิกเติมไม่สำเร็จ");
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
     if (body.ok === false) return result({ ok: false, transferNo: null, expiryDate: null }, text(body.error) || "บันทึกเบิกเติมไม่สำเร็จ");
+    const db = schemaAdmin().schema("fnb");
+    const item = await db.from("items").select("item_category,short_code,display_shelf_life_days").eq("id", input.itemId).limit(1);
+    const meta = asRows(item.data)[0];
+    const category = text(meta?.item_category);
+    const code = text(meta?.short_code);
+    const ice = category === "ICE_CREAM" || category === "CONE" || code === "CONE";
+    if (ice || meta?.display_shelf_life_days == null) {
+      if (ice) await db.from("display_chiller_lots").delete().eq("branch_code", input.branchCode).eq("item_id", input.itemId);
+      if (ice) return result({ ok: true, transferNo: text(body.transfer_no) || null, expiryDate: null });
+    }
     return result({ ok: true, transferNo: text(body.transfer_no) || null, expiryDate: text(body.display_expiry_date) || null });
   } catch (error) {
     return caught({ ok: false, transferNo: null, expiryDate: null }, error, "บันทึกเบิกเติมไม่สำเร็จ");
@@ -682,15 +701,19 @@ export async function saveShowcaseRestockBatchAction(input: {
   toLocationCode: string;
   actorSource: string;
   brandLock: string;
+  eveningForTomorrow?: boolean;
   lines: { itemId: string; qty: number }[];
 }): Promise<FnbActionResult<{ ok: boolean; saved: number; pieces: number }>> {
   const blank = { ok: false, saved: 0, pieces: 0 };
   try {
     const lines = input.lines.filter((line) => line.itemId && line.qty > 0);
     if (lines.length === 0) return result(blank, "เลือกอย่างน้อย 1 รายการที่จำนวนมากกว่า 0");
+    const catalog = await schemaAdmin().schema("fnb").from("items").select("id,item_category").eq("is_active", true).limit(800);
+    const categoryOf = new Map(asRows(catalog.data).map((row) => [text(row.id), text(row.item_category)]));
     let saved = 0;
     let pieces = 0;
     for (const line of lines) {
+      const bakery = categoryOf.get(line.itemId) === "BAKERY_FROZEN";
       const written = await replenishZoneAction({
         branchCode: input.branchCode,
         workDate: input.workDate,
@@ -700,7 +723,8 @@ export async function saveShowcaseRestockBatchAction(input: {
         qty: line.qty,
         actorSource: input.actorSource,
         brandLock: input.brandLock,
-        notes: "เบิกเติมตู้โชว์ระหว่างวัน",
+        eveningForTomorrow: bakery ? input.eveningForTomorrow === true : false,
+        notes: bakery && input.eveningForTomorrow ? "เติมเย็นเตรียมขายพรุ่งนี้" : "เบิกเติมตู้โชว์ระหว่างวัน",
       });
       if (written.error || !written.data.ok) return result({ ok: false, saved, pieces }, written.error || "บันทึกเบิกเติมไม่สำเร็จ");
       saved += 1;

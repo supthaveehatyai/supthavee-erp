@@ -8,6 +8,11 @@ import { closeWipBatchAction, issueWipBatchAction, listWipBoardAction } from "@/
 import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
 import { produceProfile } from "@/lib/utils/fnb-format";
 import { ProduceSliceFields } from "@/components/fnb/produce-slice-form";
+import { ShowcaseRestockPanel } from "@/components/fnb/showcase-restock-panel";
+import { FranchisePauseBanner, ShortagePicker } from "@/components/fnb/shortage-picker";
+import { ShiftDrinkRemakeModal } from "@/components/fnb/shift-incident-block";
+import { WriteOffButton } from "@/components/fnb/write-off-panel";
+import { listBranchZonesAction } from "@/lib/actions/fnb-store-day";
 import { barItemLabel, barOpenItems, itemMatches, prepBaseLabel } from "@/lib/fnb/item-search";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import type { FnbBrandCode, FnbWipBatchRow, FnbWipBoard } from "@/types/fnb";
@@ -42,6 +47,7 @@ export function WipPanel({
   const [sticker, setSticker] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [locations, setLocations] = useState<{ locationCode: string; locationNameTh: string }[]>([]);
   const [, start] = useTransition();
 
   function reload() {
@@ -52,26 +58,38 @@ export function WipPanel({
   }
 
   useEffect(() => { reload(); }, [branch, workDate, brand, actorSource]);
+  useEffect(() => {
+    void listBranchZonesAction(branch).then((loaded) => setLocations(loaded.data.map((row) => ({ locationCode: row.locationCode, locationNameTh: row.locationNameTh }))));
+  }, [branch]);
 
   return (
     <div className="space-y-4">
-      <h2 className="text-xl font-bold">ต้มเบสเพิ่มและเบิกเปิดของขึ้นบาร์</h2>
+      <h2 className="text-xl font-bold">🫖 ต้มเบส · เปิดซอส · เบิกของเติมตู้</h2>
       <p className="text-sm text-slate-600">ผู้ปฏิบัติงาน: {actorName || "บัญชีที่ล็อกอิน"} · เปิดได้ทุกช่วงกะ ไม่ล็อกวันละครั้ง</p>
       {message ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{message}</p> : null}
       {sticker ? <p className="rounded-lg bg-slate-900 px-3 py-3 text-sm font-semibold text-white">🏷️ เขียนป้ายติดภาชนะ: {sticker}</p> : null}
       <section className="space-y-2 rounded-xl border bg-white p-4">
-        <h3 className="font-semibold">รอบที่ต้มวันนี้</h3>
+        <h3 className="font-semibold">🫖 ต้มเบสชา / มัทฉะเพิ่มระหว่างวัน</h3>
         {(board?.brews ?? []).length === 0 ? <p className="text-sm text-slate-500">ยังไม่มีรอบต้มของวันนี้</p> : board?.brews.map((row, index) => (
           <p key={row.id} className="text-sm">รอบที่ {index + 1} ({clock(row.opened_at)} น.): {row.item_label} {row.actual_usable_qty.toFixed(0)} {row.recipe_uom} · {row.brew_portion_mode === "HALF_LIQUID_FULL_PACK" ? "ครึ่งหม้อ" : "เต็มหม้อ"} · {row.opened_by_name}</p>
         ))}
         <BrewForm brand={brand} actorSource={actorSource} branch={branch} workDate={workDate} actorName={actorName} enableShift3={enableShift3} bases={board?.bases ?? []} busy={busy} onDone={(label) => { setSticker(label); toast.success(`🏷️ เขียนป้ายติดภาชนะ: ${label}`); reload(); }} onError={(note) => { toast.error(note); setMessage(note); }} />
       </section>
       <section className="space-y-2 rounded-xl border bg-white p-4">
-        <h3 className="font-semibold">เบิกแกะกล่อง กระป๋อง หรือหั่นเลมอนขึ้นบาร์</h3>
+        <h3 className="font-semibold">🥫 เบิกเปิดซอส · นม · เมล็ดกาแฟ · หั่นเลมอนขึ้นบาร์ (เฉพาะวัตถุดิบชงเครื่องดื่ม)</h3>
+        <p className="text-sm text-slate-500">สำหรับยกไอศกรีม โคน เบเกอรี่ หรือของพรีเมียมมาเติมตู้หน้าร้าน ให้ใช้หมวดที่ 3 ด้านล่าง</p>
         <OpenItemForm brand={brand} actorSource={actorSource} branch={branch} workDate={workDate} actorName={actorName} enableShift3={enableShift3} items={board?.items ?? []} busy={busy} onDone={(label) => { setSticker(label); toast.success(`🏷️ ป้ายวันหมดอายุหลังเปิด: ${label}`); reload(); }} onError={(note) => { toast.error(note); setMessage(note); }} />
       </section>
       <section className="space-y-3 rounded-xl border bg-white p-4">
-        <h3 className="font-semibold">ขวดและกระป๋องที่เปิดค้างหน้าบาร์</h3>
+        <h3 className="font-semibold">🍦🥐 เบิกไอศกรีม · โคน · เบเกอรี่ · ของพรีเมียม เติมตู้หน้าร้าน (คลังหลังร้าน → ตู้หน้าร้าน)</h3>
+        <ShowcaseRestockPanel items={board?.items ?? []} branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brand} onDone={reload} />
+      </section>
+      <section className="space-y-3 rounded-xl border bg-white p-4">
+        <h3 className="font-semibold">🫙 ขวดซอสและนมที่เปิดค้างหน้าบาร์</h3>
+        <div className="flex flex-wrap gap-2">
+          <RemakeButton branch={branch} workDate={workDate} actorSource={actorSource} brand={brand} staffName={actorName} />
+          <WriteOffButton branch={branch} workDate={workDate} actorSource={actorSource} brand={brand} staffName={actorName} locations={locations} label="🗑️ แจ้งตัดของเสีย" onDone={reload} />
+        </div>
         {(board?.containers ?? []).slice().sort((left, right) => left.expires_at.localeCompare(right.expires_at)).map((row) => (
           <ContainerCard key={row.id} row={row} brand={brand} actorSource={actorSource} branch={branch} workDate={workDate} actorName={actorName} busy={busy} start={start} onDone={(note) => { toast.success(note); setMessage(note); reload(); }} onError={(note) => { toast.error(note); setMessage(note); }} />
         ))}
@@ -99,7 +117,8 @@ function BrewForm(props: {
   const [pct, setPct] = useState(1);
   const [baseCode, setBaseCode] = useState(props.bases[0]?.base_code ?? "BT");
   const selected = props.bases.find((base) => base.base_code === baseCode) ?? props.bases[0];
-  if (!open) return <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => setOpen(true)}>➕ ต้มเบสเพิ่ม</button>;
+  const shortage = selected ? <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="MIDDAY" targetKey={selected.base_code} code={selected.base_code} name={selected.base_name_th || selected.base_code} label="🚫 วัตถุดิบเบสหมดคลังสาขา" /> : null;
+  if (!open) return <div className="flex flex-wrap items-center gap-2"><button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => setOpen(true)}>➕ ต้มเบสเพิ่ม</button>{shortage}</div>;
   return (
     <form className="space-y-2 rounded-lg bg-red-50 p-3" onSubmit={(event) => {
       event.preventDefault();
@@ -117,7 +136,9 @@ function BrewForm(props: {
         else { setOpen(false); props.onDone(saved.data.sticker || "ติดป้ายตามเวลาที่ระบบคำนวณ"); }
       });
     }}>
-      <select className="h-10 w-full rounded-md border px-3 text-sm" name="prep_base_code" value={baseCode} onChange={(event) => setBaseCode(event.target.value)}>{[...props.bases].sort((left, right) => left.sort_order - right.sort_order || left.base_code.localeCompare(right.base_code)).map((base) => <option key={base.base_code} value={base.base_code}>{prepBaseLabel(base)}</option>)}</select>
+      <select className="h-10 w-full rounded-md border px-3 text-base" name="prep_base_code" value={baseCode} onChange={(event) => setBaseCode(event.target.value)}>{[...props.bases].sort((left, right) => left.sort_order - right.sort_order || left.base_code.localeCompare(right.base_code)).map((base) => <option key={base.base_code} value={base.base_code}>{prepBaseLabel(base)}</option>)}</select>
+      {selected?.availability_mode === "FRANCHISE_SHORTAGE_PAUSED" ? <FranchisePauseBanner note={selected.shortage_pause_note} /> : null}
+      {selected ? <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="MIDDAY" targetKey={selected.base_code} code={selected.base_code} name={selected.base_name_th || selected.base_code} label="🚫 วัตถุดิบเบสหมดคลังสาขา" /> : null}
       {portion === "FULL_RECIPE" ? <div className="flex flex-wrap gap-2">{[0.25, 0.5, 0.75, 1].map((part) => <button key={part} type="button" className={`rounded-full px-3 py-1 text-sm ${pct === part ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setPct(part)}>{Math.round(part * 100)}% ({Math.round((selected?.yield_qty_ml ?? 0) * part)} ml)</button>)}</div> : null}
       <select className="h-10 w-full rounded-md border px-3 text-sm" name="shift_instance"><option value="SHIFT_1">กะแรก</option><option value="SHIFT_2">กะสอง</option>{props.enableShift3 ? <option value="SHIFT_3">กะสาม</option> : null}</select>
       <label className="flex gap-2 text-sm"><input type="radio" checked={portion === "FULL_RECIPE"} onChange={() => setPortion("FULL_RECIPE")} />ต้มเต็มสูตรมาตรฐาน (1 ถุงเต็ม ได้น้ำเบสเต็มหม้อ)</label>
@@ -258,5 +279,16 @@ function ContainerCard(props: {
         </form>
       ) : null}
     </article>
+  );
+}
+
+function RemakeButton(props: { branch: string; workDate: string; actorSource: "desktop" | "liff"; brand: FnbBrandCode; staffName: string }) {
+  const [open, setOpen] = useState(false);
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone: "Asia/Bangkok" }).format(new Date()));
+  return (
+    <>
+      <button type="button" className="rounded-md border border-red-300 bg-white px-3 py-2 text-sm" onClick={() => setOpen(true)}>🥤 แจ้งทำเมนูผิด / ชงใหม่</button>
+      <ShiftDrinkRemakeModal open={open} onClose={() => setOpen(false)} branch={props.branch} workDate={props.workDate} brand={props.brand} actorSource={props.actorSource} staffName={props.staffName} shiftType={hour >= 14 ? "AFTERNOON" : "MORNING"} onDone={() => setOpen(false)} />
+    </>
   );
 }

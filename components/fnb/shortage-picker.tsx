@@ -31,6 +31,7 @@ export function ShortagePicker(props: {
   itemId?: string;
   code: string;
   name: string;
+  label?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("OUT_OF_BRANCH_STOCK");
@@ -40,7 +41,7 @@ export function ShortagePicker(props: {
   const [busy, setBusy] = useState(false);
   return (
     <div className="space-y-2">
-      <button type="button" className="rounded-full bg-white px-3 py-1 text-sm ring-1 ring-slate-300" onClick={() => setOpen((value) => !value)}>🚫 วัตถุดิบหมดคลังสาขา</button>
+      <button type="button" className="rounded-full bg-white px-3 py-1 text-sm ring-1 ring-slate-300" onClick={() => setOpen((value) => !value)}>{props.label || "🚫 วัตถุดิบหมดคลังสาขา"}</button>
       {open ? (
         <div className="grid gap-2">
           <div className="flex flex-wrap gap-2">
