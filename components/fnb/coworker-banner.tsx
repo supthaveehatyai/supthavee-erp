@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { listStageConfirmationsAction } from "@/lib/actions/fnb-stage";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
+import { shouldSkipFnbBackgroundSync } from "@/lib/fnb/camera-guard";
 import { progressSummary } from "@/lib/fnb/stage-progress";
 import type { FnbStageConfirmation } from "@/types/fnb";
 
@@ -29,7 +30,8 @@ export function CoworkerBanner(props: {
   useEffect(() => {
     if (live.snapshot) return;
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") setTick((value) => value + 1);
+      if (shouldSkipFnbBackgroundSync()) return;
+      setTick((value) => value + 1);
     }, 10000);
     return () => window.clearInterval(timer);
   }, [live.snapshot]);

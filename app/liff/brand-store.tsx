@@ -79,13 +79,19 @@ function LiffStockCount(props: { brand: FnbBrandCode; branches: FnbBranchOption[
 
 function LineBrowserTip() {
   const [visible, setVisible] = useState(false);
+  const [href, setHref] = useState("");
   useEffect(() => {
     setVisible(navigator.userAgent.includes("Line/"));
+    const url = new URL(window.location.href);
+    url.searchParams.set("openExternalBrowser", "1");
+    setHref(url.toString());
   }, []);
   if (!visible) return null;
   return (
-    <div className="mb-3 flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-950 ring-1 ring-amber-200">
-      <p className="flex-1">💡 แนะนำ: หากเปิดจากแชท LINE แล้วกล้องค้าง กดปุ่มมุมขวาล่างเลือก &quot;เปิดด้วยเบราว์เซอร์เริ่มต้น (Safari/Chrome)&quot;</p>
+    <div className="mb-3 flex flex-col gap-2 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-950 ring-1 ring-amber-200">
+      <p>💡 แนะนำ: หากเปิดจากแชท LINE แล้วกล้องค้าง กดปุ่มด้านล่างเพื่อเปิดใน Safari / Chrome</p>
+      {href ? <a href={href} className="rounded-lg bg-slate-900 px-3 py-2 text-center text-sm font-semibold text-white">🚀 แตะเปิดใน Safari / Chrome (กล้องลื่นไม่ค้าง)</a> : null}
+      <div className="flex items-center justify-end gap-2">
       <button
         type="button"
         className="shrink-0 rounded-lg bg-amber-900 px-2 py-1 text-xs font-semibold text-white"
@@ -98,6 +104,7 @@ function LineBrowserTip() {
         คัดลอกลิงก์
       </button>
       <button type="button" className="shrink-0 text-xs font-semibold" onClick={() => setVisible(false)}>ปิด</button>
+      </div>
     </div>
   );
 }

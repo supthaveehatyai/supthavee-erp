@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { toServerWebp } from "@/lib/fnb/server-webp";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { createClient as createAdminClient } from "@/lib/supabase/server-admin";
 import { createSupabaseSSRClient } from "@/lib/supabase/ssr-server";
 import { getUserAccessContext } from "@/lib/holding/workspace-access";
 
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 function asciiBrand(value: string): string {
@@ -34,9 +36,11 @@ export async function POST(request: Request) {
     if (!hr) return Response.json({ ok: false, error: "ไม่มีสิทธิ์อัปโหลดเอกสารบุคคล" }, { status: 403 });
   }
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date()).replace(/-/g, "");
-  const path = `fnb/${brand}/${day}/${kind}-${randomUUID()}.webp`;
-  const uploaded = await admin.storage.from("corporate_vault").upload(path, Buffer.from(await file.arrayBuffer()), {
-    contentType: "image/webp",
+  const raw = Buffer.from(await file.arrayBuffer());
+  const prepared = file.type.startsWith("image/") || !file.type ? await toServerWebp(raw, file.type || "image/jpeg") : { buffer: raw, contentType: file.type, ext: "bin" };
+  const path = `fnb/${brand}/${day}/${kind}-${randomUUID()}.${prepared.ext}`;
+  const uploaded = await admin.storage.from("corporate_vault").upload(path, prepared.buffer, {
+    contentType: prepared.contentType,
     upsert: false,
   });
   if (uploaded.error) return Response.json({ ok: false, error: uploaded.error.message || "อัปโหลดเอกสารไม่สำเร็จ" }, { status: 500 });

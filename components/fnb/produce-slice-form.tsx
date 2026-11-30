@@ -50,6 +50,7 @@ export function ProduceSliceForm(props: {
   const [grams, setGrams] = useState("");
   const [photo, setPhoto] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const item = fruits.find((row) => row.id === itemId) ?? fruits[0];
   const profile = produceProfile(item);
   if (!item) return <p className="text-sm text-slate-600">ยังไม่มีผลไม้สดที่เปิดโหมดนับคู่ในแบรนด์นี้</p>;
@@ -61,8 +62,10 @@ export function ProduceSliceForm(props: {
         </select>
       </label>
       <ProduceSliceFields label={profile.label} usablePerPiece={profile.usablePerPiece} pieces={pieces} grams={grams} onPieces={setPieces} onGrams={setGrams} />
-      <LiveWatermarkCamera branchCode={props.branch} stage="WIP" staffName={props.staffName} taskTitle={`หั่น${item.name_th}`} liveCameraOnly onUploaded={setPhoto} />
-      <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy} onClick={() => {
+      <LiveWatermarkCamera branchCode={props.branch} stage="WIP" staffName={props.staffName} taskTitle={`หั่น${item.name_th}`} liveCameraOnly onUploadingChange={setUploadingPhoto} onUploaded={setPhoto} />
+      {uploadingPhoto ? <p className="text-sm">⏳ กำลังอัปโหลดรูป...</p> : null}
+      <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy || uploadingPhoto} onClick={() => {
+        if (busy || uploadingPhoto) return;
         setBusy(true);
         void issueCatchWeightProduceSliceAction({
           branch_code: props.branch,
@@ -76,11 +79,10 @@ export function ProduceSliceForm(props: {
           actor_source: props.actorSource,
           brand_lock: props.brand,
         }).then((saved) => {
-          setBusy(false);
           if (saved.error || !saved.data.ok) toast.error(saved.error || saved.data.message || "บันทึกหั่นผลไม้ไม่สำเร็จ");
-          else { toast.success(saved.data.sticker || `บันทึกหั่น${item.name_th}แล้ว`); props.onSaved(); }
-        });
-      }}>{busy ? "กำลังบันทึก..." : `💾 บันทึกหั่น${item.name_th}`}</button>
+          else { setPhoto(""); toast.success(saved.data.sticker || `บันทึกหั่น${item.name_th}แล้ว`); props.onSaved(); }
+        }).finally(() => setBusy(false));
+      }}>{uploadingPhoto ? "⏳ กำลังอัปโหลดรูป..." : busy ? "⏳ กำลังบันทึก..." : `💾 บันทึกหั่น${item.name_th}`}</button>
     </div>
   );
 }

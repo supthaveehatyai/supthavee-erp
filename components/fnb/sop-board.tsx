@@ -3,6 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { LiveWatermarkCamera } from "@/components/fnb/live-watermark-camera";
+import { shouldSkipFnbBackgroundSync } from "@/lib/fnb/camera-guard";
 import { writeSectionDraft } from "@/lib/fnb/instant-client";
 import { getSopBoardAction, lockSopStageAction, requestSopRetakeAction, submitSopTaskAction } from "@/lib/actions/fnb-sop";
 import type { FnbBrandCode, FnbSopBoard, FnbSopStageInstance } from "@/types/fnb";
@@ -43,7 +44,7 @@ export function SopBoard({
 
   useEffect(() => {
     if (!board || board.session_status === "LOCKED") return;
-    const timer = window.setInterval(reload, 20000);
+    const timer = window.setInterval(() => { if (shouldSkipFnbBackgroundSync()) return; reload(); }, 20000);
     return () => window.clearInterval(timer);
   }, [board?.session_status, branch, workDate, stage]);
 

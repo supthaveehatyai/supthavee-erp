@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState, type ChangeEvent } from "react";
 import { toast } from "sonner";
-import { LiveWatermarkCamera } from "@/components/fnb/live-watermark-camera";
+import { markFnbCameraBusy, releaseFnbCameraBusy } from "@/lib/fnb/camera-guard";
+import { uploadFnbWebpPhoto } from "@/lib/fnb/webp-upload";
 import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
 import { postFnbInstantSave } from "@/lib/fnb/instant-client";
 import { hhmm } from "@/components/fnb/section-confirm-card";
@@ -40,6 +41,10 @@ export function AtomicCleaningChecklist(props: {
   const [editing, setEditing] = useState(false);
   const [reason, setReason] = useState("");
   const [askReason, setAskReason] = useState(false);
+  const [expandedSpotId, setExpandedSpotId] = useState("");
+  const [uploadingId, setUploadingId] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const activeSpotRef = useRef<FnbCleaningSpot | null>(null);
   const due = props.spots.filter((spot) => dueToday(spot, props.workDate));
   const logs = (live.snapshot?.cleaningSpotLogs ?? []).filter((row) => row.stageCode === props.stage);
   const savedSection = (live.snapshot?.confirmations ?? props.confirmations).find((row) => row.sectionKey === sectionKey) ?? null;
@@ -90,6 +95,7 @@ export function AtomicCleaningChecklist(props: {
       },
     }));
     setMissingId("");
+    setExpandedSpotId("");
     toast.success(`บันทึก ${spot.spotNameTh} แล้ว`);
     void live.refresh();
     props.onDone();
@@ -140,6 +146,56 @@ export function AtomicCleaningChecklist(props: {
     void live.refresh();
     props.onDone();
   }
+  function openCamera(spot: FnbCleaningSpot) {
+    activeSpotRef.current = spot;
+    markFnbCameraBusy(25_000);
+    inputRef.current?.click();
+  }
+  async function onSharedCapture(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    const spot = activeSpotRef.current;
+    if (!file || !spot) { releaseFnbCameraBusy(4_000); return; }
+    const assisted = document.documentElement.dataset.fnbAssisted === "1";
+    if (!assisted && file.lastModified > 0 && Date.now() - file.lastModified > 300_000) {
+      releaseFnbCameraBusy(4_000);
+      toast.error("กรุณาถ่ายรูปสดจากกล้อง ณ ปัจจุบัน ห้ามเลือกรูปเก่าในเครื่อง");
+      return;
+    }
+    setUploadingId(spot.id);
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    let bitmap: ImageBitmap | null = null;
+    try {
+      try { bitmap = await createImageBitmap(file, { resizeWidth: 960, resizeQuality: "medium" }); }
+      catch { bitmap = await createImageBitmap(file); }
+      const scale = Math.min(1, 960 / Math.max(bitmap.width, bitmap.height, 1));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      if (!ctx) throw new Error("เตรียมภาพไม่สำเร็จ");
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      bitmap = null;
+      const stamped = new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
+      ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+      ctx.fillRect(0, canvas.height - 36, canvas.width, 36);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "14px sans-serif";
+      ctx.fillText(`${stamped} | ${props.branch} | ${props.staffName || "-"} | ${spot.spotNameTh}`.slice(0, 90), 8, canvas.height - 12);
+      const jpeg = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("บันทึกรูปไม่สำเร็จ")), "image/jpeg", 0.76));
+      const uploaded = await uploadFnbWebpPhoto(jpeg, props.branch);
+      await persist(spot, flagOf(spot), uploaded.publicUrl);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "อัปโหลดรูปไม่สำเร็จ");
+    } finally {
+      bitmap?.close();
+      ctx?.clearRect(0, 0, canvas.width, canvas.height);
+      canvas.width = 0;
+      canvas.height = 0;
+      setUploadingId("");
+      releaseFnbCameraBusy(4_000);
+    }
+  }
   const locked = Boolean(savedSection) && !editing;
   const buttonLabel = props.stage === "OPENING"
     ? "✅ บันทึกยืนยันหมวดที่ 7 (ความสะอาดเปิดร้านครบทุกจุด)"
@@ -151,21 +207,36 @@ export function AtomicCleaningChecklist(props: {
         <>
           {due.length === 0 ? <p className="text-sm text-slate-500">สาขานี้ยังไม่มีจุดความสะอาดที่ถึงรอบวันนี้ — เพิ่มได้ที่ตั้งค่า SOP</p> : null}
           <p className="text-sm font-medium">ถ่ายแล้ว {doneCount} / {due.length} จุด</p>
+          <input ref={inputRef} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(event) => { void onSharedCapture(event); }} />
           {due.map((spot) => {
             const saved = logOf(spot.id);
             const photo = photoOf(spot);
             const flag = flagOf(spot);
+            const open = !photo || expandedSpotId === spot.id;
+            const uploading = uploadingId === spot.id;
+            if (!open) {
+              return (
+                <div key={spot.id} id={`clean-${spot.id}`} className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500 bg-emerald-50 px-3 py-2 text-sm">
+                  <div className="min-w-0">
+                    <p className="font-medium">{flag === "ISSUE_REPORTED" ? `⚠️ ${spot.spotNameTh} · แจ้งซ่อม` : `✅ ${spot.spotNameTh}`}</p>
+                    <p className="text-xs text-emerald-800">บันทึกแล้ว · {saved?.checkedByName || props.staffName} ({hhmm(saved?.checkedAt || "")})</p>
+                  </div>
+                  <span className="flex shrink-0 gap-1">
+                    <button type="button" className="rounded-md border bg-white px-2 py-1 text-xs" onClick={() => setExpandedSpotId(spot.id)}>🖼️ ดูรูป</button>
+                    <button type="button" className="rounded-md border bg-white px-2 py-1 text-xs" onClick={() => openCamera(spot)}>📸 ถ่ายใหม่</button>
+                  </span>
+                </div>
+              );
+            }
             return (
-              <div key={spot.id} id={`clean-${spot.id}`} className={`rounded-lg border p-3 text-sm ${missingId === spot.id ? "border-red-600 bg-red-50 ring-2 ring-red-600" : saved || photo ? "border-emerald-500 bg-emerald-50" : "border-transparent bg-slate-50"}`}>
+              <div key={spot.id} id={`clean-${spot.id}`} className={`rounded-lg border p-3 text-sm ${missingId === spot.id ? "border-red-600 bg-red-50 ring-2 ring-red-600" : photo ? "border-emerald-500 bg-emerald-50" : "border-transparent bg-slate-50"}`}>
                 <p className="font-medium">{spot.spotNameTh}</p>
                 <div className="mt-1 flex flex-wrap gap-2">
                   <button type="button" className={`rounded-full px-2 py-1 ${flag === "PASSED" ? "bg-emerald-700 text-white" : "bg-white"}`} onClick={() => { setStatus((current) => ({ ...current, [spot.id]: "PASSED" })); if (photo) void persist(spot, "PASSED", photo); }}>{props.stage === "CLOSING" ? "✓ ล้าง/ทำความสะอาดเรียบร้อย" : "✅ สะอาดพร้อมเปิด"}</button>
                   <button type="button" className={`rounded-full px-2 py-1 ${flag === "ISSUE_REPORTED" ? "bg-amber-600 text-white" : "bg-white"}`} onClick={() => { setStatus((current) => ({ ...current, [spot.id]: "ISSUE_REPORTED" })); if (photo) void persist(spot, "ISSUE_REPORTED", photo); }}>⚠️ พบจุดชำรุด/แจ้งซ่อม</button>
                 </div>
-                {photo ? <a href={photo} target="_blank" rel="noreferrer"><img src={photo} alt="" className="mt-2 h-16 w-16 rounded object-cover" /></a> : null}
-                {spotState[spot.id] === "UPLOADING" ? <p className="mt-1 text-xs">⏳ กำลังบันทึกรูปจุดนี้...</p> : null}
-                {saved ? <p className="mt-1 text-xs text-emerald-800">☁️ บันทึกจุดนี้เข้าระบบแล้ว · โดย {saved.checkedByName} ({hhmm(saved.checkedAt)})</p> : null}
-                <LiveWatermarkCamera branchCode={props.branch} stage={props.stage} staffName={props.staffName} taskTitle={spot.spotNameTh} liveCameraOnly onUploaded={(url) => { void persist(spot, flag, url); }} />
+                {photo && expandedSpotId === spot.id ? <img src={photo} alt="" loading="lazy" decoding="async" className="mt-2 h-24 w-24 rounded object-cover" /> : null}
+                <button type="button" className="mt-2 rounded-xl bg-slate-900 px-3 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={uploading} onClick={() => openCamera(spot)}>{uploading ? "⏳ กำลังอัปโหลดและบันทึกจุดนี้..." : "📸 เปิดกล้องถ่ายรูปสด"}</button>
               </div>
             );
           })}

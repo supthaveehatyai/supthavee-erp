@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
-import { compressToWebpBlob, uploadFnbWebpPhoto } from "@/lib/fnb/webp-upload";
+import { markFnbCameraBusy, releaseFnbCameraBusy } from "@/lib/fnb/camera-guard";
+import { uploadFnbWebpPhoto } from "@/lib/fnb/webp-upload";
 
 const FIVE_MINUTES_MS = 300_000;
 let clockOffsetMs = 0;
@@ -31,6 +32,7 @@ export function LiveWatermarkCamera({
   onCapture,
   onLocalPreview,
   onUploadReplaced,
+  onUploadingChange,
 }: {
   branchCode: string;
   stage: string;
@@ -43,6 +45,7 @@ export function LiveWatermarkCamera({
   onCapture?: (file: File, liveCapture: boolean) => void;
   onLocalPreview?: (localBlobUrl: string) => void;
   onUploadReplaced?: (localBlobUrl: string, remoteUrl: string) => void;
+  onUploadingChange?: (uploading: boolean) => void;
 }) {
   const inputId = useId();
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -79,6 +82,7 @@ export function LiveWatermarkCamera({
 
   async function send(blob: Blob, localUrl = "") {
     setUploadState("UPLOADING");
+    onUploadingChange?.(true);
     setError("");
     const attempt = async () => {
       const controller = new AbortController();
@@ -99,13 +103,21 @@ export function LiveWatermarkCamera({
       }
       setPendingBlob(null);
       setUploadState("SAVED");
-      if (localUrl) onUploadReplaced?.(localUrl, url);
+      if (localUrl) {
+        onUploadReplaced?.(localUrl, url);
+        window.setTimeout(() => URL.revokeObjectURL(localUrl), 0);
+      }
+      if (!hidePreview) setPreviewUrl(url);
+      else setPreviewUrl("");
       onUploaded?.(url);
-      if (!onUploaded && onCapture) onCapture(new File([blob], `live-${stage}.webp`, { type: "image/webp" }), true);
+      if (!onUploaded && onCapture) onCapture(new File([blob], `live-${stage}.jpg`, { type: "image/jpeg" }), true);
     } catch (reason) {
       setPendingBlob(blob);
       setUploadState("FAILED_RETRY");
       setError(reason instanceof Error ? reason.message : "เน็ตสะดุด");
+    } finally {
+      onUploadingChange?.(false);
+      releaseFnbCameraBusy(4_000);
     }
   }
 
@@ -115,11 +127,11 @@ export function LiveWatermarkCamera({
     let bitmap: ImageBitmap | null = null;
     try {
       try {
-        bitmap = await createImageBitmap(file, { resizeWidth: 1080, resizeQuality: "medium" });
+        bitmap = await createImageBitmap(file, { resizeWidth: 960, resizeQuality: "medium" });
       } catch {
         bitmap = await createImageBitmap(file);
       }
-      const fitted = fitBox(bitmap.width, bitmap.height, 1080);
+      const fitted = fitBox(bitmap.width, bitmap.height, 960);
       canvas.width = fitted.width;
       canvas.height = fitted.height;
       if (!ctx) throw new Error("เตรียมภาพไม่สำเร็จ");
@@ -142,17 +154,16 @@ export function LiveWatermarkCamera({
       ctx.fillStyle = "#ffffff";
       ctx.font = `${Math.max(12, Math.round(bar * 0.38))}px sans-serif`;
       ctx.fillText(label, 12, fitted.height - Math.round(bar * 0.32), fitted.width - 24);
-      let webp = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("บันทึกรูปไม่สำเร็จ")), "image/webp", 0.78));
-      if (webp.type !== "image/webp") webp = await compressToWebpBlob(new File([webp], "capture.webp", { type: webp.type || "image/png" }), { maxEdge: 1080, quality: 0.78 });
-      const localUrl = URL.createObjectURL(webp);
+      const jpeg = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("บันทึกรูปไม่สำเร็จ")), "image/jpeg", 0.76));
+      const localUrl = URL.createObjectURL(jpeg);
       onLocalPreview?.(localUrl);
       if (!hidePreview) {
         setPreviewUrl((current) => {
-          if (current) URL.revokeObjectURL(current);
+          if (current?.startsWith("blob:")) URL.revokeObjectURL(current);
           return localUrl;
         });
       }
-      await send(webp, localUrl);
+      await send(jpeg, localUrl);
     } finally {
       bitmap?.close();
       ctx?.clearRect(0, 0, canvas.width, canvas.height);
@@ -168,6 +179,7 @@ export function LiveWatermarkCamera({
     const assisted = document.documentElement.dataset.fnbAssisted === "1";
     if (liveCameraOnly && !assisted && file.lastModified > 0 && Date.now() - file.lastModified > FIVE_MINUTES_MS) {
       setError("กรุณาถ่ายรูปสดจากกล้อง ณ ปัจจุบัน ห้ามเลือกรูปเก่าในเครื่อง");
+      releaseFnbCameraBusy(4_000);
       return;
     }
     try {
@@ -175,6 +187,7 @@ export function LiveWatermarkCamera({
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "ประทับรูปไม่สำเร็จ");
       setUploadState("FAILED_RETRY");
+      releaseFnbCameraBusy(4_000);
     }
   }
 
@@ -228,7 +241,7 @@ export function LiveWatermarkCamera({
 
   return (
     <div className="space-y-2">
-      <label htmlFor={inputId} className="flex min-h-12 cursor-pointer items-center justify-center rounded-xl bg-slate-900 px-3 py-3 text-center text-sm font-semibold text-white">
+      <label htmlFor={inputId} className="flex min-h-12 cursor-pointer items-center justify-center rounded-xl bg-slate-900 px-3 py-3 text-center text-sm font-semibold text-white" onClick={() => markFnbCameraBusy(25_000)}>
         {uploadState === "UPLOADING" ? "⏳ กำลังบันทึกรูปจุดนี้..." : (buttonLabel || "📸 เปิดกล้องถ่ายรูปสด")}
         <input id={inputId} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(event) => { void handleNativeCapture(event); }} />
       </label>

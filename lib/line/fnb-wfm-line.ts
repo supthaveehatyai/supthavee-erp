@@ -12,6 +12,18 @@ function text(value: unknown): string {
   return String(value ?? "").trim();
 }
 
+function withExternalBrowser(url: string): string {
+  const trimmed = text(url);
+  if (!trimmed) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    parsed.searchParams.set("openExternalBrowser", "1");
+    return parsed.toString();
+  } catch {
+    return trimmed.includes("?") ? `${trimmed}&openExternalBrowser=1` : `${trimmed}?openExternalBrowser=1`;
+  }
+}
+
 export async function loadFnbBrandLineToken(brand: FnbBrandCode): Promise<string | null> {
   const listed = await schemaAdmin()
     .schema("holding")
@@ -55,7 +67,7 @@ export async function pushFnbRosterCard(brand: FnbBrandCode, targetId: string, i
           footer: {
             type: "box",
             layout: "vertical",
-            contents: [{ type: "button", style: "primary", color: "#0F766E", action: { type: "uri", label: "สลับกะ / ดูตารางสด", uri: buttonUrl } }],
+            contents: [{ type: "button", style: "primary", color: "#0F766E", action: { type: "uri", label: "สลับกะ / ดูตารางสด", uri: withExternalBrowser(buttonUrl) } }],
           },
         },
       },
@@ -92,7 +104,7 @@ export function wfmRequestNotice(input: {
   ];
   if (input.partnerLabel) lines.push(`สลับ/อยู่แทน ${input.partnerLabel}`);
   if (input.reason) lines.push(`เหตุผล ${input.reason}`);
-  if (input.approveUrl) lines.push(`อนุมัติ ${input.approveUrl}`);
+  if (input.approveUrl) lines.push(`อนุมัติ ${withExternalBrowser(input.approveUrl)}`);
   return lines.join("\n");
 }
 

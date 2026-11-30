@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { signOut } from "@/lib/actions/auth.actions";
 import { checkInShiftCrewAction, getLiveBranchShiftSnapshotAction, leaveUnusedShiftCrewSeatAction } from "@/lib/actions/fnb-live-sync";
+import { shouldSkipFnbBackgroundSync } from "@/lib/fnb/camera-guard";
 import type { FnbBranchOption, FnbBrandCode, FnbLiveSnapshot } from "@/types/fnb";
 
 function todayBangkok(): string {
@@ -166,9 +167,7 @@ function StartGate(props: {
     };
     load();
     const timer = window.setInterval(() => {
-      const tag = document.activeElement?.tagName;
-      if (document.visibilityState !== "visible") return;
-      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (shouldSkipFnbBackgroundSync()) return;
       load();
     }, window.location.pathname.includes("/liff") ? 20000 : 10000);
     return () => { active = false; window.clearInterval(timer); };
@@ -271,9 +270,7 @@ function PinnedShiftCard(props: {
     };
     load();
     const timer = window.setInterval(() => {
-      const tag = document.activeElement?.tagName;
-      if (document.visibilityState !== "visible") return;
-      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (shouldSkipFnbBackgroundSync()) return;
       load();
     }, window.location.pathname.includes("/liff") ? 20000 : 10000);
     return () => { active = false; window.clearInterval(timer); };

@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { checkInShiftCrewAction, getLiveBranchShiftSnapshotAction, swapShiftCrewSeatAction } from "@/lib/actions/fnb-live-sync";
+import { shouldSkipFnbBackgroundSync } from "@/lib/fnb/camera-guard";
 import type { FnbLiveSnapshot } from "@/types/fnb";
 
 type LiveValue = {
@@ -71,9 +72,7 @@ export function LiveBranchProvider(props: {
   useEffect(() => {
     const liff = window.location.pathname.includes("/liff");
     const timer = window.setInterval(() => {
-      const tag = document.activeElement?.tagName;
-      if (document.visibilityState !== "visible") return;
-      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (shouldSkipFnbBackgroundSync()) return;
       void refresh();
     }, liff ? 20000 : 10000);
     return () => window.clearInterval(timer);

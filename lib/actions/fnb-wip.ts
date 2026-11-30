@@ -265,6 +265,27 @@ export async function issueWipBatchAction(formData: FormData): Promise<FnbAction
     if (!actor.ok) return result(blank, actor.error);
     const locked = await fnbMonthLockMessage(text(formData.get("branch_code")), text(formData.get("work_date")) || todayBangkok(), text(formData.get("brand_lock")));
     if (locked) return result({ ...blank, message: locked }, locked);
+    const branchCode = text(formData.get("branch_code"));
+    const workDate = text(formData.get("work_date")) || todayBangkok();
+    const batchKind = text(formData.get("batch_kind"));
+    const prepCode = text(formData.get("prep_base_code"));
+    const itemId = text(formData.get("item_id"));
+    const packs = Number(formData.get("pack_qty") ?? 1) || 1;
+    const since = new Date(Date.now() - 15_000).toISOString();
+    const recent = await schemaAdmin().schema("fnb").from("bar_wip_batches")
+      .select("sticker_label_text, packs_deducted, prep_base_code, item_id")
+      .eq("branch_code", branchCode)
+      .eq("work_date", workDate)
+      .eq("batch_kind", batchKind)
+      .eq("opened_by_name", actor.actor.name)
+      .gte("opened_at", since)
+      .limit(8);
+    const duplicate = asRows(recent.data).find((row) => {
+      const samePack = Math.abs(num(row.packs_deducted) - packs) < 0.0001;
+      const sameTarget = prepCode ? text(row.prep_base_code) === prepCode : text(row.item_id) === itemId;
+      return samePack && sameTarget;
+    });
+    if (duplicate) return result({ ok: true, sticker: text(duplicate.sticker_label_text) || null, message: null });
     const saved = await callFnbRpc("issue_bar_wip_batch", {
       p_branch_code: text(formData.get("branch_code")),
       p_work_date: text(formData.get("work_date")) || todayBangkok(),
@@ -285,7 +306,6 @@ export async function issueWipBatchAction(formData: FormData): Promise<FnbAction
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
     if (body.ok === false) return result({ ...blank, message: text(body.error) }, text(body.error) || "เบิกขึ้นบาร์ไม่สำเร็จ");
     const brandCode = actor.actor.brandCode || text(formData.get("brand_lock"));
-    const workDate = text(formData.get("work_date")) || todayBangkok();
     let sauceExpiry = "";
     if (text(formData.get("batch_kind")) === "OPEN_ITEM" && text(formData.get("item_id"))) {
       const { syncBarSauceLotFromIssue } = await import("@/lib/actions/fnb-opening-precision");

@@ -8,22 +8,26 @@ import type { WfmLineQuota, WfmMarketingCampaign, WfmScheduleWorkspace } from "@
 
 const field = "mt-1 w-full rounded-lg border px-3 py-2 text-sm";
 
-async function toWebp(file: File): Promise<Blob> {
+async function toJpeg(file: File): Promise<Blob> {
   const bitmap = await createImageBitmap(file);
-  const maxEdge = 1600;
+  const maxEdge = 1080;
   const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("เตรียมภาพไม่สำเร็จ");
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.82));
-  canvas.width = 0;
-  canvas.height = 0;
-  bitmap.close();
-  if (!blob) throw new Error("บีบอัด WebP ไม่สำเร็จ");
-  return blob;
+  try {
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    if (!context) throw new Error("เตรียมภาพไม่สำเร็จ");
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.78));
+    if (!blob) throw new Error("บีบอัดรูปไม่สำเร็จ");
+    return blob;
+  } finally {
+    bitmap.close();
+    context?.clearRect(0, 0, canvas.width, canvas.height);
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }
 
 export function CampaignBoard({ payload }: { payload: WfmScheduleWorkspace }) {
@@ -47,9 +51,9 @@ export function CampaignBoard({ payload }: { payload: WfmScheduleWorkspace }) {
   }, [payload.brand]);
 
   async function readPoster(file: File) {
-    const blob = await toWebp(file);
+    const blob = await toJpeg(file);
     const body = new FormData();
-    body.set("file", new File([blob], "poster.webp", { type: "image/webp" }));
+    body.set("file", new File([blob], "poster.jpg", { type: "image/jpeg" }));
     body.set("brand", payload.brand);
     const response = await fetch("/api/fnb/upload-campaign-poster", { method: "POST", body });
     const json = await response.json() as { ok?: boolean; error?: string; publicUrl?: string; storagePath?: string };

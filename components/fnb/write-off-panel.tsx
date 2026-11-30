@@ -49,6 +49,8 @@ function WriteOffForm(props: {
   const [expiry, setExpiry] = useState("");
   const [notes, setNotes] = useState("");
   const [photo, setPhoto] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   useEffect(() => {
     void listWipBoardAction({ branch_code: props.branch, work_date: props.workDate, actor_source: props.actorSource, brand_lock: props.brand }).then((loaded) => {
       const rows = (loaded.data?.items ?? []).map((item) => ({ id: item.id, short_code: item.short_code, name_th: item.name_th, count_uom: item.count_uom }));
@@ -70,9 +72,11 @@ function WriteOffForm(props: {
   return (
     <form className="space-y-2 rounded-xl border bg-white p-3" onSubmit={(event) => {
       event.preventDefault();
+      if (submitting || uploadingPhoto) return;
       if (!photo) { toast.error("ถ่ายรูปสดก่อนบันทึกของเสีย"); return; }
       if (reason === "EXPIRED_DISPLAY" && !destroyed) { toast.error("ยืนยันว่าแกะซองและทำลายสภาพแล้ว"); return; }
       if (reason === "MOLD_SPOILED" && !expiry) { toast.error("กรอกวันหมดอายุที่พิมพ์บนซอง"); return; }
+      setSubmitting(true);
       void recordItemWriteOffAction({
         branchCode: props.branch,
         locationCode: location,
@@ -90,8 +94,8 @@ function WriteOffForm(props: {
         brandLock: props.brand,
       }).then((saved) => {
         if (saved.error || !saved.data.ok) toast.error(saved.error || "บันทึกตัดของเสียไม่สำเร็จ");
-        else { toast.success(saved.data.writeOffNo || "บันทึกตัดของเสียแล้ว"); props.onDone?.(); props.onClose(); }
-      });
+        else { setPhoto(""); toast.success(saved.data.writeOffNo || "บันทึกตัดของเสียแล้ว"); props.onDone?.(); props.onClose(); }
+      }).finally(() => setSubmitting(false));
     }}>
       <div className="flex items-center justify-between">
         <h3 className="font-semibold">ตัดของเสีย</h3>
@@ -110,8 +114,9 @@ function WriteOffForm(props: {
       {reason === "MOLD_SPOILED" ? <label className="text-sm">วันหมดอายุที่พิมพ์บนซอง<input className={field} type="date" value={expiry} onChange={(event) => setExpiry(event.target.value)} /></label> : null}
       {reason === "TRANSIT_BROKEN" || reason === "MOLD_SPOILED" ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={claim} onChange={(event) => setClaim(event.target.checked)} />📌 ตั้งเรื่องเคลมซัพพลายเออร์/ขนส่ง (รอรับของชดเชยหรือใบลดหนี้)</label> : null}
       <input className={field} value={notes} placeholder="หมายเหตุ" onChange={(event) => setNotes(event.target.value)} />
-      <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="หลักฐานของเสีย" liveCameraOnly onUploaded={setPhoto} />
-      <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white">บันทึกตัดของเสีย</button>
+      <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="หลักฐานของเสีย" liveCameraOnly onUploadingChange={setUploadingPhoto} onUploaded={setPhoto} />
+      {uploadingPhoto ? <p className="text-sm">⏳ กำลังอัปโหลดรูป...</p> : null}
+      <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={submitting || uploadingPhoto}>{uploadingPhoto ? "⏳ กำลังอัปโหลดรูป..." : submitting ? "⏳ กำลังบันทึก..." : "บันทึกตัดของเสีย"}</button>
     </form>
   );
 }

@@ -2,6 +2,7 @@
 
 import { generateWithGeminiFallback, resolveGeminiApiKey } from "@/lib/ai/gemini-client";
 import { resolveFnbActor } from "@/lib/fnb/actor";
+import { toServerWebp } from "@/lib/fnb/server-webp";
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { parseLuckyCupPosWorkbook } from "@/lib/fnb/excel";
 import { callFnbRpc } from "@/lib/fnb/rpc";
@@ -25,10 +26,11 @@ function asciiBranch(code: string): string {
 }
 
 async function storeFnbFile(branchCode: string, kind: string, file: File): Promise<string> {
-  const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
-  const path = `fnb/${asciiBranch(branchCode)}/${kind}_${crypto.randomUUID()}.${ext}`;
-  const uploaded = await schemaAdmin().storage.from("fnb_operations").upload(path, Buffer.from(await file.arrayBuffer()), {
-    contentType: file.type || "application/octet-stream",
+  const raw = Buffer.from(await file.arrayBuffer());
+  const prepared = file.type.startsWith("image/") ? await toServerWebp(raw, file.type) : { buffer: raw, contentType: file.type || "application/octet-stream", ext: (file.name.split(".").pop() || "bin").toLowerCase().replace(/[^a-z0-9]/g, "") || "bin" };
+  const path = `fnb/${asciiBranch(branchCode)}/${kind}_${crypto.randomUUID()}.${prepared.ext}`;
+  const uploaded = await schemaAdmin().storage.from("fnb_operations").upload(path, prepared.buffer, {
+    contentType: prepared.contentType,
     upsert: false,
   });
   if (uploaded.error) throw new Error(uploaded.error.message || "อัปโหลดไฟล์ไม่สำเร็จ");

@@ -113,6 +113,8 @@ function BrewForm(props: {
 }) {
   const [open, setOpen] = useState(false);
   const [urls, setUrls] = useState<string[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [portion, setPortion] = useState<"FULL_RECIPE" | "HALF_LIQUID_FULL_PACK">("FULL_RECIPE");
   const [pct, setPct] = useState(1);
   const [baseCode, setBaseCode] = useState(props.bases[0]?.base_code ?? "BT");
@@ -122,6 +124,7 @@ function BrewForm(props: {
   return (
     <form className="space-y-2 rounded-lg bg-red-50 p-3" onSubmit={(event) => {
       event.preventDefault();
+      if (submitting || uploadingPhoto) return;
       const body = new FormData(event.currentTarget);
       body.set("actor_source", props.actorSource);
       body.set("brand_lock", props.brand);
@@ -131,10 +134,11 @@ function BrewForm(props: {
       body.set("brew_portion_mode", portion);
       body.set("pack_qty", portion === "FULL_RECIPE" ? String(pct) : "1");
       body.set("photo_urls", urls.join("|"));
+      setSubmitting(true);
       void issueWipBatchAction(body).then((saved) => {
         if (saved.error || !saved.data.ok) props.onError(saved.error || saved.data.message || "ต้มเบสไม่สำเร็จ");
-        else { setOpen(false); props.onDone(saved.data.sticker || "ติดป้ายตามเวลาที่ระบบคำนวณ"); }
-      });
+        else { setUrls([]); setOpen(false); props.onDone(saved.data.sticker || "ติดป้ายตามเวลาที่ระบบคำนวณ"); }
+      }).finally(() => setSubmitting(false));
     }}>
       <select className="h-10 w-full rounded-md border px-3 text-base" name="prep_base_code" value={baseCode} onChange={(event) => setBaseCode(event.target.value)}>{[...props.bases].sort((left, right) => left.sort_order - right.sort_order || left.base_code.localeCompare(right.base_code)).map((base) => <option key={base.base_code} value={base.base_code}>{prepBaseLabel(base)}</option>)}</select>
       {selected?.availability_mode === "FRANCHISE_SHORTAGE_PAUSED" ? <FranchisePauseBanner note={selected.shortage_pause_note} /> : null}
@@ -144,8 +148,9 @@ function BrewForm(props: {
       <label className="flex gap-2 text-sm"><input type="radio" checked={portion === "FULL_RECIPE"} onChange={() => setPortion("FULL_RECIPE")} />ต้มเต็มสูตรมาตรฐาน (1 ถุงเต็ม ได้น้ำเบสเต็มหม้อ)</label>
       <label className="flex gap-2 text-sm"><input type="radio" checked={portion === "HALF_LIQUID_FULL_PACK"} onChange={() => setPortion("HALF_LIQUID_FULL_PACK")} />ต้มครึ่งสูตรช่วงเย็นใกล้ปิดร้าน (ได้น้ำเบสครึ่งหม้อ — ระบบตัดสต็อกเต็ม 1 ถุงตามมาตรฐานแฟรนไชส์)</label>
       {portion === "HALF_LIQUID_FULL_PACK" ? <p className="text-sm text-amber-900">เหมาะสำหรับช่วงเย็น เช่น 16:00 น. ก่อนร้านปิด 20:00 น. เพื่อลดน้ำชาเหลือทิ้ง โดยระบบยังคงตัดสต็อกใบชาเต็ม 1 ถุงตามเกณฑ์แฟรนไชส์</p> : null}
-      <LiveWatermarkCamera branchCode={props.branch} stage="WIP" staffName={props.actorName} taskTitle="ต้มเบสเพิ่ม" liveCameraOnly onUploaded={(url) => setUrls((current) => [...current, url])} />
-      <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" disabled={props.busy}>{props.busy ? "กำลังบันทึก..." : "บันทึกต้มเบสเพิ่ม"}</button>
+      <LiveWatermarkCamera branchCode={props.branch} stage="WIP" staffName={props.actorName} taskTitle="ต้มเบสเพิ่ม" liveCameraOnly onUploadingChange={setUploadingPhoto} onUploaded={(url) => setUrls((current) => [...current, url])} />
+      {uploadingPhoto ? <p className="text-sm">⏳ กำลังอัปโหลดรูป...</p> : null}
+      <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={props.busy || submitting || uploadingPhoto}>{uploadingPhoto ? "⏳ กำลังอัปโหลดรูป..." : submitting || props.busy ? "⏳ กำลังบันทึก..." : "บันทึกต้มเบสเพิ่ม"}</button>
     </form>
   );
 }
@@ -164,6 +169,8 @@ function OpenItemForm(props: {
 }) {
   const [query, setQuery] = useState("");
   const [urls, setUrls] = useState<string[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [qty, setQty] = useState("1");
   const [pieces, setPieces] = useState("1");
   const [grams, setGrams] = useState("");
@@ -174,8 +181,10 @@ function OpenItemForm(props: {
   return (
     <form className="space-y-2" onSubmit={(event) => {
       event.preventDefault();
+      if (submitting || uploadingPhoto) return;
       const body = new FormData(event.currentTarget);
       if (profile.enabled && selected) {
+        setSubmitting(true);
         void issueCatchWeightProduceSliceAction({
           branch_code: props.branch,
           work_date: props.workDate,
@@ -189,8 +198,8 @@ function OpenItemForm(props: {
           brand_lock: props.brand,
         }).then((saved) => {
           if (saved.error || !saved.data.ok) props.onError(saved.error || saved.data.message || "บันทึกหั่นผลไม้ไม่สำเร็จ");
-          else props.onDone(saved.data.sticker || `บันทึกหั่น${selected.name_th}แล้ว`);
-        });
+          else { setUrls([]); props.onDone(saved.data.sticker || `บันทึกหั่น${selected.name_th}แล้ว`); }
+        }).finally(() => setSubmitting(false));
         return;
       }
       body.set("actor_source", props.actorSource);
@@ -201,10 +210,11 @@ function OpenItemForm(props: {
       body.set("brew_portion_mode", "FULL_RECIPE");
       body.set("photo_urls", urls.join("|"));
       body.set("pack_qty", selected?.allow_decimal_count_qty ? qty : String(Math.trunc(Number(qty) || 0)));
+      setSubmitting(true);
       void issueWipBatchAction(body).then((saved) => {
         if (saved.error || !saved.data.ok) props.onError(saved.error || saved.data.message || "เบิกเปิดของไม่สำเร็จ");
-        else props.onDone(saved.data.sticker || "ติดป้ายวันหมดอายุ");
-      });
+        else { setUrls([]); props.onDone(saved.data.sticker || "ติดป้ายวันหมดอายุ"); }
+      }).finally(() => setSubmitting(false));
     }}>
       <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-12">
         <label className="text-sm md:col-span-5">วัตถุดิบที่เบิกเปิดขึ้นบาร์
@@ -219,8 +229,9 @@ function OpenItemForm(props: {
         </label>
         <div className="space-y-2 md:col-span-3">
           <p className="text-sm">ถ่ายรูปสด</p>
-          <LiveWatermarkCamera branchCode={props.branch} stage="WIP" staffName={props.actorName} taskTitle="เบิกเปิดของขึ้นบาร์" liveCameraOnly onUploaded={(url) => setUrls((current) => [...current, url])} />
-          <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" disabled={props.busy}>{props.busy ? "กำลังบันทึก..." : profile.enabled ? `💾 บันทึกหั่น${selected?.name_th ?? "ผลไม้สด"}` : "เบิกขึ้นบาร์"}</button>
+          <LiveWatermarkCamera branchCode={props.branch} stage="WIP" staffName={props.actorName} taskTitle="เบิกเปิดของขึ้นบาร์" liveCameraOnly onUploadingChange={setUploadingPhoto} onUploaded={(url) => setUrls((current) => [...current, url])} />
+          {uploadingPhoto ? <p className="text-sm">⏳ กำลังอัปโหลดรูป...</p> : null}
+          <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={props.busy || submitting || uploadingPhoto}>{uploadingPhoto ? "⏳ กำลังอัปโหลดรูป..." : submitting || props.busy ? "⏳ กำลังบันทึก..." : profile.enabled ? `💾 บันทึกหั่น${selected?.name_th ?? "ผลไม้สด"}` : "เบิกขึ้นบาร์"}</button>
         </div>
       </div>
     </form>
@@ -241,8 +252,11 @@ function ContainerCard(props: {
 }) {
   const [dump, setDump] = useState(false);
   const [urls, setUrls] = useState<string[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const state = badge(props.row.expires_at);
   function close(mode: "CONSUMED_EMPTY" | "EXPIRED_DUMPED", wasteQty: number) {
+    if (submitting || uploadingPhoto) return;
     const body = new FormData();
     body.set("actor_source", props.actorSource);
     body.set("brand_lock", props.brand);
@@ -251,12 +265,17 @@ function ContainerCard(props: {
     body.set("close_mode", mode);
     body.set("waste_qty", String(wasteQty));
     body.set("photo_urls", urls.join("|"));
+    setSubmitting(true);
     props.start(() => {
       void closeWipBatchAction(body).then((saved) => {
         if (saved.error || !saved.data.ok) props.onError(saved.error || saved.data.message || "ปิดภาชนะไม่สำเร็จ");
-        else if (mode === "EXPIRED_DUMPED") props.onDone(`เคลียร์ทิ้งแล้ว ทุนของเสีย ${saved.data.waste_cost_thb.toFixed(2)} บาท (${saved.data.loss_pct.toFixed(1)}% สูญเสียต่อกระป๋อง)`);
-        else props.onDone("ใช้หมดเกลี้ยงแล้ว ไม่มีของเสีย");
-      });
+        else {
+          setUrls([]);
+          setDump(false);
+          if (mode === "EXPIRED_DUMPED") props.onDone(`เคลียร์ทิ้งแล้ว ทุนของเสีย ${saved.data.waste_cost_thb.toFixed(2)} บาท (${saved.data.loss_pct.toFixed(1)}% สูญเสียต่อกระป๋อง)`);
+          else props.onDone("ใช้หมดเกลี้ยงแล้ว ไม่มีของเสีย");
+        }
+      }).finally(() => setSubmitting(false));
     });
   }
   return (
@@ -274,8 +293,9 @@ function ContainerCard(props: {
           close("EXPIRED_DUMPED", Number(new FormData(event.currentTarget).get("waste_qty") ?? 0));
         }}>
           <input className="h-10 w-full rounded-md border px-3" name="waste_qty" type="number" min="0" step="0.01" placeholder={`ของเหลือ ${props.row.recipe_uom}`} required />
-          <LiveWatermarkCamera branchCode={props.branch} stage="WIP" staffName={props.actorName} taskTitle={props.row.item_label} liveCameraOnly onUploaded={(url) => setUrls((current) => [...current, url])} />
-          <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-white" disabled={props.busy}>{props.busy ? "กำลังบันทึก..." : "บันทึกของเสีย"}</button>
+          <LiveWatermarkCamera branchCode={props.branch} stage="WIP" staffName={props.actorName} taskTitle={props.row.item_label} liveCameraOnly onUploadingChange={setUploadingPhoto} onUploaded={(url) => setUrls((current) => [...current, url])} />
+          {uploadingPhoto ? <p className="text-sm">⏳ กำลังอัปโหลดรูป...</p> : null}
+          <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-white disabled:opacity-60" disabled={props.busy || submitting || uploadingPhoto}>{uploadingPhoto ? "⏳ กำลังอัปโหลดรูป..." : submitting || props.busy ? "⏳ กำลังบันทึก..." : "บันทึกของเสีย"}</button>
         </form>
       ) : null}
     </article>

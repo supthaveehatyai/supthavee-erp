@@ -32,6 +32,8 @@ export function CashFloatConfirm(props: {
   const [counted, setCounted] = useState(props.saved?.numericAmount != null ? String(props.saved.numericAmount) : draft.counted || String(props.expected));
   const [photo, setPhoto] = useState(props.saved?.photoUrls[0] || draft.photo || "");
   const [reason, setReason] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const locked = Boolean(props.saved) && !editing;
   const amount = Number(counted);
   const mismatch = Number.isFinite(amount) && Math.abs(amount - props.expected) > 0.009;
@@ -53,11 +55,14 @@ export function CashFloatConfirm(props: {
       </label>
       {mismatch ? <label className="block text-sm">สาเหตุที่เงินทอนในเก๊ะไม่ตรง *<input className="mt-1 h-10 w-full rounded-md border px-2 text-sm" value={reason} onChange={(event) => setReason(event.target.value)} /></label> : null}
       {editing ? <label className="block text-sm">สาเหตุการแก้ไข *<input className="mt-1 h-10 w-full rounded-md border px-2 text-sm" value={reason} onChange={(event) => setReason(event.target.value)} /></label> : null}
-      <LiveWatermarkCamera branchCode={props.branch} stage={props.stage} staffName={props.staffName} taskTitle={props.title} liveCameraOnly onUploaded={(url) => { setPhoto(url); writeSectionDraft(props.branch, props.workDate, props.sectionKey, { photo: url, counted }); }} />
-      <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => {
+      <LiveWatermarkCamera branchCode={props.branch} stage={props.stage} staffName={props.staffName} taskTitle={props.title} liveCameraOnly onUploadingChange={setUploadingPhoto} onUploaded={(url) => { setPhoto(url); writeSectionDraft(props.branch, props.workDate, props.sectionKey, { photo: url, counted }); }} />
+      {uploadingPhoto ? <p className="text-sm">⏳ กำลังอัปโหลดรูป...</p> : null}
+      <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={submitting || uploadingPhoto} onClick={() => {
+        if (submitting || uploadingPhoto) return;
         if (!photo) { toast.error("ถ่ายรูปเงินในเก๊ะสดก่อนยืนยัน"); return; }
         if (mismatch && reason.trim().length < 3) { toast.error("ระบุสาเหตุที่เงินทอนในเก๊ะไม่ตรง"); return; }
         if (editing && reason.trim().length < 3) { toast.error("ระบุสาเหตุการแก้ไข"); return; }
+        setSubmitting(true);
         void confirmStageSectionAction({
           branchCode: props.branch,
           workDate: props.workDate,
@@ -75,11 +80,11 @@ export function CashFloatConfirm(props: {
           assistReason: crewAssist(live).assistReason,
           shiftSlot: props.stage === "CLOSING" ? "SHIFT_2" : "SHIFT_1",
         }).then((saved) => {
-          if (!saved.error && saved.data.ok) { clearSectionDraft(props.branch, props.workDate, props.sectionKey); void live.refresh(); }
+          if (!saved.error && saved.data.ok) { clearSectionDraft(props.branch, props.workDate, props.sectionKey); setPhoto(""); void live.refresh(); }
           if (saved.error || !saved.data.ok) toast.error(saved.error || "ยืนยันเงินในเก๊ะไม่สำเร็จ");
           else { toast.success("ยืนยันการนับเงินในเก๊ะแล้ว"); setEditing(false); props.onDone(); }
-        });
-      }}>✅ ยืนยันการนับเงินในเก๊ะ</button>
+        }).finally(() => setSubmitting(false));
+      }}>{uploadingPhoto ? "⏳ กำลังอัปโหลดรูป..." : submitting ? "⏳ กำลังบันทึก..." : "✅ ยืนยันการนับเงินในเก๊ะ"}</button>
     </div>
   );
 }
