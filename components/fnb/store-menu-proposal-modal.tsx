@@ -1,0 +1,210 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { approveMenuProposalAction, listPendingMenuProposalsAction, listStoreMenuProposalContextAction, packagingPresetAction, submitStoreMenuProposalAction } from "@/lib/actions/fnb-menu-proposals";
+
+type Line = { componentType: "RAW_ITEM" | "PREP_BASE"; itemId: string; prepBaseCode: string; shortCode: string; usageQty: number; usageUom: string; isPackaging: boolean };
+type Context = Awaited<ReturnType<typeof listStoreMenuProposalContextAction>>["data"];
+type Proposal = Awaited<ReturnType<typeof listPendingMenuProposalsAction>>["data"][number];
+
+const field = "h-10 w-full rounded-md border px-2 text-base";
+
+export function MenuProposalBanner({ brand, branch, onChanged }: { brand: string; branch: string; onChanged?: () => void }) {
+  const [rows, setRows] = useState<Proposal[]>([]);
+  const [pinFor, setPinFor] = useState("");
+  const [pin, setPin] = useState("");
+  const [approverId, setApproverId] = useState("");
+  const [approvers, setApprovers] = useState<{ id: string; name: string; position: string }[]>([]);
+  function reload() {
+    void listPendingMenuProposalsAction(branch).then((loaded) => setRows(loaded.data));
+  }
+  useEffect(() => { reload(); }, [branch]);
+  useEffect(() => { void listStoreMenuProposalContextAction(brand, branch).then((loaded) => setApprovers(loaded.data.approvers)); }, [brand, branch]);
+  if (rows.length === 0) return null;
+  async function approve(row: Proposal, method: "SESSION" | "PIN") {
+    const saved = await approveMenuProposalAction({ branchCode: branch, proposalId: row.id, method, approverEmployeeId: approverId || row.approverEmployeeId, pin });
+    if (saved.error || !saved.data.ok) { toast.error(saved.error || "อนุมัติไม่สำเร็จ"); return; }
+    toast.success("อนุมัติสูตรแล้ว และตัดสต็อกย้อนหลังรายการที่ตรวจกะแล้ว");
+    setPinFor("");
+    reload();
+    onChanged?.();
+  }
+  return (
+    <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm">
+      <p className="font-semibold">คำขอเมนู/สูตรรอตรวจ {rows.length} รายการ</p>
+      {rows.map((row) => (
+        <article key={row.id} className="space-y-2 rounded-lg bg-white p-3">
+          <p className="font-semibold">{row.code} · {row.name}</p>
+          <p>ผู้ขอ {row.requesterName} · ผู้อนุมัติที่ระบุ {row.approverName}{row.reason ? ` · ${row.reason}` : ""}</p>
+          <ul className="text-xs text-slate-600">{row.lines.map((line, index) => <li key={`${row.id}-${index}`}>{line.shortCode || line.prepBaseCode} {line.usageQty} {line.usageUom}</li>)}</ul>
+          <button type="button" className="w-full rounded-md bg-emerald-700 px-3 py-2 text-white" onClick={() => void approve(row, "SESSION")}>✅ ตรวจสูตรถูกต้อง — อนุมัติใช้งาน</button>
+          <button type="button" className="w-full rounded-md border px-3 py-2" onClick={() => { setPinFor(row.id); setApproverId(row.approverEmployeeId); }}>🔐 ให้ผู้อนุมัติ ({row.approverName}) กดรหัส PIN 6 หลักอนุมัติบนเครื่องนี้</button>
+          {pinFor === row.id ? (
+            <div className="space-y-2">
+              <select className={field} value={approverId} onChange={(event) => setApproverId(event.target.value)}>
+                {approvers.map((person) => <option key={person.id} value={person.id}>{person.name} · {person.position}</option>)}
+              </select>
+              <input className={field} inputMode="numeric" maxLength={6} placeholder="PIN 6 หลัก" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+              <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-white" onClick={() => void approve(row, "PIN")}>ยืนยัน PIN</button>
+            </div>
+          ) : null}
+        </article>
+      ))}
+    </div>
+  );
+}
+
+export function StoreMenuProposalModal({ brand, branch, onClose, onSaved }: { brand: string; branch: string; onClose: () => void; onSaved?: () => void }) {
+  const [ctx, setCtx] = useState<Context | null>(null);
+  const [mode, setMode] = useState<"ADD_SIZE" | "NEW_MENU" | "EDIT_BOM">("ADD_SIZE");
+  const [sourceId, setSourceId] = useState("");
+  const [name, setName] = useState("");
+  const [posCat, setPosCat] = useState("");
+  const [size, setSize] = useState("L");
+  const [temp, setTemp] = useState("ICE");
+  const [price, setPrice] = useState("");
+  const [reason, setReason] = useState("");
+  const [approverId, setApproverId] = useState("");
+  const [lines, setLines] = useState<Line[]>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { void listStoreMenuProposalContextAction(brand, branch).then((loaded) => setCtx(loaded.data)); }, [brand, branch]);
+  const source = ctx?.menus.find((menu) => menu.id === sourceId);
+  function loadSource(id: string, nextSize?: string) {
+    setSourceId(id);
+    const menu = ctx?.menus.find((row) => row.id === id);
+    if (!menu || !ctx) return;
+    setName(menu.name);
+    setPosCat(menu.posCat);
+    setTemp(menu.temp || "ICE");
+    setPrice(String(menu.price || ""));
+    const copied = ctx.lines.filter((line) => line.menuId === id).map((line) => ({ ...line }));
+    const target = nextSize || size;
+    setLines(copied.map((line) => swapPack(line, menu.size, target, menu.temp)));
+  }
+  function swapPack(line: Line, fromSize: string, toSize: string, drinkTemp: string): Line {
+    if (!line.isPackaging && !/^(CUP-|LID-|STRAW)/.test(line.shortCode)) return line;
+    let code = line.shortCode;
+    if (drinkTemp === "HOT" || toSize === "16A") code = code.startsWith("LID") ? "LID-PP" : "CUP-16A";
+    else if (fromSize && toSize && fromSize !== toSize) code = code.replace(`-${fromSize}`, `-${toSize}`);
+    const item = ctx?.items.find((row) => row.code === code);
+    return { ...line, shortCode: code, itemId: item?.id || line.itemId };
+  }
+  async function fillPack() {
+    const preset = await packagingPresetAction(branch, size, temp);
+    if (preset.error) { toast.error(preset.error); return; }
+    setLines((current) => [...current.filter((line) => !line.isPackaging), ...preset.data]);
+  }
+  function addLine(kind: "RAW_ITEM" | "PREP_BASE") {
+    setLines((current) => [...current, { componentType: kind, itemId: "", prepBaseCode: "", shortCode: "", usageQty: 0, usageUom: kind === "PREP_BASE" ? "ml" : "g", isPackaging: false }]);
+  }
+  async function submit() {
+    if (!ctx) return;
+    setBusy(true);
+    const category = ctx.categories.find((row) => row.code === (mode === "ADD_SIZE" ? source?.posCat : posCat));
+    const saved = await submitStoreMenuProposalAction({
+      brand,
+      branchCode: branch,
+      mode,
+      sourceMenuId: sourceId,
+      name: mode === "ADD_SIZE" ? (source?.name || name) : name,
+      posCatCode: mode === "ADD_SIZE" ? (source?.posCat || "") : posCat,
+      categoryName: category?.name || source?.category || "",
+      size,
+      temp,
+      price: Number(price) || 0,
+      reason,
+      approverEmployeeId: approverId,
+      lines,
+    });
+    setBusy(false);
+    if (saved.error || !saved.data.ok) { toast.error(saved.error || "ส่งคำขอไม่สำเร็จ"); return; }
+    toast.success(mode === "EDIT_BOM" ? "ส่งคำขอแก้สูตรแล้ว สูตรเดิมยังใช้จนกว่าจะอนุมัติ" : `เปิดขายรหัส ${saved.data.menuCode} แล้ว รออนุมัติสูตร`);
+    onSaved?.();
+    onClose();
+  }
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center">
+      <div className="max-h-[92vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-t-2xl bg-white p-4 sm:rounded-2xl">
+        <div className="flex items-center justify-between">
+          <h2 className="font-semibold">ขอเพิ่มเมนู / ไซส์ / ปรับสูตร</h2>
+          <button type="button" onClick={onClose}>ปิด</button>
+        </div>
+        <div className="grid gap-2">
+          <button type="button" className={`rounded-md px-3 py-2 text-left text-sm ${mode === "ADD_SIZE" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setMode("ADD_SIZE")}>➕ เพิ่มไซส์แก้วจากเมนูเดิม</button>
+          <button type="button" className={`rounded-md px-3 py-2 text-left text-sm ${mode === "NEW_MENU" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setMode("NEW_MENU")}>🆕 เพิ่มเมนูขายใหม่ตามโครงสร้างมาตรฐาน</button>
+          <button type="button" className={`rounded-md px-3 py-2 text-left text-sm ${mode === "EDIT_BOM" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setMode("EDIT_BOM")}>✏️ ขอแก้ไขสูตร BOM / ราคาขายของเมนูเดิม</button>
+        </div>
+        {mode !== "NEW_MENU" ? (
+          <label className="text-sm">เมนูต้นแบบ
+            <select className={field} value={sourceId} onChange={(event) => loadSource(event.target.value)}>
+              <option value="">เลือกเมนู</option>
+              {ctx?.menus.map((menu) => <option key={menu.id} value={menu.id}>{menu.name} · {menu.size}</option>)}
+            </select>
+          </label>
+        ) : null}
+        {mode === "NEW_MENU" ? (
+          <>
+            <label className="text-sm">หมวดตามสลิป POS
+              <select className={field} value={posCat} onChange={(event) => setPosCat(event.target.value)}>
+                <option value="">เลือกหมวด</option>
+                {ctx?.categories.map((row) => <option key={row.code} value={row.code}>{row.name}</option>)}
+              </select>
+            </label>
+            <label className="text-sm">ชื่อเมนูตามใบสลิป POS<input className={field} value={name} onChange={(event) => setName(event.target.value)} /></label>
+          </>
+        ) : <p className="text-sm">หมวดสลิปถูกล็อกตามเมนูเดิม: {source?.category || source?.posCat || "—"}</p>}
+        {mode !== "EDIT_BOM" ? (
+          <div className="grid grid-cols-2 gap-2">
+            <label className="text-sm">ขนาดแก้ว
+              <select className={field} value={size} onChange={(event) => { const next = event.target.value; setSize(next); if (source) loadSource(source.id, next); }}>
+                {["R", "L", "16A", "SINGLE"].map((row) => <option key={row}>{row}</option>)}
+              </select>
+            </label>
+            <label className="text-sm">อุณหภูมิ
+              <select className={field} value={temp} onChange={(event) => setTemp(event.target.value)}>
+                {["ICE", "HOT", "FRAPPE", "READY"].map((row) => <option key={row}>{row}</option>)}
+              </select>
+            </label>
+          </div>
+        ) : null}
+        <label className="text-sm">ราคาขายหน้าร้าน (บาท)<input className={field} inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} /></label>
+        {mode === "EDIT_BOM" ? <label className="text-sm">เหตุผลการปรับสูตร/ราคา<textarea className="min-h-20 w-full rounded-md border px-2 py-2 text-base" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="เช่น แฟรนไชส์ปรับปริมาณไซรัปใหม่" /></label> : null}
+        <label className="text-sm">พนักงานประจำผู้ตรวจอนุมัติ
+          <select className={field} value={approverId} onChange={(event) => setApproverId(event.target.value)}>
+            <option value="">เลือกชื่อเล่นและตำแหน่ง</option>
+            {ctx?.approvers.map((row) => <option key={row.id} value={row.id}>{row.name} · {row.position}</option>)}
+          </select>
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => void fillPack()}>🥤 เติมชุดแก้ว+ฝา+หลอดมาตรฐานอัตโนมัติ</button>
+          <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => addLine("PREP_BASE")}>+ เบสเตรียมขาย</button>
+          <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => addLine("RAW_ITEM")}>+ วัตถุดิบ</button>
+        </div>
+        {lines.map((line, index) => (
+          <div key={`${line.shortCode}-${index}`} className="grid grid-cols-[1fr_5rem_5rem] gap-2">
+            {line.componentType === "PREP_BASE" ? (
+              <select className={field} value={line.prepBaseCode} onChange={(event) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, prepBaseCode: event.target.value, shortCode: event.target.value } : row))}>
+                <option value="">เลือกเบส</option>
+                {ctx?.bases.map((base) => <option key={base.code} value={base.code}>{base.code} {base.name}</option>)}
+              </select>
+            ) : (
+              <select className={field} value={line.itemId} onChange={(event) => {
+                const item = ctx?.items.find((row) => row.id === event.target.value);
+                setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, itemId: event.target.value, shortCode: item?.code || "", usageUom: item?.uom || row.usageUom } : row));
+              }}>
+                <option value="">{line.shortCode || "เลือกวัตถุดิบ"}</option>
+                {ctx?.items.map((item) => <option key={item.id} value={item.id}>{item.code} {item.name}</option>)}
+              </select>
+            )}
+            <input className={field} inputMode="decimal" value={line.usageQty || ""} onChange={(event) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, usageQty: Number(event.target.value) || 0 } : row))} />
+            <select className={field} value={line.usageUom} onChange={(event) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, usageUom: event.target.value } : row))}>
+              {["ml", "g", "pcs"].map((unit) => <option key={unit}>{unit}</option>)}
+            </select>
+          </div>
+        ))}
+        <button type="button" className="w-full rounded-md bg-[#DC2626] px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void submit()}>{busy ? "กำลังส่ง..." : "ส่งคำขอ"}</button>
+      </div>
+    </div>
+  );
+}

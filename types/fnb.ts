@@ -1472,6 +1472,8 @@ export type FnbCashHandoverAckInput = {
   note: string;
   actorSource: string;
   brandLock: FnbBrandCode | null;
+  receiverEmployeeId?: string;
+  pin?: string;
 };
 
 export type FnbLiveShiftClosing = {
@@ -1507,6 +1509,7 @@ export type FnbLiveShiftClosing = {
   kshopAmount: number;
   linemanAppAmount: number;
   grabNet: number;
+  makerName: string;
 };
 
 export type FnbLiveShiftMenuSale = {

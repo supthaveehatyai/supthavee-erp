@@ -1,6 +1,8 @@
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { lookupFnbStaffNickname } from "@/lib/fnb/actor";
+import { verifyShiftWriteAccess } from "@/lib/fnb/shift-guard";
 import { getCurrentAuthUser } from "@/lib/auth/current-user";
+import { getUserAccessContext } from "@/lib/holding/workspace-access";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +20,19 @@ export async function POST(request: Request) {
   const branchCode = text(body.branchCode);
   const workDate = text(body.workDate);
   if (!branchCode || !workDate) return Response.json({ ok: false, error: "ไม่พบสาขาหรือวันที่" }, { status: 400 });
+  const access = await getUserAccessContext(user.userId);
+  const override = Boolean(access?.isSuperAdmin && text(body.assistReason).length >= 3);
+  const clientSlot = text(body.clientShiftSlot);
+  const targetShift = action === "SINGLE_WASTE_ITEM" || text(body.stageCode) === "CLOSING" || text(body.shiftType) === "AFTERNOON" ? "SHIFT_2" : "SHIFT_1";
+  const blocked = await verifyShiftWriteAccess({
+    branchCode,
+    workDate,
+    targetShift,
+    userId: user.userId,
+    clientShiftSlot: clientSlot === "SHIFT_1" || clientSlot === "SHIFT_2" ? clientSlot : null,
+    isSupervisorOverride: override,
+  });
+  if (blocked) return Response.json({ ok: false, error: blocked }, { status: 403 });
   const common = { p_branch_code: branchCode, p_work_date: workDate, p_staff_name: staffName, p_user_id: user.userId };
   const saved = action === "CLEANING_SPOT"
     ? await callFnbRpc("upsert_cleaning_spot_log", {

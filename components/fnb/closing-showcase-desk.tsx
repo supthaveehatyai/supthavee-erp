@@ -5,6 +5,8 @@ import { toast } from "sonner";
 import { UnifiedCountRow } from "@/components/fnb/unified-count-row";
 import { listClosingShowcaseAction, saveClosingShowcaseItemAction } from "@/lib/actions/fnb-closing-showcase";
 import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
+import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
+import { useSectionAuthor } from "@/components/fnb/section-author-picker";
 import type { FnbClosingSaveStatus, FnbClosingShowcaseBoard, FnbClosingShowcaseGroup, FnbClosingShowcaseItem } from "@/types/fnb";
 
 const REASONS = [
@@ -29,6 +31,8 @@ function statusBadge(status: FnbClosingSaveStatus | "", reason: string): { text:
 
 export function ClosingShowcaseDesk(props: { branch: string; workDate: string; actorSource: "desktop" | "liff"; brandLock: string; onConfirmed?: () => void }) {
   const blind = props.actorSource === "liff";
+  const live = useLiveBranch();
+  const author = useSectionAuthor();
   const [board, setBoard] = useState<FnbClosingShowcaseBoard | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [qty, setQty] = useState<Record<string, string>>({});
@@ -72,6 +76,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
       actualQty: Number(raw),
       actorSource: props.actorSource,
       brandLock: props.brandLock,
+      clientShiftSlot: live.shiftSlot,
       reasonCode,
       note,
     });
@@ -113,6 +118,8 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
         sectionTitle: "หมวดที่ 3 ปิดร้าน: ตรวจนับสินค้าตู้หน้าร้าน",
         actorSource: props.actorSource,
         brandLock: props.brandLock,
+        clientShiftSlot: live.shiftSlot,
+        enteredByName: author.name,
       });
       if (confirmedSection.error) toast.error(confirmedSection.error);
       else { toast.success("ยืนยันหมวดตรวจนับตู้หน้าร้านครบ 3 ตู้แล้ว"); props.onConfirmed?.(); }

@@ -1,6 +1,7 @@
 "use server";
 
 import { resolveFnbActor } from "@/lib/fnb/actor";
+import { verifyShiftWriteAccess } from "@/lib/fnb/shift-guard";
 import { addFnbCalendarDays } from "@/lib/fnb/date-format";
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { posSoldQtyByItem } from "@/lib/fnb/pos-sold";
@@ -133,11 +134,14 @@ export async function saveClosingShowcaseItemAction(input: {
   brandLock: string;
   reasonCode?: string;
   note?: string;
+  clientShiftSlot?: "SHIFT_1" | "SHIFT_2" | null;
 }): Promise<FnbActionResult<{ ok: boolean; status: FnbClosingSaveStatus; recountAttempts: number }>> {
   const blank = { ok: false, status: "WAITING_POS" as FnbClosingSaveStatus, recountAttempts: 0 };
   try {
     const actor = await resolveFnbActor({ actorSource: input.actorSource, brandLock: input.brandLock, branchCode: input.branchCode });
     if (!actor.ok) return result(blank, actor.error);
+    const blocked = await verifyShiftWriteAccess({ branchCode: input.branchCode, workDate: input.workDate, targetShift: "SHIFT_2", userId: actor.actor.userId || "", clientShiftSlot: input.clientShiftSlot, isSupervisorOverride: false });
+    if (blocked) return result(blank, blocked);
     const locked = await fnbMonthLockMessage(input.branchCode, input.workDate, input.brandLock);
     if (locked) return result(blank, locked);
     const actual = Math.round(Number(input.actualQty) * 100) / 100;

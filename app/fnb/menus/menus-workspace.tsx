@@ -6,6 +6,7 @@ import * as XLSX from "xlsx";
 import { archivePrepBaseAction, copyBrandStarterAction, copyMenuToChatornAction, getBomUsageForecastAction, restorePrepBaseAction, saveMenuAction, saveMenuBomAction, savePrepBaseAction } from "@/lib/actions/fnb-menus";
 import { setPrepBaseAvailabilityAction } from "@/lib/actions/fnb-shortage";
 import { PosAliasPanel } from "@/components/fnb/pos-shift-desk";
+import { MenuProposalBanner, StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
 import { FNB_SCOOP_HINTS, type FnbBomCatalogItem, type FnbBomVarianceRow, type FnbBranchOption, type FnbMenuBomLineRow, type FnbMenuRow, type FnbPrepBaseCost, type FnbPrepBaseRow } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
@@ -35,6 +36,8 @@ export function MenusWorkspace({
   const [message, setMessage] = useState("");
   const [pending, start] = useTransition();
   const [pendingOnly, setPendingOnly] = useState(false);
+  const [proposalOpen, setProposalOpen] = useState(false);
+  const branchCode = branches.find((item) => item.brand_code === brand)?.branch_code || branches[0]?.branch_code || "";
   const [editing, setEditing] = useState<string | null>(null);
   const visible = menus.filter((menu) => menu.brand_code === brand);
   const pendingCount = visible.filter((menu) => menu.is_bom_pending).length;
@@ -50,6 +53,9 @@ export function MenusWorkspace({
     <div className="space-y-4">
       <h1 className="text-2xl font-bold text-slate-900">เมนู สูตรชง และเบส</h1>
       <PosAliasPanel brand={brand} />
+      {branchCode ? <MenuProposalBanner brand={brand} branch={branchCode} /> : null}
+      <button type="button" className="rounded-md bg-[#DC2626] px-3 py-2 text-sm text-white" onClick={() => setProposalOpen(true)}>➕ ขอเพิ่มไซส์ / เมนูใหม่ / ปรับสูตรแฟรนไชส์</button>
+      {proposalOpen && branchCode ? <StoreMenuProposalModal brand={brand} branch={branchCode} onClose={() => setProposalOpen(false)} /> : null}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={`rounded-full px-3 py-1 text-sm ${tab === "bom" ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setTab("bom")}>🍹 ทะเบียนเมนู ต้นทุนต่อแก้ว & ปรับปรุงสูตรชง (BOM & Tolerance %)</button>
         <button type="button" className={`rounded-full px-3 py-1 text-sm ${tab === "forecast" ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setTab("forecast")}>📈 คาดการณ์การเบิกวัตถุดิบ & เทียบต้นทุนตามสูตร vs ใช้จริง</button>

@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { branchForBrand } from "@/lib/fnb/brand-branch";
 import { BranchPills, fnbBranchStorageKey, useStoredBranch } from "@/components/fnb/branch-pills";
 import { DualShiftRoster } from "@/components/fnb/dual-shift-roster";
-import { CrewLockedFieldset, LiveBranchProvider } from "@/components/fnb/shift-crew-bar";
+import { CrewLockedFieldset, LiveBranchProvider, useLiveBranch } from "@/components/fnb/shift-crew-bar";
+import { ShiftWriteLock } from "@/components/fnb/shift-write-lock";
 import { toast } from "sonner";
 import { ApprovalQueue } from "@/app/fnb/approval-queue";
 import { CashFloatNote } from "@/components/fnb/cash-float-note";
@@ -77,7 +78,7 @@ export function OperationsWorkspace({
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const [tab, setTab] = useState<FnbSopStageInstance | "WIP">("OPENING");
+  const [tab, setTab] = useState<FnbSopStageInstance | "WIP">(lockedShift === "SHIFT_2" ? "SHIFT_2" : "OPENING");
   const [branch, setBranch] = useState(() => branchForBrand(branches, activeBrand, initialBranch || branches[0]?.branch_code || ""));
   const [workDate, setWorkDate] = useState(today());
   const staffName = actorName;
@@ -124,6 +125,9 @@ export function OperationsWorkspace({
     return () => { delete document.documentElement.dataset.fnbAssisted; };
   }, [actorSource, superAdmin, viewMode]);
   const heading = brand === "LUCKY_CUP" ? "ปฏิบัติการ Lucky Cup" : "ปฏิบัติการชาทรตะโหมด";
+  useEffect(() => {
+    if (lockedShift === "SHIFT_2") setTab("SHIFT_2");
+  }, [lockedShift]);
   const sessionShift = actorSource === "liff" ? lockedShift : null;
   const shiftSlot = tab === "CLOSING" || tab === "SHIFT_2" || tab === "SHIFT_3" ? "SHIFT_2" : "SHIFT_1";
 
@@ -213,6 +217,7 @@ export function OperationsWorkspace({
       <ShortageOpsBanner brand={brand} workDate={workDate} />
       <UomReviewBanner brand={brand} admin={superAdmin} />
       <LiveBranchProvider key={`${branch}|${workDate}`} branch={branch} workDate={workDate} shiftSlot={shiftSlot} pinSlot={sessionShift} showCrewChrome={actorSource !== "liff" && !(superAdmin && viewMode === "EXECUTIVE_INSPECTOR")}>
+      <CrossShiftGate actorSource={actorSource} lockedShift={lockedShift ?? null} tab={tab}>
       {superAdmin && viewMode === "EXECUTIVE_INSPECTOR" ? (
         <ExecutiveInspector brand={brand} workDate={workDate} branch={branch} stage={tab} onStage={setTab} onPickBranch={pickBranch} actorName={staffName} roster={<DualShiftRoster interactive={false} />} />
       ) : <CrewLockedFieldset monthLocked={monthLocked}>
@@ -235,6 +240,7 @@ export function OperationsWorkspace({
       {superAdmin ? <SectionPhotoDrawer workDate={workDate} brand={brand} /> : null}
       {superAdmin ? <SettlementPanel shifts={day?.shifts ?? []} busy={busy === "settle"} run={run} /> : null}
       </CrewLockedFieldset>}
+      </CrossShiftGate>
       </LiveBranchProvider>
     </div>
   );
@@ -594,6 +600,21 @@ function PhotoDrop({ name, label, onFile }: { name: string; label: string; onFil
 
 function SaveButton({ busy, children }: { busy: boolean; children: string }) {
   return <button className="inline-flex items-center gap-2 rounded-md bg-[var(--fnb-brand)] px-4 py-2 text-sm text-white disabled:opacity-60" disabled={busy}>{busy ? <span className="size-4 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : null}{busy ? "กำลังบันทึก..." : children}</button>;
+}
+
+function CrossShiftGate({ actorSource, lockedShift, tab, children }: { actorSource: string; lockedShift: "SHIFT_1" | "SHIFT_2" | null; tab: string; children: ReactNode }) {
+  const live = useLiveBranch();
+  const owner = tab === "OPENING" || tab === "SHIFT_1" ? "SHIFT_1" : tab === "SHIFT_2" || tab === "CLOSING" ? "SHIFT_2" : null;
+  const locked = actorSource === "liff" && Boolean(lockedShift && owner && lockedShift !== owner && !live.assistArmed);
+  const banner = owner === "SHIFT_1"
+    ? "🔒 โหมดดูข้อมูลกะเช้าอย่างเดียว — คุณกำลังปฏิบัติงานในกะบ่าย ระบบล็อกป้องกันการแก้ไขหรือเพิ่มเติมข้อมูลกะเช้า"
+    : "🔒 โหมดดูข้อมูลกะบ่ายอย่างเดียว — คุณกำลังปฏิบัติงานในกะเช้า ระบบล็อกป้องกันการแก้ไขหรือเพิ่มเติมข้อมูลกะบ่าย";
+  return (
+    <ShiftWriteLock locked={locked}>
+      {locked ? <p className="rounded-lg bg-slate-900 px-3 py-2 text-sm text-white">{banner}</p> : null}
+      {children}
+    </ShiftWriteLock>
+  );
 }
 
 function TabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {

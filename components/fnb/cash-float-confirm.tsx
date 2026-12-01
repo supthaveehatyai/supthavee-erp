@@ -6,6 +6,7 @@ import { LiveWatermarkCamera } from "@/components/fnb/live-watermark-camera";
 import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
 import { clearSectionDraft, readSectionDraft, writeSectionDraft } from "@/lib/fnb/instant-client";
 import { crewAssist, useLiveBranch } from "@/components/fnb/shift-crew-bar";
+import { useSectionAuthor } from "@/components/fnb/section-author-picker";
 import { bangkokClock } from "@/lib/fnb/stage-progress";
 import type { FnbStageConfirmation } from "@/types/fnb";
 
@@ -27,6 +28,7 @@ export function CashFloatConfirm(props: {
   onDone: () => void;
 }) {
   const live = useLiveBranch();
+  const author = useSectionAuthor();
   const [editing, setEditing] = useState(false);
   const draft = readSectionDraft(props.branch, props.workDate, props.sectionKey);
   const [counted, setCounted] = useState(props.saved?.numericAmount != null ? String(props.saved.numericAmount) : draft.counted || String(props.expected));
@@ -75,6 +77,8 @@ export function CashFloatConfirm(props: {
           photoUrls: [photo],
           actorSource: props.actorSource,
           brandLock: props.brand,
+          clientShiftSlot: live.shiftSlot,
+          enteredByName: author.name,
           isEdit: editing,
           editReason: editing ? reason : "",
           assistReason: crewAssist(live).assistReason,

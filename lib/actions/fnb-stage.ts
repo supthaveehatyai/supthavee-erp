@@ -1,6 +1,7 @@
 "use server";
 
 import { resolveFnbActor } from "@/lib/fnb/actor";
+import { verifyShiftWriteAccess } from "@/lib/fnb/shift-guard";
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
@@ -30,6 +31,8 @@ export async function confirmStageSectionAction(input: {
   editReason?: string;
   assistReason?: string;
   shiftSlot?: "SHIFT_1" | "SHIFT_2";
+  clientShiftSlot?: "SHIFT_1" | "SHIFT_2" | null;
+  enteredByName?: string;
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const actor = await resolveFnbActor({ actorSource: input.actorSource, brandLock: input.brandLock, branchCode: input.branchCode });
@@ -45,6 +48,16 @@ export async function confirmStageSectionAction(input: {
     }
     const locked = await fnbMonthLockMessage(input.branchCode, input.workDate, input.brandLock);
     if (locked) return result({ ok: false }, locked);
+    const targetShift = input.stageCode === "CLOSING" ? "SHIFT_2" : "SHIFT_1";
+    const blocked = await verifyShiftWriteAccess({
+      branchCode: input.branchCode,
+      workDate: input.workDate,
+      targetShift,
+      userId: gate.userId,
+      clientShiftSlot: input.clientShiftSlot,
+      isSupervisorOverride: override,
+    });
+    if (blocked) return result({ ok: false }, blocked);
     const seatedRows = gate.userId
       ? await schemaAdmin().schema("fnb").from("shift_crew_rosters").select("crew_members_json").eq("branch_code", input.branchCode).eq("work_date", input.workDate).limit(4)
       : null;
@@ -88,6 +101,9 @@ export async function confirmStageSectionAction(input: {
     if (saved.error) return fail({ ok: false }, saved.error, "ยืนยันหมวดไม่สำเร็จ");
     const body = rpcBody(saved.data);
     if (body.ok === false) return result({ ok: false }, text(body.error) || "ยืนยันหมวดไม่สำเร็จ");
+    if (input.enteredByName) {
+      await schemaAdmin().schema("fnb").from("daily_stage_section_confirmations").update({ confirmed_by_name: input.enteredByName }).eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("section_key", input.sectionKey);
+    }
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "ยืนยันหมวดไม่สำเร็จ");

@@ -32,6 +32,8 @@ import { confirmStageSectionAction, listStageConfirmationsAction } from "@/lib/a
 import { findSection, hhmm, LockedSectionCard, UnsavedDraftBar } from "@/components/fnb/section-confirm-card";
 import { bangkokWeekday } from "@/lib/fnb/stage-progress";
 import { crewAssist, useLiveBranch } from "@/components/fnb/shift-crew-bar";
+import { useCrossShiftLocked } from "@/components/fnb/shift-write-lock";
+import { SectionAuthorPicker } from "@/components/fnb/section-author-picker";
 import { barItemLabel, barOpenItems, itemMatches, prepBaseLabel } from "@/lib/fnb/item-search";
 import { EquipmentHeadsForm, EquipLockedSummary } from "@/components/fnb/equipment-heads-form";
 import { FranchisePauseBanner, ShortageMenuBox, ShortagePicker } from "@/components/fnb/shortage-picker";
@@ -41,19 +43,21 @@ import type { FnbBrandCode, FnbShowcaseMove, FnbStageConfirmation, FnbStoreDayBo
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
 
 function SectionFold(props: { title: string; open: boolean; status: string; onToggle: () => void; children: ReactNode }) {
+  const locked = useCrossShiftLocked();
+  const shown = props.open || locked;
   return (
     <article className="rounded-xl border border-slate-200 bg-white">
-      <button type="button" className="flex w-full items-center justify-between gap-3 px-3 py-3 text-left" onClick={props.onToggle}>
+      <button type="button" data-nav="1" className="flex w-full items-center justify-between gap-3 px-3 py-3 text-left" onClick={props.onToggle}>
         <span className="font-semibold">{props.title}</span>
         <span className="shrink-0 text-xs font-medium">{props.open ? "พับเก็บ ⌃" : props.status}</span>
       </button>
-      {props.open ? <div className="space-y-2 border-t px-3 py-3">{props.children}</div> : null}
+      {shown ? locked ? <fieldset disabled className="min-w-0 space-y-2 border-0 border-t px-3 py-3 [&_button:not([data-nav])]:hidden">{props.children}</fieldset> : <div className="space-y-2 border-t px-3 py-3">{props.children}</div> : null}
     </article>
   );
 }
 
 function sectionStatus(saved: { confirmedByName: string; confirmedAt: string } | null, partial?: { done: number; total: number }): string {
-  if (saved) return `🟢 เสร็จแล้ว · ${saved.confirmedByName} ${hhmm(saved.confirmedAt)}`;
+  if (saved) return `🟢 เสร็จแล้ว · ผู้นำเข้าข้อมูล: ${saved.confirmedByName} · ${hhmm(saved.confirmedAt)} น.`;
   if (partial && partial.total > 0 && partial.done > 0 && partial.done < partial.total) return `🟡 กำลังทำ (${partial.done}/${partial.total})`;
   return "⚪ แตะเพื่อเปิดทำ";
 }
@@ -134,6 +138,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
   const prefilled = useRef(false);
   const [confirms, setConfirms] = useState<FnbStageConfirmation[]>([]);
   const [confirmTick, setConfirmTick] = useState(0);
+  const [authorName, setAuthorName] = useState("");
   const [confirmLoaded, setConfirmLoaded] = useState(false);
   const [activeSec, setActiveSec] = useState<number | null>(null);
   const booted = useRef(false);
@@ -199,7 +204,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
     return crewAssist(live);
   }
   const viewerId = live.snapshot?.viewer.userId ?? "";
-  const inCrew = (live.snapshot?.rosters ?? []).some((roster) => roster.members.some((member) => member.userId === viewerId));
+  const inCrew = (live.snapshot?.rosters ?? []).filter((roster) => roster.shiftSlot === "SHIFT_1").some((roster) => roster.members.some((member) => member.userId === viewerId));
   const canRevise = live.snapshot?.viewer.isSuperAdmin === true || live.snapshot?.viewer.workspaceRole === "FNB_BRANCH_MANAGER" || inCrew;
   useEffect(() => {
     if (reopen !== "SEC_1_PREP") { prefilled.current = false; return; }
@@ -231,6 +236,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
   const front = board?.locations.find((row) => row.zoneType === "FRONT_DISPLAY");
   const back = board?.locations.find((row) => row.zoneType === "BACKROOM");
   return (
+    <SectionAuthorPicker shift="SHIFT_1" onChange={(name) => setAuthorName(name)}>
     <section className="space-y-4 rounded-xl border border-red-100 bg-white p-4">
       <CoworkerBanner branch={props.branch} workDate={props.workDate} stage="OPENING" actorSource={props.actorSource} brandLock={brand} reloadToken={confirmTick} />
       <h2 className="text-lg font-semibold">ช่วงที่ 1 — เปิดร้าน 7 หมวด</h2>
@@ -334,7 +340,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
             }
             const confirmed = await confirmStageSectionAction({
               branchCode: props.branch, workDate: props.workDate, stageCode: "OPENING", sectionKey: "SEC_1_PREP", sectionTitle: "หมวดที่ 1: เตรียมวัตถุดิบเบสและหั่นเลมอน",
-              photoUrls: prepPhoto ? [prepPhoto] : [], actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_1", ...assist(),
+              photoUrls: prepPhoto ? [prepPhoto] : [], actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_1", clientShiftSlot: live.shiftSlot, enteredByName: authorName, ...assist(),
               payload: {
                 bases: shownBases.map((base) => ({ code: base.base_code, portion: portionOf(base.base_code), ml: isSkip(portionOf(base.base_code)) ? 0 : Math.round(base.yield_qty_ml * Number(portionOf(base.base_code))) })),
                 lemons: sliced[0]?.pieces ?? 0,
@@ -361,7 +367,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
         {sauceSaved && reopen !== "SEC_3_SAUCE" ? <LockedSectionCard hideTitle row={sauceSaved} summary={<SauceZebraList rows={sauceDeskRows(board?.sauces ?? [], props.workDate, (live.snapshot?.shortages ?? []).filter((row) => row.status !== "RESTOCKED_RESOLVED").map((row) => row.targetCode))} />} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_3_SAUCE"); } : undefined} /> : <>
         <OpeningSauceCards sauces={board?.sauces ?? []} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} onDone={bump} />
         <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => start(async () => {
-          const saved = await confirmStageSectionAction({ branchCode: props.branch, workDate: props.workDate, stageCode: "OPENING", sectionKey: "SEC_3_SAUCE", sectionTitle: "หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์", actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_1", payload: { sauces: (board?.sauces ?? []).map((sauce) => ({ code: sauce.code, name: sauce.nameTh, expiresAt: sauce.expiresAt })) }, ...assist() });
+          const saved = await confirmStageSectionAction({ branchCode: props.branch, workDate: props.workDate, stageCode: "OPENING", sectionKey: "SEC_3_SAUCE", sectionTitle: "หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์", actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_1", clientShiftSlot: live.shiftSlot, enteredByName: authorName, payload: { sauces: (board?.sauces ?? []).map((sauce) => ({ code: sauce.code, name: sauce.nameTh, expiresAt: sauce.expiresAt })) }, ...assist() });
           if (saved.error || !saved.data.ok) toast.error(saved.error || "ยืนยันหมวด 3 ไม่สำเร็จ");
           else { toast.success("ยืนยันหมวดที่ 3 แล้ว"); void live.refresh(); bump(); advance(3); }
         })}>💾 บันทึกยืนยันหมวดที่ 3</button>
@@ -427,6 +433,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
         </div>
       ) : null}
     </section>
+    </SectionAuthorPicker>
   );
 }
 
@@ -640,6 +647,7 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
   const { board, error, reload } = useBoard(props.branch, props.workDate, props.actorSource, brand);
   const [confirms, setConfirms] = useState<FnbStageConfirmation[]>([]);
   const [confirmTick, setConfirmTick] = useState(0);
+  const [authorName, setAuthorName] = useState("");
   const [closeLoaded, setCloseLoaded] = useState(false);
   const [activeClose, setActiveClose] = useState<number | null>(null);
   const closeBoot = useRef(false);
@@ -670,6 +678,7 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
     setActiveClose([1, 2, 3, 4].find((no) => !closeDone(no)) ?? null);
   }, [closeLoaded, board, closeCash, closeClean, closeShowcase, closeWaste, props.warehouseOnly]);
   return (
+    <SectionAuthorPicker shift="SHIFT_2" onChange={(name) => setAuthorName(name)}>
     <section className="space-y-4 rounded-xl border border-red-100 bg-white p-4">
       {props.warehouseOnly ? null : <CoworkerBanner branch={props.branch} workDate={props.workDate} stage="CLOSING" actorSource={props.actorSource} brandLock={brand} reloadToken={confirmTick} />}
       <h2 className="text-lg font-semibold">{props.warehouseOnly ? "รอบนับโกดัง" : "🌙 ช่วงที่ 4 — ปิดร้านและตรวจนับสินค้า"}</h2>
@@ -696,6 +705,8 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
                 sectionTitle: "หมวดที่ 4 ปิดร้าน: บันทึกเททิ้งเบสและผลไม้",
                 actorSource: props.actorSource,
                 brandLock: brand,
+                clientShiftSlot: live.shiftSlot,
+                enteredByName: authorName,
               }).then((saved) => {
                 setConfirmTick((value) => value + 1);
                 if (!saved.error && saved.data.ok) advanceClose(4);
@@ -710,6 +721,7 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
         </>
       )}
     </section>
+    </SectionAuthorPicker>
   );
 }
 

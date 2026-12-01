@@ -9,6 +9,7 @@ import { isBackroomDue } from "@/lib/fnb/item-search";
 import { positiveShelfDays } from "@/lib/fnb/date-format";
 import { bangkokHour } from "@/lib/fnb/stage-progress";
 import { callFnbRpc } from "@/lib/fnb/rpc";
+import { verifyShiftWriteAccess } from "@/lib/fnb/shift-guard";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
@@ -563,6 +564,7 @@ export async function saveDisplaySectionCountsAction(input: {
   brandLock: string;
   isEdit?: boolean;
   editReason?: string;
+  clientShiftSlot?: "SHIFT_1" | "SHIFT_2" | null;
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const actor = await actorName(input.branchCode, input.actorSource, input.brandLock);
@@ -577,6 +579,15 @@ export async function saveDisplaySectionCountsAction(input: {
     if (gate.ctx.isSuperAdmin && reason.length < 3) return result({ ok: false }, "ระบุเหตุผลการเข้าช่วยเหลือ/แก้ไข (อย่างน้อย 3 ตัวอักษร)");
     if (input.isEdit && reason.length < 3) return result({ ok: false }, "ระบุเหตุผลการแก้ไขอย่างน้อย 3 ตัวอักษร");
     if (input.items.length === 0) return result({ ok: false }, "ไม่พบรายการสินค้าที่จะบันทึกยอดนับ");
+    const blocked = await verifyShiftWriteAccess({
+      branchCode: input.branchCode,
+      workDate: input.workDate,
+      targetShift: input.stageCode === "CLOSING" ? "SHIFT_2" : "SHIFT_1",
+      userId: gate.userId,
+      clientShiftSlot: input.clientShiftSlot,
+      isSupervisorOverride: supervisor,
+    });
+    if (blocked) return result({ ok: false }, blocked);
     const saved = await callFnbRpc("save_display_section_counts_atomic", {
       p_branch_code: input.branchCode,
       p_work_date: input.workDate,

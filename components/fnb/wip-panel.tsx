@@ -15,6 +15,8 @@ import { WriteOffButton } from "@/components/fnb/write-off-panel";
 import { listBranchZonesAction } from "@/lib/actions/fnb-store-day";
 import { barItemLabel, barOpenItems, itemMatches, prepBaseLabel } from "@/lib/fnb/item-search";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
+import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
+import { SectionAuthorPicker } from "@/components/fnb/section-author-picker";
 import type { FnbBrandCode, FnbWipBatchRow, FnbWipBoard } from "@/types/fnb";
 
 function clock(iso: string): string {
@@ -49,6 +51,7 @@ export function WipPanel({
   const [busy, setBusy] = useState(false);
   const [locations, setLocations] = useState<{ locationCode: string; locationNameTh: string }[]>([]);
   const [, start] = useTransition();
+  const live = useLiveBranch();
 
   function reload() {
     void listWipBoardAction({ branch_code: branch, work_date: workDate, brand_lock: brand, actor_source: actorSource }).then((loaded) => {
@@ -63,6 +66,7 @@ export function WipPanel({
   }, [branch]);
 
   return (
+    <SectionAuthorPicker shift={live.shiftSlot}>
     <div className="space-y-4">
       <h2 className="text-xl font-bold">🫖 ต้มเบส · เปิดซอส · เบิกของเติมตู้</h2>
       <p className="text-sm text-slate-600">ผู้ปฏิบัติงาน: {actorName || "บัญชีที่ล็อกอิน"} · เปิดได้ทุกช่วงกะ ไม่ล็อกวันละครั้ง</p>
@@ -96,7 +100,13 @@ export function WipPanel({
         {(board?.containers ?? []).length === 0 ? <p className="text-sm text-slate-500">ไม่มีภาชนะหลายวันที่ยังเปิดอยู่</p> : null}
       </section>
     </div>
+    </SectionAuthorPicker>
   );
+}
+
+function ShiftSlotSelect({ enableShift3 }: { enableShift3: boolean }) {
+  const live = useLiveBranch();
+  return <select className="h-10 w-full rounded-md border px-3 text-sm" name="shift_instance" defaultValue={live.shiftSlot}><option value="SHIFT_1">กะแรก</option><option value="SHIFT_2">กะสอง</option>{enableShift3 ? <option value="SHIFT_3">กะสาม</option> : null}</select>;
 }
 
 function BrewForm(props: {
@@ -144,7 +154,7 @@ function BrewForm(props: {
       {selected?.availability_mode === "FRANCHISE_SHORTAGE_PAUSED" ? <FranchisePauseBanner note={selected.shortage_pause_note} /> : null}
       {selected ? <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="MIDDAY" targetKey={selected.base_code} code={selected.base_code} name={selected.base_name_th || selected.base_code} label="🚫 วัตถุดิบเบสหมดคลังสาขา" /> : null}
       {portion === "FULL_RECIPE" ? <div className="flex flex-wrap gap-2">{[0.25, 0.5, 0.75, 1].map((part) => <button key={part} type="button" className={`rounded-full px-3 py-1 text-sm ${pct === part ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setPct(part)}>{Math.round(part * 100)}% ({Math.round((selected?.yield_qty_ml ?? 0) * part)} ml)</button>)}</div> : null}
-      <select className="h-10 w-full rounded-md border px-3 text-sm" name="shift_instance"><option value="SHIFT_1">กะแรก</option><option value="SHIFT_2">กะสอง</option>{props.enableShift3 ? <option value="SHIFT_3">กะสาม</option> : null}</select>
+      <ShiftSlotSelect enableShift3={props.enableShift3} />
       <label className="flex gap-2 text-sm"><input type="radio" checked={portion === "FULL_RECIPE"} onChange={() => setPortion("FULL_RECIPE")} />ต้มเต็มสูตรมาตรฐาน (1 ถุงเต็ม ได้น้ำเบสเต็มหม้อ)</label>
       <label className="flex gap-2 text-sm"><input type="radio" checked={portion === "HALF_LIQUID_FULL_PACK"} onChange={() => setPortion("HALF_LIQUID_FULL_PACK")} />ต้มครึ่งสูตรช่วงเย็นใกล้ปิดร้าน (ได้น้ำเบสครึ่งหม้อ — ระบบตัดสต็อกเต็ม 1 ถุงตามมาตรฐานแฟรนไชส์)</label>
       {portion === "HALF_LIQUID_FULL_PACK" ? <p className="text-sm text-amber-900">เหมาะสำหรับช่วงเย็น เช่น 16:00 น. ก่อนร้านปิด 20:00 น. เพื่อลดน้ำชาเหลือทิ้ง โดยระบบยังคงตัดสต็อกใบชาเต็ม 1 ถุงตามเกณฑ์แฟรนไชส์</p> : null}
@@ -225,7 +235,7 @@ function OpenItemForm(props: {
           {profile.enabled ? <ProduceSliceFields label={profile.label} usablePerPiece={profile.usablePerPiece} pieces={pieces} grams={grams} onPieces={setPieces} onGrams={setGrams} /> : <label>จำนวน<span className="mt-1 block"><FnbQtyInput value={qty} onChange={setQty} unit={selected?.count_uom || "ชิ้น"} allowDecimal={selected?.allow_decimal_count_qty === true} /></span></label>}
         </div>
         <label className="text-sm md:col-span-2">กะงาน
-          <select className="mt-1 h-10 w-full rounded-md border px-3 text-sm" name="shift_instance"><option value="SHIFT_1">กะแรก</option><option value="SHIFT_2">กะสอง</option>{props.enableShift3 ? <option value="SHIFT_3">กะสาม</option> : null}</select>
+          <ShiftSlotSelect enableShift3={props.enableShift3} />
         </label>
         <div className="space-y-2 md:col-span-3">
           <p className="text-sm">ถ่ายรูปสด</p>

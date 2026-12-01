@@ -8,6 +8,7 @@ import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
 import { postFnbInstantSave } from "@/lib/fnb/instant-client";
 import { hhmm } from "@/components/fnb/section-confirm-card";
 import { crewAssist, useLiveBranch } from "@/components/fnb/shift-crew-bar";
+import { useSectionAuthor } from "@/components/fnb/section-author-picker";
 import { bangkokWeekday, nicknameFromStaff } from "@/lib/fnb/stage-progress";
 import type { FnbCleaningSpot, FnbLiveCleaningLog, FnbStageConfirmation } from "@/types/fnb";
 
@@ -31,6 +32,7 @@ export function AtomicCleaningChecklist(props: {
   onConfirmed?: () => void;
 }) {
   const live = useLiveBranch();
+  const author = useSectionAuthor();
   const sectionKey = props.stage === "OPENING" ? "SEC_7_CLEANING" : "CLOSE_2_CLEANING";
   const legacyPrefix = props.stage === "OPENING" ? "SEC_7_SPOT_" : "SEC_2_SPOT_";
   const [status, setStatus] = useState<Record<string, "PASSED" | "ISSUE_REPORTED">>({});
@@ -50,7 +52,8 @@ export function AtomicCleaningChecklist(props: {
   const logs = (live.snapshot?.cleaningSpotLogs ?? []).filter((row) => row.stageCode === props.stage);
   const savedSection = (live.snapshot?.confirmations ?? props.confirmations).find((row) => row.sectionKey === sectionKey) ?? null;
   const viewerId = live.snapshot?.viewer.userId ?? "";
-  const inCrew = (live.snapshot?.rosters ?? []).some((roster) => roster.members.some((member) => member.userId === viewerId));
+  const crewSlot = props.stage === "CLOSING" ? "SHIFT_2" : "SHIFT_1";
+  const inCrew = (live.snapshot?.rosters ?? []).filter((roster) => roster.shiftSlot === crewSlot).some((roster) => roster.members.some((member) => member.userId === viewerId));
   const canRevise = live.snapshot?.viewer.isSuperAdmin === true || live.snapshot?.viewer.workspaceRole === "FNB_BRANCH_MANAGER" || inCrew;
   function logOf(spotId: string): FnbLiveCleaningLog | null {
     return local[spotId] ?? logs.find((row) => row.spotId === spotId) ?? null;
@@ -126,6 +129,8 @@ export function AtomicCleaningChecklist(props: {
       actorSource: props.actorSource,
       brandLock: props.brand,
       shiftSlot: props.stage === "CLOSING" ? "SHIFT_2" : "SHIFT_1",
+      clientShiftSlot: live.shiftSlot,
+      enteredByName: author.name,
       isEdit: Boolean(savedSection) || assist.isEdit,
       editReason: savedSection ? "ยืนยันความสะอาดอีกครั้ง" : "",
       assistReason: assist.assistReason,

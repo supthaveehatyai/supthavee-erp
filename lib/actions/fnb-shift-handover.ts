@@ -93,18 +93,51 @@ export async function acknowledgeMorningCashHandoverAction(input: FnbCashHandove
     if (!gate.ok) return result({ ok: false }, gate.error);
     const locked = await fnbMonthLockMessage(input.branchCode, input.workDate, input.brandLock);
     if (locked) return result({ ok: false }, locked);
+    const db = schemaAdmin().schema("fnb");
+    const morning = asRows((await db.from("shift_closings").select("id,morning_sender_user_id,morning_sender_employee_id,maker_employee_id,maker_name").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_type", "MORNING").limit(1)).data)[0];
+    if (!morning) return result({ ok: false }, "ยังไม่มียอดกะเช้าให้รับมอบ");
+    let receiverUserId = gate.userId;
+    let receiverEmployeeId = "";
+    let receiverName = gate.displayActorName;
+    let method = "OWN_DEVICE_SESSION";
+    if (input.receiverEmployeeId) {
+      if (!/^\d{6}$/.test(input.pin || "")) return result({ ok: false }, "รหัส PIN ต้องเป็นตัวเลข 6 หลัก");
+      const checker = asRows((await db.from("employees").select("id,nickname,full_name_th,user_id,employment_status,is_active").eq("id", input.receiverEmployeeId).limit(1)).data)[0];
+      if (!checker || text(checker.employment_status) !== "ACTIVE" || checker.is_active === false) return result({ ok: false }, "ไม่พบพนักงานที่ใช้งานอยู่");
+      const profile = text(checker.user_id) ? await schemaAdmin().from("user_profiles").select("pin_code").eq("id", text(checker.user_id)).maybeSingle() : null;
+      const pin = text((profile?.data as { pin_code?: string } | null)?.pin_code);
+      if (!pin || pin !== input.pin) return result({ ok: false }, "รหัส PIN ไม่ตรงกับพนักงานคนนี้");
+      receiverEmployeeId = text(checker.id);
+      receiverUserId = text(checker.user_id);
+      receiverName = text(checker.nickname) || text(checker.full_name_th);
+      method = "SAME_DEVICE_PIN";
+    } else {
+      const self = asRows((await db.from("employees").select("id").eq("user_id", gate.userId).limit(1)).data)[0];
+      receiverEmployeeId = text(self?.id);
+    }
+    const sameUser = Boolean(receiverUserId) && receiverUserId === text(morning.morning_sender_user_id);
+    const sameEmployee = Boolean(receiverEmployeeId) && (receiverEmployeeId === text(morning.morning_sender_employee_id) || receiverEmployeeId === text(morning.maker_employee_id));
+    if (sameUser || sameEmployee) return result({ ok: false }, "⛔ กฎควบคุมภายใน (กรณีควบกะ): ผู้ส่งยอดกะเช้าไม่สามารถกดรับเงินเก๊ะของตัวเองได้ กรุณาให้คู่กะบ่ายอีกท่านเป็นผู้ตรวจนับและกดรับยอด (หรือเลือกชื่อคู่กะบ่ายกด PIN 6 หลักด้านล่าง)");
     const saved = await callFnbRpc("acknowledge_morning_cash_handover", {
       p_branch_code: input.branchCode,
       p_work_date: input.workDate,
       p_counted_drawer_cash: input.countedDrawerCash,
-      p_receiver_name: gate.displayActorName,
-      p_receiver_user_id: gate.userId,
+      p_receiver_name: receiverName,
+      p_receiver_user_id: receiverUserId || gate.userId,
       p_photo_url: input.photoUrl || null,
       p_note: input.note || null,
     });
     if (saved.error) return result({ ok: false }, saved.error.message || "กดรับยอดเงินสดไม่สำเร็จ");
     const body = rpcBody(saved.data);
     if (body.ok !== true) return result({ ok: false }, text(body.error) || "กดรับยอดเงินสดไม่สำเร็จ");
+    await db.from("shift_closings").update({
+      handover_status: "ACCEPTED_BY_AFTERNOON",
+      handover_accepted_by_employee_id: receiverEmployeeId || null,
+      handover_receiver_employee_id: receiverEmployeeId || null,
+      handover_receiver_name: receiverName,
+      handover_accept_method: method,
+      handover_accepted_by_name: receiverName,
+    }).eq("id", text(morning.id));
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "กดรับยอดเงินสดไม่สำเร็จ");

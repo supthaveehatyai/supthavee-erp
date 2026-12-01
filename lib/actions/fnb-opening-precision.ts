@@ -3,6 +3,7 @@
 import { addFnbCalendarDays, correctOpenedExpiry, formatFnbDateYYMMDD, positiveShelfDays } from "@/lib/fnb/date-format";
 import { dbHeadType, headWarning, isSyrupHead, readingsFromCalibration, standardEquipmentHeads, syrupToleranceG } from "@/lib/fnb/equipment-heads";
 import { resolveFnbActor } from "@/lib/fnb/actor";
+import { verifyShiftWriteAccess } from "@/lib/fnb/shift-guard";
 import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
@@ -297,11 +298,14 @@ export async function saveSingleEquipmentHeadAction(input: {
   brandLock: string;
   headCode: string;
   reading: FnbEquipmentReading;
+  clientShiftSlot?: "SHIFT_1" | "SHIFT_2" | null;
 }): Promise<FnbActionResult<{ ok: boolean; warnings: string[]; confirmed: boolean; savedAt: string }>> {
   const blank = { ok: false, warnings: [] as string[], confirmed: false, savedAt: "" };
   try {
     const actor = await resolveFnbActor({ actorSource: input.actorSource, brandLock: input.brandLock, branchCode: input.branchCode });
     if (!actor.ok) return result(blank, actor.error);
+    const blocked = await verifyShiftWriteAccess({ branchCode: input.branchCode, workDate: input.workDate, targetShift: "SHIFT_1", userId: actor.actor.userId || "", clientShiftSlot: input.clientShiftSlot, isSupervisorOverride: false });
+    if (blocked) return result(blank, blocked);
     const listed = await listEquipmentHeadsAction(input.brandCode, input.branchCode);
     const heads = (listed.data || []).filter((head) => head.isActive);
     const head = heads.find((row) => row.headCode === input.headCode);
