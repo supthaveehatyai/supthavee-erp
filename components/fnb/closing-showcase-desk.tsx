@@ -27,7 +27,7 @@ function statusBadge(status: FnbClosingSaveStatus | "", reason: string): { text:
   return null;
 }
 
-export function ClosingShowcaseDesk(props: { branch: string; workDate: string; actorSource: "desktop" | "liff"; brandLock: string }) {
+export function ClosingShowcaseDesk(props: { branch: string; workDate: string; actorSource: "desktop" | "liff"; brandLock: string; onConfirmed?: () => void }) {
   const blind = props.actorSource === "liff";
   const [board, setBoard] = useState<FnbClosingShowcaseBoard | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -115,7 +115,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
         brandLock: props.brandLock,
       });
       if (confirmedSection.error) toast.error(confirmedSection.error);
-      else toast.success("ยืนยันหมวดตรวจนับตู้หน้าร้านครบ 3 ตู้แล้ว");
+      else { toast.success("ยืนยันหมวดตรวจนับตู้หน้าร้านครบ 3 ตู้แล้ว"); props.onConfirmed?.(); }
     }
   }
 

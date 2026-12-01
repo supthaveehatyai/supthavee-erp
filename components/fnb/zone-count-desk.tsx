@@ -118,7 +118,7 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
                 <div key={item.id} className="space-y-2 border-t p-3">
                   <div className="flex items-center gap-2">
                     {item.image ? <img src={item.image} alt="" className="h-11 w-11 rounded-lg object-cover" /> : <span className={`flex h-11 w-11 items-center justify-center rounded-lg text-xs font-bold ${pastel[item.code.length % pastel.length]}`}>{item.code.slice(0, 2)}</span>}
-                    <label className="text-xs text-slate-500">📷<input className="hidden" type="file" accept="image/*" capture="environment" onChange={(event) => { const file = event.target.files?.[0]; if (file) void cover(item.id, file); }} /></label>
+                    <label className="text-xs text-slate-500">📷<input className="hidden" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void cover(item.id, file); }} /></label>
                     <div className="min-w-0 flex-1">
                       <p className="text-base font-bold leading-snug text-slate-900">{item.name}</p>
                       <p className="text-xs font-mono text-slate-500">{item.code}</p>

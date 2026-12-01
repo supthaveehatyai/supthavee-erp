@@ -15,7 +15,7 @@ export function hhmm(iso: string): string {
 
 export function UnsavedDraftBar({ sectionNo }: { sectionNo: number }) {
   return (
-    <p className="sticky bottom-2 z-10 rounded-lg bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950 ring-1 ring-amber-300">
+    <p className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950 ring-1 ring-amber-300">
       ⚠️ เลือกข้อมูลไว้แล้ว (ยังไม่บันทึกเข้าระบบ) — กดปุ่ม &quot;💾 บันทึกยืนยันหมวดที่ {sectionNo}&quot; เพื่อส่งให้เพื่อนร่วมกะและผู้บริหารเห็น
     </p>
   );

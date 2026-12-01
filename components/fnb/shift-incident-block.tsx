@@ -91,7 +91,7 @@ export function ShiftDrinkRemakeModal(props: {
         </label>
         <label className="text-sm">ชื่อพนักงานผู้ชง<input className={field} value={brewer} onChange={(event) => setBrewer(event.target.value)} /></label>
         <label className="block text-sm">📸 ถ่ายรูปสดแก้วที่เสียหายก่อนเททิ้ง
-          <input className="mt-1 block text-sm" type="file" accept="image/*" capture="environment" onChange={(event) => {
+          <input className="mt-1 block text-base" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {
             const file = event.target.files?.[0];
             if (!file) return;
             void compressToWebpBlob(file).then((blob) => {

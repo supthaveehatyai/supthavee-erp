@@ -165,7 +165,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         {photoSlots.filter(([slot]) => props.shiftType === "AFTERNOON" || slot !== "seven").map(([slot, label]) => (
           <label key={slot} className="rounded-lg border border-dashed p-3 text-sm" onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const file = event.dataTransfer.files[0]; if (file) void addPhoto(slot, file); }}>
             {label} ({(photos[slot] || []).length} รูป)
-            <input className="mt-1 block" type="file" accept="image/*" capture="environment" onChange={(event) => { const file = event.target.files?.[0]; if (file) void addPhoto(slot, file); }} />
+            <input className="mt-1 block text-base" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void addPhoto(slot, file); }} />
             <span className="mt-1 flex gap-1">{(photos[slot] || []).map((url) => <a key={url} href={url} target="_blank" rel="noreferrer"><img src={url} alt="" className="h-12 w-12 rounded object-cover" /></a>)}</span>
           </label>
         ))}

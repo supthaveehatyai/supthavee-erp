@@ -98,8 +98,9 @@ export function EquipmentHeadsForm(props: {
 }) {
   const active = props.heads.filter((head) => head.isActive);
   const [drafts, setDrafts] = useState<Record<string, HeadDraft>>({});
-  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [activeHeadCode, setActiveHeadCode] = useState("");
   const [busy, setBusy] = useState("");
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const dirtyHeads = useRef(new Set<string>());
 
   useEffect(() => {
@@ -117,16 +118,13 @@ export function EquipmentHeadsForm(props: {
       }
       return changed ? next : current;
     });
-    setOpen((current) => {
-      let changed = false;
-      const next = { ...current };
-      for (const head of heads) {
-        if (next[head.headCode] != null) continue;
+    setActiveHeadCode((current) => {
+      if (current && heads.some((head) => head.headCode === current)) return current;
+      const pending = heads.find((head) => {
         const saved = props.saved.find((row) => row.headCode === head.headCode);
-        next[head.headCode] = !(saved && photosOf(saved).length > 0);
-        changed = true;
-      }
-      return changed ? next : current;
+        return !(saved && photosOf(saved).length > 0);
+      });
+      return pending?.headCode || heads[0]?.headCode || "";
     });
   }, [props.heads, props.saved]);
 
@@ -135,20 +133,12 @@ export function EquipmentHeadsForm(props: {
     setDrafts((current) => ({ ...current, [code]: { ...(current[code] as HeadDraft), ...next } }));
   }
 
-  function addPhoto(code: string, local: string, maxPhotos: number) {
+  function addPhoto(code: string, url: string, maxPhotos: number) {
     dirtyHeads.current.add(code);
     setDrafts((current) => {
       const draft = current[code];
-      if (!draft || draft.photoUrls.includes(local)) return current;
-      return { ...current, [code]: { ...draft, photoUrls: [...draft.photoUrls, local].slice(0, maxPhotos) } };
-    });
-  }
-
-  function replacePhoto(code: string, local: string, remote: string) {
-    setDrafts((current) => {
-      const draft = current[code];
-      if (!draft) return current;
-      return { ...current, [code]: { ...draft, photoUrls: draft.photoUrls.map((item) => item === local ? remote : item) } };
+      if (!draft || draft.photoUrls.includes(url)) return current;
+      return { ...current, [code]: { ...draft, photoUrls: [...draft.photoUrls, url].slice(0, maxPhotos) } };
     });
   }
 
@@ -172,7 +162,12 @@ export function EquipmentHeadsForm(props: {
     }
     dirtyHeads.current.delete(head.headCode);
     setDrafts((current) => ({ ...current, [head.headCode]: { ...draft, savedAt: saved.data.savedAt } }));
-    setOpen((current) => ({ ...current, [head.headCode]: false }));
+    const pending = active.find((item) => {
+      if (item.headCode === head.headCode) return false;
+      const row = props.saved.find((savedRow) => savedRow.headCode === item.headCode);
+      return !(row && photosOf(row).length > 0);
+    });
+    setActiveHeadCode(pending?.headCode || "");
     toast.success(saved.data.confirmed ? "บันทึกหัวนี้แล้ว และปิดหมวดที่ 2" : "บันทึกหัวนี้แล้ว");
     if (saved.data.confirmed) props.onDone();
   }
@@ -187,12 +182,20 @@ export function EquipmentHeadsForm(props: {
         const random = Number(draft.randomG);
         const actual = Number(draft.actualG);
         const mismatch = syrup && random > 0 && actual > 0 && Math.abs(actual - random) > tolerance;
-        const saved = Boolean(draft.savedAt) && open[head.headCode] === false;
-        if (saved) {
+        const recorded = Boolean(draft.savedAt);
+        if (activeHeadCode !== head.headCode) {
+          if (recorded) {
+            return (
+              <section key={head.headCode} className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-950">
+                <p>✅ {equipmentReadingLine(readingOf(head, draft))} · บันทึกแล้ว {draft.savedAt.includes("T") ? hhmm(draft.savedAt) : ""}</p>
+                <button type="button" className="shrink-0 rounded-md border bg-white px-2 py-1 text-xs" onClick={() => setActiveHeadCode(head.headCode)}>✏️ แก้ไข</button>
+              </section>
+            );
+          }
           return (
-            <section key={head.headCode} className="flex items-center justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-950">
-              <p>✅ {equipmentReadingLine(readingOf(head, draft))} · บันทึกแล้ว {draft.savedAt.includes("T") ? hhmm(draft.savedAt) : ""}</p>
-              <button type="button" className="shrink-0 rounded-md border bg-white px-2 py-1 text-xs" onClick={() => setOpen((current) => ({ ...current, [head.headCode]: true }))}>✏️ แก้ไข</button>
+            <section key={head.headCode} className="flex items-center justify-between gap-2 rounded-xl border bg-white px-3 py-2 text-sm">
+              <p>⚪ {head.label} (รอตรวจเช็ค)</p>
+              <button type="button" className="shrink-0 rounded-md border px-2 py-1 text-xs" onClick={() => setActiveHeadCode(head.headCode)}>ทำหัวนี้ ⌄</button>
             </section>
           );
         }
@@ -225,15 +228,15 @@ export function EquipmentHeadsForm(props: {
               {draft.photoUrls.map((url) => (
                 <div key={url} className="relative shrink-0">
                   <button type="button" onClick={() => patch(head.headCode, { photoUrls: draft.photoUrls.filter((item) => item !== url) })} className="absolute right-0 top-0 rounded-bl bg-black/70 px-1 text-xs text-white">×</button>
-                  {url.startsWith("blob:") ? <span className="absolute bottom-0 left-0 animate-spin rounded-tr bg-black/70 px-1 text-[10px] text-white">⏳</span> : null}
-                  <img src={url} alt={head.label} className="h-16 w-16 rounded object-cover" />
+                  <img src={url} alt={head.label} loading="lazy" decoding="async" className="h-16 w-16 rounded object-cover" />
                 </div>
               ))}
             </div>
             {draft.photoUrls.length < (head.maxPhotos || 4) ? (
-              <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle={head.label} liveCameraOnly buttonLabel={`📸 ถ่ายรูปเพิ่ม (${draft.photoUrls.length}/${head.maxPhotos || 4})`} hidePreview onLocalPreview={(local) => addPhoto(head.headCode, local, head.maxPhotos || 4)} onUploadReplaced={(local, remote) => replacePhoto(head.headCode, local, remote)} />
+              <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle={head.label} taskKey={head.headCode} liveCameraOnly maxSelectable={Math.max(1, (head.maxPhotos || 4) - draft.photoUrls.length)} hidePreview onUploadingChange={setUploadingPhoto} onUploaded={(url) => addPhoto(head.headCode, url, head.maxPhotos || 4)} />
             ) : null}
-            <button type="button" className="rounded-md bg-[#DC2626] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy === head.headCode || draft.photoUrls.some((url) => url.startsWith("blob:"))} onClick={() => { void saveHead(head); }}>{busy === head.headCode ? "กำลังบันทึก..." : draft.photoUrls.some((url) => url.startsWith("blob:")) ? "กำลังอัปโหลดรูป..." : "💾 บันทึกหัวนี้"}</button>
+            {uploadingPhoto ? <p className="text-sm">⏳ กำลังอัปโหลดรูป...</p> : null}
+            <button type="button" className="rounded-md bg-[#DC2626] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy === head.headCode || uploadingPhoto} onClick={() => { void saveHead(head); }}>{uploadingPhoto ? "⏳ กำลังอัปโหลดรูป..." : busy === head.headCode ? "กำลังบันทึก..." : "💾 บันทึกหัวนี้"}</button>
           </section>
         );
       })}

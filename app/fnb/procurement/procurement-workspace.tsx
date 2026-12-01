@@ -344,7 +344,7 @@ export function ManualReceive({
         );
       })}
       <button type="button" className="text-sm text-red-700" onClick={() => setLines((current) => [...current, { ...blankLine, item_id: items[0]?.id ?? "", uom: items[0]?.default_purchase_uom ?? "" }])}>เพิ่มรายการ</button>
-      <label className="block rounded-lg border border-dashed p-3 text-sm" onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>รูปของที่มาส่ง<input className="mt-2 block" name="photos" type="file" accept="image/*" capture="environment" multiple onChange={(event) => {
+      <label className="block rounded-lg border border-dashed p-3 text-sm" onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>รูปของที่มาส่ง<input className="mt-2 block text-base" name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => {
         const files = [...(event.target.files ?? [])];
         event.target.value = "";
         void (async () => {
@@ -476,7 +476,7 @@ function PayoutQueue({ payouts, setMessage }: { payouts: FnbReimbursementRow[]; 
     }}>
       <h2 className="font-semibold">คิวโอนคืน 7-Eleven 15 บาท และเบิกซื้อด่วน</h2>
       {payouts.map((row) => <label key={row.id} className="flex gap-2 text-sm"><input type="checkbox" checked={picked.includes(row.id)} onChange={(event) => setPicked((current) => event.target.checked ? [...current, row.id] : current.filter((id) => id !== row.id))} />{row.reimb_no} · {row.staff_name} · {row.reimb_mode} · {row.total_amount.toFixed(2)}</label>)}
-      <input name="slip" type="file" accept="image/*" className="text-base" onChange={(event) => { const input = event.currentTarget; const file = input.files?.[0]; if (!file || !file.type.startsWith("image/")) return; void compressToWebpBlob(file).then((blob) => { const next = new DataTransfer(); next.items.add(new File([blob], "slip.jpg", { type: "image/jpeg" })); input.files = next.files; }); }} />
+      <input name="slip" type="file" accept="image/jpeg,image/png,image/webp" className="text-base" onChange={(event) => { const input = event.currentTarget; const file = input.files?.[0]; if (!file || !file.type.startsWith("image/")) return; void compressToWebpBlob(file).then((blob) => { const next = new DataTransfer(); next.items.add(new File([blob], "slip.jpg", { type: blob.type || "image/jpeg" })); input.files = next.files; }); }} />
       <SaveButton busy={busy}>ทำเครื่องหมายว่าโอนแล้ว</SaveButton>
     </form>
   );

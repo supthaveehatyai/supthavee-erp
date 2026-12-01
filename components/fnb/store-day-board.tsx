@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { toast } from "sonner";
 import { EodWasteBreakdown } from "@/components/fnb/eod-waste-breakdown";
 import { LiveWatermarkCamera } from "@/components/fnb/live-watermark-camera";
@@ -29,7 +29,8 @@ import { DisplayCabinetGrid } from "@/components/fnb/display-cabinet-grid";
 import { ShiftDrinkRemakeModal } from "@/components/fnb/shift-incident-block";
 import { WriteOffButton } from "@/components/fnb/write-off-panel";
 import { confirmStageSectionAction, listStageConfirmationsAction } from "@/lib/actions/fnb-stage";
-import { findSection, LockedSectionCard, UnsavedDraftBar } from "@/components/fnb/section-confirm-card";
+import { findSection, hhmm, LockedSectionCard, UnsavedDraftBar } from "@/components/fnb/section-confirm-card";
+import { bangkokWeekday } from "@/lib/fnb/stage-progress";
 import { crewAssist, useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { barItemLabel, barOpenItems, itemMatches, prepBaseLabel } from "@/lib/fnb/item-search";
 import { EquipmentHeadsForm, EquipLockedSummary } from "@/components/fnb/equipment-heads-form";
@@ -38,6 +39,24 @@ import { OpeningSauceCards, SauceZebraList, sauceDeskRows } from "@/components/f
 import type { FnbBrandCode, FnbShowcaseMove, FnbStageConfirmation, FnbStoreDayBoard, FnbZoneCountLine } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
+
+function SectionFold(props: { title: string; open: boolean; status: string; onToggle: () => void; children: ReactNode }) {
+  return (
+    <article className="rounded-xl border border-slate-200 bg-white">
+      <button type="button" className="flex w-full items-center justify-between gap-3 px-3 py-3 text-left" onClick={props.onToggle}>
+        <span className="font-semibold">{props.title}</span>
+        <span className="shrink-0 text-xs font-medium">{props.open ? "พับเก็บ ⌃" : props.status}</span>
+      </button>
+      {props.open ? <div className="space-y-2 border-t px-3 py-3">{props.children}</div> : null}
+    </article>
+  );
+}
+
+function sectionStatus(saved: { confirmedByName: string; confirmedAt: string } | null, partial?: { done: number; total: number }): string {
+  if (saved) return `🟢 เสร็จแล้ว · ${saved.confirmedByName} ${hhmm(saved.confirmedAt)}`;
+  if (partial && partial.total > 0 && partial.done > 0 && partial.done < partial.total) return `🟡 กำลังทำ (${partial.done}/${partial.total})`;
+  return "⚪ แตะเพื่อเปิดทำ";
+}
 
 function useBoard(branch: string, workDate: string, actorSource: string, brandLock: string) {
   const [board, setBoard] = useState<FnbStoreDayBoard | null>(null);
@@ -115,8 +134,14 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
   const prefilled = useRef(false);
   const [confirms, setConfirms] = useState<FnbStageConfirmation[]>([]);
   const [confirmTick, setConfirmTick] = useState(0);
+  const [confirmLoaded, setConfirmLoaded] = useState(false);
+  const [activeSec, setActiveSec] = useState<number | null>(null);
+  const booted = useRef(false);
   useEffect(() => {
-    void listStageConfirmationsAction(props.branch, props.workDate, "OPENING", props.actorSource, brand).then((loaded) => setConfirms(loaded.data));
+    void listStageConfirmationsAction(props.branch, props.workDate, "OPENING", props.actorSource, brand).then((loaded) => {
+      setConfirms(loaded.data);
+      setConfirmLoaded(true);
+    });
   }, [props.branch, props.workDate, props.actorSource, brand, confirmTick]);
   function bump() { setConfirmTick((value) => value + 1); reload(); }
   useEffect(() => {
@@ -130,6 +155,31 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
   const prepSaved = findSection(openingConfirms, ["SEC_1_PREP"]);
   const equipSaved = findSection(openingConfirms, ["SEC_2_EQUIP", "SEC_2_EQUIPMENT"]);
   const sauceSaved = findSection(openingConfirms, ["SEC_3_SAUCE"]);
+  const sec4Saved = findSection(openingConfirms, ["SEC_4_BAKERY_ICE"]);
+  const sec5Saved = findSection(openingConfirms, ["SEC_5_MERCH"]);
+  const cashSaved = findSection(openingConfirms, ["SEC_6_CASH_FLOAT"]);
+  const cleanSaved = findSection(openingConfirms, ["SEC_7_CLEANING"]);
+  const dueSpots = (board?.openingSpots ?? []).filter((spot) => spot.scheduleType !== "WEEKLY" || spot.weekdays.length === 0 || spot.weekdays.includes(bangkokWeekday(props.workDate)));
+  const cleanDone = (live.snapshot?.cleaningSpotLogs ?? []).filter((row) => row.stageCode === "OPENING" && row.photoUrls.length > 0 && dueSpots.some((spot) => spot.id === row.spotId)).length;
+  const headTotal = (board?.equipmentHeads ?? []).filter((head) => head.isActive).length;
+  const headDone = (board?.calibration?.heads ?? []).length;
+  function sectionDone(no: number): boolean {
+    if (no === 1) return Boolean(prepSaved && reopen !== "SEC_1_PREP");
+    if (no === 2) return Boolean(equipSaved && reopen !== "SEC_2_EQUIP");
+    if (no === 3) return Boolean(sauceSaved && reopen !== "SEC_3_SAUCE");
+    if (no === 4) return Boolean(sec4Saved && reopen !== "SEC_4_BAKERY_ICE");
+    if (no === 5) return Boolean(sec5Saved && reopen !== "SEC_5_MERCH");
+    if (no === 6) return Boolean(cashSaved);
+    return Boolean(cleanSaved);
+  }
+  function advance(from: number) {
+    setActiveSec([1, 2, 3, 4, 5, 6, 7].find((no) => no !== from && !sectionDone(no)) ?? null);
+  }
+  useEffect(() => {
+    if (!confirmLoaded || !board || booted.current) return;
+    booted.current = true;
+    setActiveSec([1, 2, 3, 4, 5, 6, 7].find((no) => !sectionDone(no)) ?? null);
+  }, [confirmLoaded, board, prepSaved, equipSaved, sauceSaved, sec4Saved, sec5Saved, cashSaved, cleanSaved, reopen]);
   const prepDirty = !prepSaved && (
     shownBases.some((base) => Boolean(portion[base.base_code]) && !(base.base_code === "CCF" && portion[base.base_code] === "SKIP_EXISTING"))
     || fruits.some((item) => {
@@ -185,8 +235,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
       <CoworkerBanner branch={props.branch} workDate={props.workDate} stage="OPENING" actorSource={props.actorSource} brandLock={brand} reloadToken={confirmTick} />
       <h2 className="text-lg font-semibold">ช่วงที่ 1 — เปิดร้าน 7 หมวด</h2>
       {error ? <p className="text-sm text-red-700">{error}</p> : null}
-      <article className="space-y-2">
-        <h3 className="font-semibold">หมวดที่ 1: เตรียมวัตถุดิบเบสและหั่นเลมอน</h3>
+      <SectionFold title="หมวดที่ 1: เตรียมวัตถุดิบเบสและหั่นเลมอน" open={activeSec === 1} status={sectionStatus(sectionDone(1) ? prepSaved : null)} onToggle={() => setActiveSec((current) => current === 1 ? null : 1)}>
         {prepSaved && reopen !== "SEC_1_PREP" ? <LockedSectionCard hideTitle row={prepSaved} summary={<PrepLineList lines={prepLines(prepSaved, new Set(shownBases.map((base) => base.base_code)), new Map(shownBases.map((base) => [base.base_code, base.base_name_th || base.base_code])))} />} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_1_PREP"); } : undefined} /> : <div className="space-y-2">
           {[...shownBases].sort((left, right) => (left.sort_order ?? 0) - (right.sort_order ?? 0) || left.base_code.localeCompare(right.base_code)).map((base) => {
             const paused = base.availability_mode === "FRANCHISE_SHORTAGE_PAUSED";
@@ -228,7 +277,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
             );
           })}
           <div ref={cameraRef} className={photoMissing ? "rounded-xl ring-2 ring-red-600" : ""}>
-            <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="เตรียมเบสและหั่นเลมอน" liveCameraOnly onUploaded={(url) => { setPhotoMissing(false); setPrepPhoto(url); writeSectionDraft(props.branch, props.workDate, "SEC_1_PREP", { photo: url }); }} />
+            <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="เตรียมเบสและหั่นเลมอน" taskKey="SEC1" liveCameraOnly onUploaded={(url) => { setPhotoMissing(false); setPrepPhoto(url); writeSectionDraft(props.branch, props.workDate, "SEC_1_PREP", { photo: url }); }} />
           </div>
           <button type="button" className="rounded-md bg-[#DC2626] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy} onClick={() => start(async () => {
             const missing = shownBases.find((base) => base.availability_mode !== "FRANCHISE_SHORTAGE_PAUSED" && !(live.snapshot?.shortages ?? []).some((row) => row.status !== "RESTOCKED_RESOLVED" && row.targetCode === base.base_code) && !portionOf(base.base_code));
@@ -296,31 +345,31 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
             if (confirmed.error || !confirmed.data.ok) { toast.error(confirmed.error || "ยืนยันหมวดที่ 1 ไม่สำเร็จ"); return; }
             toast.success("บันทึกหมวดที่ 1 แล้ว");
             setReopen(null);
+            advance(1);
             void live.refresh();
             bump();
           })}>{busy ? "กำลังบันทึก..." : "💾 บันทึกยืนยันหมวดที่ 1"}</button>
           {prepDirty ? <UnsavedDraftBar sectionNo={1} /> : null}
         </div>}
-      </article>
-      <article className="space-y-2">
-        <h3 className="font-semibold">หมวดที่ 2: ตรวจสอบมาตรฐานอุปกรณ์</h3>
+      </SectionFold>
+      <SectionFold title="หมวดที่ 2: ตรวจสอบมาตรฐานอุปกรณ์" open={activeSec === 2} status={sectionStatus(sectionDone(2) ? equipSaved : null, { done: headDone, total: headTotal })} onToggle={() => setActiveSec((current) => current === 2 ? null : 2)}>
         {equipSaved && reopen !== "SEC_2_EQUIP" ? (
           <EquipLockedSummary hideTitle row={equipSaved} heads={live.snapshot?.calibration?.heads ?? []} warnings={live.snapshot?.calibration?.warnings ?? []} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_2_EQUIP"); } : undefined} />
-        ) : <EquipmentHeadsForm branch={props.branch} workDate={props.workDate} brand={brand} actorSource={props.actorSource} staffName={props.staffName} heads={board?.equipmentHeads ?? []} saved={board?.calibration?.heads ?? []} assist={assist} onDone={() => { void live.refresh(); bump(); }} />}
-      </article>
-      <article className="space-y-2">
-        <h3 className="font-semibold">หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์</h3>
+        ) : <EquipmentHeadsForm branch={props.branch} workDate={props.workDate} brand={brand} actorSource={props.actorSource} staffName={props.staffName} heads={board?.equipmentHeads ?? []} saved={board?.calibration?.heads ?? []} assist={assist} onDone={() => { void live.refresh(); bump(); advance(2); }} />}
+      </SectionFold>
+      <SectionFold title="หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์" open={activeSec === 3} status={sectionStatus(sectionDone(3) ? sauceSaved : null)} onToggle={() => setActiveSec((current) => current === 3 ? null : 3)}>
         {sauceSaved && reopen !== "SEC_3_SAUCE" ? <LockedSectionCard hideTitle row={sauceSaved} summary={<SauceZebraList rows={sauceDeskRows(board?.sauces ?? [], props.workDate, (live.snapshot?.shortages ?? []).filter((row) => row.status !== "RESTOCKED_RESOLVED").map((row) => row.targetCode))} />} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_3_SAUCE"); } : undefined} /> : <>
         <OpeningSauceCards sauces={board?.sauces ?? []} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} onDone={bump} />
         <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => start(async () => {
           const saved = await confirmStageSectionAction({ branchCode: props.branch, workDate: props.workDate, stageCode: "OPENING", sectionKey: "SEC_3_SAUCE", sectionTitle: "หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์", actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_1", payload: { sauces: (board?.sauces ?? []).map((sauce) => ({ code: sauce.code, name: sauce.nameTh, expiresAt: sauce.expiresAt })) }, ...assist() });
           if (saved.error || !saved.data.ok) toast.error(saved.error || "ยืนยันหมวด 3 ไม่สำเร็จ");
-          else { toast.success("ยืนยันหมวดที่ 3 แล้ว"); void live.refresh(); bump(); }
+          else { toast.success("ยืนยันหมวดที่ 3 แล้ว"); void live.refresh(); bump(); advance(3); }
         })}>💾 บันทึกยืนยันหมวดที่ 3</button>
         </>}
-      </article>
-      <article className="space-y-2">
+      </SectionFold>
+      <SectionFold title="หมวดที่ 4: ตู้แช่เบเกอรี่และตู้ไอศกรีมหน้าร้าน" open={activeSec === 4} status={sectionStatus(sectionDone(4) ? sec4Saved : null)} onToggle={() => setActiveSec((current) => current === 4 ? null : 4)}>
         <DisplayCabinetGrid
+          onlySection={4}
           lines={board?.frontOpeningLines ?? []}
           lots={board?.displayLots ?? []}
           today={props.workDate}
@@ -331,16 +380,34 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
           frontCode={front?.locationCode ?? ""}
           backCode={back?.locationCode ?? ""}
           reopen={reopen}
-          onRevise={canRevise ? (key) => { setReviseReason(""); setReviseKey(key); } : undefined}
-          onDone={() => { setReopen(null); bump(); }}
+          onRevise={canRevise ? (key) => { setReviseReason(""); setReviseKey(key); setActiveSec(key === "SEC_5_MERCH" ? 5 : 4); } : undefined}
+          onDone={(key) => { setReopen(null); bump(); if (key === "SEC_4_BAKERY_ICE") advance(4); }}
         />
-        <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} locations={board?.locations ?? []} onDone={bump} />
-      </article>
-      <article className="space-y-2">
-        <h3 className="font-semibold">หมวดที่ 6: เงินสดตั้งต้นในเก๊ะ</h3>
-        <CashFloatConfirm title={`หมวดที่ 6: เงินสดตั้งต้นในเก๊ะ ${(props.cashFloat && props.cashFloat > 0 ? props.cashFloat : 1200).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท`} sectionKey="SEC_6_CASH_FLOAT" stage="OPENING" expected={props.cashFloat && props.cashFloat > 0 ? props.cashFloat : 1200} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} saved={confirms.find((row) => row.sectionKey === "SEC_6_CASH_FLOAT") ?? null} onDone={bump} />
-      </article>
-      <CleaningSpots title="หมวดที่ 7: ความสะอาดเปิดร้าน" stage="OPENING" spots={board?.openingSpots ?? []} confirmations={confirms} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} onDone={bump} />
+      </SectionFold>
+      <SectionFold title="หมวดที่ 5: ชั้นโชว์ของพรีเมียมหน้าร้าน" open={activeSec === 5} status={sectionStatus(sectionDone(5) ? sec5Saved : null)} onToggle={() => setActiveSec((current) => current === 5 ? null : 5)}>
+        <DisplayCabinetGrid
+          onlySection={5}
+          lines={board?.frontOpeningLines ?? []}
+          lots={board?.displayLots ?? []}
+          today={props.workDate}
+          branch={props.branch}
+          workDate={props.workDate}
+          actorSource={props.actorSource}
+          brand={brand}
+          frontCode={front?.locationCode ?? ""}
+          backCode={back?.locationCode ?? ""}
+          reopen={reopen}
+          onRevise={canRevise ? (key) => { setReviseReason(""); setReviseKey(key); setActiveSec(5); } : undefined}
+          onDone={(key) => { setReopen(null); bump(); if (key === "SEC_5_MERCH") advance(5); }}
+        />
+      </SectionFold>
+      <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} locations={board?.locations ?? []} onDone={bump} />
+      <SectionFold title="หมวดที่ 6: เงินสดตั้งต้นในเก๊ะ" open={activeSec === 6} status={sectionStatus(sectionDone(6) ? cashSaved : null)} onToggle={() => setActiveSec((current) => current === 6 ? null : 6)}>
+        <CashFloatConfirm title={`หมวดที่ 6: เงินสดตั้งต้นในเก๊ะ ${(props.cashFloat && props.cashFloat > 0 ? props.cashFloat : 1200).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท`} sectionKey="SEC_6_CASH_FLOAT" stage="OPENING" expected={props.cashFloat && props.cashFloat > 0 ? props.cashFloat : 1200} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} saved={confirms.find((row) => row.sectionKey === "SEC_6_CASH_FLOAT") ?? null} onDone={() => { bump(); advance(6); }} />
+      </SectionFold>
+      <SectionFold title="หมวดที่ 7: ความสะอาดเปิดร้าน" open={activeSec === 7} status={sectionStatus(sectionDone(7) ? cleanSaved : null, { done: cleanDone, total: dueSpots.length })} onToggle={() => setActiveSec((current) => current === 7 ? null : 7)}>
+        <CleaningSpots title="หมวดที่ 7: ความสะอาดเปิดร้าน" stage="OPENING" spots={board?.openingSpots ?? []} confirmations={confirms} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} onDone={bump} onConfirmed={() => advance(7)} />
+      </SectionFold>
       {reviseKey ? (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center">
           <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-4">
@@ -351,6 +418,8 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
               <button type="button" className="rounded-xl bg-[#DC2626] px-3 py-3 text-sm font-bold text-white" onClick={() => {
                 if (!live.armAssist(reviseReason)) { toast.error("ระบุเหตุผลการเข้าช่วยเหลือ/แก้ไข (อย่างน้อย 3 ตัวอักษร)"); return; }
                 setReopen(reviseKey);
+                const reopenSection = reviseKey === "SEC_1_PREP" ? 1 : reviseKey === "SEC_2_EQUIP" ? 2 : reviseKey === "SEC_3_SAUCE" ? 3 : reviseKey === "SEC_4_BAKERY_ICE" ? 4 : reviseKey === "SEC_5_MERCH" ? 5 : null;
+                if (reopenSection) setActiveSec(reopenSection);
                 setReviseKey(null);
               }}>ยืนยันและแก้ไขหมวดนี้</button>
             </div>
@@ -571,45 +640,74 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
   const { board, error, reload } = useBoard(props.branch, props.workDate, props.actorSource, brand);
   const [confirms, setConfirms] = useState<FnbStageConfirmation[]>([]);
   const [confirmTick, setConfirmTick] = useState(0);
+  const [closeLoaded, setCloseLoaded] = useState(false);
+  const [activeClose, setActiveClose] = useState<number | null>(null);
+  const closeBoot = useRef(false);
   useEffect(() => {
-    void listStageConfirmationsAction(props.branch, props.workDate, "CLOSING", props.actorSource, brand).then((loaded) => setConfirms(loaded.data));
+    void listStageConfirmationsAction(props.branch, props.workDate, "CLOSING", props.actorSource, brand).then((loaded) => {
+      setConfirms(loaded.data);
+      setCloseLoaded(true);
+    });
   }, [props.branch, props.workDate, props.actorSource, brand, confirmTick]);
+  const closeCash = findSection(confirms, ["CLOSE_1_CASH", "SEC_1_CASH_FLOAT"]);
+  const closeClean = findSection(confirms, ["CLOSE_2_CLEANING"]);
+  const closeShowcase = findSection(confirms, ["CLOSE_3_SHOWCASE"]);
+  const closeWaste = findSection(confirms, ["CLOSE_4_WASTE"]);
+  const closeSpotTotal = board?.closingSpots.length ?? 0;
+  const closeSpotDone = (live.snapshot?.cleaningSpotLogs ?? []).filter((row) => row.stageCode === "CLOSING" && row.photoUrls.length > 0).length;
+  function closeDone(no: number): boolean {
+    if (no === 1) return Boolean(closeCash);
+    if (no === 2) return Boolean(closeClean);
+    if (no === 3) return Boolean(closeShowcase);
+    return Boolean(closeWaste);
+  }
+  function advanceClose(from: number) {
+    setActiveClose([1, 2, 3, 4].find((no) => no !== from && !closeDone(no)) ?? null);
+  }
+  useEffect(() => {
+    if (props.warehouseOnly || !closeLoaded || !board || closeBoot.current) return;
+    closeBoot.current = true;
+    setActiveClose([1, 2, 3, 4].find((no) => !closeDone(no)) ?? null);
+  }, [closeLoaded, board, closeCash, closeClean, closeShowcase, closeWaste, props.warehouseOnly]);
   return (
     <section className="space-y-4 rounded-xl border border-red-100 bg-white p-4">
       {props.warehouseOnly ? null : <CoworkerBanner branch={props.branch} workDate={props.workDate} stage="CLOSING" actorSource={props.actorSource} brandLock={brand} reloadToken={confirmTick} />}
       <h2 className="text-lg font-semibold">{props.warehouseOnly ? "รอบนับโกดัง" : "🌙 ช่วงที่ 4 — ปิดร้านและตรวจนับสินค้า"}</h2>
       {error ? <p className="text-sm text-red-700">{error}</p> : null}
-      {props.warehouseOnly ? null : (
-        <article className="space-y-2">
-          <h3 className="font-semibold">หมวดที่ 1 ปิดร้าน: เงินสดคงเหลือติดเก๊ะ</h3>
-          <CashFloatConfirm title="หมวดที่ 1 ปิดร้าน: เงินสดคงเหลือติดเก๊ะ" sectionKey="CLOSE_1_CASH" stage="CLOSING" expected={props.cashFloat && props.cashFloat > 0 ? props.cashFloat : 1200} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} saved={confirms.find((row) => row.sectionKey === "CLOSE_1_CASH" || row.sectionKey === "SEC_1_CASH_FLOAT") ?? null} onDone={() => setConfirmTick((value) => value + 1)} />
-        </article>
-      )}
-      {props.warehouseOnly ? null : <CleaningSpots title={`หมวดที่ 2 ปิดร้าน: ความสะอาดและล้างอุปกรณ์ปิดร้าน (${board?.closingSpots.length ?? 0} จุด)`} stage="CLOSING" spots={board?.closingSpots ?? []} confirmations={confirms} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} onDone={() => setConfirmTick((value) => value + 1)} />}
       {props.warehouseOnly ? <ZoneCountDesk branch={props.branch} workDate={props.workDate} brand={brand || "LUCKY_CUP"} staffName={props.staffName} stage="CLOSING" /> : (
-        <ClosingShowcaseDesk branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brandLock={brand} />
-      )}
-      {props.warehouseOnly ? null : (
-        <article className="space-y-2">
-          <EodWasteBreakdown breakdown={live.snapshot?.eodWaste ?? null} showCost={props.actorSource !== "liff" && live.snapshot?.viewer.canViewCostPrice === true} />
-          <h3 className="font-semibold">หมวดที่ 4 ปิดร้าน: บันทึกเททิ้งเบส JT, BT, MMK, ML และเนื้อผลไม้หั่นเหลือ LEM</h3>
-          <BaseWasteList branch={props.branch} workDate={props.workDate} staffName={props.staffName} onSaved={() => {
-            void confirmStageSectionAction({
-              branchCode: props.branch,
-              workDate: props.workDate,
-              stageCode: "CLOSING",
-              sectionKey: "CLOSE_4_WASTE",
-              sectionTitle: "หมวดที่ 4 ปิดร้าน: บันทึกเททิ้งเบสและผลไม้",
-              actorSource: props.actorSource,
-              brandLock: brand,
-            }).then(() => setConfirmTick((value) => value + 1));
-          }} />
-          <ProduceWasteForm branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} />
-          <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} locations={board?.locations ?? []} onDone={() => { setConfirmTick((value) => value + 1); reload(); }} />
-          {(board?.sauces ?? []).filter((sauce) => sauce.expiresAt && sauce.expiresAt.slice(0, 10) <= props.workDate).map((sauce) => (
-            <p key={sauce.code} className="text-sm text-red-700">{sauce.code} หมดอายุวันนี้ {sauce.sticker}</p>
-          ))}
-        </article>
+        <>
+          <SectionFold title="หมวดที่ 1: เงินสดคงเหลือติดเก๊ะ" open={activeClose === 1} status={sectionStatus(closeDone(1) ? closeCash : null)} onToggle={() => setActiveClose((current) => current === 1 ? null : 1)}>
+            <CashFloatConfirm title="หมวดที่ 1 ปิดร้าน: เงินสดคงเหลือติดเก๊ะ" sectionKey="CLOSE_1_CASH" stage="CLOSING" expected={props.cashFloat && props.cashFloat > 0 ? props.cashFloat : 1200} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} saved={closeCash} onDone={() => { setConfirmTick((value) => value + 1); advanceClose(1); }} />
+          </SectionFold>
+          <SectionFold title="หมวดที่ 2: ความสะอาดปิดร้าน" open={activeClose === 2} status={sectionStatus(closeDone(2) ? closeClean : null, { done: closeSpotDone, total: closeSpotTotal })} onToggle={() => setActiveClose((current) => current === 2 ? null : 2)}>
+            <CleaningSpots title={`หมวดที่ 2 ปิดร้าน: ความสะอาดและล้างอุปกรณ์ปิดร้าน (${closeSpotTotal} จุด)`} stage="CLOSING" spots={board?.closingSpots ?? []} confirmations={confirms} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} onDone={() => setConfirmTick((value) => value + 1)} onConfirmed={() => advanceClose(2)} />
+          </SectionFold>
+          <SectionFold title="หมวดที่ 3: ตรวจนับสินค้าตู้หน้าร้าน" open={activeClose === 3} status={sectionStatus(closeDone(3) ? closeShowcase : null)} onToggle={() => setActiveClose((current) => current === 3 ? null : 3)}>
+            <ClosingShowcaseDesk branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brandLock={brand} onConfirmed={() => { setConfirmTick((value) => value + 1); advanceClose(3); }} />
+          </SectionFold>
+          <SectionFold title="หมวดที่ 4: บันทึกเททิ้งเบสและผลไม้" open={activeClose === 4} status={sectionStatus(closeDone(4) ? closeWaste : null)} onToggle={() => setActiveClose((current) => current === 4 ? null : 4)}>
+            <EodWasteBreakdown breakdown={live.snapshot?.eodWaste ?? null} showCost={props.actorSource !== "liff" && live.snapshot?.viewer.canViewCostPrice === true} />
+            <BaseWasteList branch={props.branch} workDate={props.workDate} staffName={props.staffName} onSaved={() => {
+              void confirmStageSectionAction({
+                branchCode: props.branch,
+                workDate: props.workDate,
+                stageCode: "CLOSING",
+                sectionKey: "CLOSE_4_WASTE",
+                sectionTitle: "หมวดที่ 4 ปิดร้าน: บันทึกเททิ้งเบสและผลไม้",
+                actorSource: props.actorSource,
+                brandLock: brand,
+              }).then((saved) => {
+                setConfirmTick((value) => value + 1);
+                if (!saved.error && saved.data.ok) advanceClose(4);
+              });
+            }} />
+            <ProduceWasteForm branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} />
+            <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} locations={board?.locations ?? []} onDone={() => { setConfirmTick((value) => value + 1); reload(); }} />
+            {(board?.sauces ?? []).filter((sauce) => sauce.expiresAt && sauce.expiresAt.slice(0, 10) <= props.workDate).map((sauce) => (
+              <p key={sauce.code} className="text-sm text-red-700">{sauce.code} หมดอายุวันนี้ {sauce.sticker}</p>
+            ))}
+          </SectionFold>
+        </>
       )}
     </section>
   );

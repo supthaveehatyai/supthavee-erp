@@ -49,7 +49,7 @@ function SlipCapture(props: { label: string; action: string; onFile: (file: File
       <p>{props.label}</p>
       <label className="mt-2 inline-block cursor-pointer rounded-md bg-slate-900 px-3 py-2 text-sm text-white">
         {props.action}
-        <input className="hidden" type="file" accept="image/*" capture="environment" onChange={(event) => {
+        <input className="hidden" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {
           const file = event.target.files?.[0];
           if (file) props.onFile(file);
           event.currentTarget.value = "";

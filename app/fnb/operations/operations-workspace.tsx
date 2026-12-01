@@ -370,7 +370,7 @@ function ShiftForm({
               <Slip name="lineman_gross_amount" label="LineMan" />
               <Slip name="grab_gross_amount" label="GrabFood" />
               <Slip name="webapp_amount" label="Web & App" />
-              <PhotoDrop name="slips" camera label="แนบรูปสลิป POS" />
+              <PhotoDrop name="slips" label="แนบรูปสลิป POS" />
             </div>
           ) : (
             <div className="grid gap-3 md:grid-cols-2">
@@ -395,11 +395,11 @@ function ShiftForm({
             <label className="flex gap-2 text-sm"><input type="radio" checked={deposit === "BANK_DIRECT"} onChange={() => setDeposit("BANK_DIRECT")} />ฝากธนาคาร / ตู้ CDM (ไม่มีค่าธรรมเนียม 0 บาท)</label>
             <label className="flex gap-2 text-sm"><input type="radio" checked={deposit === "SEVEN_ELEVEN"} onChange={() => setDeposit("SEVEN_ELEVEN")} />ฝาก 7-Eleven (ค่าธรรมเนียม 15 บาท — คุณจวงโอนคืนพนักงานวันถัดไป)</label>
             <label className="flex gap-2 text-sm"><input type="radio" checked={deposit === "HOLD_NEXT_SHIFT"} onChange={() => setDeposit("HOLD_NEXT_SHIFT")} />เก็บรอฝากรวมกะถัดไป</label>
-            {deposit === "BANK_DIRECT" ? <div className="grid gap-2 md:grid-cols-2"><input className={field} name="bank_deposit_amount" type="number" step="0.01" placeholder="ยอดฝากธนาคาร" /><PhotoDrop name="bank_slip" camera label="สลิปฝากธนาคาร" /></div> : null}
-            {deposit === "SEVEN_ELEVEN" ? <div className="grid gap-2 md:grid-cols-2"><input className={field} name="seven_eleven_deposit_amount" type="number" step="0.01" placeholder="ยอดฝาก (ไม่หักยอดขาย)" /><input className={field} name="staff_bank_info" placeholder="บัญชีพนักงาน" /><PhotoDrop name="seven_slip" camera label="สลิป 7-Eleven" /></div> : null}
+            {deposit === "BANK_DIRECT" ? <div className="grid gap-2 md:grid-cols-2"><input className={field} name="bank_deposit_amount" type="number" step="0.01" placeholder="ยอดฝากธนาคาร" /><PhotoDrop name="bank_slip" label="สลิปฝากธนาคาร" /></div> : null}
+            {deposit === "SEVEN_ELEVEN" ? <div className="grid gap-2 md:grid-cols-2"><input className={field} name="seven_eleven_deposit_amount" type="number" step="0.01" placeholder="ยอดฝาก (ไม่หักยอดขาย)" /><input className={field} name="staff_bank_info" placeholder="บัญชีพนักงาน" /><PhotoDrop name="seven_slip" label="สลิป 7-Eleven" /></div> : null}
           </div>
           <p className="text-xs text-slate-500">กรอกเฉพาะยอดขายหน้าระบบที่เห็นตอนปิดกะ ส่วนค่า GP/ส่วนต่างที่แพลตฟอร์มตัดหัก ฝ่ายบัญชีจะบันทึกกระทบยอดย้อนหลังเมื่อสรุปยอดช่วงเย็น</p>
-          {current ? <div className="space-y-2"><label className="block text-sm">สาเหตุการแก้ไข *<input className={field} name="edit_reason" required minLength={3} /></label><PhotoDrop name="evidence" camera label="รูปหลักฐานประกอบคำขอแก้ไข (ถ้ามี)" /></div> : null}
+          {current ? <div className="space-y-2"><label className="block text-sm">สาเหตุการแก้ไข *<input className={field} name="edit_reason" required minLength={3} /></label><PhotoDrop name="evidence" label="รูปหลักฐานประกอบคำขอแก้ไข (ถ้ามี)" /></div> : null}
           <SaveButton busy={busy === "close" || busy === "ocr"}>บันทึกปิดกะ</SaveButton>
         </form>
       )}
@@ -545,7 +545,7 @@ export function ReimburseBox(props: { brand: FnbBrandCode; brandLock: FnbBrandCo
       <input className={field} name="vendor_or_purpose" placeholder="ร้านค้า / รายการ" required />
       <input className={field} name="total_amount" type="number" step="0.01" placeholder="ยอดบาท" required />
       <input className={field} name="payee_bank_info" placeholder="บัญชีรับเงิน" />
-      <PhotoDrop name="photos" camera label="รูปบิล" />
+      <PhotoDrop name="photos" label="รูปบิล" />
       <SaveButton busy={busy}>ส่งให้คุณจวง</SaveButton>
     </form>
   );
@@ -580,11 +580,11 @@ async function replaceWithWebp(input: HTMLInputElement) {
   input.files = next.files;
 }
 
-function PhotoDrop({ name, label, camera, onFile }: { name: string; label: string; camera?: boolean; onFile?: (file: File) => void }) {
+function PhotoDrop({ name, label, onFile }: { name: string; label: string; onFile?: (file: File) => void }) {
   return (
     <label className="block rounded-lg border border-dashed border-red-200 p-3 text-sm" onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const file = event.dataTransfer.files?.[0]; if (file && onFile) void compressToWebpBlob(file).then((blob) => onFile(new File([blob], "photo.jpg", { type: "image/jpeg" }))); }}>
       {label}
-      <input className="mt-2 block w-full text-base" name={name} type="file" accept="image/*" capture={camera ? "environment" : undefined} multiple={name === "photos" || name === "slips"} onChange={(event) => {
+      <input className="mt-2 block w-full text-base" name={name} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple={name === "photos" || name === "slips"} onChange={(event) => {
         const input = event.currentTarget;
         void replaceWithWebp(input).then(() => { const file = input.files?.[0]; if (file && onFile) onFile(file); });
       }} />

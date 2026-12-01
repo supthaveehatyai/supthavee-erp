@@ -186,7 +186,8 @@ export function DisplayCabinetGrid(props: {
   backCode: string;
   reopen?: string | null;
   onRevise?: (sectionKey: string) => void;
-  onDone: () => void;
+  onDone: (sectionKey?: string) => void;
+  onlySection?: 4 | 5;
 }) {
   const live = useLiveBranch();
   const dirty = useRef(new Set<string>());
@@ -312,7 +313,7 @@ export function DisplayCabinetGrid(props: {
     toast.success(key === "SEC_4_BAKERY_ICE" ? "บันทึกยืนยันหมวดที่ 4 แล้ว" : "บันทึกยืนยันหมวดที่ 5 แล้ว");
     lines.forEach((line) => dirty.current.delete(line.itemId));
     void live.refresh();
-    props.onDone();
+    props.onDone(key);
   }
   const stock = live.snapshot?.zoneStockCounts ?? [];
   function shownItems(row: FnbStageConfirmation | null, lines: FnbZoneCountLine[]): CountItem[] {
@@ -347,10 +348,12 @@ export function DisplayCabinetGrid(props: {
   }
   const sec4Items = shownItems(sec4, bakeryIce);
   const sec5Items = shownItems(sec5, merch);
+  const show4 = props.onlySection !== 5;
+  const show5 = props.onlySection !== 4;
   return (
     <div className="space-y-4">
-      <article className="space-y-2 rounded-xl border p-3">
-        <h3 className="font-semibold">หมวดที่ 4: ตู้แช่เบเกอรี่และตู้ไอศกรีมหน้าร้าน</h3>
+      {show4 ? <article className="space-y-2 rounded-xl border p-3">
+        {props.onlySection ? null : <h3 className="font-semibold">หมวดที่ 4: ตู้แช่เบเกอรี่และตู้ไอศกรีมหน้าร้าน</h3>}
         {sec4 && props.reopen !== "SEC_4_BAKERY_ICE" ? (
           <CountLockedCard sectionNo={4} row={sec4} items={sec4Items.length ? sec4Items : stockItems(stock, bakeryIce)} groups={familyBlocks(sec4Items.length ? sec4Items : stockItems(stock, bakeryIce), bakeryIce)} onRevise={props.onRevise ? () => props.onRevise?.("SEC_4_BAKERY_ICE") : undefined} />
         ) : (
@@ -363,9 +366,9 @@ export function DisplayCabinetGrid(props: {
             {bakeryIce.some((line) => dirty.current.has(line.itemId)) ? <UnsavedDraftBar sectionNo={4} /> : null}
           </>
         )}
-      </article>
-      <article className="space-y-2 rounded-xl border p-3">
-        <h3 className="font-semibold">หมวดที่ 5: ชั้นโชว์ของพรีเมียมหน้าร้าน</h3>
+      </article> : null}
+      {show5 ? <article className="space-y-2 rounded-xl border p-3">
+        {props.onlySection ? null : <h3 className="font-semibold">หมวดที่ 5: ชั้นโชว์ของพรีเมียมหน้าร้าน</h3>}
         {sec5 && props.reopen !== "SEC_5_MERCH" ? (
           <CountLockedCard sectionNo={5} row={sec5} items={sec5Items.length ? sec5Items : stockItems(stock, merch)} onRevise={props.onRevise ? () => props.onRevise?.("SEC_5_MERCH") : undefined} />
         ) : (
@@ -375,7 +378,7 @@ export function DisplayCabinetGrid(props: {
             {merch.some((line) => dirty.current.has(line.itemId)) ? <UnsavedDraftBar sectionNo={5} /> : null}
           </>
         )}
-      </article>
+      </article> : null}
     </div>
   );
 }

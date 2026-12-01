@@ -1,59 +1,90 @@
-function isPdf(file: Blob): boolean {
-  if (file.type === "application/pdf") return true;
-  return file instanceof File && file.name.toLowerCase().endsWith(".pdf");
+export type FnbPhotoUploadOptions = {
+  signal?: AbortSignal;
+  stage?: string;
+  taskKey?: string;
+  staffName?: string;
+  enforceFreshness?: boolean;
+  assisted?: boolean;
+};
+
+type UploadedPhoto = { publicUrl: string; serverTimeISO: string; capturedAtISO?: string | null };
+
+function optionsOf(opts?: AbortSignal | FnbPhotoUploadOptions): FnbPhotoUploadOptions {
+  if (!opts) return {};
+  if (typeof AbortSignal !== "undefined" && opts instanceof AbortSignal) return { signal: opts };
+  return opts as FnbPhotoUploadOptions;
 }
 
-function loadImage(file: Blob): Promise<HTMLImageElement> {
-  const url = URL.createObjectURL(file);
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve(image);
-    };
-    image.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error("อ่านรูปไม่สำเร็จ"));
-    };
-    image.src = url;
-  });
+async function readJson(response: Response): Promise<UploadedPhoto & { ok?: boolean; error?: string; signedUrl?: string; tempPath?: string }> {
+  return response.json().catch(() => ({})) as Promise<UploadedPhoto & { ok?: boolean; error?: string; signedUrl?: string; tempPath?: string }>;
 }
 
-export async function compressToJpegBlob(fileOrBlob: Blob, options?: { maxEdge?: number; quality?: number }): Promise<Blob> {
-  if (isPdf(fileOrBlob)) return fileOrBlob;
-  const maxEdge = options?.maxEdge ?? 1080;
-  const quality = options?.quality ?? 0.78;
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d");
-  try {
-    const image = await loadImage(fileOrBlob);
-    const scale = Math.min(1, maxEdge / Math.max(image.naturalWidth, image.naturalHeight, 1));
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    if (!ctx) throw new Error("บีบอัดรูปไม่สำเร็จ");
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-    if (!blob) throw new Error("บีบอัดรูปไม่สำเร็จ");
-    return blob;
-  } finally {
-    ctx?.clearRect(0, 0, canvas.width, canvas.height);
-    canvas.width = 0;
-    canvas.height = 0;
-  }
-}
-
-export async function compressToWebpBlob(fileOrBlob: Blob, options?: { maxEdge?: number; quality?: number }): Promise<Blob> {
-  return compressToJpegBlob(fileOrBlob, options);
-}
-
-export async function uploadFnbWebpPhoto(file: Blob, branchCode: string, signal?: AbortSignal): Promise<{ publicUrl: string; serverTimeISO: string }> {
-  const prepared = isPdf(file) || file.type === "image/jpeg" ? file : await compressToJpegBlob(file);
+async function uploadByForm(file: Blob, branchCode: string, options: FnbPhotoUploadOptions): Promise<UploadedPhoto> {
   const body = new FormData();
-  const name = prepared.type === "application/pdf" ? "document.pdf" : "capture.jpg";
-  body.set("file", new File([prepared], name, { type: prepared.type === "application/pdf" ? "application/pdf" : "image/jpeg" }));
+  const name = file.type === "application/pdf" ? "document.pdf" : "capture.jpg";
+  const type = file.type || "image/jpeg";
+  body.set("file", file instanceof File ? file : new File([file], name, { type }));
   body.set("branchCode", branchCode);
-  const response = await fetch("/api/fnb/upload-photo", { method: "POST", body, signal });
-  const data = await response.json().catch(() => ({})) as { ok?: boolean; publicUrl?: string; error?: string; serverTimeISO?: string };
+  body.set("stage", options.stage || "");
+  body.set("taskKey", options.taskKey || "");
+  body.set("staffName", options.staffName || "");
+  body.set("fileLastModified", String(file instanceof File ? file.lastModified : Date.now()));
+  body.set("enforceFreshness", options.enforceFreshness ? "1" : "0");
+  body.set("assisted", options.assisted ? "1" : "0");
+  const response = await fetch("/api/fnb/upload-photo", { method: "POST", body, signal: options.signal });
+  const data = await readJson(response);
   if (!response.ok || !data.ok || !data.publicUrl) throw new Error(data.error || "อัปโหลดรูปไม่สำเร็จ");
-  return { publicUrl: data.publicUrl, serverTimeISO: data.serverTimeISO || new Date().toISOString() };
+  return { publicUrl: data.publicUrl, serverTimeISO: data.serverTimeISO || new Date().toISOString(), capturedAtISO: data.capturedAtISO };
+}
+
+export async function compressToWebpBlob(fileOrBlob: Blob): Promise<Blob> {
+  return fileOrBlob;
+}
+
+export async function compressToJpegBlob(fileOrBlob: Blob): Promise<Blob> {
+  return fileOrBlob;
+}
+
+export async function uploadFnbWebpPhoto(file: Blob, branchCode: string, opts?: AbortSignal | FnbPhotoUploadOptions): Promise<UploadedPhoto> {
+  const options = optionsOf(opts);
+  let sent = false;
+  try {
+    const presign = await fetch("/api/fnb/upload-photo/presign", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ branchCode }),
+      signal: options.signal,
+    });
+    const ticket = await readJson(presign);
+    if (!presign.ok || !ticket.ok || !ticket.signedUrl || !ticket.tempPath) throw new Error(ticket.error || "ขอลิงก์อัปโหลดไม่สำเร็จ");
+    const put = await fetch(ticket.signedUrl, {
+      method: "PUT",
+      headers: { "Content-Type": file.type || "image/jpeg", "x-upsert": "true" },
+      body: file,
+      signal: options.signal,
+    });
+    if (!put.ok) throw new Error("อัปโหลดไฟล์ไม่สำเร็จ");
+    sent = true;
+    const finalized = await fetch("/api/fnb/upload-photo/finalize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tempPath: ticket.tempPath,
+        branchCode,
+        stage: options.stage || "",
+        taskKey: options.taskKey || "",
+        staffName: options.staffName || "",
+        fileLastModified: file instanceof File ? file.lastModified : Date.now(),
+        enforceFreshness: options.enforceFreshness === true,
+        assisted: options.assisted === true,
+      }),
+      signal: options.signal,
+    });
+    const data = await readJson(finalized);
+    if (!finalized.ok || !data.ok || !data.publicUrl) throw new Error(data.error || "ตรวจรูปไม่สำเร็จ");
+    return { publicUrl: data.publicUrl, serverTimeISO: data.serverTimeISO || new Date().toISOString(), capturedAtISO: data.capturedAtISO };
+  } catch (error) {
+    if (sent || file.size > 4_000_000) throw error instanceof Error ? error : new Error("อัปโหลดรูปไม่สำเร็จ");
+    return uploadByForm(file, branchCode, options);
+  }
 }

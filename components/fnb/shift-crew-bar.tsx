@@ -32,7 +32,9 @@ export function CrewLockedFieldset({ monthLocked, children }: { monthLocked: boo
   const roster = live.snapshot?.rosters.find((item) => item.shiftSlot === live.shiftSlot);
   const fullForMe = Boolean(roster && roster.members.length >= roster.maxSeats && !inCrew);
   const superAdminWaiting = live.snapshot?.viewer.isSuperAdmin === true && !inCrew && !live.assistArmed;
-  return <fieldset disabled={monthLocked || (fullForMe && !live.assistArmed) || superAdminWaiting} className="min-w-0 space-y-4 border-0 p-0 disabled:opacity-70">{children}</fieldset>;
+  const isLocked = monthLocked || (fullForMe && !live.assistArmed) || superAdminWaiting;
+  if (!isLocked) return <div className="min-w-0 space-y-4">{children}</div>;
+  return <fieldset disabled className="min-w-0 space-y-4 border-0 p-0 opacity-70">{children}</fieldset>;
 }
 
 export function useLiveBranch(): LiveValue {

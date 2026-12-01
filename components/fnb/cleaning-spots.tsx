@@ -28,6 +28,7 @@ export function AtomicCleaningChecklist(props: {
   brand: string;
   staffName: string;
   onDone: () => void;
+  onConfirmed?: () => void;
 }) {
   const live = useLiveBranch();
   const sectionKey = props.stage === "OPENING" ? "SEC_7_CLEANING" : "CLOSE_2_CLEANING";
@@ -145,6 +146,7 @@ export function AtomicCleaningChecklist(props: {
     setEditing(false);
     void live.refresh();
     props.onDone();
+    props.onConfirmed?.();
   }
   function openCamera(spot: FnbCleaningSpot) {
     activeSpotRef.current = spot;
@@ -157,41 +159,19 @@ export function AtomicCleaningChecklist(props: {
     const spot = activeSpotRef.current;
     if (!file || !spot) { releaseFnbCameraBusy(4_000); return; }
     const assisted = document.documentElement.dataset.fnbAssisted === "1";
-    if (!assisted && file.lastModified > 0 && Date.now() - file.lastModified > 300_000) {
-      releaseFnbCameraBusy(4_000);
-      toast.error("กรุณาถ่ายรูปสดจากกล้อง ณ ปัจจุบัน ห้ามเลือกรูปเก่าในเครื่อง");
-      return;
-    }
     setUploadingId(spot.id);
-    const canvas = document.createElement("canvas");
-    const ctx = canvas.getContext("2d");
-    let bitmap: ImageBitmap | null = null;
     try {
-      try { bitmap = await createImageBitmap(file, { resizeWidth: 960, resizeQuality: "medium" }); }
-      catch { bitmap = await createImageBitmap(file); }
-      const scale = Math.min(1, 960 / Math.max(bitmap.width, bitmap.height, 1));
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      if (!ctx) throw new Error("เตรียมภาพไม่สำเร็จ");
-      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      bitmap.close();
-      bitmap = null;
-      const stamped = new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
-      ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
-      ctx.fillRect(0, canvas.height - 36, canvas.width, 36);
-      ctx.fillStyle = "#ffffff";
-      ctx.font = "14px sans-serif";
-      ctx.fillText(`${stamped} | ${props.branch} | ${props.staffName || "-"} | ${spot.spotNameTh}`.slice(0, 90), 8, canvas.height - 12);
-      const jpeg = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("บันทึกรูปไม่สำเร็จ")), "image/jpeg", 0.76));
-      const uploaded = await uploadFnbWebpPhoto(jpeg, props.branch);
+      const uploaded = await uploadFnbWebpPhoto(file, props.branch, {
+        stage: props.stage,
+        taskKey: spot.id,
+        staffName: props.staffName,
+        enforceFreshness: true,
+        assisted,
+      });
       await persist(spot, flagOf(spot), uploaded.publicUrl);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "อัปโหลดรูปไม่สำเร็จ");
     } finally {
-      bitmap?.close();
-      ctx?.clearRect(0, 0, canvas.width, canvas.height);
-      canvas.width = 0;
-      canvas.height = 0;
       setUploadingId("");
       releaseFnbCameraBusy(4_000);
     }
@@ -207,7 +187,7 @@ export function AtomicCleaningChecklist(props: {
         <>
           {due.length === 0 ? <p className="text-sm text-slate-500">สาขานี้ยังไม่มีจุดความสะอาดที่ถึงรอบวันนี้ — เพิ่มได้ที่ตั้งค่า SOP</p> : null}
           <p className="text-sm font-medium">ถ่ายแล้ว {doneCount} / {due.length} จุด</p>
-          <input ref={inputRef} type="file" accept="image/*" capture="environment" className="sr-only" onChange={(event) => { void onSharedCapture(event); }} />
+          <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => { void onSharedCapture(event); }} />
           {due.map((spot) => {
             const saved = logOf(spot.id);
             const photo = photoOf(spot);
@@ -236,7 +216,7 @@ export function AtomicCleaningChecklist(props: {
                   <button type="button" className={`rounded-full px-2 py-1 ${flag === "ISSUE_REPORTED" ? "bg-amber-600 text-white" : "bg-white"}`} onClick={() => { setStatus((current) => ({ ...current, [spot.id]: "ISSUE_REPORTED" })); if (photo) void persist(spot, "ISSUE_REPORTED", photo); }}>⚠️ พบจุดชำรุด/แจ้งซ่อม</button>
                 </div>
                 {photo && expandedSpotId === spot.id ? <img src={photo} alt="" loading="lazy" decoding="async" className="mt-2 h-24 w-24 rounded object-cover" /> : null}
-                <button type="button" className="mt-2 rounded-xl bg-slate-900 px-3 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={uploading} onClick={() => openCamera(spot)}>{uploading ? "⏳ กำลังอัปโหลดและบันทึกจุดนี้..." : "📸 เปิดกล้องถ่ายรูปสด"}</button>
+                <button type="button" className="mt-2 rounded-xl bg-slate-900 px-3 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={uploading} onClick={() => openCamera(spot)}>{uploading ? "⏳ กำลังอัปโหลดและบันทึกจุดนี้..." : "📷 ถ่ายรูป / เลือกรูปจุดนี้"}</button>
               </div>
             );
           })}
