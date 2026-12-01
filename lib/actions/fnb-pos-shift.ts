@@ -2,6 +2,7 @@
 
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { verifyShiftWriteAccess } from "@/lib/fnb/shift-guard";
+import { signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
@@ -231,7 +232,7 @@ export async function submitPosShiftAction(input: {
     });
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกปิดกะไม่สำเร็จ");
     const db = schemaAdmin().schema("fnb");
-    const existing = await db.from("shift_closings").select("id").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_type", input.shiftType).limit(1);
+    const existing = await db.from("shift_closings").select("id,report_attachments_json").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_type", input.shiftType).limit(1);
     const id = text(asRows(existing.data)[0]?.id);
     if (!id) return result({ ok: false }, "ยังไม่พบแถวปิดกะหลังบันทึก");
     const maker = input.makerEmployeeId ? asRows((await db.from("employees").select("id,nickname,full_name_th").eq("id", input.makerEmployeeId).limit(1)).data)[0] : null;
@@ -246,7 +247,13 @@ export async function submitPosShiftAction(input: {
       slip_photo_urls: input.photos.pos,
       pos_menu_slip_urls: input.photos.menu,
       menu_slip_image_urls: input.photos.menu,
-      report_attachments_json: { lineman: input.photos.lineman, grab: input.photos.grab },
+      report_attachments_json: {
+        lineman: input.photos.lineman,
+        grab: input.photos.grab,
+        supplemental: Array.isArray((asRows(existing.data)[0]?.report_attachments_json as { supplemental?: unknown } | null)?.supplemental)
+          ? (asRows(existing.data)[0]?.report_attachments_json as { supplemental?: unknown }).supplemental
+          : [],
+      },
       lineman_report_urls: input.photos.lineman,
       grab_report_urls: input.photos.grab,
       seven_eleven_slip_url: input.shiftType === "AFTERNOON" ? (input.photos.seven[0] || null) : null,
@@ -320,13 +327,20 @@ export async function submitPosShiftAction(input: {
   }
 }
 
-export async function loadCurrentShiftDeskAction(branchCode: string, workDate: string, shiftType: string): Promise<FnbActionResult<{ id: string; status: string; makerName: string; makerEmployeeId: string; checkerName: string; checkerMethod: string; net: number; keyed: number; footer: number } | null>> {
+async function signedShots(value: unknown): Promise<{ url: string; previewUrl: string }[]> {
+  const list = Array.isArray(value) ? value.map((item) => text(item)).filter(Boolean) : text(value) ? [text(value)] : [];
+  return Promise.all(list.map(async (url) => ({ url, previewUrl: await signFnbOperationsPhoto(url) })));
+}
+
+export async function loadCurrentShiftDeskAction(branchCode: string, workDate: string, shiftType: string): Promise<FnbActionResult<{ id: string; status: string; makerName: string; makerEmployeeId: string; checkerName: string; checkerMethod: string; net: number; keyed: number; footer: number; photos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[]; lineman: { url: string; previewUrl: string }[]; grab: { url: string; previewUrl: string }[]; seven: { url: string; previewUrl: string }[] }; supplemental: { slot: string; url: string; previewUrl: string; reason: string; addedBy: string; addedAt: string }[] } | null>> {
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result(null, access.error);
-    const listed = await schemaAdmin().schema("fnb").from("shift_closings").select("id,verification_status,maker_name,maker_employee_id,checker_name,checker_method,net_sales_inc_vat,keyed_menu_total_qty,pos_slip_footer_total_qty").eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", shiftType).limit(1);
+    const listed = await schemaAdmin().schema("fnb").from("shift_closings").select("id,verification_status,maker_name,maker_employee_id,checker_name,checker_method,net_sales_inc_vat,keyed_menu_total_qty,pos_slip_footer_total_qty,slip_image_urls,pos_menu_slip_urls,lineman_report_urls,grab_report_urls,seven_eleven_slip_url,report_attachments_json").eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", shiftType).limit(1);
     const row = asRows(listed.data)[0];
     if (!row) return result(null);
+    const attachments = row.report_attachments_json && typeof row.report_attachments_json === "object" ? row.report_attachments_json as { lineman?: unknown; grab?: unknown; supplemental?: unknown } : {};
+    const extras = Array.isArray(attachments.supplemental) ? attachments.supplemental : [];
     return result({
       id: text(row.id),
       status: text(row.verification_status),
@@ -337,9 +351,68 @@ export async function loadCurrentShiftDeskAction(branchCode: string, workDate: s
       net: num(row.net_sales_inc_vat),
       keyed: num(row.keyed_menu_total_qty),
       footer: num(row.pos_slip_footer_total_qty),
+      photos: {
+        pos: await signedShots(row.slip_image_urls),
+        menu: await signedShots(row.pos_menu_slip_urls),
+        lineman: await signedShots(row.lineman_report_urls || attachments.lineman),
+        grab: await signedShots(row.grab_report_urls || attachments.grab),
+        seven: await signedShots(row.seven_eleven_slip_url),
+      },
+      supplemental: await Promise.all(extras.map(async (item) => {
+        const rec = item && typeof item === "object" ? item as Record<string, unknown> : {};
+        const url = text(rec.url);
+        return { slot: text(rec.slot), url, previewUrl: url ? await signFnbOperationsPhoto(url) : "", reason: text(rec.reason), addedBy: text(rec.addedBy), addedAt: text(rec.addedAt) };
+      })),
     });
   } catch (error) {
     return caught(null, error, "อ่านสถานะกะไม่สำเร็จ");
+  }
+}
+
+export async function withdrawShiftToDraftAction(input: { branchCode: string; workDate: string; shiftType: "MORNING" | "AFTERNOON" }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result({ ok: false }, access.error);
+    const db = schemaAdmin().schema("fnb");
+    const closing = await db.from("shift_closings").select("id,verification_status,maker_employee_id,submitted_by_user_id").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_type", input.shiftType).limit(1);
+    const row = asRows(closing.data)[0];
+    if (!row) return result({ ok: false }, "ไม่พบยอดกะ");
+    const status = text(row.verification_status);
+    if (status !== "PENDING_CO_WORKER" && status !== "PENDING_MANAGER_SOLO") return result({ ok: false }, "ดึงกลับได้เฉพาะยอดที่ยังรอตรวจทาน");
+    const me = asRows((await db.from("employees").select("id").eq("user_id", access.userId).limit(1)).data)[0];
+    const manager = access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER";
+    const maker = text(me?.id) === text(row.maker_employee_id) || access.userId === text(row.submitted_by_user_id);
+    if (!manager && !maker) return result({ ok: false }, "เฉพาะผู้คีย์กะนี้หรือผู้จัดการดึงกลับมาแก้ไขได้");
+    const updated = await db.from("shift_closings").update({ verification_status: "DRAFT" }).eq("id", text(row.id));
+    if (updated.error) return fail({ ok: false }, updated.error, "ดึงกลับมาแก้ไขไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "ดึงกลับมาแก้ไขไม่สำเร็จ");
+  }
+}
+
+export async function appendVerifiedShiftPhotoAction(input: { branchCode: string; workDate: string; shiftType: "MORNING" | "AFTERNOON"; slot: string; url: string; reason: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result({ ok: false }, access.error);
+    if (input.reason.trim().length < 4) return result({ ok: false }, "ระบุเหตุผลอย่างน้อย 4 ตัวอักษร");
+    if (!["pos", "menu", "lineman", "grab", "seven"].includes(input.slot) || !input.url.startsWith("http")) return result({ ok: false }, "เลือกหมวดสลิปและแนบรูปให้ครบ");
+    const db = schemaAdmin().schema("fnb");
+    const closing = await db.from("shift_closings").select("id,verification_status,report_attachments_json").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_type", input.shiftType).limit(1);
+    const row = asRows(closing.data)[0];
+    if (!row || text(row.verification_status) !== "VERIFIED_BY_CO_WORKER") return result({ ok: false }, "แนบเพิ่มได้หลังคู่กะอนุมัติแล้วเท่านั้น");
+    const current = row.report_attachments_json && typeof row.report_attachments_json === "object" ? row.report_attachments_json as Record<string, unknown> : {};
+    const supplemental = Array.isArray(current.supplemental) ? current.supplemental : [];
+    const updated = await db.from("shift_closings").update({
+      report_attachments_json: {
+        ...current,
+        supplemental: [...supplemental, { slot: input.slot, url: input.url, reason: input.reason.trim(), addedBy: access.displayActorName, addedAt: new Date().toISOString() }],
+      },
+    }).eq("id", text(row.id));
+    if (updated.error) return fail({ ok: false }, updated.error, "แนบรูปเพิ่มไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "แนบรูปเพิ่มไม่สำเร็จ");
   }
 }
 

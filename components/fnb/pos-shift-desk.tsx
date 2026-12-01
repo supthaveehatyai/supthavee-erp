@@ -2,13 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { blockWindowFileDrop, fileToWebp } from "@/lib/fnb/client-webp";
+import { blockWindowFileDrop } from "@/lib/fnb/client-webp";
+import { PhotoAttachmentSlot, type FnbPhotoShot } from "@/components/fnb/photo-attachment-slot";
 import { ShiftIncidentBlock } from "@/components/fnb/shift-incident-block";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { useCrossShiftLocked } from "@/components/fnb/shift-write-lock";
 import { MenuProposalBanner, StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
 import { acknowledgeMorningCashHandoverAction, resubmitMorningDrawerAction, returnMorningCashForFixAction } from "@/lib/actions/fnb-shift-handover";
-import { listPosAliasDeskAction, listPosSlipCatalogAction, listShiftCheckersAction, loadCurrentShiftDeskAction, loadMorningShiftFiguresAction, queueUnmappedMenuAction, returnShiftForEditAction, submitPosShiftAction, verifyShiftByPinAction, verifyShiftBySessionAction } from "@/lib/actions/fnb-pos-shift";
+import { appendVerifiedShiftPhotoAction, listPosAliasDeskAction, listPosSlipCatalogAction, listShiftCheckersAction, loadCurrentShiftDeskAction, loadMorningShiftFiguresAction, queueUnmappedMenuAction, returnShiftForEditAction, submitPosShiftAction, verifyShiftByPinAction, verifyShiftBySessionAction, withdrawShiftToDraftAction } from "@/lib/actions/fnb-pos-shift";
 import type { FnbBrandCode } from "@/types/fnb";
 
 type Catalog = Awaited<ReturnType<typeof listPosSlipCatalogAction>>["data"];
@@ -22,16 +23,7 @@ const photoSlots = [
   ["seven", "รูปสลิปฝากเงิน 7-Eleven"],
 ] as const;
 
-async function uploadWebp(file: File, branch: string): Promise<string> {
-  const webp = await fileToWebp(file);
-  const body = new FormData();
-  body.set("file", new File([webp.blob], "slip.jpg", { type: "image/jpeg" }));
-  body.set("branchCode", branch);
-  const response = await fetch("/api/fnb/upload-photo", { method: "POST", body });
-  const data = await response.json() as { publicUrl?: string; error?: string };
-  if (!response.ok || !data.publicUrl) throw new Error(data.error || "อัปโหลดรูปไม่สำเร็จ");
-  return data.publicUrl;
-}
+const emptyShots = { pos: [] as FnbPhotoShot[], menu: [] as FnbPhotoShot[], lineman: [] as FnbPhotoShot[], grab: [] as FnbPhotoShot[], seven: [] as FnbPhotoShot[] };
 
 export function PosShiftDesk(props: { branch: string; workDate: string; brand: string; shiftType: "MORNING" | "AFTERNOON"; staffName: string; actorSource?: "desktop" | "liff"; cashFloat?: number }) {
   const [catalog, setCatalog] = useState<Catalog>({ categories: [], rows: [] });
@@ -42,7 +34,11 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const [makerId, setMakerId] = useState("");
   const [query, setQuery] = useState("");
   const [qty, setQty] = useState<Record<string, Qty>>({});
-  const [photos, setPhotos] = useState<Record<string, string[]>>({});
+  const [photos, setPhotos] = useState(emptyShots);
+  const [extraSlot, setExtraSlot] = useState("pos");
+  const [extraShot, setExtraShot] = useState<FnbPhotoShot[]>([]);
+  const [extraReason, setExtraReason] = useState("");
+  const [extraOpen, setExtraOpen] = useState(false);
   const [money, setMoney] = useState({ orders: "", gross: "", free: "", instant: "", online: "", gap: "", net: "", cash: "", qr: "", lineman: "", grab: "", webapp: "", reason: "", footer: "" });
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [checkerId, setCheckerId] = useState("");
@@ -68,7 +64,10 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   useEffect(() => blockWindowFileDrop(), []);
   useEffect(() => {
     void listPosSlipCatalogAction(props.brand).then((loaded) => setCatalog(loaded.data));
-    void loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType).then((loaded) => setDesk(loaded.data));
+    void loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType).then((loaded) => {
+      setDesk(loaded.data);
+      if (loaded.data?.photos) setPhotos(loaded.data.photos);
+    });
     if (props.shiftType === "AFTERNOON") void loadMorningShiftFiguresAction(props.branch, props.workDate).then((loaded) => setMorning(loaded.data));
   }, [props.brand, props.branch, props.workDate, props.shiftType]);
   useEffect(() => {
@@ -86,14 +85,6 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
     const prior = fullDay ? morning?.lines.find((line) => line.key === row.key) : undefined;
     return sum + Math.max(0, number(qty[row.key]?.r || "") - (prior?.qtyR || 0)) + Math.max(0, number(qty[row.key]?.l || "") - (prior?.qtyL || 0));
   }, 0), [catalog.rows, fullDay, morning, qty]);
-  async function addPhoto(slot: string, file: File) {
-    try {
-      const url = await uploadWebp(file, props.branch);
-      setPhotos((current) => ({ ...current, [slot]: [...(current[slot] || []), url] }));
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "อัปโหลดรูปไม่สำเร็จ");
-    }
-  }
   const actualDrawer = Number(drawer) || 0;
   const drawerBaseline = props.shiftType === "AFTERNOON"
     ? (morningClose && morningClose.handoverCounted > 0 ? morningClose.handoverCounted : (morningClose?.actualDrawer || morningClose?.drawerTotal || float))
@@ -144,7 +135,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       supervisorOverride: live.assistArmed,
       footerQty: number(money.footer),
       lines: catalog.rows.map((row) => ({ key: row.key, label: row.label, menuIdR: row.menuIdR, menuIdL: row.menuIdL, itemId: row.itemId, qtyR: number(qty[row.key]?.r || ""), qtyL: number(qty[row.key]?.l || ""), categoryCode: row.categoryCode, categoryName: catalog.categories.find((category) => category.code === row.categoryCode)?.name || "" })),
-      photos: { pos: photos.pos || [], menu: photos.menu || [], lineman: photos.lineman || [], grab: photos.grab || [], seven: photos.seven || [] },
+      photos: { pos: photos.pos.map((shot) => shot.url), menu: photos.menu.map((shot) => shot.url), lineman: photos.lineman.map((shot) => shot.url), grab: photos.grab.map((shot) => shot.url), seven: photos.seven.map((shot) => shot.url) },
       mode,
       makerEmployeeId: makerId,
       brandCode: props.brand,
@@ -159,6 +150,9 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
     setDesk(loaded.data);
   }
   const pending = desk?.status === "PENDING_CO_WORKER";
+  const photoEditable = !crossLocked && (!desk || desk.status === "DRAFT" || desk.status === "RETURNED_FOR_EDIT" || desk.status === "REJECTED_NEEDS_FIX" || desk.status === "");
+  const photoPending = desk?.status === "PENDING_CO_WORKER" || desk?.status === "PENDING_MANAGER_SOLO";
+  const photoVerified = desk?.status === "VERIFIED_BY_CO_WORKER";
   const senderName = morningClose?.makerName || morningClose?.staffName || "กะเช้า";
   const receiverName = morningClose?.handoverAcceptedByName || "";
   return (
@@ -199,12 +193,27 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       <MakerSelect branch={props.branch} shift={props.shiftType === "MORNING" ? "SHIFT_1" : "SHIFT_2"} value={makerId} onChange={setMakerId} />
       <div className="grid gap-2">
         {photoSlots.filter(([slot]) => props.shiftType === "AFTERNOON" || slot !== "seven").map(([slot, label]) => (
-          <label key={slot} className="rounded-lg border border-dashed p-3 text-sm" onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const file = event.dataTransfer.files[0]; if (file) void addPhoto(slot, file); }}>
-            {label} ({(photos[slot] || []).length} รูป)
-            <input className="mt-1 block text-base" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void addPhoto(slot, file); }} />
-            <span className="mt-1 flex gap-1">{(photos[slot] || []).map((url) => <a key={url} href={url} target="_blank" rel="noreferrer"><img src={url} alt="" className="h-12 w-12 rounded object-cover" /></a>)}</span>
-          </label>
+          <PhotoAttachmentSlot key={slot} label={label} branchCode={props.branch} multiple editable={photoEditable} shots={photos[slot]} onChange={(shots) => setPhotos((current) => ({ ...current, [slot]: shots }))} />
         ))}
+        {(desk?.supplemental ?? []).map((item) => (
+          <p key={`${item.url}-${item.addedAt}`} className="text-xs text-slate-600">แนบเพิ่มหลังอนุมัติ ({item.slot}) เหตุผล: {item.reason}</p>
+        ))}
+        {photoPending ? <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => { void withdrawShiftToDraftAction({ branchCode: props.branch, workDate: props.workDate, shiftType: props.shiftType }).then(async (saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "ดึงกลับไม่สำเร็จ"); else { toast.success("ดึงกลับมาแก้ไขแล้ว"); setDesk((await loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType)).data); } }); }}>↩️ ดึงกลับมาแก้ไขรูปสลิป / ตัวเลข (ก่อนคู่กะอนุมัติ)</button> : null}
+        {photoVerified ? (
+          <div className="space-y-2">
+            <button type="button" className="text-sm underline" onClick={() => setExtraOpen((current) => !current)}>➕ แนบรูปสลิปที่ตกหล่นเพิ่มเติม (พร้อมระบุเหตุผล)</button>
+            {extraOpen ? (
+              <div className="space-y-2 rounded-lg border p-3">
+                <select className="h-10 w-full rounded-md border px-2" value={extraSlot} onChange={(event) => setExtraSlot(event.target.value)}>
+                  {photoSlots.filter(([slot]) => props.shiftType === "AFTERNOON" || slot !== "seven").map(([slot, label]) => <option key={slot} value={slot}>{label}</option>)}
+                </select>
+                <PhotoAttachmentSlot label="รูปที่ตกหล่น" branchCode={props.branch} editable shots={extraShot} onChange={setExtraShot} />
+                <input className="h-10 w-full rounded-md border px-2 text-base" placeholder="เหตุผลอย่างน้อย 4 ตัวอักษร" value={extraReason} onChange={(event) => setExtraReason(event.target.value)} />
+                <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" onClick={() => { void appendVerifiedShiftPhotoAction({ branchCode: props.branch, workDate: props.workDate, shiftType: props.shiftType, slot: extraSlot, url: extraShot[0]?.url || "", reason: extraReason }).then(async (saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "แนบเพิ่มไม่สำเร็จ"); else { toast.success("แนบรูปเพิ่มหลังอนุมัติแล้ว"); setExtraShot([]); setExtraReason(""); setDesk((await loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType)).data); } }); }}>บันทึกรูปเพิ่ม</button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       <section className="space-y-2 rounded-xl border bg-white p-3">
         <h3 className="font-semibold">🧾 ส่วนที่ 1: ยอดเงินตามใบสลิปสรุปยอดขาย (หน่วย: บาท)</h3>

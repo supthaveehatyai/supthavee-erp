@@ -127,7 +127,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
   const [fruits, setFruits] = useState<{ id: string; short_code: string; name_th: string; is_catch_weight_produce?: boolean; piece_uom_label?: string; avg_gross_grams_per_piece?: number; prep_yield_pct?: number }[]>([]);
   const [portion, setPortion] = useState<Record<string, string>>({});
   const [slices, setSlices] = useState<Record<string, { pieces: string; grams: string }>>({});
-  const [prepPhoto, setPrepPhoto] = useState("");
+  const [prepPhoto, setPrepPhoto] = useState(() => readSectionDraft(props.branch, props.workDate, "SEC_1_PREP").photo || "");
   const [missingBase, setMissingBase] = useState("");
   const [photoMissing, setPhotoMissing] = useState(false);
   const [reopen, setReopen] = useState<string | null>(null);
@@ -283,7 +283,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
             );
           })}
           <div ref={cameraRef} className={photoMissing ? "rounded-xl ring-2 ring-red-600" : ""}>
-            <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="เตรียมเบสและหั่นเลมอน" taskKey="SEC1" liveCameraOnly onUploaded={(url) => { setPhotoMissing(false); setPrepPhoto(url); writeSectionDraft(props.branch, props.workDate, "SEC_1_PREP", { photo: url }); }} />
+            <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="เตรียมเบสและหั่นเลมอน" taskKey="SEC1" liveCameraOnly value={prepPhoto} onUploaded={(url) => { setPhotoMissing(false); setPrepPhoto(url); writeSectionDraft(props.branch, props.workDate, "SEC_1_PREP", { photo: url }); }} onRemoved={() => { setPrepPhoto(""); writeSectionDraft(props.branch, props.workDate, "SEC_1_PREP", { photo: "" }); }} />
           </div>
           <button type="button" className="rounded-md bg-[#DC2626] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy} onClick={() => start(async () => {
             const missing = shownBases.find((base) => base.availability_mode !== "FRANCHISE_SHORTAGE_PAUSED" && !(live.snapshot?.shortages ?? []).some((row) => row.status !== "RESTOCKED_RESOLVED" && row.targetCode === base.base_code) && !portionOf(base.base_code));
@@ -827,7 +827,7 @@ function BaseWasteRow(props: { code: string; uom: string; branch: string; workDa
     <div className={`space-y-2 rounded-lg border p-3 ${saved ? "border-emerald-500 bg-emerald-50" : "bg-white"}`}>
       <p className="font-semibold">{props.code}</p>
       <FnbQtyInput allowDecimal value={qty} unit={props.uom} onChange={(value) => { setQty(value); setSaved(false); if (photo) void commit(value, photo); }} />
-      <LiveWatermarkCamera branchCode={props.branch} stage="CLOSING" staffName={props.staffName} taskTitle={`เททิ้ง ${props.code}`} liveCameraOnly onUploaded={(url) => { setPhoto(url); void commit(qty, url); }} />
+      <LiveWatermarkCamera branchCode={props.branch} stage="CLOSING" staffName={props.staffName} taskTitle={`เททิ้ง ${props.code}`} liveCameraOnly value={photo} onUploaded={(url) => { setPhoto(url); void commit(qty, url); }} onRemoved={() => setPhoto("")} />
       <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" disabled={busy} onClick={() => { void commit(); }}>{busy ? "กำลังบันทึก..." : "💾 บันทึกรายการนี้"}</button>
       {saved ? <p className="text-sm font-semibold text-emerald-800">☁️ บันทึกเททิ้ง {qty} {props.uom} แล้ว</p> : null}
     </div>

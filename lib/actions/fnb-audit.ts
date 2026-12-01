@@ -1,6 +1,7 @@
 "use server";
 
 import { loadEodWasteBreakdown } from "@/lib/fnb/eod-waste-server";
+import { signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
 import { posSoldQtyByItem } from "@/lib/fnb/pos-sold";
 import { equipmentReadingLine, isSyrupHead, photoIdentity, readingsFromCalibration } from "@/lib/fnb/equipment-heads";
 import { callFnbRpc } from "@/lib/fnb/rpc";
@@ -430,7 +431,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       card.photos.forEach((photo) => pushPhoto({ url: photo.url, staff: card.staff, at: card.at, caption: photo.caption, confirmationId: null, submissionId: null }));
     }
     const focusShifts = asRows(shifts.data).filter((row) => text(row.branch_code) === focus);
-    const shiftCards = focusShifts.flatMap((row) => {
+    const rawShiftCards = focusShifts.flatMap((row) => {
       const shift = text(row.shift_type);
       if (shift !== "MORNING" && shift !== "AFTERNOON") return [];
       const attachments = recordOf(row.report_attachments_json);
@@ -447,6 +448,12 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       }
       const ack = text(row.handover_ack_photo_url);
       if (ack.startsWith("http")) photos.push({ group: "รูปตรวจรับเงินสด", url: ack });
+      const extras = Array.isArray(attachments.supplemental) ? attachments.supplemental as unknown[] : [];
+      for (const item of extras) {
+        const rec = item && typeof item === "object" ? item as Record<string, unknown> : {};
+        const url = text(rec.url);
+        if (url.startsWith("http")) photos.push({ group: `แนบเพิ่มหลังอนุมัติ (เหตุผล: ${text(rec.reason)})`, url });
+      }
       return [{
         shift: shift as "MORNING" | "AFTERNOON",
         staff: text(row.staff_name),
@@ -488,6 +495,11 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
         photos,
       }];
     });
+    const shiftCards = await Promise.all(rawShiftCards.map(async (card) => ({
+      ...card,
+      photos: await Promise.all(card.photos.map(async (photo) => ({ ...photo, url: await signFnbOperationsPhoto(photo.url) }))),
+      sevenSlipUrl: card.sevenSlipUrl ? await signFnbOperationsPhoto(card.sevenSlipUrl) : "",
+    })));
     const focusWriteOffs = asRows(writeOffs.data).filter((row) => text(row.branch_code) === focus).map((row) => ({
       id: text(row.id),
       item: itemName.get(text(row.item_id)) || "รายการ",

@@ -1,4 +1,5 @@
 import { processFnbPhoto } from "@/app/api/fnb/upload-photo/process-photo";
+import { previewUrlForStoredPhoto } from "@/lib/fnb/sign-operations-photo";
 import { createSupabaseSSRClient } from "@/lib/supabase/ssr-server";
 
 export const runtime = "nodejs";
@@ -27,5 +28,6 @@ export async function POST(request: Request) {
     assisted: flag(form.get("assisted")),
   });
   if (!processed.ok) return Response.json({ ok: false, error: processed.error }, { status: processed.status });
-  return Response.json({ ok: true, publicUrl: processed.publicUrl, serverTimeISO: processed.serverTimeISO, capturedAtISO: processed.capturedAtISO });
+  const previewUrl = await previewUrlForStoredPhoto(processed.publicUrl);
+  return Response.json({ ok: true, publicUrl: processed.publicUrl, previewUrl, serverTimeISO: processed.serverTimeISO, capturedAtISO: processed.capturedAtISO });
 }

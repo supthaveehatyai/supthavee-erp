@@ -7,7 +7,7 @@ export type FnbPhotoUploadOptions = {
   assisted?: boolean;
 };
 
-type UploadedPhoto = { publicUrl: string; serverTimeISO: string; capturedAtISO?: string | null };
+type UploadedPhoto = { publicUrl: string; previewUrl: string; serverTimeISO: string; capturedAtISO?: string | null };
 
 function optionsOf(opts?: AbortSignal | FnbPhotoUploadOptions): FnbPhotoUploadOptions {
   if (!opts) return {};
@@ -15,8 +15,8 @@ function optionsOf(opts?: AbortSignal | FnbPhotoUploadOptions): FnbPhotoUploadOp
   return opts as FnbPhotoUploadOptions;
 }
 
-async function readJson(response: Response): Promise<UploadedPhoto & { ok?: boolean; error?: string; signedUrl?: string; tempPath?: string }> {
-  return response.json().catch(() => ({})) as Promise<UploadedPhoto & { ok?: boolean; error?: string; signedUrl?: string; tempPath?: string }>;
+async function readJson(response: Response): Promise<UploadedPhoto & { ok?: boolean; error?: string; signedUrl?: string; tempPath?: string; previewUrl?: string }> {
+  return response.json().catch(() => ({})) as Promise<UploadedPhoto & { ok?: boolean; error?: string; signedUrl?: string; tempPath?: string; previewUrl?: string }>;
 }
 
 async function uploadByForm(file: Blob, branchCode: string, options: FnbPhotoUploadOptions): Promise<UploadedPhoto> {
@@ -34,7 +34,7 @@ async function uploadByForm(file: Blob, branchCode: string, options: FnbPhotoUpl
   const response = await fetch("/api/fnb/upload-photo", { method: "POST", body, signal: options.signal });
   const data = await readJson(response);
   if (!response.ok || !data.ok || !data.publicUrl) throw new Error(data.error || "อัปโหลดรูปไม่สำเร็จ");
-  return { publicUrl: data.publicUrl, serverTimeISO: data.serverTimeISO || new Date().toISOString(), capturedAtISO: data.capturedAtISO };
+  return { publicUrl: data.publicUrl, previewUrl: data.previewUrl || data.publicUrl, serverTimeISO: data.serverTimeISO || new Date().toISOString(), capturedAtISO: data.capturedAtISO };
 }
 
 export async function compressToWebpBlob(fileOrBlob: Blob): Promise<Blob> {
@@ -82,7 +82,7 @@ export async function uploadFnbWebpPhoto(file: Blob, branchCode: string, opts?: 
     });
     const data = await readJson(finalized);
     if (!finalized.ok || !data.ok || !data.publicUrl) throw new Error(data.error || "ตรวจรูปไม่สำเร็จ");
-    return { publicUrl: data.publicUrl, serverTimeISO: data.serverTimeISO || new Date().toISOString(), capturedAtISO: data.capturedAtISO };
+    return { publicUrl: data.publicUrl, previewUrl: data.previewUrl || data.publicUrl, serverTimeISO: data.serverTimeISO || new Date().toISOString(), capturedAtISO: data.capturedAtISO };
   } catch (error) {
     if (sent || file.size > 4_000_000) throw error instanceof Error ? error : new Error("อัปโหลดรูปไม่สำเร็จ");
     return uploadByForm(file, branchCode, options);

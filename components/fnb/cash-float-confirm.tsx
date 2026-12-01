@@ -57,7 +57,7 @@ export function CashFloatConfirm(props: {
       </label>
       {mismatch ? <label className="block text-sm">สาเหตุที่เงินทอนในเก๊ะไม่ตรง *<input className="mt-1 h-10 w-full rounded-md border px-2 text-sm" value={reason} onChange={(event) => setReason(event.target.value)} /></label> : null}
       {editing ? <label className="block text-sm">สาเหตุการแก้ไข *<input className="mt-1 h-10 w-full rounded-md border px-2 text-sm" value={reason} onChange={(event) => setReason(event.target.value)} /></label> : null}
-      <LiveWatermarkCamera branchCode={props.branch} stage={props.stage} staffName={props.staffName} taskTitle={props.title} liveCameraOnly onUploadingChange={setUploadingPhoto} onUploaded={(url) => { setPhoto(url); writeSectionDraft(props.branch, props.workDate, props.sectionKey, { photo: url, counted }); }} />
+      <LiveWatermarkCamera branchCode={props.branch} stage={props.stage} staffName={props.staffName} taskTitle={props.title} liveCameraOnly value={photo} onUploadingChange={setUploadingPhoto} onUploaded={(url) => { setPhoto(url); writeSectionDraft(props.branch, props.workDate, props.sectionKey, { photo: url, counted }); }} onRemoved={() => { setPhoto(""); writeSectionDraft(props.branch, props.workDate, props.sectionKey, { photo: "", counted }); }} />
       {uploadingPhoto ? <p className="text-sm">⏳ กำลังอัปโหลดรูป...</p> : null}
       <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={submitting || uploadingPhoto} onClick={() => {
         if (submitting || uploadingPhoto) return;

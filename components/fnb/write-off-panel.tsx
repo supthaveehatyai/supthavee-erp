@@ -114,7 +114,7 @@ function WriteOffForm(props: {
       {reason === "MOLD_SPOILED" ? <label className="text-sm">วันหมดอายุที่พิมพ์บนซอง<input className={field} type="date" value={expiry} onChange={(event) => setExpiry(event.target.value)} /></label> : null}
       {reason === "TRANSIT_BROKEN" || reason === "MOLD_SPOILED" ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={claim} onChange={(event) => setClaim(event.target.checked)} />📌 ตั้งเรื่องเคลมซัพพลายเออร์/ขนส่ง (รอรับของชดเชยหรือใบลดหนี้)</label> : null}
       <input className={field} value={notes} placeholder="หมายเหตุ" onChange={(event) => setNotes(event.target.value)} />
-      <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="หลักฐานของเสีย" liveCameraOnly onUploadingChange={setUploadingPhoto} onUploaded={setPhoto} />
+      <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="หลักฐานของเสีย" liveCameraOnly value={photo} onUploadingChange={setUploadingPhoto} onUploaded={setPhoto} onRemoved={() => setPhoto("")} />
       {uploadingPhoto ? <p className="text-sm">⏳ กำลังอัปโหลดรูป...</p> : null}
       <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={submitting || uploadingPhoto}>{uploadingPhoto ? "⏳ กำลังอัปโหลดรูป..." : submitting ? "⏳ กำลังบันทึก..." : "บันทึกตัดของเสีย"}</button>
     </form>
