@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { findFnbIdentityMatches, usernameTaken } from "@/lib/fnb/employee-identity";
 import { staffUsernameBase } from "@/lib/fnb/thai-national-id";
-import { payrollAmounts } from "@/lib/fnb/payroll-math";
+import { enforceDueResignations } from "@/lib/fnb/due-resignations";
+import { payrollAmounts, standardMonthlyShifts } from "@/lib/fnb/payroll-math";
+import { callFnbRpc } from "@/lib/fnb/rpc";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbPeopleAccess } from "@/lib/holding/workspace-access";
 import { createClient } from "@/lib/supabase/server-admin";
@@ -142,12 +144,13 @@ async function usernameFor(first: string, last: string, exclude: string | null):
 export async function getFnbPeoplePayloadAction(activeBrand?: string): Promise<{ data: FnbPeoplePayload | null; error: string | null }> {
   try {
     const ctx = await requireFnbPeopleAccess();
+    await enforceDueResignations();
     const allowed = brandsOf(ctx);
     const picked = activeBrand === "CHATORN" || activeBrand === "LUCKY_CUP" ? activeBrand : allowed[0] ?? "LUCKY_CUP";
     const brands = allowed.includes(picked) || ctx.isSuperAdmin ? [picked] : allowed.slice(0, 1);
     const [branches, employees] = await Promise.all([
       schemaAdmin().schema("fnb").from("branches").select("branch_code, branch_name_th, brand_code, branch_status").neq("branch_status", "INACTIVE").order("sort_order", { ascending: true }),
-      schemaAdmin().schema("fnb").from("employees").select("id, emp_code, user_id, full_name_th, nickname, first_name_en, last_name_en, username, brand_code, primary_branch_code, allowed_branch_codes, hire_date, employment_type, compensation_tier, base_pay_rate, position_allowance, diligence_allowance_default, is_sso_enrolled, bank_account_no, bank_name, bank_account_name, has_system_login, employment_status, system_role, phone, email, registered_address, emergency_contact_name, emergency_contact_phone, emergency_contact_relation, national_id, citizen_id, line_user_id, line_display_name, id_card_vault_path, bank_book_vault_path, id_card_storage_path, bank_book_storage_path, is_bank_book_pending").eq("employment_status", "ACTIVE").order("emp_code", { ascending: true }),
+      schemaAdmin().schema("fnb").from("employees").select("id, emp_code, user_id, full_name_th, nickname, first_name_en, last_name_en, username, brand_code, primary_branch_code, allowed_branch_codes, hire_date, employment_type, compensation_tier, base_pay_rate, position_allowance, diligence_allowance_default, is_sso_enrolled, bank_account_no, bank_name, bank_account_name, has_system_login, employment_status, system_role, phone, email, registered_address, emergency_contact_name, emergency_contact_phone, emergency_contact_relation, national_id, citizen_id, line_user_id, line_display_name, id_card_vault_path, bank_book_vault_path, id_card_storage_path, bank_book_storage_path, is_bank_book_pending, scheduled_last_work_date, exit_uniform_returned, exit_handover_note").eq("employment_status", "ACTIVE").order("emp_code", { ascending: true }),
     ]);
     const seePrivate = canSeePrivatePay(ctx);
     const cards: FnbEmployeeCard[] = (Array.isArray(employees.data) ? employees.data as Record<string, unknown>[] : [])
@@ -194,6 +197,9 @@ export async function getFnbPeoplePayloadAction(activeBrand?: string): Promise<{
           hasIdCard: Boolean(text(row.id_card_vault_path) || text(row.id_card_storage_path)),
           hasBankBook: Boolean(text(row.bank_book_vault_path) || text(row.bank_book_storage_path)),
           bankBookPending: row.is_bank_book_pending === true,
+          scheduledLastWorkDate: text(row.scheduled_last_work_date) || null,
+          exitUniformReturned: row.exit_uniform_returned === true,
+          exitHandoverNote: text(row.exit_handover_note),
         };
       });
     const roles = await readFnbRoles(brands[0]);
@@ -487,6 +493,51 @@ export async function resetFnbEmployeePinAction(employeeId: string): Promise<{ s
   }
 }
 
+export async function scheduleOrExecuteResignationAction(input: {
+  employeeId: string;
+  mode: "SCHEDULED" | "IMMEDIATE" | "CANCEL";
+  lastWorkDate: string;
+  reason: string;
+  eligibility?: string;
+  uniformReturned?: boolean;
+  handoverNote?: string;
+}): Promise<{ success: boolean; error?: string; vacatedShifts: number; pendingReimburse: number }> {
+  const blank = { success: false, vacatedShifts: 0, pendingReimburse: 0 };
+  try {
+    const ctx = await requireFnbPeopleAccess();
+    const employee = await ownedEmployee(ctx, input.employeeId);
+    if (input.mode !== "CANCEL" && !text(input.reason)) return { ...blank, error: "ระบุหมายเหตุการส่งมอบงาน" };
+    if (input.mode !== "CANCEL" && !input.lastWorkDate) return { ...blank, error: "ระบุวันทำงานวันสุดท้าย" };
+    const exitType = input.eligibility === "BLACKLISTED" || input.eligibility === "CONDITIONAL" ? input.eligibility : "ELIGIBLE";
+    const saved = await callFnbRpc("schedule_or_execute_employee_resignation", {
+      p_employee_id: input.employeeId,
+      p_mode: input.mode,
+      p_last_work_date: input.lastWorkDate || null,
+      p_reason: text(input.reason),
+      p_rehire_eligibility: exitType,
+      p_exit_uniform_returned: input.uniformReturned === true,
+      p_handover_note: text(input.handoverNote),
+      p_actor_user_id: ctx.userId,
+      p_actor_name: ctx.displayActorName,
+    });
+    if (saved.error) return { ...blank, error: saved.error.message || "บันทึกลาออกไม่สำเร็จ" };
+    const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
+    if (body.ok === false) return { ...blank, error: text(body.error) || "บันทึกลาออกไม่สำเร็จ" };
+    if (input.mode === "IMMEDIATE" && employee.userId) {
+      await createClient().from("user_profiles").update({ is_active: false, updated_at: new Date().toISOString() }).eq("id", employee.userId);
+      await schemaAdmin().schema("holding").from("user_workspace_grants").update({ is_active: false, deactivated_at: new Date().toISOString(), deactivation_reason: text(input.reason) }).eq("user_id", employee.userId);
+      await createClient().auth.admin.updateUserById(employee.userId, { ban_duration: "876000h" });
+    }
+    await audit(ctx, "RESIGN", employee.name, { employeeId: input.employeeId, mode: input.mode, lastWorkDate: input.lastWorkDate });
+    revalidatePath("/fnb/people");
+    revalidatePath("/fnb/schedule");
+    return { success: true, vacatedShifts: num(body.vacated_shift_count), pendingReimburse: num(body.pending_reimburse_count) };
+  } catch (err) {
+    if (isRedirectError(err)) throw err;
+    return { ...blank, error: err instanceof Error ? err.message : "บันทึกลาออกไม่สำเร็จ" };
+  }
+}
+
 export async function resignFnbEmployeeAction(employeeId: string, resignedDate: string, reason: string, eligibility = "ELIGIBLE"): Promise<{ success: boolean; error?: string }> {
   try {
     const ctx = await requireFnbPeopleAccess();
@@ -570,30 +621,80 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
     const entityId = await jasmineId();
     if (!entityId) return { data: null, error: "ไม่พบบริษัทจัสมิน พลัส" };
     const seePrivate = canSeePrivatePay(ctx);
-    const employees = await schemaAdmin().schema("fnb").from("employees").select("id, full_name_th, nickname, employment_type, compensation_tier, base_pay_rate, diligence_allowance_default, position_allowance, is_sso_enrolled, primary_branch_code, employment_status, brand_code").eq("brand_code", brandCode).eq("employment_status", "ACTIVE");
-    const staff = (Array.isArray(employees.data) ? employees.data as Record<string, unknown>[] : []).filter((row) => seePrivate || text(row.compensation_tier) === "GENERAL_STAFF");
-    const period = await schemaAdmin().schema("fnb").from("payroll_periods").select("id, status").eq("legal_entity_id", entityId).eq("brand_code", brandCode).eq("period_year", year).eq("period_month", month).maybeSingle();
+    const monthKey = `${year}-${String(month).padStart(2, "0")}`;
+    const monthStart = `${monthKey}-01`;
+    const monthEnd = `${monthKey}-${String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, "0")}`;
+    const inMonth = (iso: string) => iso.slice(0, 7) === monthKey;
+    const [employees, period, policy, assignments, covers] = await Promise.all([
+      schemaAdmin().schema("fnb").from("employees").select("id, full_name_th, nickname, employment_type, compensation_tier, base_pay_rate, diligence_allowance_default, position_allowance, is_sso_enrolled, primary_branch_code, employment_status, brand_code, hire_date, resigned_date, scheduled_last_work_date").eq("brand_code", brandCode).limit(400),
+      schemaAdmin().schema("fnb").from("payroll_periods").select("id, status").eq("legal_entity_id", entityId).eq("brand_code", brandCode).eq("period_year", year).eq("period_month", month).maybeSingle(),
+      schemaAdmin().schema("fnb").from("wfm_brand_policies").select("weekly_rest_days").eq("brand_code", brandCode).maybeSingle(),
+      schemaAdmin().schema("fnb").from("wfm_roster_assignments").select("planned_employee_id, actual_employee_id, assignment_status, work_date, start_time, end_time, break_minutes").gte("work_date", monthStart).lte("work_date", monthEnd).limit(3000),
+      schemaAdmin().schema("fnb").from("wfm_shift_requests").select("requester_employee_id, request_type, status, target_date, cover_pay_mode").eq("brand_code", brandCode).eq("request_type", "SHIFT_COVER").limit(400),
+    ]);
     const periodRow = period.data as { id?: string; status?: string } | null;
     const items = periodRow?.id
       ? await schemaAdmin().schema("fnb").from("payroll_items").select("employee_id, hours_or_days_worked, ot_pay, sales_commission, diligence_bonus, position_allowance, other_deduction").eq("period_id", periodRow.id)
       : { data: [] };
     const saved = new Map((Array.isArray(items.data) ? items.data as Record<string, unknown>[] : []).map((row) => [text(row.employee_id), row]));
+    const standard = standardMonthlyShifts(year, month, num((policy.data as { weekly_rest_days?: number } | null)?.weekly_rest_days) || 1);
+    const workedByEmployee = new Map<string, { shifts: number; minutes: number }>();
+    for (const row of Array.isArray(assignments.data) ? assignments.data as Record<string, unknown>[] : []) {
+      const status = text(row.assignment_status).toUpperCase();
+      if (["CANCELLED", "VOID", "DELETED", "VACANT_RESIGNED"].includes(status)) continue;
+      const owner = text(row.actual_employee_id) || (status === "ON_LEAVE" ? "" : text(row.planned_employee_id));
+      if (!owner) continue;
+      const current = workedByEmployee.get(owner) ?? { shifts: 0, minutes: 0 };
+      const [startHour, startMinute] = text(row.start_time).slice(0, 5).split(":").map(Number);
+      const [endHour, endMinute] = text(row.end_time).slice(0, 5).split(":").map(Number);
+      let minutes = ((endHour || 0) * 60 + (endMinute || 0)) - ((startHour || 0) * 60 + (startMinute || 0));
+      if (minutes <= 0) minutes += 24 * 60;
+      current.shifts += 1;
+      current.minutes += Math.max(0, minutes - num(row.break_minutes));
+      workedByEmployee.set(owner, current);
+    }
+    const coverCounts = new Map<string, number>();
+    for (const row of Array.isArray(covers.data) ? covers.data as Record<string, unknown>[] : []) {
+      if (text(row.status).toUpperCase() !== "APPROVED" || !inMonth(text(row.target_date))) continue;
+      if (text(row.cover_pay_mode) && text(row.cover_pay_mode) !== "DEDUCT_PRO_RATA") continue;
+      const owner = text(row.requester_employee_id);
+      coverCounts.set(owner, (coverCounts.get(owner) ?? 0) + 1);
+    }
+    const staff = (Array.isArray(employees.data) ? employees.data as Record<string, unknown>[] : []).filter((row) => {
+      const id = text(row.id);
+      const active = text(row.employment_status) === "ACTIVE";
+      const touched = inMonth(text(row.resigned_date)) || inMonth(text(row.scheduled_last_work_date)) || workedByEmployee.has(id) || saved.has(id);
+      return (active || touched) && (seePrivate || text(row.compensation_tier) === "GENERAL_STAFF");
+    });
     const lines: FnbPayrollDraftLine[] = staff.map((row) => {
-      const prior = saved.get(text(row.id));
+      const id = text(row.id);
+      const prior = saved.get(id);
+      const worked = workedByEmployee.get(id) ?? { shifts: 0, minutes: 0 };
+      const fullTime = text(row.employment_type) === "FULL_TIME_MONTHLY";
+      const exitDate = text(row.scheduled_last_work_date) || text(row.resigned_date);
+      const partial = fullTime && (inMonth(text(row.resigned_date)) || inMonth(text(row.scheduled_last_work_date)) || inMonth(text(row.hire_date)));
+      const ratio = Number((worked.shifts / standard).toFixed(4));
+      const hoursOrDays = prior ? num(prior.hours_or_days_worked) : fullTime ? (partial ? ratio : 1) : Math.round((worked.minutes / 60) * 100) / 100;
+      const coverDeduction = fullTime ? Math.round(((num(row.base_pay_rate) / standard) * (coverCounts.get(id) ?? 0)) * 100) / 100 : 0;
+      const lastLabel = exitDate ? `${Number(exitDate.slice(8, 10))}/${Number(exitDate.slice(5, 7))}` : "";
+      const payNote = partial && (inMonth(text(row.resigned_date)) || inMonth(text(row.scheduled_last_work_date)))
+        ? `📌 ลาออกกลางงวด (วันสุดท้าย ${lastLabel}) · เข้ากะจริง ${worked.shifts} / ${standard} กะ`
+        : partial ? `📌 เริ่มงานกลางงวด · เข้ากะจริง ${worked.shifts} / ${standard} กะ` : "";
       return {
-        employeeId: text(row.id),
+        employeeId: id,
         name: `${text(row.nickname) || text(row.full_name_th)}`,
         employmentType: text(row.employment_type),
         baseRate: num(row.base_pay_rate),
         isSso: row.is_sso_enrolled !== false,
-        hoursOrDays: prior ? num(prior.hours_or_days_worked) : text(row.employment_type) === "FULL_TIME_MONTHLY" ? 1 : 0,
+        hoursOrDays,
         otPay: prior ? num(prior.ot_pay) : 0,
         salesCommission: prior ? num(prior.sales_commission) : 0,
         diligenceBonus: prior ? num(prior.diligence_bonus) : num(row.diligence_allowance_default),
         positionAllowance: prior ? num(prior.position_allowance) : num(row.position_allowance),
-        otherDeduction: prior ? num(prior.other_deduction) : 0,
+        otherDeduction: prior ? num(prior.other_deduction) : coverDeduction,
         branchCode: text(row.primary_branch_code) || "LC-HDY",
         compensationTier: text(row.compensation_tier) || "GENERAL_STAFF",
+        payNote,
       };
     });
     return { data: { periodId: periodRow?.id ?? null, status: periodRow?.status ?? "DRAFT_HR", lines }, error: null };

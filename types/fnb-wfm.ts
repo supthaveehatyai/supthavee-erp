@@ -23,6 +23,7 @@ export type WfmRosterEmployee = {
   pastel_text_hex: string;
   pastel_border_hex: string;
   holds_active_color: boolean;
+  scheduled_last_work_date: string | null;
 };
 
 export type WfmBrandPolicy = {
@@ -35,6 +36,7 @@ export type WfmBrandPolicy = {
   promo_alert_days_before: number;
   pre_month_alert_days: number;
   max_concurrent_off_per_branch: number;
+  default_shift_cover_pay_mode: string;
   line_notify_target_id: string | null;
   line_notify_target_label: string | null;
 };
@@ -113,6 +115,7 @@ export type WfmRosterAssignment = {
   break_minutes: number;
   shift_weight: number;
   planned_employee_id: string | null;
+  vacated_from_employee_id: string | null;
   actual_employee_id: string | null;
   assignment_status: string;
   note: string;
@@ -137,6 +140,7 @@ export type WfmShiftRequest = {
   reviewed_by_name: string;
   review_note: string;
   reviewed_at: string | null;
+  cover_pay_mode: string;
 };
 
 export type WfmLineGroup = {
@@ -190,6 +194,7 @@ export type WfmScheduleWorkspace = {
   actorEmployeeId: string | null;
   canManage: boolean;
   canApprove: boolean;
+  isSuperAdmin: boolean;
   pendingCount: number;
 };
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
   approveFnbPayrollAction,
@@ -35,7 +36,20 @@ export function FnbPeopleWorkspace({ payload }: { payload: FnbPeoplePayload }) {
   );
 }
 
+function thaiDate(iso: string): string {
+  const [year, month, day] = iso.slice(0, 10).split("-").map(Number);
+  return `${day}/${month}/${(year || 0) + 543}`;
+}
+
+function nextDate(iso: string): string {
+  const [year, month, day] = iso.slice(0, 10).split("-").map(Number);
+  const date = new Date(Date.UTC(year || 1970, (month || 1) - 1, day || 1));
+  date.setUTCDate(date.getUTCDate() + 1);
+  return thaiDate(date.toISOString().slice(0, 10));
+}
+
 function PeopleTab({ payload }: { payload: FnbPeoplePayload }) {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<FnbEmployeeCard | null>(null);
   const [link, setLink] = useState<{ mode: FnbOnboardingMode; employee: FnbEmployeeCard | null } | null>(null);
@@ -57,7 +71,7 @@ function PeopleTab({ payload }: { payload: FnbPeoplePayload }) {
           <tbody>
             {payload.employees.map((row) => (
               <tr key={row.id} className="border-t">
-                <td className="px-3 py-2">{row.nickname} · {row.fullNameTh}<div className="text-xs text-slate-500">{row.employmentStatus} {row.hidePay ? "" : row.employmentType}</div></td>
+                <td className="px-3 py-2">{row.nickname} · {row.fullNameTh}<div className="text-xs text-slate-500">{row.employmentStatus} {row.hidePay ? "" : row.employmentType}</div>{row.scheduledLastWorkDate ? <p className="mt-1 text-xs font-semibold text-amber-800">⏳ แจ้งลาออกล่วงหน้า · วันทำงานสุดท้าย {thaiDate(row.scheduledLastWorkDate)} (ตัดสิทธิ์อัตโนมัติ {thaiDate(nextDate(row.scheduledLastWorkDate))})</p> : null}</td>
                 <td className="px-3 py-2">{row.username || "—"}</td>
                 <td className="px-3 py-2">{row.brandCode} {row.allowedBranchCodes.join(", ")}</td>
                 <td className="px-3 py-2">
@@ -68,7 +82,13 @@ function PeopleTab({ payload }: { payload: FnbPeoplePayload }) {
                       if (!saved.success) toast.error(saved.error ?? "รีเซ็ตไม่สำเร็จ");
                       else toast.success("รีเซ็ต PIN เป็น 555555 แล้ว");
                     }}>รีเซ็ต PIN เป็น 555555</button> : null}
-                    <button type="button" className="text-xs text-red-700" onClick={() => setResigning(row)}>แจ้งลาออกและระงับสิทธิ์ทันที</button>
+                    <button type="button" className="text-xs text-red-700" onClick={() => setResigning(row)}>📋 แจ้งลาออกล่วงหน้า / พ้นสภาพ</button>
+                    {row.scheduledLastWorkDate ? <button type="button" className="text-xs text-amber-800" onClick={async () => {
+                      const { scheduleOrExecuteResignationAction } = await import("@/lib/actions/fnb-people");
+                      const saved = await scheduleOrExecuteResignationAction({ employeeId: row.id, mode: "CANCEL", lastWorkDate: row.scheduledLastWorkDate || "", reason: "ยกเลิกการลาออก", eligibility: "ELIGIBLE" });
+                      if (!saved.success) toast.error(saved.error ?? "ยกเลิกไม่สำเร็จ");
+                      else { toast.success("ยกเลิกวันลาออกแล้ว"); router.refresh(); }
+                    }}>ยกเลิกการลาออก</button> : null}
                     <button type="button" className="text-xs" onClick={() => setLink({ mode: "UPDATE_PROFILE", employee: row })}>อัปเดตข้อมูลผ่าน LINE</button>
                     <button type="button" className="text-xs" onClick={() => setLink({ mode: "UPLOAD_BANK_LATER", employee: row })}>ขอสมุดบัญชีผ่าน LINE</button>
                     {row.hasIdCard ? <button type="button" className="text-xs" onClick={() => void openVault(row.id, "idcard", setPreview)}>ดูบัตรประชาชน</button> : null}
@@ -133,7 +153,7 @@ function PayrollTab({ payload }: { payload: FnbPeoplePayload }) {
                   const amounts = payrollAmounts(line);
                   return (
                     <tr key={line.employeeId} className="border-t">
-                      <td className="px-2 py-1">{line.name}</td>
+                      <td className="px-2 py-1">{line.name}{line.payNote ? <div className="text-[11px] font-semibold text-amber-800">{line.payNote}</div> : null}</td>
                       {(["hoursOrDays", "otPay", "salesCommission", "diligenceBonus", "positionAllowance", "otherDeduction"] as const).map((key) => (
                         <td key={key} className="px-1 py-1"><input disabled={locked} className="w-20 rounded border px-1" type="number" value={line[key]} onChange={(event) => {
                           const next = [...lines];

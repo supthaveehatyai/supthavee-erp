@@ -105,13 +105,13 @@ export function RequestBoard({ payload }: { payload: WfmScheduleWorkspace }) {
                   <td className="px-3 py-2">{row.target_date}{row.target_end_date ? ` – ${row.target_end_date}` : ""} {row.source_shift_code || ""}</td>
                   <td className="px-3 py-2">{row.status}{row.review_note ? <div className="text-xs">{row.review_note}</div> : null}</td>
                   <td className="px-3 py-2">
-                    {payload.canApprove && pending ? (
+                    {payload.canApprove && pending && (row.status.toUpperCase() !== "PENDING_EXECUTIVE" || payload.isSuperAdmin) ? (
                       <form className="space-y-2" onSubmit={(event) => {
                         event.preventDefault();
                         const body = new FormData(event.currentTarget);
                         const decision = String(body.get("decision")) === "REJECTED" ? "REJECTED" : "APPROVED";
                         start(async () => {
-                          const saved = await reviewWfmShiftRequestAction({ brand: payload.brand, requestId: row.id, decision, reviewNote: String(body.get("review_note") || "") });
+                          const saved = await reviewWfmShiftRequestAction({ brand: payload.brand, requestId: row.id, decision, reviewNote: String(body.get("review_note") || ""), coverPayMode: String(body.get("cover_pay_mode") || "") });
                           if (!saved.ok) toast.error(saved.error);
                           else {
                             toast.success(saved.warning || "บันทึกผลและแจ้ง LINE แล้ว");
@@ -119,9 +119,10 @@ export function RequestBoard({ payload }: { payload: WfmScheduleWorkspace }) {
                           }
                         });
                       }}>
+                        {row.request_type === "SHIFT_COVER" ? <select name="cover_pay_mode" className="w-full rounded border px-2 py-1 text-xs" defaultValue={row.cover_pay_mode || payload.policy?.default_shift_cover_pay_mode || "DEDUCT_PRO_RATA"}><option value="DEDUCT_PRO_RATA">💸 หักตามสัดส่วนกะที่หยุด (นำงบไปจ่ายคนมาแทน)</option><option value="USE_LEAVE_QUOTA">🎟️ ใช้สิทธิ์วันลา/วันหยุดสะสม (ไม่หักเงิน)</option><option value="WAIVE_DEDUCTION">🛡️ ผู้บริหารอนุโลมพิเศษ (ไม่หักเงิน)</option></select> : null}
                         <textarea name="review_note" required placeholder="หมายเหตุ" className="w-full rounded border px-2 py-1 text-xs" rows={2} />
                         <div className="flex gap-2">
-                          <button name="decision" value="APPROVED" className="rounded bg-emerald-700 px-2 py-1 text-xs font-semibold text-white" type="submit">อนุมัติ</button>
+                          <button name="decision" value="APPROVED" className="rounded bg-emerald-700 px-2 py-1 text-xs font-semibold text-white" type="submit">{row.request_type === "EXTRA_SHIFT_ADD" && !payload.isSuperAdmin ? "📨 ตรวจทานและส่งต่อผู้บริหารอนุมัติ" : "อนุมัติ"}</button>
                           <button name="decision" value="REJECTED" className="rounded bg-red-700 px-2 py-1 text-xs font-semibold text-white" type="submit">ไม่อนุมัติ</button>
                         </div>
                       </form>

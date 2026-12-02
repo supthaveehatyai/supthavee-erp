@@ -33,6 +33,7 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
               lineNotifyTargetLabel: group?.group_name || null,
               preMonthAlertDays: Number(body.get("pre_month_alert_days") || 7),
               maxConcurrentOff: Number(body.get("max_concurrent_off_per_branch") || 2),
+              defaultShiftCoverPayMode: String(body.get("default_shift_cover_pay_mode") || "DEDUCT_PRO_RATA"),
             });
             if (!saved.ok) toast.error(saved.error);
             else {
@@ -46,6 +47,13 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
           <label className="text-sm">เตือนโปรโมชั่นล่วงหน้า (วัน)<input type="number" name="promo_alert_days_before" defaultValue={payload.policy?.promo_alert_days_before ?? 3} className={field} /></label>
           <label className="text-sm">เตือนตารางเดือนใหม่ล่วงหน้า (วัน)<input type="number" name="pre_month_alert_days" defaultValue={payload.policy?.pre_month_alert_days ?? 7} className={field} /></label>
           <label className="text-sm">เพดานคนขอหยุดพร้อมกันต่อสาขา<input type="number" name="max_concurrent_off_per_branch" defaultValue={payload.policy?.max_concurrent_off_per_branch ?? 2} className={field} /></label>
+          <label className="text-sm">ค่าเริ่มต้นเมื่อประจำให้เพื่อนแทนกะ
+            <select name="default_shift_cover_pay_mode" className={field} defaultValue={payload.policy?.default_shift_cover_pay_mode || "DEDUCT_PRO_RATA"}>
+              <option value="DEDUCT_PRO_RATA">💸 หักตามสัดส่วนกะที่หยุด (นำงบไปจ่ายคนมาแทน)</option>
+              <option value="USE_LEAVE_QUOTA">🎟️ ใช้สิทธิ์วันลา/วันหยุดสะสม (ไม่หักเงิน)</option>
+              <option value="WAIVE_DEDUCTION">🛡️ ผู้บริหารอนุโลมพิเศษ (ไม่หักเงิน)</option>
+            </select>
+          </label>
           <label className="text-sm">กลุ่ม LINE
             <select name="line_group" className={field} defaultValue={payload.policy?.line_notify_target_id ?? ""}>
               <option value="">ยังไม่ผูก</option>

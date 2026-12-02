@@ -87,6 +87,9 @@ export type FnbEmployeeCard = {
   hasIdCard: boolean;
   hasBankBook: boolean;
   bankBookPending: boolean;
+  scheduledLastWorkDate: string | null;
+  exitUniformReturned: boolean;
+  exitHandoverNote: string;
 };
 
 export type FnbBranchChoice = { code: string; name: string; brand: string };
@@ -116,6 +119,7 @@ export type FnbPayrollDraftLine = {
   otherDeduction: number;
   branchCode: string;
   compensationTier: string;
+  payNote: string;
 };
 
 export type FnbPayrollBundle = {

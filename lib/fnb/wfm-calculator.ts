@@ -1,4 +1,5 @@
 import type {
+  WfmAdvanceRequest,
   WfmEmployeeMonthSummary,
   WfmLeaveTotals,
   WfmRosterAssignment,
@@ -128,7 +129,7 @@ export function rangesOverlap(aStart: number, aEnd: number, bStart: number, bEnd
 
 export function workedEmployeeId(row: WfmRosterAssignment): string | null {
   const status = row.assignment_status.toUpperCase();
-  if (status === "CANCELLED" || status === "VOID" || status === "DELETED") return null;
+  if (status === "CANCELLED" || status === "VOID" || status === "DELETED" || status === "VACANT_RESIGNED") return null;
   if (status === "ON_LEAVE") return row.actual_employee_id;
   return row.actual_employee_id || row.planned_employee_id;
 }
@@ -261,5 +262,85 @@ export function conflictBadge(input: {
 }
 
 export function slotNeedsCover(row: WfmRosterAssignment | undefined): boolean {
-  return row?.assignment_status.toUpperCase() === "ON_LEAVE" && !row.actual_employee_id;
+  const status = row?.assignment_status.toUpperCase();
+  if (!row || row.actual_employee_id) return false;
+  return status === "ON_LEAVE" || status === "VACANT_RESIGNED";
+}
+
+export type ReplacementCandidate = {
+  employeeId: string;
+  nickname: string;
+  score: number;
+  badges: string[];
+  warning: string | null;
+};
+
+function advanceBlocksCandidate(rows: WfmAdvanceRequest[], employeeId: string, workDate: string, start: string): boolean {
+  const afternoon = minutesOf(start) >= 14 * 60;
+  return rows.some((row) => {
+    if (row.employee_id !== employeeId || workDate < row.start_date || workDate > row.end_date) return false;
+    if (["REJECTED", "CANCELLED", "VOID"].includes(row.status.toUpperCase())) return false;
+    if (row.unavailable_scope === "MORNING") return !afternoon;
+    if (row.unavailable_scope === "AFTERNOON") return afternoon;
+    return true;
+  });
+}
+
+function overlapsOwnShift(employeeId: string, workDate: string, start: string, end: string, assignments: WfmRosterAssignment[]): boolean {
+  const startAt = instant(workDate, start);
+  const endAt = shiftEndInstant(workDate, start, end);
+  return assignments.some((row) => {
+    if (row.work_date.slice(0, 10) !== workDate.slice(0, 10) || workedEmployeeId(row) !== employeeId) return false;
+    return rangesOverlap(startAt, endAt, instant(row.work_date, row.start_time), shiftEndInstant(row.work_date, row.start_time, row.end_time));
+  });
+}
+
+export function recommendReplacementCandidates(input: {
+  workDate: string;
+  branchCode: string;
+  start: string;
+  end: string;
+  shiftCode: string;
+  slotNo: number;
+  employees: WfmRosterEmployee[];
+  assignments: WfmRosterAssignment[];
+  advanceRequests: WfmAdvanceRequest[];
+  minRestHours: number;
+  monthShiftCounts: Record<string, number>;
+}): ReplacementCandidate[] {
+  const partner = input.assignments.find((row) => row.branch_code === input.branchCode && row.work_date === input.workDate && row.shift_code === input.shiftCode && row.slot_no !== input.slotNo && workedEmployeeId(row));
+  const partnerPerson = input.employees.find((person) => person.id === (partner ? workedEmployeeId(partner) : ""));
+  const partnerNeedsFullTime = partnerPerson?.employment_type === "PART_TIME_HOURLY" || partnerPerson?.employment_type === "DAILY_WAGE";
+  const ranked = input.employees.flatMap((person) => {
+    if (!person.is_rostered || person.status !== "ACTIVE") return [];
+    if (person.scheduled_last_work_date && input.workDate > person.scheduled_last_work_date) return [];
+    if (overlapsOwnShift(person.id, input.workDate, input.start, input.end, input.assignments)) return [];
+    if (advanceBlocksCandidate(input.advanceRequests, person.id, input.workDate, input.start)) return [];
+    const badges: string[] = [];
+    let score = person.primary_branch_code === input.branchCode ? 8 : 0;
+    const monthShifts = input.monthShiftCounts[person.id] ?? 0;
+    const yesterday = addDays(input.workDate, -1);
+    const late = input.assignments.find((row) => row.work_date.slice(0, 10) === yesterday && workedEmployeeId(row) === person.id);
+    let warning: string | null = null;
+    if (late) {
+      const restHours = (instant(input.workDate, input.start) - shiftEndInstant(late.work_date, late.start_time, late.end_time)) / 3600000;
+      if (restHours < input.minRestHours) {
+        score -= 25;
+        warning = "⚠️ เพิ่งปิดกะดึกเมื่อวาน";
+      }
+    }
+    if (partnerNeedsFullTime && person.employment_type === "FULL_TIME_MONTHLY") {
+      score += 40;
+      badges.push("🛡️ จับคู่ประจำคุมบาร์");
+    }
+    if (person.employment_type === "PART_TIME_HOURLY" || person.employment_type === "DAILY_WAGE") {
+      score += 55;
+      badges.push("💡 PT/รายวันว่าง · คุ้มค่าแรง");
+    } else if (person.employment_type === "FULL_TIME_MONTHLY") {
+      score += 35 - monthShifts;
+      badges.push(`⚡ ประจำว่าง (กะเดือนนี้ ${monthShifts} -> ${monthShifts + 1})`);
+    }
+    return [{ employeeId: person.id, nickname: person.nickname, score, badges, warning }];
+  });
+  return ranked.sort((left, right) => right.score - left.score || (input.monthShiftCounts[left.employeeId] ?? 0) - (input.monthShiftCounts[right.employeeId] ?? 0)).slice(0, 3);
 }

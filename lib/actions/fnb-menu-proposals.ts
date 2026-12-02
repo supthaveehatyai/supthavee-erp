@@ -1,6 +1,7 @@
 "use server";
 
-import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
+import { approverStillCoversNewWork } from "@/lib/fnb/due-resignations";
+import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult } from "@/types/fnb";
@@ -66,7 +67,7 @@ export async function listStoreMenuProposalContextAction(brand: string, branchCo
       db.from("menu_bom_lines").select("menu_id,component_type,item_id,prep_base_code,usage_qty,usage_uom,is_packaging").limit(4000),
       db.from("items").select("id,short_code,name_th,recipe_uom,count_uom,is_active").eq("is_active", true).limit(800),
       db.from("prep_bases").select("base_code,base_name_th,brand_code,is_active").eq("brand_code", brand).eq("is_active", true).limit(40),
-      db.from("employees").select("id,nickname,full_name_th,position_title,employment_type,employment_status,is_active,primary_branch_code,allowed_branch_codes,user_id").eq("employment_status", "ACTIVE").eq("is_active", true).limit(300),
+      db.from("employees").select("id,nickname,full_name_th,position_title,employment_type,employment_status,is_active,primary_branch_code,allowed_branch_codes,user_id,scheduled_last_work_date").eq("employment_status", "ACTIVE").eq("is_active", true).limit(300),
       employeeOf(access.userId),
     ]);
     const itemCode = new Map(asRows(items.data).map((row) => [text(row.id), text(row.short_code)]));
@@ -95,7 +96,7 @@ export async function listStoreMenuProposalContextAction(brand: string, branchCo
       })),
       items: asRows(items.data).map((row) => ({ id: text(row.id), code: text(row.short_code), name: text(row.name_th), uom: text(row.recipe_uom) || text(row.count_uom) || "pcs" })),
       bases: asRows(bases.data).map((row) => ({ code: text(row.base_code), name: text(row.base_name_th) })),
-      approvers: asRows(employees.data).filter((row) => text(row.employment_type) === "FULL_TIME_MONTHLY" && text(row.id) !== requesterId && inBranch(row, branchCode)).map((row) => ({
+      approvers: asRows(employees.data).filter((row) => text(row.employment_type) === "FULL_TIME_MONTHLY" && text(row.id) !== requesterId && inBranch(row, branchCode) && approverStillCoversNewWork(text(row.scheduled_last_work_date) || null, todayBangkok())).map((row) => ({
         id: text(row.id),
         name: text(row.nickname) || text(row.full_name_th),
         position: text(row.position_title),
@@ -154,8 +155,8 @@ export async function submitStoreMenuProposalAction(input: {
     const me = await employeeOf(access.userId);
     const requesterId = text(me?.id);
     if (input.approverEmployeeId === requesterId) return result({ ok: false, menuCode: "" }, "ผู้ตรวจอนุมัติต้องเป็นคนละคนกับผู้สร้างคำขอ");
-    const approver = asRows((await db.from("employees").select("id,nickname,full_name_th,position_title,employment_type,employment_status,is_active,primary_branch_code,allowed_branch_codes").eq("id", input.approverEmployeeId).limit(1)).data)[0];
-    if (!approver || text(approver.employment_status) !== "ACTIVE" || approver.is_active === false || text(approver.employment_type) !== "FULL_TIME_MONTHLY" || !inBranch(approver, input.branchCode)) {
+    const approver = asRows((await db.from("employees").select("id,nickname,full_name_th,position_title,employment_type,employment_status,is_active,primary_branch_code,allowed_branch_codes,scheduled_last_work_date").eq("id", input.approverEmployeeId).limit(1)).data)[0];
+    if (!approver || text(approver.employment_status) !== "ACTIVE" || approver.is_active === false || text(approver.employment_type) !== "FULL_TIME_MONTHLY" || !inBranch(approver, input.branchCode) || !approverStillCoversNewWork(text(approver.scheduled_last_work_date) || null, todayBangkok())) {
       return result({ ok: false, menuCode: "" }, "เลือกได้เฉพาะพนักงานประจำที่ปฏิบัติงานในสาขานี้");
     }
     const lines = input.lines.filter((line) => Number(line.usageQty) > 0);

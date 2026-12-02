@@ -444,23 +444,45 @@ export function EmployeeEditor({ payload, editing, onClose }: { payload: FnbPeop
 export function ResignDialog({ employee, onClose }: { employee: FnbEmployeeCard; onClose: () => void }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
+  const [mode, setMode] = useState<"SCHEDULED" | "IMMEDIATE">(employee.scheduledLastWorkDate ? "SCHEDULED" : "SCHEDULED");
+  const [lastDay, setLastDay] = useState(employee.scheduledLastWorkDate || new Date().toISOString().slice(0, 10));
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
       <form
-        className="w-full max-w-md space-y-3 rounded-2xl bg-white p-4"
+        className="max-h-[90vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl bg-white p-4"
         onSubmit={async (event) => {
           event.preventDefault();
           const data = new FormData(event.currentTarget);
           setPending(true);
-          const { resignFnbEmployeeAction } = await import("@/lib/actions/fnb-people");
-          const saved = await resignFnbEmployeeAction(employee.id, String(data.get("resigned_date") || ""), String(data.get("reason") || ""), String(data.get("eligibility") || "ELIGIBLE"));
+          const { scheduleOrExecuteResignationAction } = await import("@/lib/actions/fnb-people");
+          const saved = await scheduleOrExecuteResignationAction({
+            employeeId: employee.id,
+            mode,
+            lastWorkDate: lastDay,
+            reason: String(data.get("reason") || ""),
+            eligibility: String(data.get("eligibility") || "ELIGIBLE"),
+            uniformReturned: data.get("exit_uniform_returned") === "true",
+            handoverNote: String(data.get("handover") || ""),
+          });
           setPending(false);
           if (!saved.success) toast.error(saved.error ?? "บันทึกไม่สำเร็จ");
-          else { toast.success("ระงับสิทธิ์ทันทีแล้ว"); onClose(); router.refresh(); }
+          else {
+            const reimburse = saved.pendingReimburse > 0 ? ` และแจ้งเตือนรายการค้างโอนคืน ${saved.pendingReimburse} รายการ` : "";
+            toast.success(mode === "IMMEDIATE" ? "ระงับสิทธิ์ทันทีแล้ว" : `บันทึกวันทำงานสุดท้ายแล้ว · ถอดชื่อออกจากตารางกะหลังวันออกจำนวน ${saved.vacatedShifts} กะ${reimburse}`);
+            onClose();
+            router.refresh();
+          }
         }}
       >
-        <h2 className="font-semibold">แจ้งลาออกและระงับสิทธิ์ทันที · {employee.nickname}</h2>
-        <label className="block text-sm">วันที่มีผล<input type="date" name="resigned_date" required defaultValue={new Date().toISOString().slice(0, 10)} className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
+        <h2 className="font-semibold">📋 แจ้งลาออกล่วงหน้า / พ้นสภาพ · {employee.nickname}</h2>
+        <div className="space-y-2 text-sm">
+          <label className="flex items-start gap-2"><input type="radio" checked={mode === "SCHEDULED"} onChange={() => setMode("SCHEDULED")} />🗓️ แจ้งลาออกล่วงหน้า (ยังทำงานปกติจนจบวันทำงานวันสุดท้าย)</label>
+          <label className="flex items-start gap-2"><input type="radio" checked={mode === "IMMEDIATE"} onChange={() => setMode("IMMEDIATE")} />🚫 ให้ออกและระงับสิทธิ์ล็อกอินทันทีเดี๋ยวนี้</label>
+        </div>
+        <label className="block text-sm">{mode === "SCHEDULED" ? "วันทำงานวันสุดท้าย (เช่น 15/12/2026)" : "วันที่มีผล"}
+          <input type="date" value={lastDay} onChange={(event) => setLastDay(event.target.value)} required className="mt-1 w-full rounded-lg border px-3 py-2" />
+        </label>
+        {mode === "SCHEDULED" ? <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-950">พนักงานยังเข้ากะและใช้งานระบบได้ถึงวันที่ {lastDay.split("-").reverse().join("/")} เวลา 23:59 น. ระบบจะถอดชื่อออกจากตารางกะตั้งแต่วันถัดไปทันที และระงับสิทธิ์ล็อกอินอัตโนมัติในวันถัดไปเวลา 00:00 น.</p> : null}
         <label className="block text-sm">สถานะการรับกลับ
           <select name="eligibility" className="mt-1 w-full rounded-lg border px-3 py-2">
             <option value="ELIGIBLE">🟢 รับกลับได้ปกติ</option>
@@ -468,9 +490,14 @@ export function ResignDialog({ employee, onClose }: { employee: FnbEmployeeCard;
             <option value="BLACKLISTED">🔴 ห้ามรับกลับ-ติด Blacklist</option>
           </select>
         </label>
-        <label className="block text-sm">หมายเหตุการออก<textarea name="reason" required className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
+        <div className="space-y-2 rounded-lg border p-3">
+          <p className="text-sm font-semibold">📋 เช็กลิสต์เคลียร์งานก่อนวันสุดท้าย (Exit Clearance)</p>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="exit_uniform_returned" value="true" defaultChecked={employee.exitUniformReturned} />คืนชุดยูนิฟอร์ม / ผ้ากันเปื้อน / อุปกรณ์ร้าน</label>
+          <label className="block text-sm">หมายเหตุการส่งมอบงาน<textarea name="handover" defaultValue={employee.exitHandoverNote} className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
+        </div>
+        <label className="block text-sm">สาเหตุ<textarea name="reason" required className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
         <div className="flex gap-2">
-          <button type="submit" disabled={pending} className="rounded-lg bg-red-700 px-3 py-2 text-sm text-white disabled:opacity-60">{pending ? "กำลังบันทึก..." : "ยืนยันลาออก"}</button>
+          <button type="submit" disabled={pending} className="rounded-lg bg-red-700 px-3 py-2 text-sm text-white disabled:opacity-60">{pending ? "กำลังบันทึก..." : "บันทึก"}</button>
           <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={onClose}>ปิด</button>
         </div>
       </form>
