@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useMemo, useState, useTransition, type FormEvent } from "react";
+import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Package, RotateCcw, Search, X } from "lucide-react";
@@ -213,6 +214,7 @@ export function InventoryWorkspace({
   const mode = tab === "transfer" ? "transfer" : lens;
   return (
     <div className={`flex flex-col gap-6 ${tone}`}>
+      <UomReviewBanner brand={brand} admin={canAudit} />
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div className="flex flex-col gap-2">
           <h1 className="flex items-center gap-2 text-3xl font-bold tracking-tight text-slate-900">📦 บัตรสต็อก (Inventory Overview)</h1>

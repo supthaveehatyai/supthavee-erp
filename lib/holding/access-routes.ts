@@ -173,7 +173,7 @@ export function accessRedirect(pathname: string, ctx: UserAccessContext): string
     if (path.startsWith("/fnb/audit")) {
       if (!perms.all_branch_analytics && !perms.tax_accounting_reports) return home;
     } else if (path.startsWith("/fnb/schedule")) {
-      if (!allowsFnbSchedule(perms)) return home;
+      return null;
     } else {
       const needed = fnbPermissionForPath(path);
       if (!needed || !allowsFnbModule(perms, needed)) return home;

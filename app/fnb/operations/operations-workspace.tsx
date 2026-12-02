@@ -13,6 +13,7 @@ import { CashFloatNote } from "@/components/fnb/cash-float-note";
 import { ClosingWipBanner } from "@/components/fnb/closing-wip-banner";
 import { WipPanel } from "@/components/fnb/wip-panel";
 import { PosShiftDesk } from "@/components/fnb/pos-shift-desk";
+import { MenuProposalBanner } from "@/components/fnb/store-menu-proposal-modal";
 import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
 import { SectionPhotoDrawer } from "@/components/fnb/section-photo-drawer";
 import { ExecutiveInspector } from "@/components/fnb/executive-inspector";
@@ -219,7 +220,8 @@ export function OperationsWorkspace({
       )}
       <PinnedLoanBanner brand={activeBrand} branchCode={branch} actorSource={actorSource} isManagerOrAdmin={superAdmin || canApproveLoans} />
       <ShortageOpsBanner brand={brand} workDate={workDate} />
-      <UomReviewBanner brand={brand} admin={superAdmin} />
+      <UomReviewBanner brand={brand} admin={superAdmin || canApproveLoans} />
+      {branch ? <MenuProposalBanner brand={brand} branch={branch} /> : null}
       <LiveBranchProvider key={`${branch}|${workDate}`} branch={branch} workDate={workDate} shiftSlot={shiftSlot} pinSlot={sessionShift} showCrewChrome={actorSource !== "liff" && !(superAdmin && viewMode === "EXECUTIVE_INSPECTOR")}>
       <CrossShiftGate actorSource={actorSource} lockedShift={lockedShift ?? null} tab={tab}>
       {superAdmin && viewMode === "EXECUTIVE_INSPECTOR" ? (

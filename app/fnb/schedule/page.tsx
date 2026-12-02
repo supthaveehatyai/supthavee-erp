@@ -2,13 +2,13 @@ import { Suspense } from "react";
 import { FnbBrandBar } from "@/components/fnb/fnb-brand-bar";
 import { getFnbScheduleWorkspaceAction } from "@/app/actions/fnb/schedule-actions";
 import { fnbToneClass, resolveActiveBrand } from "@/lib/fnb/active-brand";
-import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
+import { requireWorkspacePageAccess } from "@/lib/holding/workspace-access";
 import { ScheduleWorkspace } from "./schedule-workspace";
 
 export const dynamic = "force-dynamic";
 
 export default async function FnbSchedulePage({ searchParams }: { searchParams: Promise<{ brand?: string; branch?: string; year?: string; month?: string; tab?: string; view?: string }> }) {
-  const ctx = await requireAnyFnbModule(["store_portal", "sop_shift_settings", "people_payroll"]);
+  const ctx = await requireWorkspacePageAccess("fnb");
   const params = await searchParams;
   const brand = resolveActiveBrand(ctx.isSuperAdmin, ctx.assignedBrandCode, params.brand);
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());

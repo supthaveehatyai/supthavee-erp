@@ -34,6 +34,8 @@ type PosCatalogRow = {
   sizeLabel: string;
   isBomPending: boolean;
   approverName: string;
+  retailPrice: number;
+  bindMenuId: string | null;
 };
 
 export async function listPosSlipCatalogAction(brand: string): Promise<FnbActionResult<{ categories: { code: string; header: string; name: string }[]; rows: PosCatalogRow[] }>> {
@@ -43,7 +45,7 @@ export async function listPosSlipCatalogAction(brand: string): Promise<FnbAction
     const db = schemaAdmin().schema("fnb");
     const [categories, menus, items, proposals] = await Promise.all([
       db.from("pos_slip_categories").select("pos_cat_code,slip_header_text,display_name_th,sort_order,is_active").eq("brand_code", brand).eq("is_active", true).order("sort_order", { ascending: true }).limit(30),
-      db.from("menus").select("id,menu_code,menu_name_th,menu_category,cup_size,pos_menu_name,pos_cat_code,is_active,is_bom_pending").eq("brand_code", brand).eq("is_active", true).order("menu_name_th", { ascending: true }).limit(800),
+      db.from("menus").select("id,menu_code,menu_name_th,menu_category,cup_size,pos_menu_name,pos_cat_code,is_active,is_bom_pending,retail_price").eq("brand_code", brand).eq("is_active", true).order("menu_name_th", { ascending: true }).limit(800),
       db.from("items").select("id,short_code,name_th,item_category,count_uom,is_active").eq("brand_scope", brand).eq("is_active", true).limit(800),
       db.from("store_menu_proposals").select("target_menu_id,assigned_approver_name,status").eq("status", "PENDING_APPROVAL").limit(200),
     ]);
@@ -78,11 +80,17 @@ export async function listPosSlipCatalogAction(brand: string): Promise<FnbAction
       const savedCat = text(row.pos_cat_code);
       const categoryCode = cats.some((cat) => cat.code === savedCat) ? savedCat : pick(`${text(row.menu_category)} ${name}`);
       const key = `${categoryCode}:${name}`;
-      const current = grouped.get(key) || { key, categoryCode, label: name, shortCode: text(row.menu_code), menuIdR: null, menuIdL: null, itemId: null, unitLabel: "จำนวน", isSizedDrink: false, sizeLabel: "R", isBomPending: false, approverName: "" };
+      const current = grouped.get(key) || { key, categoryCode, label: name, shortCode: text(row.menu_code), menuIdR: null, menuIdL: null, itemId: null, unitLabel: "จำนวน", isSizedDrink: false, sizeLabel: "R", isBomPending: false, approverName: "", retailPrice: num(row.retail_price), bindMenuId: null };
       if (size === "L") current.menuIdL = text(row.id);
       else { current.menuIdR = text(row.id); current.sizeLabel = size === "SINGLE" ? "จำนวน" : size; }
       if (size === "R" || size === "L" || size === "16A") current.isSizedDrink = true;
-      if (row.is_bom_pending === true) { current.isBomPending = true; current.approverName = approverByMenu.get(text(row.id)) || current.approverName; }
+      const price = num(row.retail_price);
+      if (price === 0) current.retailPrice = 0;
+      if (row.is_bom_pending === true || price === 0) {
+        current.isBomPending = row.is_bom_pending === true || current.isBomPending;
+        current.bindMenuId = text(row.id);
+        current.approverName = approverByMenu.get(text(row.id)) || current.approverName;
+      }
       grouped.set(key, current);
     }
     for (const row of asRows(items.error ? [] : items.data)) {
@@ -92,7 +100,7 @@ export async function listPosSlipCatalogAction(brand: string): Promise<FnbAction
       const name = text(row.name_th);
       const code = category === "MERCHANDISE" ? findCat(["LUCKY_COLLECTIBLE", "MERCH"], /ของสะสม/) : pick(`${category} ${name} ${shortCode}`);
       const unit = text(row.count_uom) || "ชิ้น";
-      grouped.set(`item:${text(row.id)}`, { key: `item:${text(row.id)}`, categoryCode: code, label: name, shortCode, menuIdR: null, menuIdL: null, itemId: text(row.id), unitLabel: unit, isSizedDrink: false, sizeLabel: unit, isBomPending: false, approverName: "" });
+      grouped.set(`item:${text(row.id)}`, { key: `item:${text(row.id)}`, categoryCode: code, label: name, shortCode, menuIdR: null, menuIdL: null, itemId: text(row.id), unitLabel: unit, isSizedDrink: false, sizeLabel: unit, isBomPending: false, approverName: "", retailPrice: 0, bindMenuId: null });
     }
     return result({ categories: cats, rows: [...grouped.values()] });
   } catch (error) {

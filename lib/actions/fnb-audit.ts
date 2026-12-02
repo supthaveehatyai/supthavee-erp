@@ -576,13 +576,15 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     const soldFromPos = await posSoldQtyByItem(focus, workDate);
     for (const [itemId, qty] of soldFromPos) {
       const bucket = shrinkMap.get(itemId);
-      if (bucket) bucket.sold = qty;
+      if (bucket && !bucket.boxPar) bucket.sold = qty;
+      if (bucket?.boxPar) bucket.sold = 0;
     }
     const shrinkage = [...shrinkMap.values()].map((row) => {
       const brought = row.opening + row.replenished;
-      const expected = row.boxPar ? brought : brought - row.sold - row.wasted;
+      const sold = row.boxPar ? 0 : row.sold;
+      const expected = Math.max(0, brought - row.wasted - sold);
       const missing = row.boxPar ? false : row.hasCount && row.counted + 0.001 < expected;
-      return { item: row.item, uom: row.uom, group: row.group, walkOrder: row.walkOrder, opening: row.opening, replenished: row.replenished, sold: row.sold, wasted: row.wasted, expected, counted: row.hasCount ? row.counted : null, missing, boxPar: row.boxPar, reasonNote: row.reasonNote };
+      return { item: row.item, uom: row.uom, group: row.group, walkOrder: row.walkOrder, opening: row.opening, replenished: row.replenished, sold, wasted: row.wasted, expected, counted: row.hasCount ? row.counted : null, missing, boxPar: row.boxPar, reasonNote: row.reasonNote };
     }).sort((left, right) => left.group.localeCompare(right.group) || left.walkOrder - right.walkOrder || left.item.localeCompare(right.item, "th"));
     const closingSpotTotal = asRows(cleaningSpots.data).filter((row) => text(row.branch_code) === focus && text(row.stage_code) === "CLOSING").length;
     const closingSpotDone = asRows(cleaningLogs.data).filter((row) => text(row.branch_code) === focus && text(row.stage_code) === "CLOSING").length;

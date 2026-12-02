@@ -468,7 +468,7 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
           {(detail?.shrinkage.length ?? 0) === 0 ? <p className="text-slate-500">ยังไม่มีรายการโชว์ใหเทียบยอด</p> : (
             <div className="overflow-auto">
               <table className="min-w-full border-collapse text-left text-xs">
-                <thead><tr className="border-b"><th className="py-1">รายการ</th><th>เปิดร้าน</th><th>เบิกเติม</th><th>ขาย</th><th>ตัดเสีย</th><th>ควรเหลือ</th><th>นับจริง</th><th>ส่วนต่าง / สถานะ</th></tr></thead>
+                <thead><tr className="border-b"><th className="py-1">รายการ</th><th>เปิดร้าน</th><th>เบิกเติม</th><th>ตัดเสีย</th><th>เหลือจริงในตู้ (นับปิดร้าน)</th><th>ออกจากตู้จริง</th><th>ขายตามสลิป POS</th><th>ผลเทียบยอด / สถานะ</th></tr></thead>
                 <tbody>
                   {(["BAKERY", "ICE", "MERCH"] as const).map((group) => {
                     const rows = (detail?.shrinkage ?? []).filter((row) => row.group === group);
@@ -480,8 +480,9 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
                         {rows.map((row, index) => {
                           const brought = row.opening + row.replenished;
                           const used = brought - (row.counted ?? 0);
-                          const short = !row.boxPar && row.counted != null && row.counted < row.expected;
-                          const over = !row.boxPar && row.counted != null && row.counted > row.expected;
+                          const impliedOut = row.counted == null ? null : row.opening + row.replenished - row.wasted - row.counted;
+                          const short = !row.boxPar && row.counted != null && impliedOut != null && impliedOut > row.sold;
+                          const over = !row.boxPar && row.counted != null && impliedOut != null && impliedOut < row.sold;
                           const tone = row.boxPar && row.counted === 0 ? "bg-orange-50" : row.boxPar && row.counted != null && row.counted < brought ? "bg-sky-50" : short ? "!bg-red-50/95 border-l-4 border-l-red-600 text-red-950" : over ? "!bg-amber-50/90 border-l-4 border-l-amber-500" : index % 2 === 0 ? "bg-white" : "bg-slate-50/90";
                           const boxStatus = row.counted == null ? "-" : row.counted === 0 ? <span className="font-semibold text-orange-800">⚠️ เหลือ 0 กล่องเต็ม (แกะตักใช้ {brought} กล่อง · เตรียมเบิกเติม)</span> : row.counted < brought ? <span className="font-semibold text-sky-800">🍨 แกะตักใช้ {used} กล่อง (เหลือเต็ม {row.counted} กล่อง)</span> : <span className="font-semibold text-emerald-700">🟢 ยังไม่แกะกล่องใหม่ (เหลือเต็ม {row.counted} กล่อง)</span>;
                           return (
@@ -489,11 +490,11 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
                               <td className="border border-slate-100 px-1 py-1">{row.item}</td>
                               <td className="border border-slate-100 px-1">{row.opening}</td>
                               <td className="border border-slate-100 px-1">{row.replenished}</td>
-                              <td className="border border-slate-100 px-1">{row.sold}</td>
                               <td className="border border-slate-100 px-1">{row.wasted > 0 ? <span className="rounded bg-red-50 px-1.5 font-semibold text-red-600">{row.wasted}</span> : row.wasted}</td>
-                              <td className="border border-slate-100 px-1">{row.expected} {row.uom}</td>
                               <td className="border border-slate-100 px-1">{row.counted == null ? "ยังไม่นับ" : `${row.counted} ${row.uom}`}</td>
-                              <td className="border border-slate-100 px-1">{row.boxPar ? boxStatus : short ? <span className="font-semibold text-red-700">🔴 ขาด -{row.expected - (row.counted ?? 0)} {row.uom}</span> : over ? <span className="font-semibold text-amber-700">🟠 เกิน +{(row.counted ?? 0) - row.expected} {row.uom}</span> : row.counted != null ? <span className="font-semibold text-emerald-700">🟢 ครบตรง</span> : "-"}{row.reasonNote ? <span className="mt-1 block text-slate-700">{row.reasonNote}</span> : null}</td>
+                              <td className="border border-slate-100 px-1">{row.boxPar || impliedOut == null ? "—" : impliedOut}</td>
+                              <td className="border border-slate-100 px-1">{row.boxPar ? 0 : row.sold}</td>
+                              <td className="border border-slate-100 px-1">{row.boxPar ? boxStatus : short ? <span className="font-semibold text-red-700">🔴 หายเกินสลิป -{row.expected - (row.counted ?? 0)} {row.uom}</span> : over ? <span className="font-semibold text-amber-700">🟠 เกินสลิป +{(row.counted ?? 0) - row.expected} {row.uom} (เช็กเบิกเติม)</span> : row.counted != null ? <span className="font-semibold text-emerald-700">🟢 ตรงสลิป POS เป๊ะ</span> : "-"}{row.reasonNote ? <span className="mt-1 block text-slate-700">{row.reasonNote}</span> : null}</td>
                             </tr>
                           );
                         })}

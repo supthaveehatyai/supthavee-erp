@@ -38,7 +38,7 @@ export function MenuProposalBanner({ brand, branch, onChanged }: { brand: string
           <p className="font-semibold">{row.code} · {row.name}</p>
           <p>ผู้ขอ {row.requesterName} · ผู้อนุมัติที่ระบุ {row.approverName}{row.reason ? ` · ${row.reason}` : ""}</p>
           <ul className="text-xs text-slate-600">{row.lines.map((line, index) => <li key={`${row.id}-${index}`}>{line.shortCode || line.prepBaseCode} {line.usageQty} {line.usageUom}</li>)}</ul>
-          <button type="button" className="w-full rounded-md bg-emerald-700 px-3 py-2 text-white" onClick={() => void approve(row, "SESSION")}>✅ ตรวจสูตรถูกต้อง — อนุมัติใช้งาน</button>
+          <button type="button" className="w-full rounded-md bg-emerald-700 px-3 py-2 text-white" onClick={() => void approve(row, "SESSION")}>✅ อนุมัติสูตรและราคา</button>
           <button type="button" className="w-full rounded-md border px-3 py-2" onClick={() => { setPinFor(row.id); setApproverId(row.approverEmployeeId); }}>🔐 ให้ผู้อนุมัติ ({row.approverName}) กดรหัส PIN 6 หลักอนุมัติบนเครื่องนี้</button>
           {pinFor === row.id ? (
             <div className="space-y-2">
@@ -55,11 +55,11 @@ export function MenuProposalBanner({ brand, branch, onChanged }: { brand: string
   );
 }
 
-export function StoreMenuProposalModal({ brand, branch, onClose, onSaved }: { brand: string; branch: string; onClose: () => void; onSaved?: () => void }) {
+export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset }: { brand: string; branch: string; onClose: () => void; onSaved?: () => void; preset?: { mode: "ADD_SIZE" | "NEW_MENU" | "EDIT_BOM"; sourceMenuId?: string; name?: string } | null }) {
   const [ctx, setCtx] = useState<Context | null>(null);
-  const [mode, setMode] = useState<"ADD_SIZE" | "NEW_MENU" | "EDIT_BOM">("ADD_SIZE");
-  const [sourceId, setSourceId] = useState("");
-  const [name, setName] = useState("");
+  const [mode, setMode] = useState<"ADD_SIZE" | "NEW_MENU" | "EDIT_BOM">(preset?.mode || "ADD_SIZE");
+  const [sourceId, setSourceId] = useState(preset?.sourceMenuId || "");
+  const [name, setName] = useState(preset?.name || "");
   const [posCat, setPosCat] = useState("");
   const [size, setSize] = useState("L");
   const [temp, setTemp] = useState("ICE");
@@ -68,7 +68,22 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved }: { br
   const [approverId, setApproverId] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { void listStoreMenuProposalContextAction(brand, branch).then((loaded) => setCtx(loaded.data)); }, [brand, branch]);
+  useEffect(() => {
+    void listStoreMenuProposalContextAction(brand, branch).then((loaded) => {
+      setCtx(loaded.data);
+      if (preset?.sourceMenuId) {
+        const menu = loaded.data.menus.find((row) => row.id === preset.sourceMenuId);
+        if (!menu) return;
+        setSourceId(menu.id);
+        setName(menu.name);
+        setPosCat(menu.posCat);
+        setTemp(menu.temp || "ICE");
+        setPrice(String(menu.price || ""));
+        if (preset.mode === "ADD_SIZE") setSize("L");
+        setLines(loaded.data.lines.filter((line) => line.menuId === menu.id).map((line) => ({ ...line })));
+      }
+    });
+  }, [brand, branch, preset?.sourceMenuId, preset?.mode]);
   const source = ctx?.menus.find((menu) => menu.id === sourceId);
   function loadSource(id: string, nextSize?: string) {
     setSourceId(id);
@@ -168,11 +183,11 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved }: { br
             </label>
           </div>
         ) : null}
-        <label className="text-sm">ราคาขายหน้าร้าน (บาท)<input className={field} inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} /></label>
+        <label className="text-sm">ราคาขายตามสลิป (บาท)<input className={field} inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} /></label>
         {mode === "EDIT_BOM" ? <label className="text-sm">เหตุผลการปรับสูตร/ราคา<textarea className="min-h-20 w-full rounded-md border px-2 py-2 text-base" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="เช่น แฟรนไชส์ปรับปริมาณไซรัปใหม่" /></label> : null}
-        <label className="text-sm">พนักงานประจำผู้ตรวจอนุมัติ
+        <label className="text-sm">ผู้ตรวจอนุมัติ
           <select className={field} value={approverId} onChange={(event) => setApproverId(event.target.value)}>
-            <option value="">เลือกชื่อเล่นและตำแหน่ง</option>
+            <option value="MANAGER">ส่งให้ผู้จัดการสาขา / ผู้บริหารอนุมัติ</option>
             {ctx?.approvers.map((row) => <option key={row.id} value={row.id}>{row.name} · {row.position}</option>)}
           </select>
         </label>

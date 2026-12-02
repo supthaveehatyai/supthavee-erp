@@ -18,11 +18,11 @@ export function UomReviewBanner(props: { brand: string; admin: boolean }) {
       <button type="button" className="font-semibold" onClick={() => setOpen((value) => !value)}>🔔 รายการตั้งค่า/แก้ไขหน่วยนับจากหน้าร้านรอตรวจสอบ ({pending.length} รายการ)</button>
       {open ? pending.map((row) => (
         <div key={row.id} className="mt-2 rounded-lg bg-white p-2">
-          <p>{row.branch} · {row.actor}: {row.summary}</p>
+          <p>{row.summary} · ตั้งค่าโดย {row.actor}</p>
           <p className="text-slate-600">เหตุผล: {row.reason}</p>
           {props.admin ? (
             <div className="mt-1 flex gap-2">
-              <button type="button" className="rounded-md bg-slate-900 px-2 py-1 text-xs text-white" onClick={() => { void lockItemUomAction({ itemId: row.itemId, lock: true }).then((saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "ล็อกไม่สำเร็จ"); else { toast.success("ล็อกค่ามาตรฐานแล้ว"); reload(); } }); }}>🔒 ยืนยันถูกต้อง & ล็อกค่ามาตรฐาน</button>
+              <button type="button" className="rounded-md bg-emerald-700 px-2 py-1 text-xs text-white" onClick={() => { void lockItemUomAction({ itemId: row.itemId, lock: true }).then((saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "ล็อกไม่สำเร็จ"); else { toast.success("อนุมัติและล็อกมาตรฐานแล้ว"); reload(); } }); }}>✅ อนุมัติและล็อกมาตรฐาน</button>
               <button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={() => { void lockItemUomAction({ itemId: row.itemId, lock: false }).then((saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "ปลดล็อกไม่สำเร็จ"); else { toast.success("ปลดล็อกให้แก้ไขแล้ว"); reload(); } }); }}>🔓 ปลดล็อกให้แก้ไข</button>
             </div>
           ) : null}

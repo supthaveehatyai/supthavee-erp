@@ -37,6 +37,8 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
   const [lotOpen, setLotOpen] = useState<Record<string, boolean>>({});
   const [savedAt, setSavedAt] = useState<Record<string, string>>({});
   const [uomItem, setUomItem] = useState<string>("");
+  const [quickUom, setQuickUom] = useState(false);
+  const [skippedUom, setSkippedUom] = useState<Record<string, boolean>>({});
   useEffect(() => blockWindowFileDrop(), []);
   function reload() {
     void listZoneCountDeskAction(props.branch, props.workDate).then((loaded) => {
@@ -59,8 +61,13 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
       try { return JSON.parse(raw) as Line[]; } catch { /* fresh row */ }
     }
     const units = desk.conversions.filter((row) => row.itemId === itemId);
-    const preferred = units.find((row) => row.zones.includes(zone)) || units[0];
-    return [{ qty: "", label: preferred?.label || countUom, multiplier: preferred?.multiplier || 1 }];
+    const front = zone === "ZONE_1_BAR_DISPLAY" || currentZone?.allowOpen === true;
+    if (front) {
+      const zoned = units.find((row) => row.zones.includes("ZONE_1_BAR_DISPLAY"));
+      return [{ qty: "", label: zoned?.label || countUom, multiplier: zoned?.multiplier || 1 }];
+    }
+    const pack = units.find((row) => row.zones.includes(zone)) || units[0];
+    return [{ qty: "", label: pack?.label || countUom, multiplier: pack?.multiplier || 1 }];
   }
   function openOf(itemId: string): string {
     const key = cellKey(itemId);
@@ -83,6 +90,16 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
     window.localStorage.setItem(draftKey(props.branch, props.workDate, zone, itemId), JSON.stringify(next));
   }
   const visible = useMemo(() => desk.items.filter((item) => `${item.code} ${item.name}`.toLowerCase().includes(query.trim().toLowerCase())).sort((left, right) => left.walk - right.walk || left.name.localeCompare(right.name, "th")), [desk.items, query]);
+  function needsPack(item: Desk["items"][number]): boolean {
+    const back = zone === "ZONE_2_BACKROOM" || zone === "ZONE_3_FLOOR2_WAREHOUSE";
+    if (!back || item.locked) return false;
+    const none = desk.conversions.every((row) => row.itemId !== item.id);
+    return item.category === "BAKERY_FROZEN" || none;
+  }
+  function openPack(itemId: string, quick: boolean) {
+    setQuickUom(quick);
+    setUomItem(itemId);
+  }
   async function save(itemId: string) {
     const item = desk.items.find((row) => row.id === itemId);
     if (!item || !zone) return;
@@ -154,11 +171,12 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
                       <p className="text-xs font-mono text-slate-500">{item.code}</p>
                     </div>
                     <span className={`rounded-full px-2 py-0.5 text-xs ${clock ? "bg-emerald-100 text-emerald-900" : "bg-slate-100 text-slate-600"}`}>{clock ? `✅ บันทึกแล้ว ${clock}` : "รอตรวจนับ"}</span>
+                    {desk.conversions.some((row) => row.itemId === item.id && row.pending) ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">⏳ รอผู้จัดการ/ผู้บริหารอนุมัติล็อก</span> : null}
                   </div>
                   {entry.map((line, index) => (
                     <div key={index} className="flex flex-wrap items-center gap-2 text-sm">
                       <span className="rounded bg-slate-100 px-2 py-1 text-xs">{currentZone?.name || zone}</span>
-                      <input className="h-10 w-20 rounded-md border px-2 text-base" type="text" inputMode="decimal" value={line.qty} onChange={(event) => setRows(item.id, entry.map((row, rowIndex) => rowIndex === index ? { ...row, qty: event.target.value } : row))} />
+                      <input className="h-10 w-20 rounded-md border px-2 text-base" type="text" inputMode="decimal" value={line.qty} onFocus={() => { if (needsPack(item) && !skippedUom[item.id]) openPack(item.id, true); }} onChange={(event) => setRows(item.id, entry.map((row, rowIndex) => rowIndex === index ? { ...row, qty: event.target.value } : row))} />
                       <select className="h-10 rounded-md border px-2" value={line.label} onChange={(event) => {
                         const unit = units.find((row) => row.label === event.target.value) || units[0];
                         setRows(item.id, entry.map((row, rowIndex) => rowIndex === index ? { ...row, label: unit.label, multiplier: unit.multiplier } : row));
@@ -173,7 +191,8 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
                   {total > 0 && lotQty < total ? <p className="text-sm font-semibold text-red-700">🔴 ข้อมูลวันหมดอายุยังไม่ครบ</p> : null}
                   <div className="flex gap-2">
                     <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => { void save(item.id); }}>💾 บันทึก</button>
-                    <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => setUomItem(item.id)}>{item.locked && !props.admin ? "🔒 ล็อกหน่วยนับมาตรฐานแล้ว" : "⚙️ ตั้งค่า/แก้หน่วยนับ"}</button>
+                    {needsPack(item) ? <button type="button" className="rounded-md bg-amber-500 px-3 py-2 text-sm font-semibold text-white" onClick={() => openPack(item.id, true)}>⚡ กำหนดหน่วยแพ็ค/กล่อง (ใช้ได้ทันที)</button> : null}
+                    <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => openPack(item.id, false)}>{item.locked && !props.admin ? "🔒 ล็อกหน่วยนับมาตรฐานแล้ว" : "⚙️ ตั้งค่า/แก้หน่วยนับ"}</button>
                   </div>
                 </div>
               );
@@ -184,7 +203,7 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
       {uomItem ? (() => {
         const item = desk.items.find((row) => row.id === uomItem);
         if (!item) return null;
-        return <UomLadderModal brand={props.brand} branch={props.branch} itemId={item.id} code={item.code} name={item.name} countUom={item.countUom} recipeUom={item.recipeUom} recipePer={item.recipePer} locked={item.locked} admin={props.admin === true} onClose={() => setUomItem("")} onSaved={reload} />;
+        return <UomLadderModal key={`${item.id}-${quickUom ? "quick" : "edit"}`} brand={props.brand} branch={props.branch} itemId={item.id} code={item.code} name={item.name} countUom={item.countUom} recipeUom={item.recipeUom} recipePer={item.recipePer} locked={item.locked} admin={props.admin === true} quick={quickUom} onClose={() => setUomItem("")} onSkip={() => { setSkippedUom((current) => ({ ...current, [item.id]: true })); setUomItem(""); }} onSaved={() => { setLines((current) => { const next = { ...current }; delete next[cellKey(item.id)]; return next; }); window.localStorage.removeItem(draftKey(props.branch, props.workDate, zone, item.id)); reload(); }} />;
       })() : null}
     </section>
   );

@@ -51,6 +51,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const [noWaste, setNoWaste] = useState(false);
   const [deposit, setDeposit] = useState<"SEVEN_ELEVEN_EOD" | "BANK_DIRECT" | "SAFE_OVERNIGHT">("SEVEN_ELEVEN_EOD");
   const [proposalOpen, setProposalOpen] = useState(false);
+  const [proposalPreset, setProposalPreset] = useState<{ mode: "ADD_SIZE" | "NEW_MENU" | "EDIT_BOM"; sourceMenuId?: string; name?: string } | null>(null);
   const [handoverCount, setHandoverCount] = useState("");
   const [handoverEmployeeId, setHandoverEmployeeId] = useState("");
   const [handoverPin, setHandoverPin] = useState("");
@@ -160,8 +161,8 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       {desk?.status === "VERIFIED_BY_CO_WORKER" ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">บันทึกโดย: {desk.makerName} • ตรวจอนุมัติโดย: {desk.checkerName} ({desk.checkerMethod === "SAME_DEVICE_PIN" ? "PIN" : "เครื่องตัวเอง"})</p> : null}
       {pending ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">⏳ รอคุณตรวจทานยืนยันยอดร่วมกับ {desk?.makerName}</p> : null}
       <MenuProposalBanner brand={props.brand} branch={props.branch} onChanged={() => { void listPosSlipCatalogAction(props.brand).then((loaded) => setCatalog(loaded.data)); }} />
-      <button type="button" data-nav="1" className="rounded-md border px-3 py-2 text-sm" onClick={() => setProposalOpen(true)}>➕ ขอเพิ่มไซส์ / เมนูใหม่ / ปรับสูตร</button>
-      {proposalOpen ? <StoreMenuProposalModal brand={props.brand} branch={props.branch} onClose={() => setProposalOpen(false)} onSaved={() => { void listPosSlipCatalogAction(props.brand).then((loaded) => setCatalog(loaded.data)); }} /> : null}
+      <button type="button" data-nav="1" className="rounded-md border px-3 py-2 text-sm" onClick={() => { setProposalPreset(null); setProposalOpen(true); }}>➕ ขอเพิ่มไซส์ / เมนูใหม่ / ปรับสูตร</button>
+      {proposalOpen ? <StoreMenuProposalModal brand={props.brand} branch={props.branch} preset={proposalPreset} onClose={() => setProposalOpen(false)} onSaved={() => { void listPosSlipCatalogAction(props.brand).then((loaded) => setCatalog(loaded.data)); }} /> : null}
       {props.shiftType === "AFTERNOON" ? (
         <article className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
           <p className="font-semibold">🤝 ตรวจสอบและกดรับยอดเงินสดในเก๊ะจากกะเช้า</p>
@@ -253,7 +254,13 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       <section className="space-y-2">
         <h3 className="font-semibold">🍹 ส่วนที่ 2: รายการเมนูและสินค้าขายตามสลิป</h3>
         <Money label="จำนวนสินค้ารวมท้ายสลิป (แก้ว/ชิ้น)" value={money.footer} onChange={(value) => setMoney({ ...money, footer: value })} />
-      <input className="h-10 w-full rounded-md border px-3 text-base" placeholder="🔍 ค้นหาด่วน (พิมพ์ชื่อเมนูหรือรหัสย่อ)" value={query} onChange={(event) => setQuery(event.target.value)} />
+      <div className="flex flex-wrap items-center gap-2">
+        <input className="h-10 min-w-0 flex-1 rounded-md border px-3 text-base" placeholder="🔍 ค้นหาด่วน (พิมพ์ชื่อเมนูหรือรหัสย่อ)" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <button type="button" className="rounded-md bg-[#DC2626] px-3 py-2 text-sm font-semibold text-white" onClick={() => { setProposalPreset({ mode: "NEW_MENU", name: query.trim() }); setProposalOpen(true); }}>➕ เพิ่มเมนู / ไซส์ที่ขาด</button>
+      </div>
+      {query.trim() && !catalog.rows.some((row) => `${row.label} ${row.shortCode}`.toLowerCase().includes(query.toLowerCase())) ? (
+        <button type="button" className="w-full rounded-xl bg-[#DC2626] px-3 py-3 text-left text-sm font-semibold text-white" onClick={() => { setProposalPreset({ mode: "NEW_MENU", name: query.trim() }); setProposalOpen(true); }}>➕ ไม่พบ "{query.trim()}" บนหน้าจอ? กดเพิ่มเมนูนี้และคีย์ยอดขายทันที</button>
+      ) : null}
       {catalog.categories.map((category) => {
         const rows = catalog.rows.filter((row) => row.categoryCode === category.code && `${row.label} ${row.shortCode}`.toLowerCase().includes(query.toLowerCase()));
         const total = rows.reduce((sum, row) => sum + number(qty[row.key]?.r || "") + number(qty[row.key]?.l || ""), 0);
@@ -264,12 +271,12 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
             </button>
             {open[category.code] !== false ? rows.map((row) => (
               <div key={row.key} className="flex items-center justify-between gap-2 border-t px-3 py-2 text-sm odd:bg-white even:bg-slate-50">
-                <span><strong>{row.shortCode}</strong> {row.label}{row.isBomPending ? <em className="ml-1 text-xs text-amber-800">⏳ รออนุมัติสูตรโดย {row.approverName || "พนักงานประจำ"}</em> : null}</span>
+                <span><strong>{row.shortCode}</strong> {row.label}{row.isBomPending ? <em className="ml-1 text-xs text-amber-800">⏳ รออนุมัติสูตรโดย {row.approverName || "ผู้จัดการสาขา"}</em> : null}{(row.isBomPending || row.retailPrice === 0) && row.bindMenuId ? <button type="button" className="ml-2 rounded-full bg-amber-500 px-2 py-1 text-xs font-semibold text-white" onClick={() => { setProposalPreset({ mode: "EDIT_BOM", sourceMenuId: row.bindMenuId || "" }); setProposalOpen(true); }}>📝 กดใส่สูตร & ราคาตามสลิป</button> : null}</span>
                 <span className="flex gap-2">
                   {row.isSizedDrink ? (
                     <>
                       <label>{row.sizeLabel || "R"} <input className="h-10 w-16 rounded-md border px-1 text-base" type="text" inputMode="numeric" value={qty[row.key]?.r || ""} onChange={(event) => setQty((current) => ({ ...current, [row.key]: { r: event.target.value, l: current[row.key]?.l || "" } }))} /></label>
-                      {row.menuIdL ? <label>L <input className="h-10 w-16 rounded-md border px-1 text-base" type="text" inputMode="numeric" value={qty[row.key]?.l || ""} onChange={(event) => setQty((current) => ({ ...current, [row.key]: { r: current[row.key]?.r || "", l: event.target.value } }))} /></label> : null}
+                      {row.menuIdL ? <label>L <input className="h-10 w-16 rounded-md border px-1 text-base" type="text" inputMode="numeric" value={qty[row.key]?.l || ""} onChange={(event) => setQty((current) => ({ ...current, [row.key]: { r: current[row.key]?.r || "", l: event.target.value } }))} /></label> : row.isSizedDrink ? <button type="button" className="rounded-full bg-slate-900 px-2 py-1 text-xs text-white" onClick={() => { setProposalPreset({ mode: "ADD_SIZE", sourceMenuId: row.menuIdR || "" }); setProposalOpen(true); }}>+ไซส์ L</button> : null}
                     </>
                   ) : <label>{row.unitLabel || "จำนวน"} <input className="h-10 w-16 rounded-md border px-1 text-base" type="text" inputMode="numeric" value={qty[row.key]?.r || ""} onChange={(event) => setQty((current) => ({ ...current, [row.key]: { r: event.target.value, l: current[row.key]?.l || "" } }))} /></label>}
                 </span>

@@ -9,7 +9,7 @@ import type { FnbActionResult } from "@/types/fnb";
 export async function listZoneCountDeskAction(branchCode: string, countDate: string): Promise<FnbActionResult<{
   zones: { code: string; name: string; allowOpen: boolean; mapped: string }[];
   items: { id: string; code: string; name: string; category: string; image: string; countUom: string; recipeUom: string; recipePer: number; locked: boolean; walk: number; catchWeight: boolean }[];
-  conversions: { id: string; itemId: string; label: string; shortName: string; multiplier: number; zones: string[] }[];
+  conversions: { id: string; itemId: string; label: string; shortName: string; multiplier: number; zones: string[]; pending: boolean }[];
   saved: { itemId: string; zone: string; summary: string; total: number; at: string; rows: { qty: number; label: string; multiplier: number }[]; openWeight: number; lots: { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]; auditStatus: string; auditedBy: string; auditedAt: string }[];
 }>> {
   const empty = { zones: [], items: [], conversions: [], saved: [] };
@@ -21,8 +21,8 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
     const brand = text((branch.data as { brand_code?: string } | null)?.brand_code);
     const [zones, items, conversions, saved, lotRows] = await Promise.all([
       db.from("branch_storage_zones").select("zone_code,zone_name_th,allow_open_pack_weight,mapped_location_code,sort_order,is_active").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
-      db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,recipe_per_count_uom,is_uom_locked,is_active,brand_scope,display_walk_order,is_catch_weight_produce").eq("brand_scope", brand).eq("is_active", true).order("display_walk_order", { ascending: true }).limit(800),
-      db.from("item_uom_conversions").select("id,item_id,uom_label,unit_short_name,multiplier_to_count_uom,default_zone_codes,is_active").eq("is_active", true).limit(2000),
+      db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,recipe_per_count_uom,is_uom_locked,is_active,brand_scope,display_walk_order,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,display_sub_group").eq("brand_scope", brand).eq("is_active", true).order("display_walk_order", { ascending: true }).limit(800),
+      db.from("item_uom_conversions").select("id,item_id,uom_label,unit_short_name,multiplier_to_count_uom,default_zone_codes,is_active,approval_status").eq("is_active", true).limit(2000),
       db.from("zone_stock_counts").select("id,item_id,zone_code,location_code,count_stage,uom_breakdown_json,open_pack_weight_g,total_full_packs_qty,breakdown_summary_text,counted_at,counted_by_name,audit_status,audited_by_name,audited_at").eq("branch_code", branchCode).eq("count_date", countDate).limit(800),
       db.from("zone_stock_count_lots").select("zone_count_id,input_mode,mfg_date,shelf_life_value,shelf_life_unit,expiry_date,lot_pack_qty").limit(2000),
     ]);
@@ -54,7 +54,7 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
         name: text(row.name_th),
         category: text(row.item_category),
         image: text(row.image_url) || (Array.isArray(row.image_urls) ? text(row.image_urls[0]) : ""),
-        countUom: text(row.count_uom) || "ชิ้น",
+        countUom: row.is_catch_weight_produce === true ? (text(row.piece_uom_label) || "ลูก") : (text(row.count_uom) || "ชิ้น"),
         recipeUom: text(row.recipe_uom) || "g",
         recipePer: num(row.recipe_per_count_uom) || 1,
         locked: row.is_uom_locked === true,
@@ -68,6 +68,7 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
         shortName: text(row.unit_short_name),
         multiplier: num(row.multiplier_to_count_uom) || 1,
         zones: Array.isArray(row.default_zone_codes) ? row.default_zone_codes.map((code) => text(code)) : [],
+        pending: text(row.approval_status) === "PENDING_APPROVAL",
       })),
       saved: asRows(saved.data).filter((row) => text(row.count_stage) !== "OPENING").flatMap((row) => {
         const mapped = zoneRows.find((zone) => zone.mapped && zone.mapped === text(row.location_code));
@@ -117,10 +118,11 @@ export async function saveZoneItemCountAction(input: {
     const missing = Math.max(0, total - (Number(input.lotPacks) || 0));
     const incomplete = total > 0 && (Number(input.lotPacks) || 0) < total;
     const db = schemaAdmin().schema("fnb");
-    const item = await db.from("items").select("recipe_per_count_uom,count_uom").eq("id", input.itemId).limit(1);
+    const item = await db.from("items").select("recipe_per_count_uom,count_uom,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece").eq("id", input.itemId).limit(1);
     const itemRow = asRows(item.data)[0];
-    const per = num(itemRow?.recipe_per_count_uom) || 1;
-    const countUom = text(itemRow?.count_uom) || "ชิ้น";
+    const catchWeight = itemRow?.is_catch_weight_produce === true;
+    const per = catchWeight ? (num(itemRow?.avg_gross_grams_per_piece) || 110) : (num(itemRow?.recipe_per_count_uom) || 1);
+    const countUom = catchWeight ? (text(itemRow?.piece_uom_label) || "ลูก") : (text(itemRow?.count_uom) || "ชิ้น");
     const zone = await db.from("branch_storage_zones").select("mapped_location_code,zone_code").eq("branch_code", input.branchCode).eq("zone_code", input.zoneCode).limit(1);
     const location = text(asRows(zone.data)[0]?.mapped_location_code);
     if (!location) return result(blank, "ไม่พบรหัสคลังของโซนนี้");
@@ -229,13 +231,16 @@ export async function saveItemUomLadderAction(input: {
     const ctx = gate?.ok ? gate.ctx : await requireFnbModuleAccess("master_items_bom");
     const actorName = gate?.ok ? gate.displayActorName : ctx.displayActorName;
     const actorId = gate?.ok ? gate.userId : ctx.userId;
-    if (input.reason.trim().length < 3) return result({ ok: false }, "กรอกเหตุผลการตั้งค่าหน่วยนับ");
     const db = schemaAdmin().schema("fnb");
     const item = await db.from("items").select("id,is_uom_locked,short_code,name_th").eq("id", input.itemId).limit(1);
     const row = asRows(item.data)[0];
     if (!row) return result({ ok: false }, "ไม่พบสินค้า");
-    if (row.is_uom_locked === true && !ctx.isSuperAdmin) return result({ ok: false }, "หน่วยนับนี้ถูกล็อกแล้ว");
+    if (row.is_uom_locked === true && !ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result({ ok: false }, "หน่วยนับนี้ถูกล็อกแล้ว");
     const before = await db.from("item_uom_conversions").select("unit_short_name,uom_label,multiplier_to_count_uom,is_active").eq("item_id", input.itemId).limit(40);
+    const firstSetup = asRows(before.data).length === 0;
+    const reason = input.reason.trim() || (firstSetup ? "พนักงานกำหนดหน่วยนับหลังร้านครั้งแรก" : "");
+    if (reason.length < 3) return result({ ok: false }, "กรอกเหตุผลการตั้งค่าหน่วยนับ");
+    const approved = ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER";
     const next = input.rows.filter((line) => line.name.trim() && line.qty > 0).map((line, index) => ({
       item_id: input.itemId,
       uom_code: `${text(row.short_code)}-${index + 1}`.slice(0, 40),
@@ -247,9 +252,13 @@ export async function saveItemUomLadderAction(input: {
       is_base_count_unit: false,
       sort_order: index + 1,
       is_active: true,
+      default_zone_codes: ["ZONE_2_BACKROOM", "ZONE_3_FLOOR2_WAREHOUSE"],
+      approval_status: approved ? "APPROVED" : "PENDING_APPROVAL",
+      created_by_name: actorName,
       updated_by_name: actorName,
     }));
-    await db.from("item_uom_conversions").update({ is_active: false }).eq("item_id", input.itemId);
+    const cleared = await db.from("item_uom_conversions").delete().eq("item_id", input.itemId);
+    if (cleared.error) return fail({ ok: false }, cleared.error, "ล้างหน่วยนับเดิมไม่สำเร็จ");
     if (next.length > 0) {
       const inserted = await db.from("item_uom_conversions").insert(next);
       if (inserted.error) return fail({ ok: false }, inserted.error, "บันทึกหน่วยนับไม่สำเร็จ");
@@ -262,7 +271,7 @@ export async function saveItemUomLadderAction(input: {
       before_json: asRows(before.data),
       after_json: next,
       change_summary_th: next.map((line) => line.uom_label).join(", ") || "ล้างหน่วยบรรจุ",
-      reason: input.reason.trim(),
+      reason,
       actor_user_id: actorId,
       actor_name: actorName,
       review_status: "PENDING_ADMIN_REVIEW",
@@ -276,7 +285,8 @@ export async function saveItemUomLadderAction(input: {
 
 export async function listUomReviewQueueAction(brand: string): Promise<FnbActionResult<{ id: string; itemId: string; summary: string; reason: string; actor: string; branch: string; status: string }[]>> {
   try {
-    await requireFnbModuleAccess("master_items_bom");
+    const ctx = await requireAnyFnbModule(["store_portal", "master_items_bom", "branch_inventory_transfer"]);
+    if (!ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result([]);
     const listed = await schemaAdmin().schema("fnb").from("item_uom_conversion_logs").select("id,item_id,change_summary_th,reason,actor_name,branch_code,review_status,brand_code").eq("brand_code", brand).order("created_at", { ascending: false }).limit(40);
     if (listed.error) return fail([], listed.error, "อ่านประวัติหน่วยนับไม่สำเร็จ");
     return result(asRows(listed.data).map((row) => ({
@@ -295,8 +305,8 @@ export async function listUomReviewQueueAction(brand: string): Promise<FnbAction
 
 export async function lockItemUomAction(input: { itemId: string; lock: boolean }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
-    const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารล็อกหรือปลดล็อกหน่วยนับได้");
+    const ctx = await requireAnyFnbModule(["store_portal", "master_items_bom", "branch_inventory_transfer"]);
+    if (!ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result({ ok: false }, "เฉพาะผู้จัดการสาขาหรือผู้บริหารล็อกหน่วยนับได้");
     const db = schemaAdmin().schema("fnb");
     const saved = await db.from("items").update({
       is_uom_locked: input.lock,

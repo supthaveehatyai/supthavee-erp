@@ -15,12 +15,15 @@ export function UomLadderModal(props: {
   recipePer: number;
   locked: boolean;
   admin: boolean;
+  quick?: boolean;
   onClose: () => void;
+  onSkip?: () => void;
   onSaved: () => void;
 }) {
-  const [rows, setRows] = useState([{ name: "กล่อง", qty: "12" }, { name: "ลัง", qty: "" }]);
-  const [reason, setReason] = useState("");
-  const [confirmed, setConfirmed] = useState(false);
+  const suggestPack = /CROISSANT|PUFF|PIE|ครัวซอง|พัฟ|พาย/i.test(`${props.code} ${props.name}`);
+  const [rows, setRows] = useState(props.quick && suggestPack ? [{ name: "แพ็ค", qty: "4" }] : [{ name: "กล่อง", qty: "12" }, { name: "ลัง", qty: "" }]);
+  const [reason, setReason] = useState(props.quick ? "พนักงานกำหนดหน่วยนับหลังร้านครั้งแรก" : "");
+  const [confirmed, setConfirmed] = useState(props.quick === true);
   const [busy, setBusy] = useState(false);
   const readOnly = props.locked && !props.admin;
   const preview = rows.filter((row) => row.name.trim() && Number(row.qty) > 0).map((row) => `${row.name.trim()} (${row.qty} ${props.countUom})`);
@@ -46,7 +49,7 @@ export function UomLadderModal(props: {
           else { toast.success("บันทึกหน่วยนับแล้ว ใช้ต่อได้ทันที"); props.onSaved(); props.onClose(); }
         });
       }}>
-        <h2 className="font-semibold">ตั้งค่าอัตราแปลงหน่วยนับ (UOM Conversion): {props.code} · {props.name}</h2>
+        <h2 className="font-semibold">{props.quick ? "กำหนดหน่วยแพ็ค/กล่องหลังร้าน" : "ตั้งค่าอัตราแปลงหน่วยนับ (UOM Conversion)"}: {props.code} · {props.name}</h2>
         <p className="text-sm">หน่วยย่อยสุด {props.countUom} · หน่วยสูตร {props.recipeUom} · 1 {props.countUom} = {props.recipePer.toLocaleString()} {props.recipeUom}</p>
         {readOnly ? <p className="rounded-md bg-slate-100 px-2 py-1 text-sm">🔒 ล็อกหน่วยนับมาตรฐานแล้ว ดูอัตราได้อย่างเดียว</p> : null}
         {rows.map((row, index) => (
@@ -66,7 +69,8 @@ export function UomLadderModal(props: {
               <input className="mt-1 h-10 w-full rounded-md border px-2" required minLength={3} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="เช่น ตั้งค่าตามกล่องเค้กจริงหน้าร้าน 1 กล่องมี 12 ชิ้น" />
             </label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />ยืนยันว่าตรวจเทียบค่าเดิมกับค่าใหม่แล้ว</label>
-            <button className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" disabled={busy}>{busy ? "กำลังบันทึก..." : "บันทึกหน่วยนับ"}</button>
+            <button className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" disabled={busy}>{busy ? "กำลังบันทึก..." : props.quick ? "💾 บันทึกและใช้หน่วยนี้ทันที" : "บันทึกหน่วยนับ"}</button>
+            {props.quick ? <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => (props.onSkip || props.onClose)()}>นับเป็นชิ้นเดี่ยวไปก่อน</button> : null}
           </>
         )}
         <button type="button" className="text-sm underline" onClick={props.onClose}>ปิด</button>

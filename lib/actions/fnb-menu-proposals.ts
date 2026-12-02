@@ -154,15 +154,21 @@ export async function submitStoreMenuProposalAction(input: {
     const db = schemaAdmin().schema("fnb");
     const me = await employeeOf(access.userId);
     const requesterId = text(me?.id);
-    if (input.approverEmployeeId === requesterId) return result({ ok: false, menuCode: "" }, "ผู้ตรวจอนุมัติต้องเป็นคนละคนกับผู้สร้างคำขอ");
-    const approver = asRows((await db.from("employees").select("id,nickname,full_name_th,position_title,employment_type,employment_status,is_active,primary_branch_code,allowed_branch_codes,scheduled_last_work_date").eq("id", input.approverEmployeeId).limit(1)).data)[0];
-    if (!approver || text(approver.employment_status) !== "ACTIVE" || approver.is_active === false || text(approver.employment_type) !== "FULL_TIME_MONTHLY" || !inBranch(approver, input.branchCode) || !approverStillCoversNewWork(text(approver.scheduled_last_work_date) || null, todayBangkok())) {
-      return result({ ok: false, menuCode: "" }, "เลือกได้เฉพาะพนักงานประจำที่ปฏิบัติงานในสาขานี้");
+    const directManager = !input.approverEmployeeId || input.approverEmployeeId === "MANAGER";
+    let approverName = "ผู้จัดการสาขา / ผู้บริหาร";
+    let approverEmployeeId: string | null = null;
+    if (!directManager) {
+      if (input.approverEmployeeId === requesterId) return result({ ok: false, menuCode: "" }, "ผู้ตรวจอนุมัติต้องเป็นคนละคนกับผู้สร้างคำขอ");
+      const approver = asRows((await db.from("employees").select("id,nickname,full_name_th,position_title,employment_type,employment_status,is_active,primary_branch_code,allowed_branch_codes,scheduled_last_work_date").eq("id", input.approverEmployeeId).limit(1)).data)[0];
+      if (!approver || text(approver.employment_status) !== "ACTIVE" || approver.is_active === false || text(approver.employment_type) !== "FULL_TIME_MONTHLY" || !inBranch(approver, input.branchCode) || !approverStillCoversNewWork(text(approver.scheduled_last_work_date) || null, todayBangkok())) {
+        return result({ ok: false, menuCode: "" }, "เลือกได้เฉพาะพนักงานประจำที่ปฏิบัติงานในสาขานี้");
+      }
+      approverName = text(approver.nickname) || text(approver.full_name_th);
+      approverEmployeeId = text(approver.id);
     }
     const lines = input.lines.filter((line) => Number(line.usageQty) > 0);
     if (lines.length === 0) return result({ ok: false, menuCode: "" }, "ระบุส่วนผสมอย่างน้อย 1 รายการ");
     if (!(Number(input.price) > 0)) return result({ ok: false, menuCode: "" }, "กรอกราคาขายหน้าร้าน");
-    const approverName = text(approver.nickname) || text(approver.full_name_th);
     const requesterName = text(me?.nickname) || text(me?.full_name_th) || access.displayActorName;
     let menuId = input.sourceMenuId || "";
     let menuCode = "";
@@ -202,11 +208,12 @@ export async function submitStoreMenuProposalAction(input: {
         requested_by_user_id: access.userId,
         requested_by_employee_id: requesterId || null,
         requested_by_name: requesterName,
-        assigned_approver_employee_id: input.approverEmployeeId,
+        assigned_approver_employee_id: approverEmployeeId,
         assigned_approver_name: approverName,
         status: "PENDING_APPROVAL",
       });
       if (proposal.error) return fail({ ok: false, menuCode }, proposal.error, "ส่งคำขอไม่สำเร็จ");
+      await db.from("menus").update({ retail_price: Number(input.price) || 0 }).eq("id", menuId);
       return result({ ok: true, menuCode });
     }
     if (!menuName || !posCat || !size || !temp) return result({ ok: false, menuCode: "" }, "กรอกหมวด ชื่อเมนู ขนาด และอุณหภูมิให้ครบ");
@@ -253,7 +260,7 @@ export async function submitStoreMenuProposalAction(input: {
       requested_by_user_id: access.userId,
       requested_by_employee_id: requesterId || null,
       requested_by_name: requesterName,
-      assigned_approver_employee_id: input.approverEmployeeId,
+      assigned_approver_employee_id: approverEmployeeId,
       assigned_approver_name: approverName,
       status: "PENDING_APPROVAL",
     });
@@ -272,7 +279,7 @@ async function retroDeductMenu(menuId: string, actorName: string): Promise<strin
   const bom = asRows((await db.from("menu_bom_lines").select("item_id,usage_qty").eq("menu_id", menuId).limit(80)).data).filter((row) => text(row.item_id));
   const closingIds = [...new Set(pending.map((row) => text(row.shift_closing_id)))];
   const closings = await db.from("shift_closings").select("id,branch_code,work_date,verification_status").limit(400);
-  const verified = new Map(asRows(closings.data).filter((row) => closingIds.includes(text(row.id)) && text(row.verification_status) === "VERIFIED_BY_CO_WORKER").map((row) => [text(row.id), row]));
+    const verified = new Map(asRows(closings.data).filter((row) => closingIds.includes(text(row.id)) && ["VERIFIED_BY_CO_WORKER", "PENDING_MANAGER_SOLO"].includes(text(row.verification_status))).map((row) => [text(row.id), row]));
   const movements: Record<string, unknown>[] = [];
   const doneIds: string[] = [];
   for (const sale of pending) {
@@ -342,8 +349,8 @@ export async function approveMenuProposalAction(input: {
       approverName = checked.name;
       approverUserId = checked.userId;
       method = "SAME_DEVICE_PIN";
-    } else if (!access.ctx.isSuperAdmin && approverEmployeeId !== text(proposal.assigned_approver_employee_id)) {
-      return result({ ok: false }, "เฉพาะผู้อนุมัติที่ถูกระบุหรือผู้ดูแลระบบกดอนุมัติได้");
+    } else if (!access.ctx.isSuperAdmin && access.ctx.workspaceRole !== "FNB_BRANCH_MANAGER" && approverEmployeeId !== text(proposal.assigned_approver_employee_id)) {
+      return result({ ok: false }, "เฉพาะผู้จัดการสาขา ผู้บริหาร หรือผู้อนุมัติที่ถูกระบุกดอนุมัติได้");
     }
     if (approverUserId && approverUserId === text(proposal.requested_by_user_id)) return result({ ok: false }, "ผู้ขอสร้างคำขออนุมัติสูตรของตัวเองไม่ได้");
     if (approverEmployeeId && approverEmployeeId === text(proposal.requested_by_employee_id)) return result({ ok: false }, "ผู้ขอสร้างคำขออนุมัติสูตรของตัวเองไม่ได้");

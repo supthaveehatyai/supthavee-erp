@@ -57,8 +57,9 @@ async function movement(branchCode: string, workDate: string) {
     waste.set(itemId, (waste.get(itemId) ?? 0) + num(row.qty_in_count_uom));
   }
   const shift = afternoon.data as { id?: string; verification_status?: string } | null;
-  const status = text(shift?.verification_status).toUpperCase();
-  const posFinalized = Boolean(shift?.id) && (status === "PENDING_CO_WORKER" || status === "PENDING_MANAGER_SOLO" || status === "VERIFIED_BY_CO_WORKER");
+  const shiftId = text(shift?.id);
+  const sales = shiftId ? await db.from("shift_menu_sales").select("id").eq("shift_closing_id", shiftId).limit(1) : { data: [] };
+  const posFinalized = Boolean(shiftId) && asRows(sales.data).length > 0;
   return { frontCode, opening, restock, waste, sold, posFinalized };
 }
 
@@ -67,9 +68,10 @@ function itemOf(row: Record<string, unknown>, move: Awaited<ReturnType<typeof mo
   const mode: FnbClosingCountMode = text(row.closing_count_mode) === "FULL_BOX_PAR_CHECK" ? "FULL_BOX_PAR_CHECK" : "PIECE_RECONCILE";
   const opening = move.opening.get(itemId) ?? 0;
   const restock = move.restock.get(itemId) ?? 0;
-  const sold = move.sold.get(itemId) ?? 0;
+  const sold = mode === "FULL_BOX_PAR_CHECK" ? 0 : (move.sold.get(itemId) ?? 0);
   const waste = move.waste.get(itemId) ?? 0;
-  const expected = mode === "FULL_BOX_PAR_CHECK" ? opening : opening + restock - sold - waste;
+  const available = opening + restock - waste;
+  const expected = Math.max(0, available - sold);
   const actual = saved && saved.actual_closing_front_qty != null ? num(saved.actual_closing_front_qty) : null;
   return {
     itemId,
@@ -154,9 +156,9 @@ export async function saveClosingShowcaseItemAction(input: {
     const move = await movement(input.branchCode, input.workDate);
     const opening = move.opening.get(input.itemId) ?? 0;
     const restock = move.restock.get(input.itemId) ?? 0;
-    const sold = move.sold.get(input.itemId) ?? 0;
+    const sold = mode === "FULL_BOX_PAR_CHECK" ? 0 : (move.sold.get(input.itemId) ?? 0);
     const waste = move.waste.get(input.itemId) ?? 0;
-    const expected = mode === "FULL_BOX_PAR_CHECK" ? opening : opening + restock - sold - waste;
+    const expected = Math.max(0, opening + restock - waste - sold);
     const found = await db.from("daily_shelf_checks").select("id,recount_attempts,actual_closing_front_qty,variance_reason_code,variance_note").eq("branch_code", input.branchCode).eq("check_date", input.workDate).eq("item_id", input.itemId).maybeSingle();
     if (found.error) return fail(blank, found.error, "บันทึกยอดนับไม่สำเร็จ");
     const current = found.data as Record<string, unknown> | null;

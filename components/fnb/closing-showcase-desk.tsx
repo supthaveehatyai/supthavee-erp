@@ -22,7 +22,7 @@ function draftKey(branch: string, date: string, itemId: string): string {
 
 function statusBadge(status: FnbClosingSaveStatus | "", reason: string): { text: string; className: string } | null {
   if (status === "WAITING_POS") return { text: "💾 บันทึกยอดนับจริงแล้ว (รอหักยอดขาย POS กะบ่าย)", className: "bg-sky-100 text-sky-900" };
-  if (status === "MATCHED") return { text: "✅ บันทึกแล้ว · ยอดครบตรง", className: "bg-emerald-100 text-emerald-900" };
+  if (status === "MATCHED") return { text: "✅ บันทึกแล้ว · ยอดเหลือในตู้สัมพันธ์ตรงกับยอดขายสลิป POS พอดี", className: "bg-emerald-100 text-emerald-900" };
   if (status === "RECOUNT") return { text: "⚠️ ยอดที่นับได้ไม่ตรงกับความเคลื่อนไหววันนี้ กรุณาก้มตรวจนับในตู้ซ้ำอีกครั้ง", className: "bg-orange-100 text-orange-950" };
   if (status === "LOGGED") return { text: `บันทึกส่วนต่างแล้ว${reason ? ` · ${REASONS.find((item) => item.code === reason)?.label || reason}` : ""}`, className: "bg-amber-100 text-amber-950" };
   if (status === "BOX_SAVED") return { text: "💾 บันทึกจำนวนกล่องเต็มแล้ว", className: "bg-sky-100 text-sky-900" };
@@ -173,6 +173,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
     const mark = pending[item.itemId] ? "⏳" : badge ? "☁️ บันทึกแล้ว" : "";
     return (
       <article key={item.itemId} className="space-y-2 rounded-xl border bg-white p-3 text-sm">
+        <p className="text-xs font-semibold text-slate-700">จำนวนที่เหลือจริงในตู้</p>
         <UnifiedCountRow name={item.name} code={item.code} imageUrl={item.imageUrl} unit={item.unitLabel} value={qty[item.itemId] ?? ""} mark={mark} onChange={(value) => remember(item, value)} />
         {blind ? null : item.mode === "FULL_BOX_PAR_CHECK" ? (
           <p>เปิดเช้า {item.opening} + เบิกเติม {item.restock} = รวมเข้าตู้หน้า {item.opening + item.restock} กล่อง • ปิดร้านเหลือ {qty[item.itemId] || item.actual || 0} กล่องเต็ม</p>

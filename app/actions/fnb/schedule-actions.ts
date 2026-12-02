@@ -310,8 +310,8 @@ function actorFlags(ctx: UserAccessContext, employees: WfmRosterEmployee[]): { a
   const mine = employees.find((item) => item.user_id === ctx.userId) ?? null;
   return {
     actorEmployeeId: mine?.id ?? null,
-    canManage: ctx.isSuperAdmin || mine?.can_manage_schedule === true,
-    canApprove: ctx.isSuperAdmin || mine?.can_approve_requests === true || mine?.can_manage_schedule === true,
+    canManage: ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || mine?.can_manage_schedule === true || ctx.fnbModulePermissions.sop_shift_settings === true,
+    canApprove: ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || mine?.can_approve_requests === true,
   };
 }
 
@@ -395,10 +395,13 @@ export async function getFnbScheduleWorkspaceAction(input: {
     if (firstError && people.employees.length === 0 && rows(branches.data).length === 0) {
       return { data: null, error: firstError };
     }
-    const branchRows = rows(branches.data).map((row) => ({ code: text(row.branch_code), name: text(row.branch_name_th) }));
+    const allBranches = rows(branches.data).map((row) => ({ code: text(row.branch_code), name: text(row.branch_name_th) }));
+    const flags = actorFlags(ctx, people.employees);
+    const actor = people.employees.find((item) => item.id === flags.actorEmployeeId);
+    const scoped = !ctx.isSuperAdmin && actor && actor.branch_codes.length > 0 ? allBranches.filter((item) => actor.branch_codes.includes(item.code)) : allBranches;
+    const branchRows = scoped.length > 0 ? scoped : allBranches;
     const branchCode = branchRows.some((item) => item.code === input.branchCode) ? text(input.branchCode) : branchRows[0]?.code ?? "";
     const codes = new Set(branchRows.map((item) => item.code));
-    const flags = actorFlags(ctx, people.employees);
     const requestRows = rows(requests.data).map(mapRequest).filter((row) => {
       const end = row.target_end_date || row.target_date;
       return end >= window.monthStart && row.target_date <= window.monthEnd;
@@ -1060,6 +1063,17 @@ export async function sendWfmPolicyTestLineAction(brand: string): Promise<Ok | E
     return { ok: true };
   } catch (error) {
     return fail(error, "ส่งทดสอบไม่สำเร็จ");
+  }
+}
+
+export async function getScheduleManageFlagAction(): Promise<{ canManage: boolean }> {
+  try {
+    const ctx = await gate();
+    const brand = lockedBrand(ctx, ctx.assignedBrandCode || "LUCKY_CUP");
+    const people = await loadPeople(brand);
+    return { canManage: actorFlags(ctx, people.employees).canManage };
+  } catch {
+    return { canManage: false };
   }
 }
 
