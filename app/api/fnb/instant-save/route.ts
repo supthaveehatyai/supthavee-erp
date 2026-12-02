@@ -53,13 +53,19 @@ export async function POST(request: Request) {
         p_counted_qty: Number(body.countedQty) || 0,
       })
       : action === "SINGLE_WASTE_ITEM"
-        ? await callFnbRpc("upsert_single_daily_waste_item", {
-          ...common,
-          p_item_code: text(body.itemCode),
-          p_qty: Number(body.qty) || 0,
-          p_uom: text(body.uom) || "ml",
-          p_photo_url: text(body.photoUrl),
-        })
+        ? await (async () => {
+          const rawQty = Number(body.qty);
+          if (!Number.isFinite(rawQty) || rawQty < 0 || !text(body.photoUrl)) {
+            return { data: { ok: false, error: "กรอกปริมาณที่เททิ้งหรือกดขายหมดเกลี้ยง และแนบรูปก่อนบันทึก" }, error: null };
+          }
+          return callFnbRpc("upsert_single_daily_waste_item", {
+            ...common,
+            p_item_code: text(body.itemCode),
+            p_qty: rawQty,
+            p_uom: text(body.uom) || "ml",
+            p_photo_url: text(body.photoUrl),
+          });
+        })()
         : action === "SHIFT_CLOSING_DRAFT"
           ? await callFnbRpc("save_shift_closing_draft_instant", {
             ...common,

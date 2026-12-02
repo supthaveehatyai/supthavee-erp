@@ -39,7 +39,8 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
   const [marks, setMarks] = useState<Record<string, FnbClosingSaveStatus | "">>({});
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [reasonFor, setReasonFor] = useState("");
-  const [note, setNote] = useState("");
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [pickedReasons, setPickedReasons] = useState<Record<string, string>>({});
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
   const timers = useRef<Record<string, number>>({});
 
@@ -59,6 +60,16 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
         }
         return next;
       });
+      setPickedReasons((current) => {
+        const next = { ...current };
+        for (const group of listed.data.groups) for (const item of group.items) if (next[item.itemId] == null && item.reasonCode) next[item.itemId] = item.reasonCode;
+        return next;
+      });
+      setNotes((current) => {
+        const next = { ...current };
+        for (const group of listed.data.groups) for (const item of group.items) if (next[item.itemId] == null && item.note) next[item.itemId] = item.note;
+        return next;
+      });
     });
   }
 
@@ -66,7 +77,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
 
   const groups = board?.groups ?? [];
 
-  async function saveOne(item: FnbClosingShowcaseItem, raw: string, reasonCode = "") {
+  async function saveOne(item: FnbClosingShowcaseItem, raw: string, reasonCode = "", noteText = notes[item.itemId] ?? item.note) {
     if (raw === "") return;
     setPending((current) => ({ ...current, [item.itemId]: true }));
     const saved = await saveClosingShowcaseItemAction({
@@ -78,13 +89,23 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
       brandLock: props.brandLock,
       clientShiftSlot: live.shiftSlot,
       reasonCode,
-      note,
+      note: noteText,
     });
     setPending((current) => ({ ...current, [item.itemId]: false }));
     if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกยอดนับไม่สำเร็จ"); return saved; }
     setMarks((current) => ({ ...current, [item.itemId]: saved.data.status }));
     if (saved.data.status === "NEED_REASON") setReasonFor(item.itemId);
-    else if (reasonCode) setReasonFor("");
+    if (saved.data.status === "LOGGED") {
+      setReasonFor("");
+      setPickedReasons((current) => ({ ...current, [item.itemId]: reasonCode || item.reasonCode }));
+      setBoard((current) => current ? {
+        ...current,
+        groups: current.groups.map((group) => ({
+          ...group,
+          items: group.items.map((row) => row.itemId === item.itemId ? { ...row, actual: Number(raw), reasonCode: reasonCode || row.reasonCode, note: noteText } : row),
+        })),
+      } : current);
+    }
     if (saved.data.status === "RECOUNT") toast.warning("ยอดที่นับได้ไม่ตรงกับความเคลื่อนไหววันนี้ กรุณาก้มตรวจนับในตู้ซ้ำอีกครั้ง");
     return saved;
   }
@@ -94,6 +115,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
     window.localStorage.setItem(draftKey(props.branch, props.workDate, item.itemId), value);
     setMarks((current) => ({ ...current, [item.itemId]: "" }));
     window.clearTimeout(timers.current[item.itemId]);
+    if (reasonFor === item.itemId || marks[item.itemId] === "NEED_REASON") return;
     timers.current[item.itemId] = window.setTimeout(() => { void saveOne(item, value); }, 700);
   }
 
@@ -102,7 +124,10 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
     for (const item of group.items) {
       const raw = qty[item.itemId];
       if (raw == null || raw === "") continue;
-      const saved = await saveOne(item, raw);
+      const chosen = pickedReasons[item.itemId] || item.reasonCode;
+      const logged = item.actual != null && Number(raw) === item.actual && REASONS.some((reason) => reason.code === chosen) && marks[item.itemId] !== "NEED_REASON" && marks[item.itemId] !== "RECOUNT";
+      if (logged) continue;
+      const saved = await saveOne(item, raw, chosen, notes[item.itemId] ?? item.note);
       if (saved && !saved.error && saved.data.ok && (saved.data.status === "NEED_REASON" || saved.data.status === "RECOUNT")) blocked = true;
     }
     if (blocked) { toast.warning("มีรายการที่ต้องนับทวนหรือเลือกสาเหตุก่อนยืนยันตู้"); return; }
@@ -138,7 +163,11 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
             : item.actual === item.expected
               ? "MATCHED"
               : "RECOUNT";
-    const badge = statusBadge(marks[item.itemId] || stored, item.reasonCode);
+    const chosenReason = pickedReasons[item.itemId] || item.reasonCode;
+    const chosenNote = notes[item.itemId] ?? item.note;
+    const reasonLabel = REASONS.find((reason) => reason.code === chosenReason)?.label || chosenReason;
+    const logged = (marks[item.itemId] || stored) === "LOGGED" && reasonFor !== item.itemId;
+    const badge = statusBadge(marks[item.itemId] || stored, chosenReason);
     const variance = item.actual == null ? null : item.actual - item.expected;
     const typed = qty[item.itemId] !== "" && qty[item.itemId] != null ? Number(qty[item.itemId]) : item.actual;
     const mark = pending[item.itemId] ? "⏳" : badge ? "☁️ บันทึกแล้ว" : "";
@@ -155,14 +184,21 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
           <p className={`rounded-md px-2 py-1 text-xs font-semibold ${variance < 0 ? "bg-red-100 text-red-800" : "bg-orange-100 text-orange-900"}`}>{variance < 0 ? `ขาด ${variance} ชิ้น` : `เกิน +${variance} ชิ้น`}{item.recountAttempts > 0 ? ` · นับทวน ${item.recountAttempts} ครั้ง` : ""}{item.reasonCode ? ` · ${REASONS.find((reason) => reason.code === item.reasonCode)?.label}` : ""}</p>
         ) : null}
         {item.mode === "FULL_BOX_PAR_CHECK" && typed === 0 ? <p className="rounded-md bg-orange-100 px-2 py-1 text-xs font-semibold text-orange-950">⚠️ เหลือ 0 กล่องเต็ม — เตรียมเบิกเติมพรุ่งนี้เช้า</p> : null}
-        {badge && (marks[item.itemId] === "RECOUNT" || marks[item.itemId] === "NEED_REASON" || stored === "RECOUNT") ? <p className={`rounded-md px-2 py-1 text-xs ${badge.className}`}>{badge.text}</p> : null}
+        {logged ? (
+          <p className="flex flex-wrap items-center gap-2 rounded-md bg-amber-100 px-2 py-1 text-xs text-amber-950">✅ ยืนยันยอดนับ {qty[item.itemId] || item.actual} {item.unitLabel} แล้ว · สาเหตุ: {reasonLabel}{chosenNote ? ` (${chosenNote})` : ""} <button type="button" className="underline" onClick={() => setReasonFor(item.itemId)}>[แก้ไขสาเหตุ]</button></p>
+        ) : null}
+        {badge && !logged && (marks[item.itemId] === "RECOUNT" || marks[item.itemId] === "NEED_REASON" || stored === "RECOUNT") ? <p className={`rounded-md px-2 py-1 text-xs ${badge.className}`}>{badge.text}</p> : null}
         {reasonFor === item.itemId || marks[item.itemId] === "NEED_REASON" ? (
           <div className="space-y-2 rounded-lg bg-orange-50 p-2">
             <p className="text-xs font-semibold text-orange-950">นับทวนแล้วยืนยันค่าเดิม — เลือกสาเหตุ</p>
             <div className="flex flex-wrap gap-1">
-              {REASONS.map((reason) => <button key={reason.code} type="button" className="rounded-full border bg-white px-2 py-1 text-xs" onClick={() => void saveOne(item, qty[item.itemId] ?? "", reason.code)}>{reason.label}</button>)}
+              {REASONS.map((reason) => {
+                const picked = chosenReason === reason.code;
+                return <button key={reason.code} type="button" className={picked ? "rounded-full border border-amber-700 bg-amber-600 px-2 py-1 text-xs font-semibold text-white ring-2 ring-amber-300" : "rounded-full border bg-white px-2 py-1 text-xs"} onClick={() => setPickedReasons((current) => ({ ...current, [item.itemId]: reason.code }))}>{reason.label}</button>;
+              })}
             </div>
-            <input className="h-10 w-full rounded-md border px-2 text-base" placeholder="หมายเหตุเสริม" value={note} onChange={(event) => setNote(event.target.value)} />
+            <input className="h-10 w-full rounded-md border px-2 text-base" placeholder="หมายเหตุ เช่น ตรงหน้าร้าน" value={notes[item.itemId] ?? ""} onChange={(event) => setNotes((current) => ({ ...current, [item.itemId]: event.target.value }))} />
+            <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-60" disabled={pending[item.itemId] === true || !chosenReason} onClick={() => { void saveOne(item, qty[item.itemId] ?? "", chosenReason, notes[item.itemId] ?? ""); }}>✅ ยืนยันสาเหตุรายการนี้</button>
           </div>
         ) : null}
       </article>

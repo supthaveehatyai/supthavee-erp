@@ -527,7 +527,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       at: text(row.checked_at),
     })).filter((row) => row.url.startsWith("http"));
     const displayCats = new Set(["BAKERY_FROZEN", "ICE_CREAM", "MERCHANDISE", "CONE"]);
-    const shrinkMap = new Map<string, { item: string; uom: string; group: "BAKERY" | "ICE" | "MERCH"; walkOrder: number; opening: number; replenished: number; sold: number; wasted: number; counted: number; hasCount: boolean; fromSheet: boolean; boxPar: boolean }>();
+    const shrinkMap = new Map<string, { item: string; uom: string; group: "BAKERY" | "ICE" | "MERCH"; walkOrder: number; opening: number; replenished: number; sold: number; wasted: number; counted: number; hasCount: boolean; fromSheet: boolean; boxPar: boolean; reasonNote: string }>();
     function shrinkGroup(category: string, subgroup: string): "BAKERY" | "ICE" | "MERCH" {
       if (category === "ICE_CREAM" || category === "CONE" || subgroup.includes("ไอศกรีม") || subgroup.includes("โคน")) return "ICE";
       if (category === "MERCHANDISE") return "MERCH";
@@ -536,7 +536,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     function shrinkRow(itemId: string) {
       const meta = itemMeta.get(itemId);
       if (!meta || !displayCats.has(meta.category)) return null;
-      const current = shrinkMap.get(itemId) ?? { item: meta.name, uom: meta.uom, group: shrinkGroup(meta.category, meta.subgroup), walkOrder: meta.walk, opening: 0, replenished: 0, sold: 0, wasted: 0, counted: 0, hasCount: false, fromSheet: false, boxPar: meta.boxPar };
+      const current = shrinkMap.get(itemId) ?? { item: meta.name, uom: meta.uom, group: shrinkGroup(meta.category, meta.subgroup), walkOrder: meta.walk, opening: 0, replenished: 0, sold: 0, wasted: 0, counted: 0, hasCount: false, fromSheet: false, boxPar: meta.boxPar, reasonNote: "" };
       shrinkMap.set(itemId, current);
       return current;
     }
@@ -563,13 +563,15 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const bucket = source ? shrinkRow(text(source.item_id)) : null;
       if (bucket && !bucket.fromSheet) bucket.wasted += row.qty;
     }
-    const shelfToday = await db.from("daily_shelf_checks").select("item_id,actual_closing_front_qty").eq("branch_code", focus).eq("check_date", workDate).limit(500);
+    const shelfToday = await db.from("daily_shelf_checks").select("item_id,actual_closing_front_qty,variance_reason_code,variance_note,recount_attempts,counted_by_name").eq("branch_code", focus).eq("check_date", workDate).limit(500);
     for (const row of asRows(shelfToday.data)) {
       if (row.actual_closing_front_qty == null || row.actual_closing_front_qty === "") continue;
       const bucket = shrinkRow(text(row.item_id));
       if (!bucket) continue;
       bucket.counted = num(row.actual_closing_front_qty);
       bucket.hasCount = true;
+      const reasonLabel = text(row.variance_reason_code) === "FORGOT_MIDDAY_RESTOCK_LOG" ? "ลืมกดลงเบิกเติมตู้ระหว่างวัน" : text(row.variance_reason_code) === "FORGOT_WASTE_LOG" ? "ลืมแจ้งตัดของเสีย" : text(row.variance_reason_code) === "REMADE_OR_SAMPLE" ? "ทำผิด/ชิมเทสต์" : text(row.variance_reason_code) === "UNEXPLAINED_SHRINKAGE" ? "คลาดเคลื่อนจริง รอตรวจสอบ" : "";
+      bucket.reasonNote = [reasonLabel, text(row.variance_note)].filter(Boolean).join(" · ");
     }
     const soldFromPos = await posSoldQtyByItem(focus, workDate);
     for (const [itemId, qty] of soldFromPos) {
@@ -580,7 +582,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const brought = row.opening + row.replenished;
       const expected = row.boxPar ? brought : brought - row.sold - row.wasted;
       const missing = row.boxPar ? false : row.hasCount && row.counted + 0.001 < expected;
-      return { item: row.item, uom: row.uom, group: row.group, walkOrder: row.walkOrder, opening: row.opening, replenished: row.replenished, sold: row.sold, wasted: row.wasted, expected, counted: row.hasCount ? row.counted : null, missing, boxPar: row.boxPar };
+      return { item: row.item, uom: row.uom, group: row.group, walkOrder: row.walkOrder, opening: row.opening, replenished: row.replenished, sold: row.sold, wasted: row.wasted, expected, counted: row.hasCount ? row.counted : null, missing, boxPar: row.boxPar, reasonNote: row.reasonNote };
     }).sort((left, right) => left.group.localeCompare(right.group) || left.walkOrder - right.walkOrder || left.item.localeCompare(right.item, "th"));
     const closingSpotTotal = asRows(cleaningSpots.data).filter((row) => text(row.branch_code) === focus && text(row.stage_code) === "CLOSING").length;
     const closingSpotDone = asRows(cleaningLogs.data).filter((row) => text(row.branch_code) === focus && text(row.stage_code) === "CLOSING").length;

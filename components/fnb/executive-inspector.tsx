@@ -456,7 +456,7 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
           ) : <p className="text-slate-500">ยังไม่ยืนยันเงินสดติดเก๊ะปิดร้าน</p>}
         </section>
         <section className="rounded-xl border p-3 text-sm">
-          <h3 className="font-semibold">ความสะอาดและล้างอุปกรณ์ปิดร้าน (ถ่ายแล้ว {detail?.closingSpotDone ?? 0} / {detail?.closingSpotTotal ?? 0} จุด)</h3>
+          <h3 className="font-semibold">หมวดปิดร้านที่ 2: ความสะอาดและล้างอุปกรณ์ปิดร้าน (ถ่ายแล้ว {detail?.closingSpotDone ?? 0} / {detail?.closingSpotTotal ?? 0} จุด)</h3>
           {(detail?.closingSpots.length ?? 0) === 0 ? <p className="text-slate-500">ยังไม่มีรูปความสะอาดปิดร้าน</p> : (
             <ZoomThumbs photos={(detail?.closingSpots ?? []).map((spot) => ({ url: spot.url, caption: spot.name, staff: spot.staff, at: spot.at }))} />
           )}
@@ -491,7 +491,7 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
                               <td className="border border-slate-100 px-1">{row.wasted > 0 ? <span className="rounded bg-red-50 px-1.5 font-semibold text-red-600">{row.wasted}</span> : row.wasted}</td>
                               <td className="border border-slate-100 px-1">{row.expected} {row.uom}</td>
                               <td className="border border-slate-100 px-1">{row.counted == null ? "ยังไม่นับ" : `${row.counted} ${row.uom}`}</td>
-                              <td className="border border-slate-100 px-1">{row.boxPar ? boxStatus : short ? <span className="font-semibold text-red-700">🔴 ขาด -{row.expected - (row.counted ?? 0)} {row.uom}</span> : over ? <span className="font-semibold text-amber-700">🟠 เกิน +{(row.counted ?? 0) - row.expected} {row.uom}</span> : row.counted != null ? <span className="font-semibold text-emerald-700">🟢 ครบตรง</span> : "-"}</td>
+                              <td className="border border-slate-100 px-1">{row.boxPar ? boxStatus : short ? <span className="font-semibold text-red-700">🔴 ขาด -{row.expected - (row.counted ?? 0)} {row.uom}</span> : over ? <span className="font-semibold text-amber-700">🟠 เกิน +{(row.counted ?? 0) - row.expected} {row.uom}</span> : row.counted != null ? <span className="font-semibold text-emerald-700">🟢 ครบตรง</span> : "-"}{row.reasonNote ? <span className="mt-1 block text-slate-700">{row.reasonNote}</span> : null}</td>
                             </tr>
                           );
                         })}

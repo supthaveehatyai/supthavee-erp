@@ -51,19 +51,19 @@ export function EodWasteBreakdown(props: { breakdown: FnbEodWasteBreakdown | nul
                       <tr className={index % 2 === 0 ? "bg-white" : "bg-slate-50/90"}>
                         <td className="px-2 py-2"><span className="font-bold">{line.code}</span> {line.nameTh !== line.code ? <span className="text-slate-600">{line.nameTh}</span> : null}</td>
                         <td className="px-2 py-2">{line.brewedTodayQty > 0 ? formatFnbQty(line.brewedTodayQty, line.uom) : "—"}</td>
-                        <td className="px-2 py-2"><span className="rounded-full bg-red-50 px-2 py-0.5 font-bold text-red-700">{formatFnbQty(line.wastedQty, line.uom)}</span></td>
-                        <td className="px-2 py-2">{line.wastePct == null ? "—" : hot ? <span className="rounded bg-red-600 px-1.5 py-0.5 font-bold text-white">🔴 {line.wastePct.toFixed(0)}% (เตรียมเกิน!)</span> : <span className="font-medium text-emerald-800">{line.wastePct.toFixed(0)}%</span>}</td>
+                        <td className="px-2 py-2">{line.wastedQty === 0 ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800">✨ หมดเกลี้ยง (0 {line.uom})</span> : <span className="rounded-full bg-red-50 px-2 py-0.5 font-bold text-red-700">{formatFnbQty(line.wastedQty, line.uom)}</span>}</td>
+                        <td className="px-2 py-2">{line.wastedQty === 0 ? <span className="font-medium text-emerald-800">0% (ขายหมดพอดี)</span> : line.wastePct == null ? "—" : hot ? <span className="rounded bg-red-600 px-1.5 py-0.5 font-bold text-white">🔴 {line.wastePct.toFixed(0)}% (เตรียมเกิน!)</span> : <span className="font-medium text-emerald-800">{line.wastePct.toFixed(0)}%</span>}</td>
                         <td className="px-2 py-2">
                           <span className="flex gap-1">
                             {line.photoUrls.map((url) => (
                               <button key={url} type="button" onClick={() => setPhoto(url)}>
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img src={url} alt={line.code} className="h-12 w-12 rounded object-cover ring-1 ring-slate-200" />
+                                <img src={url} alt={line.code} className="h-12 w-12 rounded bg-slate-100 object-contain ring-1 ring-slate-200" />
                               </button>
                             ))}
                           </span>
                         </td>
-                        {props.showCost ? <td className="px-2 py-2 font-bold text-red-700">฿{line.costThb.toFixed(2)}</td> : null}
+                        {props.showCost ? <td className={`px-2 py-2 font-bold ${line.wastedQty === 0 ? "text-emerald-700" : "text-red-700"}`}>฿{line.costThb.toFixed(2)}</td> : null}
                         <td className="px-2 py-2"><button type="button" className="rounded border px-2 py-1 font-semibold" onClick={() => setFormulas((current) => ({ ...current, [line.code]: !current[line.code] }))}>{formulas[line.code] ? "[ หุบสูตร ⌃ ]" : "[ กางดูสูตรคำนวณ ⌄ ]"}</button></td>
                       </tr>
                       {formulas[line.code] ? (

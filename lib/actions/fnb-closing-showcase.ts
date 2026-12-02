@@ -157,19 +157,30 @@ export async function saveClosingShowcaseItemAction(input: {
     const sold = move.sold.get(input.itemId) ?? 0;
     const waste = move.waste.get(input.itemId) ?? 0;
     const expected = mode === "FULL_BOX_PAR_CHECK" ? opening : opening + restock - sold - waste;
-    const found = await db.from("daily_shelf_checks").select("id,recount_attempts,actual_closing_front_qty").eq("branch_code", input.branchCode).eq("check_date", input.workDate).eq("item_id", input.itemId).maybeSingle();
+    const found = await db.from("daily_shelf_checks").select("id,recount_attempts,actual_closing_front_qty,variance_reason_code,variance_note").eq("branch_code", input.branchCode).eq("check_date", input.workDate).eq("item_id", input.itemId).maybeSingle();
     if (found.error) return fail(blank, found.error, "บันทึกยอดนับไม่สำเร็จ");
     const current = found.data as Record<string, unknown> | null;
     const attempts = num(current?.recount_attempts);
     const mismatch = mode === "PIECE_RECONCILE" && move.posFinalized && actual !== expected;
     const blind = input.actorSource === "liff";
-    const reason = text(input.reasonCode);
-    if (mismatch && blind && attempts === 0) {
+    const incomingReason = text(input.reasonCode);
+    const sameActual = current != null && num(current.actual_closing_front_qty) === actual;
+    const storedReason = text(current?.variance_reason_code);
+    const effectiveReason = REASONS.has(incomingReason)
+      ? incomingReason
+      : !incomingReason && sameActual && REASONS.has(storedReason)
+        ? storedReason
+        : "";
+    const effectiveNote = REASONS.has(incomingReason) ? text(input.note) : effectiveReason ? text(current?.variance_note) : text(input.note);
+    const zoneInput = { branchCode: input.branchCode, workDate: input.workDate, itemId: input.itemId, frontCode: move.frontCode, actual, expected, opening, restock, sold, actorName: actor.actor.name, countUom: text(item.count_uom) || "ชิ้น" };
+    if (mismatch && blind && attempts === 0 && !effectiveReason) {
       const written = await writeCheck({ db, current, input, actorName: actor.actor.name, mode, group: text(item.closing_cabinet_group), opening, restock, sold, waste, expected, actual, attempts: 1, posFinalized: true, reason: "", note: "" });
       if (written) return fail(blank, written, "บันทึกยอดนับไม่สำเร็จ");
+      const zoned = await syncClosingZone(db, zoneInput);
+      if (zoned) return fail(blank, zoned, "บันทึกยอดนับไม่สำเร็จ");
       return result({ ok: true, status: "RECOUNT", recountAttempts: 1 });
     }
-    if (mismatch && blind && !REASONS.has(reason)) {
+    if (mismatch && blind && !REASONS.has(effectiveReason)) {
       return result({ ok: true, status: "NEED_REASON", recountAttempts: Math.max(attempts, 1) });
     }
     const nextAttempts = mismatch ? Math.max(attempts, 1) : attempts;
@@ -188,35 +199,12 @@ export async function saveClosingShowcaseItemAction(input: {
       actual,
       attempts: nextAttempts,
       posFinalized: move.posFinalized,
-      reason: mismatch && REASONS.has(reason) ? reason : "",
-      note: text(input.note),
+      reason: mismatch ? effectiveReason : "",
+      note: mismatch ? effectiveNote : text(input.note),
     });
     if (written) return fail(blank, written, "บันทึกยอดนับไม่สำเร็จ");
-    const existingZone = move.frontCode
-      ? await db.from("zone_stock_counts").select("id").eq("branch_code", input.branchCode).eq("location_code", move.frontCode).eq("count_date", input.workDate).eq("count_stage", "CLOSING").eq("item_id", input.itemId).maybeSingle()
-      : { data: null, error: null };
-    if (move.frontCode && !existingZone.error) {
-      const zoneId = text((existingZone.data as { id?: string } | null)?.id);
-      const zonePayload = {
-        branch_code: input.branchCode,
-        location_code: move.frontCode,
-        item_id: input.itemId,
-        count_date: input.workDate,
-        count_stage: "CLOSING",
-        counted_qty: actual,
-        expected_qty: expected,
-        opening_qty_ref: opening,
-        replenished_in_qty: restock,
-        pos_sold_qty: sold,
-        shrinkage_diff_qty: expected - actual,
-        staff_name: actor.actor.name,
-        count_uom: text(item.count_uom) || "ชิ้น",
-      };
-      const zoneWritten = zoneId
-        ? await db.from("zone_stock_counts").update(zonePayload).eq("id", zoneId)
-        : await db.from("zone_stock_counts").insert(zonePayload);
-      if (zoneWritten.error) return fail(blank, zoneWritten.error, "บันทึกยอดนับไม่สำเร็จ");
-    }
+    const zoned = await syncClosingZone(db, zoneInput);
+    if (zoned) return fail(blank, zoned, "บันทึกยอดนับไม่สำเร็จ");
     if (mode === "FULL_BOX_PAR_CHECK") return result({ ok: true, status: "BOX_SAVED", recountAttempts: nextAttempts });
     if (!move.posFinalized) return result({ ok: true, status: "WAITING_POS", recountAttempts: nextAttempts });
     if (!mismatch) return result({ ok: true, status: "MATCHED", recountAttempts: nextAttempts });
@@ -224,6 +212,44 @@ export async function saveClosingShowcaseItemAction(input: {
   } catch (error) {
     return caught(blank, error, "บันทึกยอดนับไม่สำเร็จ");
   }
+}
+
+async function syncClosingZone(db: { from: (table: string) => SchemaTable }, input: {
+  branchCode: string;
+  workDate: string;
+  itemId: string;
+  frontCode: string;
+  actual: number;
+  expected: number;
+  opening: number;
+  restock: number;
+  sold: number;
+  actorName: string;
+  countUom: string;
+}): Promise<{ message?: string } | null> {
+  if (!input.frontCode) return null;
+  const existingZone = await db.from("zone_stock_counts").select("id").eq("branch_code", input.branchCode).eq("location_code", input.frontCode).eq("count_date", input.workDate).eq("count_stage", "CLOSING").eq("item_id", input.itemId).maybeSingle();
+  if (existingZone.error) return existingZone.error;
+  const zoneId = text((existingZone.data as { id?: string } | null)?.id);
+  const zonePayload = {
+    branch_code: input.branchCode,
+    location_code: input.frontCode,
+    item_id: input.itemId,
+    count_date: input.workDate,
+    count_stage: "CLOSING",
+    counted_qty: input.actual,
+    expected_qty: input.expected,
+    opening_qty_ref: input.opening,
+    replenished_in_qty: input.restock,
+    pos_sold_qty: input.sold,
+    shrinkage_diff_qty: input.expected - input.actual,
+    staff_name: input.actorName,
+    count_uom: input.countUom || "ชิ้น",
+  };
+  const zoneWritten = zoneId
+    ? await db.from("zone_stock_counts").update(zonePayload).eq("id", zoneId)
+    : await db.from("zone_stock_counts").insert(zonePayload);
+  return zoneWritten.error;
 }
 
 async function writeCheck(input: {

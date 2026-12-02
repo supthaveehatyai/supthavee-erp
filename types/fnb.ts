@@ -1085,6 +1085,7 @@ export type FnbInspectorShrinkRow = {
   counted: number | null;
   missing: boolean;
   boxPar?: boolean;
+  reasonNote?: string;
 };
 
 export type FnbInspectorVoidRow = {
@@ -1571,7 +1572,7 @@ export type FnbLiveSnapshot = {
   displayLots: { itemId: string; remainingQty: number; displayExpiryDate: string; placedByName: string }[];
   closings: FnbLiveShiftClosing[];
   shiftMenuSales: FnbLiveShiftMenuSale[];
-  waste: { staffName: string; totalWasteCostThb: number; itemCode: string; qty: number; uom: string; photoUrl: string }[];
+  waste: { staffName: string; totalWasteCostThb: number; itemCode: string; qty: number; uom: string; photoUrl: string; isSoldOutZero?: boolean }[];
   eodWaste: FnbEodWasteBreakdown | null;
   writeOffs: { itemId: string; reason: string; qty: number; staffName: string; photoUrls: string[] }[];
   menuSales: { submittedByName: string; reportedTotalAmount: number } | null;

@@ -38,7 +38,7 @@ export function LockedSectionCard({ row, summary, onRevise, hideTitle }: { row: 
           ))}
         </div>
       ) : null}
-      <p className="mt-2">ผู้นำเข้าข้อมูล: {row.confirmedByName} · {hhmm(row.confirmedAt)} น.</p>
+      <p className="mt-2">ผู้นำเข้าข้อมูล: {row.confirmedByName} · {hhmm(row.confirmedAt)}</p>
       {overrideName ? <p>🛠️ ช่วยเหลือ/แก้ไขโดย: {overrideName} (เหตุผล: {overrideReason})</p> : null}
       {onRevise ? <button type="button" className="mt-2 font-semibold underline" onClick={onRevise}>✏️ แก้ไขข้อมูลหมวดนี้ (ระบุเหตุผล)</button> : null}
     </div>
