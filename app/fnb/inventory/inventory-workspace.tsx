@@ -12,7 +12,10 @@ import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import { ItemSlideShowPreview } from "@/components/fnb/item-slide-show";
 import { emptyExpiryLot, MfdExpiryLotEditor, resolvedExpiry, type ExpiryLotDraft } from "@/components/fnb/mfd-expiry-lot-editor";
 import { FnbStockCardSheet } from "@/components/fnb/fnb-stock-card-sheet";
-import { getExecutiveInventoryOverviewAction, listZoneCountBoardAction, saveItemCartonPackAction, saveSingleInventoryItemCountAction, transferFnbStockAction } from "@/lib/actions/fnb-inventory";
+import { getExecutiveInventoryOverviewAction, listZoneCountBoardAction, saveItemCartonPackAction, saveSingleInventoryItemCountAction, submitManagerZoneAuditAction } from "@/lib/actions/fnb-inventory";
+import { PinnedLoanBanner } from "@/components/fnb/pinned-loan-banner";
+import { BranchLoanDesk } from "@/components/fnb/branch-loan-desk";
+import { WarehouseToBackroomButton } from "@/components/fnb/warehouse-to-backroom-modal";
 import { listBranchZonesAction } from "@/lib/actions/fnb-store-day";
 import { branchForBrand } from "@/lib/fnb/brand-branch";
 import { hidesOpenPackWeight, openPackNetQty } from "@/lib/utils/fnb-expiry";
@@ -61,6 +64,7 @@ export function InventoryWorkspace({
   items,
   blindCount = false,
   showCost = false,
+  canAudit = false,
   initialBranch = "",
   actorName = "",
 }: {
@@ -70,6 +74,7 @@ export function InventoryWorkspace({
   items: CountItem[];
   blindCount?: boolean;
   showCost?: boolean;
+  canAudit?: boolean;
   initialBranch?: string;
   actorName?: string;
 }) {
@@ -114,7 +119,8 @@ export function InventoryWorkspace({
   const [packs, setPacks] = useState<Record<string, string>>({});
   const [cartons, setCartons] = useState<Record<string, string>>({});
   const [packLink, setPackLink] = useState<Record<string, string>>({});
-  const [zoneRows, setZoneRows] = useState<{ itemId: string; zoneCode: string; cartons: number; loose: number; total: number; openG: number; incomplete: boolean; missing: number; specified: number; countedBy: string }[]>([]);
+  const [zoneRows, setZoneRows] = useState<Awaited<ReturnType<typeof listZoneCountBoardAction>>["data"]>([]);
+  const [auditTick, setAuditTick] = useState(0);
   const [carton, setCarton] = useState<Record<string, boolean>>({});
   const [openGrams, setOpenGrams] = useState<Record<string, string>>({});
   const [lots, setLots] = useState<Record<string, ExpiryLotDraft[]>>({});
@@ -153,12 +159,12 @@ export function InventoryWorkspace({
       setOverview(loaded.data);
     });
     return () => { active = false; };
-  }, [branch, lens]);
+  }, [branch, lens, auditTick]);
   const workDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
   useEffect(() => {
     if (!branch) return;
     void listZoneCountBoardAction(branch, workDate).then((loaded) => setZoneRows(loaded.data));
-  }, [branch, workDate, savedRow]);
+  }, [branch, workDate, savedRow, auditTick]);
   const pinned = useMemo(() => {
     const query = pin.trim().toLowerCase();
     if (!query) return items;
@@ -216,15 +222,17 @@ export function InventoryWorkspace({
           <div className="flex flex-wrap gap-2">
             <button type="button" className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${mode === "executive" ? "bg-slate-900 text-white" : "border border-slate-200 bg-white text-slate-700"}`} onClick={() => { setTab("work"); setLens("executive"); }}>[ 👔 ภาพรวมสต็อก (Overview) ]</button>
             <button type="button" className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${mode === "count" ? "bg-[var(--fnb-brand)] text-white" : "border border-slate-200 bg-white text-slate-700"}`} onClick={() => { setTab("work"); setLens("count"); }}>[ ✍️ คีย์ตรวจนับหน้างาน ]</button>
-            <button type="button" className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${mode === "transfer" ? "bg-[var(--fnb-brand)] text-white" : "border border-slate-200 bg-white text-slate-700"}`} onClick={() => setTab("transfer")}>[ 🔄 โอนระหว่างสาขา ]</button>
+            <button type="button" className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${mode === "transfer" ? "bg-[var(--fnb-brand)] text-white" : "border border-slate-200 bg-white text-slate-700"}`} onClick={() => setTab("transfer")}>[ 🤝 ยืม–คืน & โอนระหว่างสาขา ]</button>
           </div>
           <BranchPills branches={sameBrand} active={branch} onPick={pickBranch} />
           <Link href={`/fnb/sop-settings?brand=${brand}`} className="text-xs text-[var(--fnb-brand)]">ตั้งชื่อย่อจุดจัดเก็บ</Link>
         </div>
       </div>
+      <PinnedLoanBanner brand={brand} branchCode={branch} actorSource="desktop" isManagerOrAdmin={canAudit} />
+      <WarehouseToBackroomButton branch={branch} items={items.map((item) => ({ id: item.id, code: item.short_code, name: item.name_th, uom: item.count_uom }))} />
       {message ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{message}</p> : null}
       <FnbStockCardSheet open={sheetOpen} onOpenChange={setSheetOpen} branch={branch} itemId={cardItem} category={items.find((item) => item.id === cardItem)?.item_category || overview?.items.find((item) => item.item_id === cardItem)?.item_category || ""} zones={zones} fromDate={ledgerFrom} toDate={ledgerTo} />
-      {tab === "work" && lens === "executive" ? <ExecutiveOverview overview={overview} zones={zones} zoneRows={zoneRows} showCost={showCost} fromDate={ledgerFrom} toDate={ledgerTo} onDates={(from, to) => { setLedgerFrom(from); setLedgerTo(to); }} onOpen={(itemId) => { setCardItem(itemId); setSheetOpen(true); }} /> : null}
+      {tab === "work" && lens === "executive" ? <ExecutiveOverview overview={overview} zones={zones} zoneRows={zoneRows} showCost={showCost} canAudit={canAudit} fromDate={ledgerFrom} toDate={ledgerTo} onDates={(from, to) => { setLedgerFrom(from); setLedgerTo(to); }} onOpen={(itemId) => { setCardItem(itemId); setSheetOpen(true); }} onAudited={() => setAuditTick((value) => value + 1)} /> : null}
       {tab === "work" && lens === "count" ? <ZoneCountDesk branch={branch} workDate={workDate} brand={brand} staffName={actorName} stage="CLOSING" admin={showCost} /> : null}
       {false ? (
         <section className="space-y-3">
@@ -310,34 +318,7 @@ export function InventoryWorkspace({
           }) : null}
         </section>
       ) : null}
-      {tab === "transfer" ? (
-        <form className="grid gap-2 rounded-xl border bg-white p-4 md:grid-cols-2" onSubmit={(event) => {
-          event.preventDefault();
-          const form = new FormData(event.currentTarget);
-          start(async () => {
-            const saved = await transferFnbStockAction({
-              from_branch_code: branch,
-              to_branch_code: String(form.get("to_branch_code") ?? ""),
-              staff_name: "",
-              actor_source: "desktop",
-              item_id: String(form.get("item_id") ?? ""),
-              qty_in_count_uom: Math.trunc(Number(form.get("qty") ?? 0) || 0),
-            });
-            const note = saved.error ?? `โอน ${saved.data.transfer_no} แล้ว`;
-            setMessage(note);
-            if (saved.error) toast.error(saved.error);
-            else toast.success(note);
-          });
-        }}>
-          <h2 className="font-semibold md:col-span-2">โอนสินค้าระหว่างสาขา (เฉพาะแบรนด์เดียวกันเท่านั้น)</h2>
-          <p className="rounded-lg bg-[var(--fnb-tint)] px-3 py-2 text-sm md:col-span-2">🔒 ล็อกโอนเฉพาะภายในแบรนด์ {FNB_BRAND_THEME[brand].label} เท่านั้น</p>
-          <label className="text-sm">จากสาขา<select className={field} value={branch} disabled={sameBrand.length <= 1} onChange={(event) => pickBranch(event.target.value)}>{sameBrand.map((item) => <option key={item.branch_code} value={item.branch_code}>{item.branch_code}</option>)}</select></label>
-          <label className="text-sm">ไปสาขา<select className={field} name="to_branch_code">{sameBrand.filter((item) => item.branch_code !== branch).map((item) => <option key={item.branch_code} value={item.branch_code}>{item.branch_code}</option>)}</select></label>
-          <label className="text-sm">สินค้า<select className={field} name="item_id">{items.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}</select></label>
-          <label className="text-sm">จำนวน<FnbQtyInput name="qty" unit={items[0]?.count_uom} /></label>
-          <button className="rounded-md bg-[var(--fnb-brand)] px-4 py-2 text-sm text-white" disabled={pending}>บันทึกโอน</button>
-        </form>
-      ) : null}
+      {tab === "transfer" ? <BranchLoanDesk brand={brand} branchCode={branch} branches={sameBrand.map((item) => ({ code: item.branch_code, name: item.branch_name_th }))} items={items.map((item) => ({ id: item.id, code: item.short_code, name: item.name_th, uom: item.count_uom, catchWeight: item.is_catch_weight_produce === true, pieceLabel: item.piece_uom_label || "ลูก", front: item.item_category === "ICE_CREAM" || item.short_code === "LEM" }))} actorSource="desktop" isManagerOrAdmin={canAudit} /> : null}
     </div>
   );
 }
@@ -434,7 +415,7 @@ function MovementButton(props: { onClick: () => void }) {
   );
 }
 
-type StockPill = "all" | "negative" | "positive" | "fefo" | "low";
+type StockPill = "all" | "negative" | "positive" | "fefo" | "low" | "audit";
 
 function expiryTone(iso: string): string {
   if (!iso) return "";
@@ -452,16 +433,19 @@ function zoneNegative(row: FnbExecutiveInventoryItem): boolean {
 function ExecutiveOverview(props: {
   overview: FnbExecutiveInventory | null;
   zones: FnbStorageZone[];
-  zoneRows: { itemId: string; zoneCode: string; cartons: number; loose: number; total: number; openG: number; incomplete: boolean; missing: number; specified: number; countedBy: string }[];
+  zoneRows: Awaited<ReturnType<typeof listZoneCountBoardAction>>["data"];
   showCost: boolean;
+  canAudit: boolean;
   fromDate: string;
   toDate: string;
   onDates: (from: string, to: string) => void;
   onOpen: (itemId: string) => void;
+  onAudited: () => void;
 }) {
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
   const [pill, setPill] = useState<StockPill>("all");
+  const [auditItem, setAuditItem] = useState("");
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(categoryOpen);
   const horizon = new Date();
   horizon.setDate(horizon.getDate() + 14);
@@ -478,6 +462,7 @@ function ExecutiveOverview(props: {
     if (pill === "positive" && !(row.total_count_qty > 0)) return false;
     if (pill === "fefo" && !near) return false;
     if (pill === "low" && !low) return false;
+    if (pill === "audit" && !props.zoneRows.some((zone) => zone.itemId === row.item_id && (Math.abs(zone.variance) > 0 || zone.auditStatus === "PENDING_AUDIT"))) return false;
     const needle = query.trim().toLowerCase();
     return !needle || `${row.short_code} ${row.name_th}`.toLowerCase().includes(needle);
   });
@@ -507,6 +492,7 @@ function ExecutiveOverview(props: {
     ["positive", "🟢 มีสินค้าคงเหลือ (> 0)"],
     ["fefo", "🟠 ใกล้หมดอายุ (≤ 14 วัน)"],
     ["low", "⚠️ ต่ำกว่าจุดเตือน"],
+    ...(props.canAudit ? [["audit", "🕵️ มีส่วนต่าง / รอสุ่มตรวจ (Audit)"] as [StockPill, string]] : []),
   ];
   const incompleteItems = new Set(props.zoneRows.filter((row) => row.incomplete).map((row) => row.itemId));
   return (
@@ -600,7 +586,7 @@ function ExecutiveOverview(props: {
                                       {row.external_code ? <span className="ml-1 font-mono text-[10px] text-slate-400">{row.external_code}</span> : null}
                                       <span className="block text-xs leading-tight text-slate-500">{row.name_th}{row.spec_text ? ` · ${row.spec_text}` : ""}</span>
                                       {incompleteItems.has(row.item_id) ? <span className="mt-1 inline-block rounded bg-red-100 px-1.5 text-[11px] font-semibold text-red-800">🔴 วันหมดอายุไม่ครบ</span> : null}
-                                      {props.zoneRows.filter((zone) => zone.itemId === row.item_id).map((zone) => <span key={zone.zoneCode} className="block text-[11px] text-slate-500">{props.zones.find((item) => item.locationCode === zone.zoneCode)?.locationNameTh || zone.zoneCode}: {zone.cartons} ลัง + {zone.loose} · {zone.openG} g · {zone.countedBy || "-"}</span>)}
+                                      {props.zoneRows.filter((zone) => zone.itemId === row.item_id).map((zone) => <span key={zone.zoneCode} className="block text-[11px] text-slate-500">{props.zones.find((item) => item.locationCode === zone.zoneCode)?.locationNameTh || zone.zoneCode}: {zone.cartons} ลัง + {zone.loose} · {zone.openG} g · {zone.countedBy || "-"}{props.canAudit && zone.auditStatus === "PASSED" ? ` · 🛡️ Audit ผ่านโดย ${zone.auditedBy}` : props.canAudit && (Math.abs(zone.variance) > 0 || zone.auditStatus === "PENDING_AUDIT") ? ` · ⏳ รอสุ่มตรวจ (ต่าง ${zone.variance > 0 ? "+" : ""}${zone.variance})` : ""}</span>)}
                                     </span>
                                   </div>
                                 </td>
@@ -631,7 +617,7 @@ function ExecutiveOverview(props: {
                                     </>
                                   ) : "—"}
                                 </td>
-                                <td className="px-3 py-2.5 text-right"><MovementButton onClick={() => props.onOpen(row.item_id)} /></td>
+                                <td className="px-3 py-2.5 text-right"><span className="inline-flex gap-1"><MovementButton onClick={() => props.onOpen(row.item_id)} />{props.canAudit ? <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={() => setAuditItem(row.item_id)}>🔍 สุ่มตรวจ</button> : null}</span></td>
                               </tr>
                             ))}
                           </tbody>
@@ -645,6 +631,56 @@ function ExecutiveOverview(props: {
           );
         })}
       </div>
+      {auditItem ? (
+        <AuditModal
+          item={rows.find((row) => row.item_id === auditItem) ?? null}
+          zones={props.zoneRows.filter((row) => row.itemId === auditItem)}
+          names={props.zones}
+          onClose={() => setAuditItem("")}
+          onDone={() => { setAuditItem(""); props.onAudited(); }}
+        />
+      ) : null}
     </section>
+  );
+}
+
+function AuditModal(props: {
+  item: FnbExecutiveInventoryItem | null;
+  zones: Awaited<ReturnType<typeof listZoneCountBoardAction>>["data"];
+  names: FnbStorageZone[];
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [qty, setQty] = useState<Record<string, string>>({});
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!props.item) return null;
+  async function save(zoneCountId: string, adjust: boolean) {
+    setBusy(true);
+    const saved = await submitManagerZoneAuditAction({ zoneCountId, auditedQty: Number(qty[zoneCountId]) || 0, auditedOpenWeight: 0, note, adjust });
+    setBusy(false);
+    if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกผลตรวจไม่สำเร็จ"); return; }
+    toast.success(adjust ? "ปรับยอดตามผลตรวจแล้ว" : "ยืนยันตรงจริงแล้ว");
+    props.onDone();
+  }
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={props.onClose}>
+      <div className="max-h-[80vh] w-full max-w-lg space-y-3 overflow-auto rounded-xl bg-white p-4" onClick={(event) => event.stopPropagation()}>
+        <p className="font-semibold">🔍 สุ่มตรวจ {props.item.short_code} {props.item.name_th}</p>
+        {props.zones.length === 0 ? <p className="text-sm text-slate-500">ยังไม่มีใบนับของวันนี้</p> : props.zones.map((zone) => (
+          <div key={zone.zoneCountId || zone.zoneCode} className="space-y-2 rounded-lg border p-3 text-sm">
+            <p className="font-semibold">{props.names.find((item) => item.locationCode === zone.zoneCode)?.locationNameTh || zone.zoneCode}</p>
+            <p>ยอดระบบก่อนนับ {zone.systemBefore} → พนักงานนับ {zone.total}{zone.auditedBy ? ` · 🛡️ Audit ผ่านโดย ${zone.auditedBy}` : ""}</p>
+            <input className="h-10 w-full rounded-md border px-2" placeholder="ยอดผู้จัดการนับซ้ำจริง" value={qty[zone.zoneCountId] ?? ""} onChange={(event) => setQty((current) => ({ ...current, [zone.zoneCountId]: event.target.value }))} />
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-white" disabled={busy || !zone.zoneCountId} onClick={() => { void save(zone.zoneCountId, false); }}>✅ ยืนยันตรงจริง</button>
+              <button type="button" className="rounded-md bg-amber-700 px-3 py-2 text-white" disabled={busy || !zone.zoneCountId} onClick={() => { void save(zone.zoneCountId, true); }}>⚖️ ปรับยอดตามผลตรวจ</button>
+            </div>
+          </div>
+        ))}
+        <input className="h-10 w-full rounded-md border px-2" placeholder="หมายเหตุ" value={note} onChange={(event) => setNote(event.target.value)} />
+        <button type="button" className="text-sm underline" onClick={props.onClose}>ปิด</button>
+      </div>
+    </div>
   );
 }

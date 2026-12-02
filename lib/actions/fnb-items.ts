@@ -50,6 +50,7 @@ function mapItem(row: Record<string, unknown>): FnbItemRow {
     shelf_life_text: text(row.shelf_life_text),
     usage_tolerance_pct: num(row.usage_tolerance_pct) || 5,
     image_urls: Array.isArray(row.image_urls) ? row.image_urls.map((url) => text(url)).filter(Boolean) : [],
+    allow_direct_front_receive: row.allow_direct_front_receive === true,
     image_captions: Array.isArray(row.image_captions) ? row.image_captions.map((caption) => text(caption)) : [],
   };
 }
@@ -310,5 +311,18 @@ export async function commitFnbPriceExcelAction(rows: FnbExcelPriceRow[]): Promi
     return result({ saved });
   } catch (error) {
     return caught({ saved: 0 }, error, "บันทึกราคาจาก Excel ไม่สำเร็จ");
+  }
+}
+
+export async function toggleDirectFrontReceiveAction(itemId: string, allow: boolean): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    const allowed = ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER";
+    if (!allowed) return result({ ok: false }, "เฉพาะผู้จัดการหรือผู้บริหารเปิดรับเข้าหน้าบาร์ได้");
+    const saved = await schemaAdmin().schema("fnb").from("items").update({ allow_direct_front_receive: allow }).eq("id", itemId);
+    if (saved.error) return fail({ ok: false }, saved.error, "บันทึกสิทธิ์รับเข้าหน้าบาร์ไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกสิทธิ์รับเข้าหน้าบาร์ไม่สำเร็จ");
   }
 }

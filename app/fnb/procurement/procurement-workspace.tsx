@@ -35,7 +35,7 @@ export function ProcurementWorkspace({
   brand,
 }: {
   branches: FnbBranchOption[];
-  items: Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit">[];
+  items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean })[];
   brand: FnbBrandCode;
   pending: FnbUnpackLine[];
   lots: FnbExpiryLotRow[];
@@ -183,14 +183,14 @@ export function ManualReceive({
   branchCode = "",
 }: {
   branches: FnbBranchOption[];
-  items: Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit">[];
+  items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean })[];
   brandLock: FnbBrandCode | null;
   revealCost: boolean;
   actorSource?: "desktop" | "liff";
   setMessage?: (message: string) => void;
   branchCode?: string;
 }) {
-  const blankLine = { item_id: items[0]?.id ?? "", qty: "", uom: items[0]?.default_purchase_uom ?? "", mode: "WEIGHT" as "WEIGHT" | "PIECE", pieces: "", grams: "", gramUnit: "kg" as "g" | "kg", lots: [] as ExpiryLotDraft[] };
+  const blankLine = { item_id: items[0]?.id ?? "", qty: "", uom: items[0]?.default_purchase_uom ?? "", mode: "WEIGHT" as "WEIGHT" | "PIECE", pieces: "", grams: "", gramUnit: "kg" as "g" | "kg", lots: [] as ExpiryLotDraft[], storeSlot: "BACKROOM" as "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE", split: false, splitQty: "", splitSlot: "WAREHOUSE" as "BACKROOM" | "WAREHOUSE" };
   const [lines, setLines] = useState([blankLine]);
   const [receiveBranch, setReceiveBranch] = useState(branchCode || branches[0]?.branch_code || "");
   const [query, setQuery] = useState("");
@@ -227,7 +227,7 @@ export function ManualReceive({
     void listBranchZonesAction(branch).then((loaded) => {
       const next = loaded.data.map((row) => ({ locationCode: row.locationCode, locationNameTh: row.locationNameTh, isDefaultGrTarget: row.isDefaultGrTarget }));
       setZones(next);
-      setLocation(next.find((row) => row.isDefaultGrTarget)?.locationCode ?? next[0]?.locationCode ?? "");
+      setLocation(next.find((row) => /หลังร้าน|BACKROOM|ZONE_2/i.test(`${row.locationNameTh} ${row.locationCode}`))?.locationCode ?? next.find((row) => row.isDefaultGrTarget)?.locationCode ?? next[0]?.locationCode ?? "");
     });
   }, [branches, receiveBranch]);
   return (
@@ -260,6 +260,9 @@ export function ManualReceive({
           receive_mode: profile.enabled ? line.mode : "",
           actual_piece_count: profile.enabled ? Math.trunc(Number(line.pieces) || 0) : 0,
           weight_grams: profile.enabled ? typedGrams : 0,
+          store_slot: line.storeSlot || "BACKROOM",
+          split_slot: line.split ? line.splitSlot : "",
+          split_qty: line.split ? Number(line.splitQty) || 0 : 0,
           expiry_lots: line.lots.map((lot) => ({
             entry_mode: lot.entry_mode,
             mfg_date: lot.mfg_date,
@@ -330,6 +333,15 @@ export function ManualReceive({
                 <input className={field} placeholder="หน่วยรับ เช่น แกลลอน" value={line.uom} onChange={(event) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, uom: event.target.value } : row))} />
               </div>
             )}
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-2 text-sm">
+                <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "BACKROOM" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "BACKROOM" } : row))}>📦 2. หลังร้าน</button>
+                <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "WAREHOUSE" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "WAREHOUSE" } : row))}>🏢 3. ชั้น 2 / โกดัง</button>
+                {item?.allow_direct_front_receive === true || item?.short_code === "LEM" || item?.item_category === "ICE_CREAM" ? <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "FRONT_DISPLAY" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "FRONT_DISPLAY" } : row))}>🏪 1. หน้าบาร์ / ตู้โชว์</button> : null}
+                <button type="button" className={`rounded-full px-3 py-1 ${line.split ? "bg-amber-700 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, split: !row.split } : row))}>➗ แบ่งเก็บ 2 จุด</button>
+              </div>
+              {line.split ? <label className="flex items-center gap-2 text-sm">เก็บ{line.storeSlot === "WAREHOUSE" ? "ชั้น 2" : "หลังร้าน"} ที่เหลือ · อีกจุด <FnbQtyInput value={line.splitQty} onChange={(value) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, splitQty: value, splitSlot: row.storeSlot === "WAREHOUSE" ? "BACKROOM" : "WAREHOUSE" } : row))} /></label> : null}
+            </div>
             {item?.requires_expiry_tracking ? (
               <MfdExpiryLotEditor
                 lots={line.lots}

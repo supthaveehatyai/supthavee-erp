@@ -330,6 +330,7 @@ export type FnbItemRow = {
   usage_tolerance_pct: number;
   image_urls: string[];
   image_captions: string[];
+  allow_direct_front_receive?: boolean;
 };
 
 export type FnbVendorPackRow = {

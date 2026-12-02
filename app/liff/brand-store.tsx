@@ -6,6 +6,8 @@ import { BranchMenuSales } from "@/app/liff/branch-menu-sales";
 import { OperationsWorkspace, ReimburseBox } from "@/app/fnb/operations/operations-workspace";
 import { ExpiryPanel, ManualReceive } from "@/app/fnb/procurement/procurement-workspace";
 import { ZoneCountDesk } from "@/components/fnb/zone-count-desk";
+import { BranchLoanDesk } from "@/components/fnb/branch-loan-desk";
+import { PinnedLoanBanner } from "@/components/fnb/pinned-loan-banner";
 import { StaffScheduleStrip } from "@/components/fnb/schedule/staff-schedule-strip";
 import { LiffShiftSession } from "@/components/fnb/shift-start-gate";
 import type { FnbBranchOption, FnbBrandCode, FnbExpiryLotRow, FnbItemRow, FnbUnpackLine } from "@/types/fnb";
@@ -30,7 +32,7 @@ export function BrandStore({
   title: string;
   branches: FnbBranchOption[];
   shelfItems: FnbItemRow[];
-  items: Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "shelf_life_months" | "requires_expiry_tracking" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit">[];
+  items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "shelf_life_months" | "requires_expiry_tracking" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean })[];
   pendingLots: FnbUnpackLine[];
   lots: FnbExpiryLotRow[];
   schemaMessage: string | null;
@@ -41,7 +43,7 @@ export function BrandStore({
   showGoodsReceipt?: boolean;
   showMenuSales?: boolean;
 }) {
-  const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse">("ops");
+  const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan">("ops");
   return (
     <main className={`min-h-screen px-3 py-4 ${brand === "CHATORN" ? "fnb-chatorn bg-[#FDF2F4]" : "fnb-lucky bg-red-50"}`}>
       <LineBrowserTip />
@@ -51,6 +53,7 @@ export function BrandStore({
         {(lock) => (
           <>
             <StaffScheduleStrip brand={brand} branchCode={lock.branchCode} />
+            <PinnedLoanBanner brand={brand} branchCode={lock.branchCode} actorSource="liff" isManagerOrAdmin={false} />
             <div className="mb-4 flex flex-wrap gap-2">
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "ops" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("ops")}>ปฏิบัติการร้าน</button>
               {showGoodsReceipt ? <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "receive" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("receive")}>รับของเข้า</button> : null}
@@ -58,6 +61,7 @@ export function BrandStore({
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "count" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("count")}>นับสต็อก</button>
               {showMenuSales ? <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "sales" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("sales")}>ยอดขายรายเมนูสาขา</button> : null}
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "reimburse" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("reimburse")}>💸 ขอโอนคืน / จ่ายตรง</button>
+              <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "loan" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("loan")}>🤝 ยืม–โอนสาขา</button>
             </div>
             {tab === "ops" ? <OperationsWorkspace branches={branches} shelfItems={shelfItems} brandLock={brand} activeBrand={brand} superAdmin={false} actorName={actorName} actorSource="liff" initialBranch={lock.branchCode} lockedShift={lock.shiftSlot} /> : null}
             {tab === "receive" && showGoodsReceipt ? <ManualReceive branches={branches} items={items} brandLock={brand} revealCost={false} actorSource="liff" branchCode={lock.branchCode} /> : null}
@@ -65,6 +69,7 @@ export function BrandStore({
             {tab === "count" ? <LiffStockCount brand={brand} branches={branches} branchCode={lock.branchCode} actorName={actorName} /> : null}
             {tab === "sales" && showMenuSales ? <BranchMenuSales branches={branches} branchCode={lock.branchCode} /> : null}
             {tab === "reimburse" ? <ReimburseBox brand={brand} brandLock={brand} branch={lock.branchCode} workDate={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date())} staffName={actorName} actorSource="liff" /> : null}
+            {tab === "loan" ? <BranchLoanDesk brand={brand} branchCode={lock.branchCode} branches={branches.map((row) => ({ code: row.branch_code, name: row.branch_name_th }))} items={items.map((row) => ({ id: row.id, code: row.short_code, name: row.name_th, uom: row.count_uom, catchWeight: row.is_catch_weight_produce === true, pieceLabel: row.piece_uom_label || "ลูก", front: row.allow_direct_front_receive === true || row.short_code === "LEM" || row.item_category === "ICE_CREAM" }))} actorSource="liff" isManagerOrAdmin={false} /> : null}
           </>
         )}
       </LiffShiftSession>

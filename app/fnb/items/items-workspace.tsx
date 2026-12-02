@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { OpenShelfLifePanel } from "@/components/fnb/open-shelf-life-panel";
 import { UomLadderModal } from "@/components/fnb/uom-ladder-modal";
 import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
-import { commitFnbPriceExcelAction, previewFnbPriceExcelAction, saveFnbItemAction, saveFnbVendorPackAction, uploadFnbItemPhotoAction } from "@/lib/actions/fnb-items";
+import { commitFnbPriceExcelAction, previewFnbPriceExcelAction, saveFnbItemAction, saveFnbVendorPackAction, toggleDirectFrontReceiveAction, uploadFnbItemPhotoAction } from "@/lib/actions/fnb-items";
 import { dateStampMode, shelfLifeLabel, shelfLifeUnit } from "@/lib/utils/fnb-expiry";
 import { itemMatches } from "@/lib/fnb/item-search";
 import { produceProfile } from "@/lib/utils/fnb-format";
@@ -360,6 +360,7 @@ function UomItemButton(props: { item: FnbItemRow; brand: "LUCKY_CUP" | "CHATORN"
   return (
     <>
       <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => setOpen(true)}>{props.item.is_uom_locked && !props.admin ? "🔒 ล็อกหน่วยนับมาตรฐานแล้ว" : "⚙️ ตั้งค่า/แก้หน่วยนับ"}</button>
+      {props.admin ? <label className="ml-2 inline-flex items-center gap-2 text-sm"><input type="checkbox" defaultChecked={props.item.allow_direct_front_receive === true} onChange={(event) => { void toggleDirectFrontReceiveAction(props.item.id, event.target.checked).then((saved) => saved.error ? toast.error(saved.error) : toast.success(event.target.checked ? "เปิดรับเข้าหน้าบาร์แล้ว" : "ปิดรับเข้าหน้าบาร์แล้ว")); }} />🏪 อนุญาตรับของเข้าหน้าบาร์โดยตรง</label> : null}
       {open ? <UomLadderModal brand={props.brand} branch="" itemId={props.item.id} code={props.item.short_code} name={props.item.name_th} countUom={props.item.count_uom} recipeUom={props.item.recipe_uom} recipePer={props.item.recipe_per_count_uom} locked={props.item.is_uom_locked === true} admin={props.admin} onClose={() => setOpen(false)} onSaved={() => setOpen(false)} /> : null}
     </>
   );

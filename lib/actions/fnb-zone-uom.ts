@@ -1,15 +1,16 @@
 "use server";
 
+import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult } from "@/types/fnb";
 
 export async function listZoneCountDeskAction(branchCode: string, countDate: string): Promise<FnbActionResult<{
-  zones: { code: string; name: string; allowOpen: boolean }[];
+  zones: { code: string; name: string; allowOpen: boolean; mapped: string }[];
   items: { id: string; code: string; name: string; category: string; image: string; countUom: string; recipeUom: string; recipePer: number; locked: boolean; walk: number; catchWeight: boolean }[];
   conversions: { id: string; itemId: string; label: string; shortName: string; multiplier: number; zones: string[] }[];
-  saved: { itemId: string; zone: string; summary: string; total: number; at: string }[];
+  saved: { itemId: string; zone: string; summary: string; total: number; at: string; rows: { qty: number; label: string; multiplier: number }[]; openWeight: number; lots: { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]; auditStatus: string; auditedBy: string; auditedAt: string }[];
 }>> {
   const empty = { zones: [], items: [], conversions: [], saved: [] };
   try {
@@ -18,16 +19,35 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
     const db = schemaAdmin().schema("fnb");
     const branch = await db.from("branches").select("brand_code").eq("branch_code", branchCode).maybeSingle();
     const brand = text((branch.data as { brand_code?: string } | null)?.brand_code);
-    const [zones, items, conversions, saved] = await Promise.all([
+    const [zones, items, conversions, saved, lotRows] = await Promise.all([
       db.from("branch_storage_zones").select("zone_code,zone_name_th,allow_open_pack_weight,mapped_location_code,sort_order,is_active").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
       db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,recipe_per_count_uom,is_uom_locked,is_active,brand_scope,display_walk_order,is_catch_weight_produce").eq("brand_scope", brand).eq("is_active", true).order("display_walk_order", { ascending: true }).limit(800),
       db.from("item_uom_conversions").select("id,item_id,uom_label,unit_short_name,multiplier_to_count_uom,default_zone_codes,is_active").eq("is_active", true).limit(2000),
-      db.from("zone_stock_counts").select("item_id,zone_code,location_code,count_stage,breakdown_summary_text,total_full_packs_qty,counted_at").eq("branch_code", branchCode).eq("count_date", countDate).limit(800),
+      db.from("zone_stock_counts").select("id,item_id,zone_code,location_code,count_stage,uom_breakdown_json,open_pack_weight_g,total_full_packs_qty,breakdown_summary_text,counted_at,counted_by_name,audit_status,audited_by_name,audited_at").eq("branch_code", branchCode).eq("count_date", countDate).limit(800),
+      db.from("zone_stock_count_lots").select("zone_count_id,input_mode,mfg_date,shelf_life_value,shelf_life_unit,expiry_date,lot_pack_qty").limit(2000),
     ]);
     if (items.error) return fail(empty, items.error, "อ่านสินค้าไม่สำเร็จ");
     const itemIds = new Set(asRows(items.data).map((row) => text(row.id)));
+    const zoneRows = asRows(zones.data).map((row) => ({ code: text(row.zone_code), name: text(row.zone_name_th), allowOpen: row.allow_open_pack_weight === true, mapped: text(row.mapped_location_code) }));
+    const countIds = new Set(asRows(saved.data).map((row) => text(row.id)));
+    const lotsByCount = new Map<string, { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]>();
+    for (const lot of asRows(lotRows.data)) {
+      const countId = text(lot.zone_count_id);
+      if (!countIds.has(countId)) continue;
+      const list = lotsByCount.get(countId) ?? [];
+      list.push({
+        entry_mode: text(lot.input_mode) || "EXP",
+        mfg_date: text(lot.mfg_date),
+        stamp_raw: "",
+        shelf_life_value: text(lot.shelf_life_value),
+        shelf_life_unit: text(lot.shelf_life_unit) || "MONTHS",
+        expiry_date: text(lot.expiry_date),
+        qty: String(num(lot.lot_pack_qty) || ""),
+      });
+      lotsByCount.set(countId, list);
+    }
     return result({
-      zones: asRows(zones.data).map((row) => ({ code: text(row.zone_code), name: text(row.zone_name_th), allowOpen: row.allow_open_pack_weight === true })),
+      zones: zoneRows,
       items: asRows(items.data).map((row) => ({
         id: text(row.id),
         code: text(row.short_code),
@@ -49,13 +69,28 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
         multiplier: num(row.multiplier_to_count_uom) || 1,
         zones: Array.isArray(row.default_zone_codes) ? row.default_zone_codes.map((code) => text(code)) : [],
       })),
-      saved: asRows(saved.data).filter((row) => text(row.count_stage) !== "OPENING").map((row) => ({
-        itemId: text(row.item_id),
-        zone: text(row.zone_code) || text(row.location_code),
-        summary: text(row.breakdown_summary_text),
-        total: num(row.total_full_packs_qty),
-        at: text(row.counted_at),
-      })),
+      saved: asRows(saved.data).filter((row) => text(row.count_stage) !== "OPENING").map((row) => {
+        const code = text(row.zone_code);
+        const mapped = zoneRows.find((zone) => zone.mapped && zone.mapped === text(row.location_code));
+        const zone = zoneRows.some((item) => item.code === code) ? code : mapped?.code || code;
+        const breakdown = Array.isArray(row.uom_breakdown_json) ? row.uom_breakdown_json : [];
+        return {
+          itemId: text(row.item_id),
+          zone,
+          summary: text(row.breakdown_summary_text),
+          total: num(row.total_full_packs_qty),
+          at: text(row.counted_at),
+          rows: breakdown.map((line) => {
+            const rec = line && typeof line === "object" ? line as Record<string, unknown> : {};
+            return { qty: num(rec.qty), label: text(rec.label), multiplier: num(rec.multiplier) || 1 };
+          }),
+          openWeight: num(row.open_pack_weight_g),
+          lots: lotsByCount.get(text(row.id)) ?? [],
+          auditStatus: text(row.audit_status),
+          auditedBy: text(row.audited_by_name),
+          auditedAt: text(row.audited_at),
+        };
+      }),
     });
   } catch (error) {
     return caught(empty, error, "อ่านหน้านับสต็อกไม่สำเร็จ");
@@ -90,7 +125,7 @@ export async function saveZoneItemCountAction(input: {
     const location = text(asRows(zone.data)[0]?.mapped_location_code) || input.zoneCode;
     const found = await db.from("zone_stock_counts").select("id,location_code,zone_code,count_stage").eq("branch_code", input.branchCode).eq("count_date", input.countDate).eq("item_id", input.itemId).limit(12);
     const existing = asRows(found.data).filter((row) => text(row.count_stage) !== "OPENING");
-    const match = existing.find((row) => text(row.location_code) === location) || existing.find((row) => text(row.zone_code) === input.zoneCode || text(row.location_code) === input.zoneCode);
+    const match = existing.find((row) => text(row.zone_code) === input.zoneCode && text(row.location_code) === location);
     const payload = {
       branch_code: input.branchCode,
       location_code: location,
@@ -152,6 +187,12 @@ export async function saveZoneItemCountAction(input: {
         if (lotId) await db.from("inventory_expiry_lots").update(lotPayload).eq("id", lotId);
         else await db.from("inventory_expiry_lots").insert({ ...lotPayload, branch_code: input.branchCode, location_code: location, item_id: input.itemId });
       }
+    }
+    if (countId) {
+      const synced = await callFnbRpc("sync_zone_count_to_stock_ledger", { p_zone_count_id: countId, p_actor_name: access.displayActorName });
+      if (synced.error) return fail(blank, synced.error, "ซิงก์บัตรสต็อกไม่สำเร็จ");
+      const body = synced.data && typeof synced.data === "object" ? synced.data as Record<string, unknown> : {};
+      if (body.ok === false) return result(blank, text(body.error) || "ซิงก์บัตรสต็อกไม่สำเร็จ");
     }
     return result({ ok: true, at: payload.counted_at, incomplete });
   } catch (error) {

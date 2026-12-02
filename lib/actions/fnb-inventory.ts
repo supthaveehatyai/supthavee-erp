@@ -495,26 +495,108 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
   }
 }
 
-export async function listZoneCountBoardAction(branchCode: string, countDate: string): Promise<FnbActionResult<{ itemId: string; zoneCode: string; cartons: number; loose: number; total: number; openG: number; incomplete: boolean; missing: number; specified: number; countedBy: string }[]>> {
+export async function listZoneCountBoardAction(branchCode: string, countDate: string): Promise<FnbActionResult<{ itemId: string; zoneCode: string; zoneCountId: string; cartons: number; loose: number; total: number; openG: number; incomplete: boolean; missing: number; specified: number; countedBy: string; systemBefore: number; variance: number; auditStatus: string; auditedQty: number | null; auditedBy: string; auditedAt: string; auditNote: string }[]>> {
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result([], access.error);
-    const listed = await schemaAdmin().schema("fnb").from("zone_stock_counts").select("item_id,zone_code,location_code,carton_qty,loose_pack_qty,total_full_packs_qty,open_pack_weight_g,has_incomplete_expiry_lots,missing_lot_packs_qty,lot_specified_packs_qty,counted_by_name").eq("branch_code", branchCode).eq("count_date", countDate).limit(800);
+    const listed = await schemaAdmin().schema("fnb").from("zone_stock_counts").select("id,item_id,zone_code,location_code,carton_qty,loose_pack_qty,total_full_packs_qty,counted_qty,expected_qty,shrinkage_diff_qty,open_pack_weight_g,has_incomplete_expiry_lots,missing_lot_packs_qty,lot_specified_packs_qty,counted_by_name,audit_status,audited_count_qty,audited_by_name,audited_at,audit_note").eq("branch_code", branchCode).eq("count_date", countDate).limit(800);
     if (listed.error) return fail([], listed.error, "อ่านยอดรายโซนไม่สำเร็จ");
-    return result(asRows(listed.data).map((row) => ({
-      itemId: text(row.item_id),
-      zoneCode: text(row.zone_code) || text(row.location_code),
-      cartons: num(row.carton_qty),
-      loose: num(row.loose_pack_qty),
-      total: num(row.total_full_packs_qty),
-      openG: num(row.open_pack_weight_g),
-      incomplete: row.has_incomplete_expiry_lots === true,
-      missing: num(row.missing_lot_packs_qty),
-      specified: num(row.lot_specified_packs_qty),
-      countedBy: text(row.counted_by_name),
-    })));
+    return result(asRows(listed.data).map((row) => {
+      const counted = num(row.total_full_packs_qty) || num(row.counted_qty);
+      const systemBefore = num(row.expected_qty);
+      return {
+        itemId: text(row.item_id),
+        zoneCode: text(row.zone_code) || text(row.location_code),
+        zoneCountId: text(row.id),
+        cartons: num(row.carton_qty),
+        loose: num(row.loose_pack_qty),
+        total: counted,
+        openG: num(row.open_pack_weight_g),
+        incomplete: row.has_incomplete_expiry_lots === true,
+        missing: num(row.missing_lot_packs_qty),
+        specified: num(row.lot_specified_packs_qty),
+        countedBy: text(row.counted_by_name),
+        systemBefore,
+        variance: row.shrinkage_diff_qty == null ? counted - systemBefore : num(row.shrinkage_diff_qty),
+        auditStatus: text(row.audit_status),
+        auditedQty: row.audited_count_qty == null ? null : num(row.audited_count_qty),
+        auditedBy: text(row.audited_by_name),
+        auditedAt: text(row.audited_at),
+        auditNote: text(row.audit_note),
+      };
+    }));
   } catch (error) {
     return caught([], error, "อ่านยอดรายโซนไม่สำเร็จ");
+  }
+}
+
+export async function submitManagerZoneAuditAction(input: { zoneCountId: string; auditedQty: number; auditedOpenWeight: number; note: string; adjust: boolean }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const ctx = await requireFnbModuleAccess("branch_inventory_transfer");
+    const allowed = ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits;
+    if (!allowed) return result({ ok: false }, "เฉพาะผู้จัดการหรือผู้บริหารสุ่มตรวจสต็อกได้");
+    const qty = Number(input.auditedQty);
+    if (!Number.isFinite(qty) || qty < 0) return result({ ok: false }, "กรอกยอดที่ผู้จัดการนับซ้ำ");
+    const saved = await callFnbRpc("record_manager_zone_spot_audit", {
+      p_zone_count_id: input.zoneCountId,
+      p_audited_count_qty: qty,
+      p_audited_open_weight_g: Number(input.auditedOpenWeight) || 0,
+      p_auditor_user_id: ctx.userId,
+      p_auditor_name: ctx.displayActorName,
+      p_audit_note: input.adjust ? `ปรับยอดตามผลตรวจ ${input.note}`.trim() : input.note || "ยืนยันตรงจริง",
+    });
+    if (saved.error) return fail({ ok: false }, saved.error, "บันทึกผลสุ่มตรวจไม่สำเร็จ");
+    const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
+    if (body.ok === false) return result({ ok: false }, text(body.error) || "บันทึกผลสุ่มตรวจไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกผลสุ่มตรวจไม่สำเร็จ");
+  }
+}
+
+export async function moveWarehouseToBackroomAction(input: { branchCode: string; itemId: string; qty: number }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result({ ok: false }, access.error);
+    const qty = Number(input.qty);
+    if (!Number.isFinite(qty) || qty <= 0) return result({ ok: false }, "กรอกจำนวนที่ย้าย");
+    const db = schemaAdmin().schema("fnb");
+    const zones = await db.from("branch_storage_zones").select("zone_code,mapped_location_code").eq("branch_code", input.branchCode).limit(20);
+    const rows = asRows(zones.data);
+    const warehouse = rows.find((row) => /WAREHOUSE|FLOOR2|ZONE_3/i.test(text(row.zone_code)));
+    const backroom = rows.find((row) => /BACKROOM|ZONE_2/i.test(text(row.zone_code)));
+    const fromLoc = text(warehouse?.mapped_location_code) || text(warehouse?.zone_code);
+    const toLoc = text(backroom?.mapped_location_code) || text(backroom?.zone_code);
+    if (!fromLoc || !toLoc) return result({ ok: false }, "ไม่พบคลังชั้น 2 หรือคลังหลังร้าน");
+    const item = await db.from("items").select("count_uom,recipe_per_count_uom,is_catch_weight_produce,avg_gross_grams_per_piece").eq("id", input.itemId).limit(1);
+    const itemRow = asRows(item.data)[0];
+    const per = num(itemRow?.recipe_per_count_uom) || 1;
+    const pieces = itemRow?.is_catch_weight_produce === true ? qty : 0;
+    const recipe = itemRow?.is_catch_weight_produce === true ? qty * (num(itemRow?.avg_gross_grams_per_piece) || 110) : qty * per;
+    const lots = await db.from("inventory_expiry_lots").select("id,expiry_date,lot_qty_in_count_uom").eq("branch_code", input.branchCode).eq("location_code", fromLoc).eq("item_id", input.itemId).order("expiry_date", { ascending: true }).limit(40);
+    let left = qty;
+    for (const lot of asRows(lots.data)) {
+      if (left <= 0) break;
+      const have = num(lot.lot_qty_in_count_uom);
+      const take = Math.min(have, left);
+      if (take <= 0) continue;
+      await db.from("inventory_expiry_lots").update({ lot_qty_in_count_uom: have - take, updated_at: new Date().toISOString() }).eq("id", text(lot.id));
+      const current = await db.from("inventory_expiry_lots").select("id,lot_qty_in_count_uom").eq("branch_code", input.branchCode).eq("location_code", toLoc).eq("item_id", input.itemId).eq("expiry_date", text(lot.expiry_date)).limit(1);
+      const dest = asRows(current.data)[0];
+      if (dest) await db.from("inventory_expiry_lots").update({ lot_qty_in_count_uom: num(dest.lot_qty_in_count_uom) + take, updated_at: new Date().toISOString() }).eq("id", text(dest.id));
+      else await db.from("inventory_expiry_lots").insert({ branch_code: input.branchCode, location_code: toLoc, item_id: input.itemId, expiry_date: text(lot.expiry_date), lot_qty_in_count_uom: take, count_uom: text(itemRow?.count_uom) || "ชิ้น", recorded_by_name: access.displayActorName });
+      left -= take;
+    }
+    const day = todayBangkok();
+    const outRow = await db.from("stock_ledger").insert({ branch_code: input.branchCode, item_id: input.itemId, location_code: fromLoc, tx_date: day, tx_type: "ZONE_MOVE_OUT", qty_delta: -recipe, piece_qty_delta: pieces ? -pieces : null, ref_table: "internal_zone_transfers", notes: "ย้ายชั้น 2 ไปหลังร้าน" });
+    if (outRow.error) return fail({ ok: false }, outRow.error, "ย้ายของไม่สำเร็จ");
+    const inRow = await db.from("stock_ledger").insert({ branch_code: input.branchCode, item_id: input.itemId, location_code: toLoc, tx_date: day, tx_type: "ZONE_MOVE_IN", qty_delta: recipe, piece_qty_delta: pieces || null, ref_table: "internal_zone_transfers", notes: "ย้ายชั้น 2 ไปหลังร้าน" });
+    if (inRow.error) return fail({ ok: false }, inRow.error, "ย้ายของไม่สำเร็จ");
+    const moved = await db.from("internal_zone_transfers").insert({ branch_code: input.branchCode, work_date: day, item_id: input.itemId, from_location_code: fromLoc, to_location_code: toLoc, qty_in_count_uom: qty, staff_name: access.displayActorName, notes: "WAREHOUSE_TO_BACKROOM" });
+    if (moved.error) return fail({ ok: false }, moved.error, "ย้ายของไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "ย้ายของไม่สำเร็จ");
   }
 }
 

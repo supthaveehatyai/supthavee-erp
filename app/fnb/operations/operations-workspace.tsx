@@ -16,6 +16,7 @@ import { PosShiftDesk } from "@/components/fnb/pos-shift-desk";
 import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
 import { SectionPhotoDrawer } from "@/components/fnb/section-photo-drawer";
 import { ExecutiveInspector } from "@/components/fnb/executive-inspector";
+import { PinnedLoanBanner } from "@/components/fnb/pinned-loan-banner";
 import { ShortageOpsBanner } from "@/components/fnb/shortage-ops-banner";
 import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
 import { NightCloseCount, OpeningChecklist } from "@/components/fnb/store-day-board";
@@ -64,6 +65,7 @@ export function OperationsWorkspace({
   activeBrand,
   initialBranch = "",
   lockedShift = null,
+  canApproveLoans = false,
 }: {
   branches: FnbBranchOption[];
   shelfItems: FnbItemRow[];
@@ -75,6 +77,7 @@ export function OperationsWorkspace({
   activeBrand: FnbBrandCode;
   initialBranch?: string;
   lockedShift?: "SHIFT_1" | "SHIFT_2" | null;
+  canApproveLoans?: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -214,6 +217,7 @@ export function OperationsWorkspace({
           </label>
         </div>
       )}
+      <PinnedLoanBanner brand={activeBrand} branchCode={branch} actorSource={actorSource} isManagerOrAdmin={superAdmin || canApproveLoans} />
       <ShortageOpsBanner brand={brand} workDate={workDate} />
       <UomReviewBanner brand={brand} admin={superAdmin} />
       <LiveBranchProvider key={`${branch}|${workDate}`} branch={branch} workDate={workDate} shiftSlot={shiftSlot} pinSlot={sessionShift} showCrewChrome={actorSource !== "liff" && !(superAdmin && viewMode === "EXECUTIVE_INSPECTOR")}>

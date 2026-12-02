@@ -103,9 +103,9 @@ export async function listReceiptLinesAction(grId: string): Promise<FnbActionRes
   }
 }
 
-export async function listReceiveItemsAction(brandLock?: FnbBrandCode | null): Promise<FnbActionResult<Pick<FnbItemRow, "id" | "short_code" | "name_th" | "count_uom" | "default_purchase_uom" | "recipe_per_purchase_uom" | "shelf_life_months" | "requires_expiry_tracking" | "brand_scope" | "alias_codes" | "external_code" | "item_category" | "allow_decimal_count_qty" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit">[]>> {
+export async function listReceiveItemsAction(brandLock?: FnbBrandCode | null): Promise<FnbActionResult<(Pick<FnbItemRow, "id" | "short_code" | "name_th" | "count_uom" | "default_purchase_uom" | "recipe_per_purchase_uom" | "shelf_life_months" | "requires_expiry_tracking" | "brand_scope" | "alias_codes" | "external_code" | "item_category" | "allow_decimal_count_qty" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit"> & { allow_direct_front_receive: boolean })[]>> {
   try {
-    const listed = await schemaAdmin().schema("fnb").from("items").select("id,short_code,alias_codes,external_code,name_th,count_uom,default_purchase_uom,recipe_per_purchase_uom,shelf_life_months,requires_expiry_tracking,brand_scope,item_category,allow_decimal_count_qty,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit").eq("is_active", true).order("short_code", { ascending: true }).limit(500);
+    const listed = await schemaAdmin().schema("fnb").from("items").select("id,short_code,alias_codes,external_code,name_th,count_uom,default_purchase_uom,recipe_per_purchase_uom,shelf_life_months,requires_expiry_tracking,brand_scope,item_category,allow_decimal_count_qty,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,allow_direct_front_receive").eq("is_active", true).order("short_code", { ascending: true }).limit(500);
     if (listed.error) return fail([], listed.error, "อ่านรายการสินค้าไม่สำเร็จ");
     return result(asRows(listed.data).map((row) => ({
       id: text(row.id),
@@ -128,6 +128,7 @@ export async function listReceiveItemsAction(brandLock?: FnbBrandCode | null): P
       default_date_stamp_mode: text(row.default_date_stamp_mode) || "MFD",
       shelf_life_value: num(row.shelf_life_value) || num(row.shelf_life_months) || 12,
       shelf_life_unit: text(row.shelf_life_unit) || "MONTHS",
+      allow_direct_front_receive: row.allow_direct_front_receive === true,
     })).filter((item) => !brandLock || item.brand_scope === brandLock));
   } catch (error) {
     return caught([], error, "อ่านรายการสินค้าไม่สำเร็จ");
@@ -147,6 +148,9 @@ type ReceiptLine = {
   actual_piece_count?: number;
   weight_grams?: number;
   expiry_lots?: { entry_mode?: string; mfg_date?: string; shelf_life_value?: number; shelf_life_unit?: string; expiry_date?: string; qty?: number }[];
+  store_slot?: string;
+  split_slot?: string;
+  split_qty?: number;
 };
 
 async function prepareCatchWeightLines(lines: ReceiptLine[]): Promise<{ lines: ReceiptLine[]; stamps: { item_id: string; pieces: number; grams: number; avg: number }[]; error: string | null }> {
@@ -297,6 +301,40 @@ async function stampReceiptExpiryLots(grNo: string, branch: string, location: st
   }
 }
 
+async function locationForSlot(branch: string, slot: string): Promise<string> {
+  const zones = asRows((await schemaAdmin().schema("fnb").from("branch_storage_zones").select("zone_code,mapped_location_code").eq("branch_code", branch).limit(20)).data);
+  const wanted = slot === "FRONT_DISPLAY" ? /FRONT|ZONE_1/i : slot === "WAREHOUSE" ? /WAREHOUSE|FLOOR2|ZONE_3/i : /BACKROOM|ZONE_2/i;
+  const zone = zones.find((row) => wanted.test(`${text(row.zone_code)} ${text(row.mapped_location_code)}`));
+  return text(zone?.mapped_location_code) || text(zone?.zone_code) || slot;
+}
+
+async function applyReceiptStoreSplits(grNo: string, branch: string, fallback: string, actor: string, receivedDate: string, lines: ReceiptLine[]) {
+  const db = schemaAdmin().schema("fnb");
+  const header = await db.from("goods_receipts").select("id").eq("gr_no", grNo).maybeSingle();
+  const grId = text((header.data as { id?: string } | null)?.id);
+  const primary = (await locationForSlot(branch, text(lines[0]?.store_slot) || "BACKROOM")) || fallback;
+  if (grId && primary) await db.from("goods_receipts").update({ target_location_code: primary }).eq("id", grId);
+  await stampReceiptExpiryLots(grNo, branch, primary, actor, receivedDate, lines);
+  if (!grId) return;
+  const ledger = asRows((await db.from("stock_ledger").select("id,item_id,qty_delta,unit_cost_ex_vat,total_cost_ex_vat,tx_date,notes").eq("ref_table", "goods_receipts").eq("ref_id", grId).limit(200)).data);
+  for (const line of lines) {
+    const entry = ledger.find((row) => text(row.item_id) === line.item_id);
+    if (!entry) continue;
+    const total = Number(line.received_qty) || 0;
+    const split = Number(line.split_qty) || 0;
+    const main = await locationForSlot(branch, text(line.store_slot) || "BACKROOM");
+    if (split > 0 && split < total && text(line.split_slot)) {
+      const other = await locationForSlot(branch, text(line.split_slot));
+      const ratio = split / total;
+      const base = num(entry.qty_delta);
+      await db.from("stock_ledger").update({ location_code: other, qty_delta: Math.round(base * ratio * 10000) / 10000, total_cost_ex_vat: Math.round(num(entry.total_cost_ex_vat) * ratio * 100) / 100 }).eq("id", text(entry.id));
+      await db.from("stock_ledger").insert({ branch_code: branch, item_id: line.item_id, tx_date: text(entry.tx_date) || receivedDate, tx_type: "GR_IN", qty_delta: Math.round(base * (1 - ratio) * 10000) / 10000, unit_cost_ex_vat: num(entry.unit_cost_ex_vat), total_cost_ex_vat: Math.round(num(entry.total_cost_ex_vat) * (1 - ratio) * 100) / 100, location_code: main, ref_table: "goods_receipts", ref_id: grId, notes: text(entry.notes) });
+    } else {
+      await db.from("stock_ledger").update({ location_code: main }).eq("id", text(entry.id));
+    }
+  }
+}
+
 export async function submitBlindGoodsReceiptAction(formData: FormData): Promise<FnbActionResult<{ gr_no: string; line_count: number }>> {
   try {
     const actor = await resolveFnbActor({
@@ -363,9 +401,8 @@ export async function submitBlindGoodsReceiptAction(formData: FormData): Promise
     const stamped = await stampCatchWeightReceipt(grNo, prepared.stamps);
     if (stamped) return result({ gr_no: grNo, line_count: safeLines.length }, stamped);
     const target = text(formData.get("target_location_code"));
-    if (grNo && target) {
-      await schemaAdmin().schema("fnb").from("goods_receipts").update({ target_location_code: target }).eq("gr_no", grNo);
-      await stampReceiptExpiryLots(grNo, branch, target, text(formData.get("staff_name")) || "พนักงาน", text(formData.get("received_date")) || todayBangkok(), prepared.lines);
+    if (grNo) {
+      await applyReceiptStoreSplits(grNo, branch, target, text(formData.get("staff_name")) || "พนักงาน", text(formData.get("received_date")) || todayBangkok(), prepared.lines);
     }
     const frontCats = new Set<string>(FNB_FRONT_DISPLAY_CATEGORIES);
     for (const line of safeLines) {
