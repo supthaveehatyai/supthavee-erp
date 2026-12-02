@@ -97,6 +97,8 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
     if (!balanced) { toast.error("รวม 4 ช่องทางรับเงินต้องเท่ากับยอดขายสุทธิ"); return; }
     if (!makerId) { toast.error("เลือกชื่อผู้คีย์ก่อนส่ง"); return; }
     if (!noWaste) { toast.error("ยืนยันรายการทำเมนูผิดหรือติ๊กว่าไม่มีของเสียหายก่อนส่ง"); return; }
+    if (drawer.trim() === "") { toast.error("กรุณากรอกช่องยอดเงินสดรวมทั้งหมดที่นับได้จริงในเก๊ะ (ท้ายส่วนที่ 1) ก่อนกดบันทึก"); return; }
+    if (Math.abs(cashDiff) >= 0.5 && money.reason.trim().length < 3) { toast.error("ยอดเงินสดในเก๊ะต่างจากยอดขายสดตามสลิป กรุณาระบุสาเหตุส่วนต่างเงินสดอย่างน้อย 3 ตัวอักษร"); return; }
     if (props.shiftType === "MORNING" && actualDrawer > expectedDrawer + 900 && !confirmHigh) {
       toast.error("ยอดเงินในเก๊ะสูงกว่ายอดที่ควรมีเกิน 900 บาท กรุณากดยืนยันว่าไม่ได้บวกเงินทอนซ้ำ");
       setConfirmHigh(true);
@@ -231,7 +233,10 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
           <Money label="3. LINEMAN" value={money.lineman} onChange={(value) => setMoney({ ...money, lineman: value })} />
           <Money label="4. GRABFOOD" value={money.grab} onChange={(value) => setMoney({ ...money, grab: value })} />
           <Money label="5. Web & App (App-LuckyCup / ออนไลน์)" value={money.webapp} onChange={(value) => setMoney({ ...money, webapp: value })} />
-          <Money label="ยอดเงินสดรวมทั้งหมดที่นับได้จริงในเก๊ะ (รวมเงินทอน 1,200 ฿ แล้ว)" value={drawer} onChange={(value) => { setDrawer(value); setConfirmHigh(false); }} />
+          <div>
+            <Money label={props.shiftType === "AFTERNOON" ? `ยอดเงินสดรวมทั้งวันในเก๊ะที่นับได้จริงตอนปิดร้าน (รวมฐานกะเช้า ${drawerBaseline.toLocaleString()} ฿ + ขายสดบ่าย)` : "ยอดเงินสดรวมทั้งหมดที่นับได้จริงในเก๊ะ (รวมเงินทอน 1,200 ฿ แล้ว)"} value={drawer} onChange={(value) => { setDrawer(value); setConfirmHigh(false); }} />
+            {props.shiftType === "AFTERNOON" ? <button type="button" className="mt-1 text-xs text-sky-800 underline" onClick={() => { setDrawer(String(expectedDrawer)); setConfirmHigh(false); }}>[ เติมตามยอดที่ควรมีในเก๊ะ {expectedDrawer.toLocaleString()} ฿ ]</button> : null}
+          </div>
         </div>
       </section>
       {props.shiftType === "MORNING" ? (

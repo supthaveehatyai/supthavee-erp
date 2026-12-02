@@ -171,18 +171,19 @@ export async function submitPosShiftAction(input: {
   depositChannel?: string;
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
+    const workDate = input.workDate || todayBangkok();
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
     const blocked = await verifyShiftWriteAccess({
       branchCode: input.branchCode,
-      workDate: input.workDate,
+      workDate,
       targetShift: input.shiftType === "MORNING" ? "SHIFT_1" : "SHIFT_2",
       userId: access.userId,
       clientShiftSlot: input.clientShiftSlot,
       isSupervisorOverride: input.supervisorOverride === true,
     });
     if (blocked) return result({ ok: false }, blocked);
-    const morning = input.shiftType === "AFTERNOON" && input.periodScope === "FULL_DAY" ? (await loadMorningShiftFiguresAction(input.branchCode, input.workDate)).data : null;
+    const morning = input.shiftType === "AFTERNOON" && input.periodScope === "FULL_DAY" ? (await loadMorningShiftFiguresAction(input.branchCode, workDate)).data : null;
     const net = (value: number, morningValue: number) => Math.max(0, Math.round((value - (morning?.verified ? morningValue : 0)) * 100) / 100);
     const orderCount = morning?.verified ? Math.max(0, input.orderCount - morning.orderCount) : input.orderCount;
     const gross = net(input.grossSales, morning?.gross || 0);
@@ -200,8 +201,9 @@ export async function submitPosShiftAction(input: {
     const keyed = lines.reduce((sum, line) => sum + line.qtyR + line.qtyL, 0);
     const float = input.openingFloat && input.openingFloat > 0 ? input.openingFloat : 1200;
     const actualDrawer = Number(input.actualDrawer);
+    const db = schemaAdmin().schema("fnb");
     const morningDrawer = input.shiftType === "AFTERNOON"
-      ? asRows((await schemaAdmin().schema("fnb").from("shift_closings").select("handover_counted_drawer_cash,actual_drawer_total_cash,drawer_total_cash_counted").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_type", "MORNING").limit(1)).data)[0]
+      ? asRows((await db.from("shift_closings").select("handover_counted_drawer_cash,actual_drawer_total_cash,drawer_total_cash_counted").eq("branch_code", input.branchCode).eq("work_date", workDate).eq("shift_type", "MORNING").limit(1)).data)[0]
       : null;
     const countedHandover = num(morningDrawer?.handover_counted_drawer_cash);
     const drawerBaseline = input.shiftType === "AFTERNOON"
@@ -213,12 +215,27 @@ export async function submitPosShiftAction(input: {
     if (input.shiftType === "MORNING" && Number.isFinite(actualDrawer) && actualDrawer > float + cash + 900) {
       return result({ ok: false }, "ยอดเงินในเก๊ะสูงกว่ายอดที่ควรมีเกิน 900 บาท กรุณาตรวจว่าไม่ได้บวกเงินทอนซ้ำ");
     }
+    const preListed = await db.from("shift_closings").select("id,status,verification_status,report_attachments_json").eq("branch_code", input.branchCode).eq("work_date", workDate).eq("shift_type", input.shiftType).limit(1);
+    const preExisting = asRows(preListed.data)[0];
+    const preExistingId = text(preExisting?.id);
+    const maker = input.makerEmployeeId ? asRows((await db.from("employees").select("id,nickname,full_name_th").eq("id", input.makerEmployeeId).limit(1)).data)[0] : null;
+    const resolvedStaffName = text(maker?.nickname) || text(maker?.full_name_th) || input.staffName || access.displayActorName;
+    const mappedDepositChannel = input.shiftType === "MORNING"
+      ? "HOLD_FOR_AFTERNOON"
+      : input.depositChannel === "SAFE_OVERNIGHT" || input.depositChannel === "PENDING_NEXT_DAY_DEPOSIT"
+        ? "PENDING_NEXT_DAY_DEPOSIT"
+        : input.depositChannel === "BANK_DIRECT"
+          ? "BANK_DIRECT"
+          : "SEVEN_ELEVEN_EOD";
+    const eodDepositCash = input.shiftType === "AFTERNOON" && Number.isFinite(actualDrawer) ? Math.max(0, Math.round((actualDrawer - float) * 100) / 100) : 0;
+    const rpcDepositMethod = input.shiftType === "MORNING" ? "HOLD_NEXT_SHIFT" : (mappedDepositChannel === "BANK_DIRECT" ? "BANK_DIRECT" : mappedDepositChannel === "SEVEN_ELEVEN_EOD" ? "SEVEN_ELEVEN" : "HOLD_NEXT_SHIFT");
+    const rpcSevenFee = input.shiftType === "AFTERNOON" && mappedDepositChannel === "SEVEN_ELEVEN_EOD" && (eodDepositCash > 0 || Boolean(input.photos.seven[0])) ? 15 : 0;
     const saved = await callFnbRpc("record_shift_closing_transaction", {
       p_branch_code: input.branchCode,
-      p_work_date: input.workDate || todayBangkok(),
+      p_work_date: workDate,
       p_shift_type: input.shiftType,
       p_entry_mode: "POS_SLIP",
-      p_staff_name: input.staffName,
+      p_staff_name: resolvedStaffName,
       p_order_count: orderCount,
       p_gross_sales: gross,
       p_discount_total: discount,
@@ -235,15 +252,25 @@ export async function submitPosShiftAction(input: {
       p_lineman_gross_amount: lineman,
       p_grab_gross_amount: grab,
       p_webapp_amount: webapp,
-      p_deposit_method: input.photos.seven[0] ? "SEVEN_ELEVEN" : "HOLD_NEXT_SHIFT",
-      p_seven_eleven_fee_thb: input.photos.seven[0] ? 15 : 0,
+      p_deposit_method: rpcDepositMethod,
+      p_seven_eleven_fee_thb: rpcSevenFee,
+      ...(preExistingId ? {
+        p_is_edit: true,
+        p_edit_reason: input.cashReason?.trim() || "บันทึกปรับปรุงข้อมูลปิดกะก่อนยืนยัน",
+        p_is_super_admin: text(preExisting?.verification_status) !== "VERIFIED_BY_CO_WORKER" ? true : access.ctx.isSuperAdmin,
+        p_actor_user_id: access.userId,
+        p_seven_eleven_deposit_amount: mappedDepositChannel === "SEVEN_ELEVEN_EOD" ? eodDepositCash : 0,
+        p_seven_eleven_slip_url: input.shiftType === "AFTERNOON" ? (input.photos.seven[0] || null) : null,
+      } : {}),
     });
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกปิดกะไม่สำเร็จ");
-    const db = schemaAdmin().schema("fnb");
-    const existing = await db.from("shift_closings").select("id,report_attachments_json").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_type", input.shiftType).limit(1);
-    const id = text(asRows(existing.data)[0]?.id);
+    const rpcBody = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
+    if (rpcBody.ok === false) return result({ ok: false }, text(rpcBody.error) || text(rpcBody.message) || "บันทึกปิดกะไม่สำเร็จ กรุณาตรวจสอบยอดเงินสดในเก๊ะและสาเหตุส่วนต่าง");
+    if (rpcBody.mode === "PENDING_APPROVAL") return result({ ok: true });
+    const existingAfter = await db.from("shift_closings").select("id,report_attachments_json").eq("branch_code", input.branchCode).eq("work_date", workDate).eq("shift_type", input.shiftType).limit(1);
+    const attachmentRow = asRows(existingAfter.data)[0] || preExisting;
+    const id = text(rpcBody.shift_closing_id) || preExistingId || text(asRows(existingAfter.data)[0]?.id);
     if (!id) return result({ ok: false }, "ยังไม่พบแถวปิดกะหลังบันทึก");
-    const maker = input.makerEmployeeId ? asRows((await db.from("employees").select("id,nickname,full_name_th").eq("id", input.makerEmployeeId).limit(1)).data)[0] : null;
     const updated = await db.from("shift_closings").update({
       slip_period_scope: input.periodScope,
       free_bill_discount: input.freeBillDiscount,
@@ -258,8 +285,8 @@ export async function submitPosShiftAction(input: {
       report_attachments_json: {
         lineman: input.photos.lineman,
         grab: input.photos.grab,
-        supplemental: Array.isArray((asRows(existing.data)[0]?.report_attachments_json as { supplemental?: unknown } | null)?.supplemental)
-          ? (asRows(existing.data)[0]?.report_attachments_json as { supplemental?: unknown }).supplemental
+        supplemental: Array.isArray((attachmentRow?.report_attachments_json as { supplemental?: unknown } | null)?.supplemental)
+          ? (attachmentRow?.report_attachments_json as { supplemental?: unknown }).supplemental
           : [],
       },
       lineman_report_urls: input.photos.lineman,
@@ -282,16 +309,16 @@ export async function submitPosShiftAction(input: {
         drawer_total_cash_counted: actualDrawer,
         cash_counted_amount: salesCash,
         drawer_baseline_from_morning: drawerBaseline,
-        total_cash_for_eod_deposit: Math.max(0, actualDrawer - float),
-        deposit_channel: input.depositChannel || "SEVEN_ELEVEN_EOD",
-        seven_eleven_deposit_amount: input.depositChannel === "BANK_DIRECT" || input.depositChannel === "SAFE_OVERNIGHT" ? 0 : Math.max(0, actualDrawer - float),
-        seven_eleven_fee_thb: input.depositChannel === "BANK_DIRECT" || input.depositChannel === "SAFE_OVERNIGHT" ? 0 : 15,
+        total_cash_for_eod_deposit: eodDepositCash,
+        deposit_channel: mappedDepositChannel,
+        seven_eleven_deposit_amount: mappedDepositChannel === "SEVEN_ELEVEN_EOD" ? eodDepositCash : 0,
+        seven_eleven_fee_thb: rpcSevenFee,
       } : {}),
       pos_slip_footer_total_qty: input.footerQty,
       keyed_menu_total_qty: keyed,
       full_day_raw_snapshot_json: { raw: input, lines },
       maker_employee_id: input.makerEmployeeId || null,
-      maker_name: text(maker?.nickname) || text(maker?.full_name_th) || input.staffName,
+      maker_name: resolvedStaffName,
       maker_submitted_at: new Date().toISOString(),
       verification_status: input.mode,
       checker_employee_id: null,
@@ -300,7 +327,7 @@ export async function submitPosShiftAction(input: {
       checker_verified_at: null,
     }).eq("id", id);
     if (updated.error) return fail({ ok: false }, updated.error, "บันทึกสถานะตรวจทานไม่สำเร็จ");
-    await db.from("shift_menu_sales").delete().eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_type", input.shiftType);
+    await db.from("shift_menu_sales").delete().eq("branch_code", input.branchCode).eq("work_date", workDate).eq("shift_type", input.shiftType);
     const priceRows = await db.from("menus").select("id,retail_price").eq("brand_code", input.brandCode || "").eq("is_active", true).limit(800);
     const priceOf = new Map(asRows(priceRows.data).map((row) => [text(row.id), num(row.retail_price)]));
     const menuRows = lines.flatMap((line) => {
@@ -311,7 +338,7 @@ export async function submitPosShiftAction(input: {
       return sizes.map((size) => ({
         shift_closing_id: id,
         branch_code: input.branchCode,
-        work_date: input.workDate,
+        work_date: workDate,
         shift_type: input.shiftType,
         brand_code: input.brandCode || "",
         menu_id: size.menuId,
