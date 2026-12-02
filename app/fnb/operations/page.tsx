@@ -27,7 +27,7 @@ export default async function FnbOperationsPage({ searchParams }: { searchParams
         shelfItems={shelf.data.filter((item) => item.brand_scope === brand)}
         brandLock={null}
         superAdmin={ctx.isSuperAdmin}
-        canApproveLoans={ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits}
+        canApproveLoans={ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER"}
         actorName={ctx.displayActorName}
         actorSource="desktop"
         initialApprovals={approvals.data}

@@ -28,7 +28,7 @@ export default async function FnbInventoryPage({ searchParams }: { searchParams:
         actorName={ctx.displayActorName}
         blindCount={!ctx.isSuperAdmin && ctx.fnbGuardrailPermissions.enforce_blind_count}
         showCost={ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price}
-        canAudit={ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits}
+        canAudit={ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER"}
       />
     </div>
   );

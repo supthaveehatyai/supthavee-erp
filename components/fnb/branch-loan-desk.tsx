@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
 import { approveOrAgreeBranchRequestAction, confirmLoanReturnReceiptAction, convertLoanToPermanentTransferAction, createBranchStockRequestAction, dispatchBranchRequestAction, listBranchLoanDeskAction, receiveBranchRequestAction, sendLoanReturnAction } from "@/lib/actions/fnb-branch-loans";
 
 type Card = Awaited<ReturnType<typeof listBranchLoanDeskAction>>["data"][number];
@@ -60,11 +61,22 @@ function LoanCard(props: { row: Card; branch: string; manager: boolean; onDone: 
   const [pinUser, setPinUser] = useState("");
   const [pin, setPin] = useState("");
   const [reason, setReason] = useState("");
+  const [photoUrl, setPhotoUrl] = useState("");
+  const [slipUrl, setSlipUrl] = useState("");
+  const [rider, setRider] = useState("");
+  const [damaged, setDamaged] = useState("");
   const lender = row.fromBranch === props.branch;
   const borrower = row.toBranch === props.branch;
   const front = row.allowFront;
-  async function photo(): Promise<string> {
-    return "";
+  async function upload(file: File | undefined, setter: (url: string) => void) {
+    if (!file) return;
+    const blob = file.type.startsWith("image/") ? await compressToWebpBlob(file) : file;
+    const body = new FormData();
+    body.set("file", new File([blob], "photo.jpg", { type: "image/jpeg" }));
+    body.set("branchCode", props.branch);
+    const data = await fetch("/api/fnb/upload-photo", { method: "POST", body }).then((response) => response.json()) as { publicUrl?: string; error?: string };
+    if (!data.publicUrl) toast.error(data.error || "อัปโหลดรูปไม่สำเร็จ");
+    else { setter(data.publicUrl); toast.success("แนบรูปแล้ว"); }
   }
   return (
     <article className={`space-y-2 rounded-xl border p-3 text-sm ${row.overdue ? "border-red-400 bg-red-50" : "bg-white"}`}>
@@ -75,6 +87,10 @@ function LoanCard(props: { row: Card; branch: string; manager: boolean; onDone: 
       {row.status === "COMPLETED" ? <p className="font-semibold text-emerald-800">🟢 คืนครบปิดรายการเรียบร้อย</p> : null}
       <SlotPick value={slot} front={front} onChange={setSlot} />
       <input className="h-10 w-full rounded-md border px-2" value={qty} onChange={(event) => setQty(event.target.value)} />
+      <label className="block text-xs">รูปของที่แพ็ก<input className="mt-1 block text-sm" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void upload(file, setPhotoUrl); }} /></label>
+      {photoUrl ? <p className="text-xs text-emerald-800">แนบรูปแล้ว</p> : null}
+      <label className="block text-xs">ค่ารายเดอร์ที่สำรองจ่าย (บาท)<input className="mt-1 h-10 w-full rounded-md border px-2" inputMode="decimal" value={rider} onChange={(event) => setRider(event.target.value)} /></label>
+      <label className="block text-xs">สลิปไรเดอร์<input className="mt-1 block text-sm" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void upload(file, setSlipUrl); }} /></label>
       {lender && row.governance === "PENDING_QUORUM" ? (
         <div className="flex flex-wrap gap-2">
           <button type="button" className="rounded-md border px-2 py-1" onClick={() => { void approveOrAgreeBranchRequestAction({ requestId: row.id, branchCode: props.branch }).then((saved) => saved.error ? toast.error(saved.error) : (toast.success("ตกลงให้ยืมแล้ว"), props.onDone())); }}>👍 ตกลงให้ยืม</button>
@@ -84,9 +100,9 @@ function LoanCard(props: { row: Card; branch: string; manager: boolean; onDone: 
           {props.manager ? <button type="button" className="rounded-md bg-slate-900 px-2 py-1 text-white" onClick={() => { void approveOrAgreeBranchRequestAction({ requestId: row.id, branchCode: props.branch }).then((saved) => saved.error ? toast.error(saved.error) : (toast.success("อนุมัติแล้ว"), props.onDone())); }}>🛡️ ผู้จัดการ/ผู้บริหารกดอนุมัติ</button> : null}
         </div>
       ) : null}
-      {lender && (row.status === "REQUESTED" || row.status === "IN_TRANSIT") && row.approvers >= 1 ? <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-white" onClick={() => { void photo().then((url) => dispatchBranchRequestAction({ requestId: row.id, branchCode: props.branch, slot, qty: Number(qty), photoUrl: url })).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "ส่งของไม่สำเร็จ") : (toast.success("ส่งมอบออกนอกสาขาแล้ว"), props.onDone())); }}>🛵 ส่งมอบสินค้าออกนอกสาขา</button> : null}
-      {borrower && row.status === "IN_TRANSIT" ? <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-white" onClick={() => { void receiveBranchRequestAction({ requestId: row.id, branchCode: props.branch, goodQty: Number(qty), damagedQty: 0, slot, riderAmount: 0, slipUrl: "", damagePhotoUrl: "" }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "รับของไม่สำเร็จ") : (toast.success("รับสินค้าเข้าสาขาแล้ว"), props.onDone())); }}>📥 ยืนยันรับสินค้าเข้าสาขา</button> : null}
-      {borrower && row.status === "ACTIVE_LOAN" ? <button type="button" className="rounded-md border px-3 py-2" onClick={() => { void sendLoanReturnAction({ requestId: row.id, branchCode: props.branch, qty: Number(qty), slot, photoUrl: "", riderAmount: 0, slipUrl: "" }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "ส่งคืนไม่สำเร็จ") : (toast.success("ส่งคืนแล้ว รอต้นทางรับ"), props.onDone())); }}>📤 ส่งคืนสินค้า</button> : null}
+      {lender && row.status === "REQUESTED" && row.approvers >= 1 ? <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-white" onClick={() => { void dispatchBranchRequestAction({ requestId: row.id, branchCode: props.branch, slot, qty: Number(qty), photoUrl }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "ส่งของไม่สำเร็จ") : (toast.success("ส่งมอบออกนอกสาขาแล้ว"), props.onDone())); }}>🛵 ส่งของขึ้นไรเดอร์</button> : null}
+      {borrower && row.status === "IN_TRANSIT" ? <div className="space-y-2"><input className="h-10 w-full rounded-md border px-2" inputMode="decimal" placeholder="จำนวนเสียหายระหว่างทาง" value={damaged} onChange={(event) => setDamaged(event.target.value)} /><button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-white" onClick={() => { void receiveBranchRequestAction({ requestId: row.id, branchCode: props.branch, goodQty: Number(qty), damagedQty: Number(damaged) || 0, slot, riderAmount: Number(rider) || 0, slipUrl, damagePhotoUrl: photoUrl }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "รับของไม่สำเร็จ") : (toast.success("รับสินค้าเข้าสาขาแล้ว"), props.onDone())); }}>📥 ยืนยันรับสินค้าเข้าสาขา</button></div> : null}
+      {borrower && row.status === "ACTIVE_LOAN" ? <button type="button" className="rounded-md border px-3 py-2" onClick={() => { void sendLoanReturnAction({ requestId: row.id, branchCode: props.branch, qty: Number(qty), slot, photoUrl, riderAmount: Number(rider) || 0, slipUrl }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "ส่งคืนไม่สำเร็จ") : (toast.success("ส่งคืนแล้ว รอต้นทางรับ"), props.onDone())); }}>📤 ส่งคืนสินค้า</button> : null}
       {lender && row.status === "RETURN_IN_TRANSIT" ? <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-white" onClick={() => { void confirmLoanReturnReceiptAction({ requestId: row.id, branchCode: props.branch, qty: Number(qty), slot }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "รับคืนไม่สำเร็จ") : (toast.success("รับสินค้าคืนแล้ว"), props.onDone())); }}>✅ ยืนยันรับสินค้าคืน</button> : null}
       {props.manager && row.mode === "LOAN" && row.status !== "COMPLETED" ? (
         <div className="flex gap-2">

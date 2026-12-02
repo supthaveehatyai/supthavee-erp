@@ -69,12 +69,12 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
         multiplier: num(row.multiplier_to_count_uom) || 1,
         zones: Array.isArray(row.default_zone_codes) ? row.default_zone_codes.map((code) => text(code)) : [],
       })),
-      saved: asRows(saved.data).filter((row) => text(row.count_stage) !== "OPENING").map((row) => {
-        const code = text(row.zone_code);
+      saved: asRows(saved.data).filter((row) => text(row.count_stage) !== "OPENING").flatMap((row) => {
         const mapped = zoneRows.find((zone) => zone.mapped && zone.mapped === text(row.location_code));
-        const zone = zoneRows.some((item) => item.code === code) ? code : mapped?.code || code;
+        if (!mapped) return [];
+        const zone = mapped.code;
         const breakdown = Array.isArray(row.uom_breakdown_json) ? row.uom_breakdown_json : [];
-        return {
+        return [{
           itemId: text(row.item_id),
           zone,
           summary: text(row.breakdown_summary_text),
@@ -89,7 +89,7 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
           auditStatus: text(row.audit_status),
           auditedBy: text(row.audited_by_name),
           auditedAt: text(row.audited_at),
-        };
+        }];
       }),
     });
   } catch (error) {
@@ -122,10 +122,12 @@ export async function saveZoneItemCountAction(input: {
     const per = num(itemRow?.recipe_per_count_uom) || 1;
     const countUom = text(itemRow?.count_uom) || "ชิ้น";
     const zone = await db.from("branch_storage_zones").select("mapped_location_code,zone_code").eq("branch_code", input.branchCode).eq("zone_code", input.zoneCode).limit(1);
-    const location = text(asRows(zone.data)[0]?.mapped_location_code) || input.zoneCode;
+    const location = text(asRows(zone.data)[0]?.mapped_location_code);
+    if (!location) return result(blank, "ไม่พบรหัสคลังของโซนนี้");
     const found = await db.from("zone_stock_counts").select("id,location_code,zone_code,count_stage").eq("branch_code", input.branchCode).eq("count_date", input.countDate).eq("item_id", input.itemId).limit(12);
+    const stage = input.stage || "CLOSING";
     const existing = asRows(found.data).filter((row) => text(row.count_stage) !== "OPENING");
-    const match = existing.find((row) => text(row.zone_code) === input.zoneCode && text(row.location_code) === location);
+    const match = existing.find((row) => text(row.location_code) === location && text(row.count_stage) === stage) || existing.find((row) => text(row.location_code) === location);
     const payload = {
       branch_code: input.branchCode,
       location_code: location,

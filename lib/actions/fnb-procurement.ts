@@ -302,35 +302,60 @@ async function stampReceiptExpiryLots(grNo: string, branch: string, location: st
 }
 
 async function locationForSlot(branch: string, slot: string): Promise<string> {
+  const wanted = slot === "FRONT_DISPLAY" || slot === "WAREHOUSE" ? slot : "BACKROOM";
+  const places = asRows((await schemaAdmin().schema("fnb").from("storage_locations").select("location_code,zone_type").eq("branch_code", branch).eq("is_active", true).limit(20)).data);
+  const place = places.find((row) => text(row.zone_type) === wanted);
+  if (place) return text(place.location_code);
   const zones = asRows((await schemaAdmin().schema("fnb").from("branch_storage_zones").select("zone_code,mapped_location_code").eq("branch_code", branch).limit(20)).data);
-  const wanted = slot === "FRONT_DISPLAY" ? /FRONT|ZONE_1/i : slot === "WAREHOUSE" ? /WAREHOUSE|FLOOR2|ZONE_3/i : /BACKROOM|ZONE_2/i;
-  const zone = zones.find((row) => wanted.test(`${text(row.zone_code)} ${text(row.mapped_location_code)}`));
-  return text(zone?.mapped_location_code) || text(zone?.zone_code) || slot;
+  const pattern = wanted === "FRONT_DISPLAY" ? /FRONT|ZONE_1|BAR/i : wanted === "WAREHOUSE" ? /WAREHOUSE|FLOOR2|ZONE_3/i : /BACKROOM|ZONE_2/i;
+  const zone = zones.find((row) => pattern.test(`${text(row.zone_code)} ${text(row.mapped_location_code)}`));
+  return text(zone?.mapped_location_code);
 }
 
 async function applyReceiptStoreSplits(grNo: string, branch: string, fallback: string, actor: string, receivedDate: string, lines: ReceiptLine[]) {
   const db = schemaAdmin().schema("fnb");
   const header = await db.from("goods_receipts").select("id").eq("gr_no", grNo).maybeSingle();
   const grId = text((header.data as { id?: string } | null)?.id);
-  const primary = (await locationForSlot(branch, text(lines[0]?.store_slot) || "BACKROOM")) || fallback;
+  const placed = await Promise.all(lines.map(async (line) => {
+    const total = Number(line.received_qty) || 0;
+    const split = Number(line.split_qty) || 0;
+    const main = (await locationForSlot(branch, text(line.store_slot) || "BACKROOM")) || fallback;
+    const other = split > 0 && split < total && text(line.split_slot) ? await locationForSlot(branch, text(line.split_slot)) : "";
+    return { line, total, split, main, other };
+  }));
+  const primary = placed[0]?.main || fallback;
   if (grId && primary) await db.from("goods_receipts").update({ target_location_code: primary }).eq("id", grId);
   await stampReceiptExpiryLots(grNo, branch, primary, actor, receivedDate, lines);
   if (!grId) return;
-  const ledger = asRows((await db.from("stock_ledger").select("id,item_id,qty_delta,unit_cost_ex_vat,total_cost_ex_vat,tx_date,notes").eq("ref_table", "goods_receipts").eq("ref_id", grId).limit(200)).data);
-  for (const line of lines) {
-    const entry = ledger.find((row) => text(row.item_id) === line.item_id);
-    if (!entry) continue;
-    const total = Number(line.received_qty) || 0;
-    const split = Number(line.split_qty) || 0;
-    const main = await locationForSlot(branch, text(line.store_slot) || "BACKROOM");
-    if (split > 0 && split < total && text(line.split_slot)) {
-      const other = await locationForSlot(branch, text(line.split_slot));
-      const ratio = split / total;
+  const ledger = asRows((await db.from("stock_ledger").select("id,item_id,qty_delta,piece_qty_delta,unit_cost_ex_vat,total_cost_ex_vat,tx_date,notes").eq("ref_table", "goods_receipts").eq("ref_id", grId).limit(200)).data);
+  const grLines = asRows((await db.from("goods_receipt_lines").select("id,item_id").eq("gr_id", grId).limit(200)).data);
+  const usedLedger = new Set<string>();
+  const usedLines = new Set<string>();
+  for (const placedLine of placed) {
+    const entry = ledger.find((row) => text(row.item_id) === placedLine.line.item_id && !usedLedger.has(text(row.id)));
+    const grLine = grLines.find((row) => text(row.item_id) === placedLine.line.item_id && !usedLines.has(text(row.id)));
+    if (entry) usedLedger.add(text(entry.id));
+    if (grLine) usedLines.add(text(grLine.id));
+    const pieces = entry ? num(entry.piece_qty_delta) : 0;
+    const splitNow = Boolean(entry && placedLine.other && placedLine.split > 0 && placedLine.split < placedLine.total);
+    const ratio = splitNow ? placedLine.split / placedLine.total : 0;
+    const pieceOther = splitNow && pieces ? Math.round(pieces * ratio) : 0;
+    const pieceMain = pieces ? pieces - pieceOther : 0;
+    if (entry && splitNow) {
       const base = num(entry.qty_delta);
-      await db.from("stock_ledger").update({ location_code: other, qty_delta: Math.round(base * ratio * 10000) / 10000, total_cost_ex_vat: Math.round(num(entry.total_cost_ex_vat) * ratio * 100) / 100 }).eq("id", text(entry.id));
-      await db.from("stock_ledger").insert({ branch_code: branch, item_id: line.item_id, tx_date: text(entry.tx_date) || receivedDate, tx_type: "GR_IN", qty_delta: Math.round(base * (1 - ratio) * 10000) / 10000, unit_cost_ex_vat: num(entry.unit_cost_ex_vat), total_cost_ex_vat: Math.round(num(entry.total_cost_ex_vat) * (1 - ratio) * 100) / 100, location_code: main, ref_table: "goods_receipts", ref_id: grId, notes: text(entry.notes) });
-    } else {
-      await db.from("stock_ledger").update({ location_code: main }).eq("id", text(entry.id));
+      await db.from("stock_ledger").update({ location_code: placedLine.other, qty_delta: Math.round(base * ratio * 10000) / 10000, piece_qty_delta: pieceOther || null, total_cost_ex_vat: Math.round(num(entry.total_cost_ex_vat) * ratio * 100) / 100 }).eq("id", text(entry.id));
+      await db.from("stock_ledger").insert({ branch_code: branch, item_id: placedLine.line.item_id, tx_date: text(entry.tx_date) || receivedDate, tx_type: "GR_IN", qty_delta: Math.round(base * (1 - ratio) * 10000) / 10000, piece_qty_delta: pieceMain || null, unit_cost_ex_vat: num(entry.unit_cost_ex_vat), total_cost_ex_vat: Math.round(num(entry.total_cost_ex_vat) * (1 - ratio) * 100) / 100, location_code: placedLine.main, ref_table: "goods_receipts", ref_id: grId, notes: text(entry.notes) });
+    } else if (entry) {
+      await db.from("stock_ledger").update({ location_code: placedLine.main }).eq("id", text(entry.id));
+    }
+    if (grLine) {
+      const allocations = splitNow
+        ? [
+            { location_code: placedLine.other, slot: text(placedLine.line.split_slot), qty: placedLine.split, piece_qty: pieceOther },
+            { location_code: placedLine.main, slot: text(placedLine.line.store_slot) || "BACKROOM", qty: placedLine.total - placedLine.split, piece_qty: pieceMain },
+          ]
+        : [{ location_code: placedLine.main, slot: text(placedLine.line.store_slot) || "BACKROOM", qty: placedLine.total, piece_qty: pieces }];
+      await db.from("goods_receipt_lines").update({ target_location_code: placedLine.main, split_allocations_json: allocations }).eq("id", text(grLine.id));
     }
   }
 }

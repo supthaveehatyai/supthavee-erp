@@ -66,33 +66,6 @@ async function actorName(branch: string, actorSource: string, brandLock: string)
 export async function listBranchZonesAction(branchCode?: string): Promise<FnbActionResult<FnbStorageZone[]>> {
   try {
     await requireAnyFnbModule(["goods_receipt_expiry", "sop_shift_settings", "branch_inventory_transfer", "store_portal"]);
-    const stored = await schemaAdmin().schema("fnb").from("branch_storage_zones").select("id,branch_code,zone_code,zone_name_th,allow_open_pack_weight,prefer_carton_input,sort_order,is_active").eq("is_active", true).order("sort_order", { ascending: true }).limit(80);
-    if (!stored.error && asRows(stored.data).length > 0) {
-      const rows = asRows(stored.data).map((row) => ({
-        id: text(row.id),
-        branchCode: text(row.branch_code),
-        locationCode: text(row.zone_code),
-        locationNameTh: text(row.zone_name_th),
-        zoneType: row.allow_open_pack_weight === true ? "FRONT" : "STORE",
-        defaultCountSchedule: "DAILY",
-        countWeekdays: [] as number[],
-        isDefaultGrTarget: false,
-        sortOrder: num(row.sort_order),
-        shortLabel: text(row.zone_name_th).slice(0, 16),
-        allowOpenPackWeight: row.allow_open_pack_weight === true,
-        preferCartonInput: row.prefer_carton_input === true,
-      })).filter((row) => !branchCode || row.branchCode === branchCode);
-      if (rows.length > 0) {
-        const places = await schemaAdmin().schema("fnb").from("storage_locations").select("id,branch_code,location_code,location_name_th,zone_type,default_count_schedule,count_weekdays,is_default_gr_target,sort_order,is_active").eq("is_active", true).order("sort_order", { ascending: true }).limit(80);
-        const typed = asRows(places.data).map(zoneOf).filter((row) => !branchCode || row.branchCode === branchCode);
-        for (const place of typed) {
-          if (["BACKROOM", "WAREHOUSE", "FRONT_DISPLAY"].includes(place.zoneType) && !rows.some((row) => row.locationCode === place.locationCode || row.zoneType === place.zoneType)) {
-            rows.push({ ...place, allowOpenPackWeight: place.allowOpenPackWeight === true, preferCartonInput: place.preferCartonInput === true });
-          }
-        }
-        return result(rows);
-      }
-    }
     const withShort = "id,branch_code,location_code,location_name_th,zone_type,default_count_schedule,count_weekdays,is_default_gr_target,sort_order,is_active,short_label";
     const baseColumns = "id,branch_code,location_code,location_name_th,zone_type,default_count_schedule,count_weekdays,is_default_gr_target,sort_order,is_active";
     let listed = await schemaAdmin().schema("fnb").from("storage_locations").select(withShort).eq("is_active", true).order("sort_order", { ascending: true }).limit(200);
@@ -100,7 +73,17 @@ export async function listBranchZonesAction(branchCode?: string): Promise<FnbAct
       listed = await schemaAdmin().schema("fnb").from("storage_locations").select(baseColumns).eq("is_active", true).order("sort_order", { ascending: true }).limit(200);
     }
     if (listed.error) return fail([], listed.error, "อ่านจุดจัดเก็บไม่สำเร็จ");
-    const rows = asRows(listed.data).map(zoneOf).filter((row) => !branchCode || row.branchCode === branchCode);
+    const stored = await schemaAdmin().schema("fnb").from("branch_storage_zones").select("branch_code,zone_name_th,mapped_location_code,allow_open_pack_weight,prefer_carton_input,is_active").eq("is_active", true).limit(80);
+    const zoneRows = asRows(stored.data);
+    const core = new Set(["FRONT_DISPLAY", "BACKROOM", "WAREHOUSE"]);
+    const rows = asRows(listed.data).map(zoneOf).filter((row) => (!branchCode || row.branchCode === branchCode) && core.has(row.zoneType)).map((place) => {
+      const zone = zoneRows.find((row) => text(row.branch_code) === place.branchCode && text(row.mapped_location_code) === place.locationCode);
+      return {
+        ...place,
+        allowOpenPackWeight: zone?.allow_open_pack_weight === true,
+        preferCartonInput: zone?.prefer_carton_input === true,
+      };
+    });
     return result(rows);
   } catch (error) {
     return caught([], error, "อ่านจุดจัดเก็บไม่สำเร็จ");

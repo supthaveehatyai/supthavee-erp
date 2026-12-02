@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { moveWarehouseToBackroomAction } from "@/lib/actions/fnb-inventory";
+import { listBranchZonesAction, replenishZoneAction } from "@/lib/actions/fnb-store-day";
 
-export function WarehouseToBackroomButton(props: { branch: string; items: { id: string; code: string; name: string; uom: string }[] }) {
+export function WarehouseToBackroomButton(props: { branch: string; brand: string; actorSource: "desktop" | "liff"; items: { id: string; code: string; name: string; uom: string }[] }) {
   const [open, setOpen] = useState(false);
   const [itemId, setItemId] = useState(props.items[0]?.id || "");
   const [qty, setQty] = useState("");
@@ -17,9 +17,28 @@ export function WarehouseToBackroomButton(props: { branch: string; items: { id: 
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setOpen(false)}>
           <form className="w-full max-w-md space-y-3 rounded-xl bg-white p-4" onClick={(event) => event.stopPropagation()} onSubmit={(event) => {
             event.preventDefault();
-            if (!item) return;
+            if (!item || busy) return;
             setBusy(true);
-            void moveWarehouseToBackroomAction({ branchCode: props.branch, itemId: item.id, qty: Number(qty) }).then((saved) => {
+            void listBranchZonesAction(props.branch).then(async (loaded) => {
+              const warehouse = loaded.data.find((row) => row.zoneType === "WAREHOUSE");
+              const backroom = loaded.data.find((row) => row.zoneType === "BACKROOM");
+              if (!warehouse || !backroom) {
+                setBusy(false);
+                toast.error(loaded.error || "ไม่พบคลังชั้น 2 หรือคลังหลังร้าน");
+                return;
+              }
+              const saved = await replenishZoneAction({
+                branchCode: props.branch,
+                workDate: new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date()),
+                fromLocationCode: warehouse.locationCode,
+                toLocationCode: backroom.locationCode,
+                itemId: item.id,
+                qty: Number(qty),
+                actorSource: props.actorSource,
+                brandLock: props.brand,
+                notes: "ย้ายชั้น 2 ไปหลังร้าน",
+                eveningForTomorrow: false,
+              });
               setBusy(false);
               if (saved.error || !saved.data.ok) toast.error(saved.error || "ย้ายของไม่สำเร็จ");
               else { toast.success("ย้ายของจากชั้น 2 ไปหลังร้านแล้ว"); setOpen(false); setQty(""); }

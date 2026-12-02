@@ -79,7 +79,7 @@ export function BrandStore({
 
 function LiffStockCount(props: { brand: FnbBrandCode; branches: FnbBranchOption[]; branchCode: string; actorName: string }) {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
-  return <ZoneCountDesk branch={props.branchCode} workDate={today} brand={props.brand} staffName={props.actorName} stage="CYCLE_COUNT" />;
+  return <ZoneCountDesk branch={props.branchCode} workDate={today} brand={props.brand} staffName={props.actorName} stage="CYCLE_COUNT" actorSource="liff" />;
 }
 
 function LineBrowserTip() {

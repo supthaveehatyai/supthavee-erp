@@ -12,10 +12,13 @@ function docNo(prefix: string): string {
 
 async function place(branchCode: string, slot: "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE"): Promise<string> {
   const db = schemaAdmin().schema("fnb");
-  const zones = await db.from("branch_storage_zones").select("zone_code,mapped_location_code").eq("branch_code", branchCode).limit(20);
-  const rows = asRows(zones.data);
-  const hit = rows.find((row) => text(row.zone_code).toUpperCase().includes(slot === "FRONT_DISPLAY" ? "FRONT" : slot === "WAREHOUSE" ? "WAREHOUSE" : "BACK"));
-  return text(hit?.mapped_location_code) || text(hit?.zone_code);
+  const places = asRows((await db.from("storage_locations").select("location_code,zone_type").eq("branch_code", branchCode).eq("is_active", true).limit(20)).data);
+  const direct = places.find((row) => text(row.zone_type) === slot);
+  if (direct) return text(direct.location_code);
+  const zones = asRows((await db.from("branch_storage_zones").select("zone_code,mapped_location_code").eq("branch_code", branchCode).limit(20)).data);
+  const pattern = slot === "FRONT_DISPLAY" ? /FRONT|ZONE_1|BAR/i : slot === "WAREHOUSE" ? /WAREHOUSE|FLOOR2|ZONE_3/i : /BACKROOM|ZONE_2/i;
+  const hit = zones.find((row) => pattern.test(`${text(row.zone_code)} ${text(row.mapped_location_code)}`));
+  return text(hit?.mapped_location_code);
 }
 
 async function postMove(input: { branch: string; itemId: string; location: string; tx: string; qty: number; pieces: number | null; refId: string; note: string }) {
@@ -200,8 +203,9 @@ export async function dispatchBranchRequestAction(input: { requestId: string; br
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
     const db = schemaAdmin().schema("fnb");
-    const row = asRows((await db.from("branch_stock_requests").select("id,from_branch_code,request_mode,item_id,count_uom,is_catch_weight_piece,uom_to_recipe_factor,allow_direct_front_receive,requested_qty").eq("id", input.requestId).limit(1)).data)[0];
+    const row = asRows((await db.from("branch_stock_requests").select("id,status,from_branch_code,request_mode,item_id,count_uom,is_catch_weight_piece,uom_to_recipe_factor,allow_direct_front_receive,requested_qty").eq("id", input.requestId).limit(1)).data)[0];
     if (!row || text(row.from_branch_code) !== input.branchCode) return result({ ok: false }, "เฉพาะสาขาต้นทางแพ็กส่งได้");
+    if (text(row.status) !== "REQUESTED") return result({ ok: false }, "รายการนี้ส่งของออกไปแล้ว");
     const votes = asRows((await db.from("branch_stock_request_approvals").select("id").eq("request_id", input.requestId).limit(10)).data);
     if (votes.length === 0) return result({ ok: false }, "ต้องมีคนกดตกลงให้ยืมหรือผู้จัดการอนุมัติก่อนส่งของ");
     if (input.slot === "FRONT_DISPLAY" && row.allow_direct_front_receive !== true) return result({ ok: false }, "สินค้านี้รับจากหน้าบาร์โดยตรงไม่ได้");
