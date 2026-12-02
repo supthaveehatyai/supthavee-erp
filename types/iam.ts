@@ -126,4 +126,5 @@ export type FnbPayrollBundle = {
   periodId: string | null;
   status: string;
   lines: FnbPayrollDraftLine[];
+  pendingShiftRequestsCount: number;
 };

@@ -2,7 +2,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { checkInShiftCrewAction, getLiveBranchShiftSnapshotAction, swapShiftCrewSeatAction } from "@/lib/actions/fnb-live-sync";
+import { getLiveBranchShiftSnapshotAction, swapShiftCrewSeatAction } from "@/lib/actions/fnb-live-sync";
+import { RosterCheckInButton } from "@/components/fnb/roster-checkin-dialog";
 import { shouldSkipFnbBackgroundSync } from "@/lib/fnb/camera-guard";
 import type { FnbLiveSnapshot } from "@/types/fnb";
 
@@ -149,12 +150,7 @@ function ShiftCrewChrome(props: {
         <button type="button" className="rounded-md bg-slate-900 px-3 py-1 text-sm text-white" onClick={() => { void live.refresh(); }}>🔄 ซิงก์ข้อมูลเพื่อนร่วมกะ</button>
       </div>
       {viewer && !viewer.isSuperAdmin && !inCrew && members.length < max ? (
-        <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm font-semibold text-white" onClick={() => {
-          void checkInShiftCrewAction({ branchCode: live.snapshot?.branchCode || "", workDate: live.snapshot?.workDate || "", shiftSlot: props.viewSlot }).then((saved) => {
-            if (saved.error || !saved.data.ok) toast.error(saved.error || "ลงชื่อเข้ากะไม่สำเร็จ");
-            else { toast.success("ลงชื่อเข้ากะแล้ว"); void live.refresh(); }
-          });
-        }}>👋 กดลงชื่อเข้าปฏิบัติงานกะนี้</button>
+        <RosterCheckInButton branchCode={live.snapshot?.branchCode || ""} workDate={live.snapshot?.workDate || ""} shiftSlot={props.viewSlot} className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm font-semibold text-white" label="👋 กดลงชื่อเข้าปฏิบัติงานกะนี้" onSuccess={() => { void live.refresh(); }} />
       ) : null}
       {live.lockMessage ? <p className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white">{live.lockMessage}</p> : null}
       {viewer?.isSuperAdmin || (viewer?.workspaceRole === "FNB_BRANCH_MANAGER" && members.length >= max && !inCrew) ? (

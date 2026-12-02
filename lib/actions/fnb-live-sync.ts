@@ -7,8 +7,9 @@ import { signFnbOperationsPhoto, signFnbOperationsPhotos } from "@/lib/fnb/sign-
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
-import { requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
+import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult, FnbCrewMember, FnbLiveSnapshot, FnbShiftRoster, FnbStageConfirmation } from "@/types/fnb";
+import type { FnbCheckinSeat, FnbDailyCheckinContext } from "@/types/fnb-wfm";
 
 function emptySnapshot(branchCode: string, workDate: string): FnbLiveSnapshot {
   return {
@@ -314,28 +315,141 @@ export async function getLiveBranchShiftSnapshotAction(input: { branchCode: stri
   }
 }
 
-export async function checkInShiftCrewAction(input: { branchCode: string; workDate: string; shiftSlot: "SHIFT_1" | "SHIFT_2" }): Promise<FnbActionResult<{ ok: boolean }>> {
+function checkinSlot(code: string, start: string): "SHIFT_1" | "SHIFT_2" {
+  const token = code.toUpperCase();
+  if (token === "SHIFT_2" || token.includes("AFTER") || token.includes("NOON")) return "SHIFT_2";
+  if (token === "SHIFT_1" || token.includes("MORN")) return "SHIFT_1";
+  return Number(start.slice(0, 2)) >= 12 ? "SHIFT_2" : "SHIFT_1";
+}
+
+function seatsFromRpc(body: Record<string, unknown>): FnbCheckinSeat[] {
+  const lists = [body.branch_rosters, body.rosters, body.seats].filter(Array.isArray) as unknown[][];
+  const seats: FnbCheckinSeat[] = [];
+  for (const list of lists) {
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue;
+      const row = item as Record<string, unknown>;
+      const employeeId = text(row.employee_id || row.planned_employee_id);
+      if (!employeeId) continue;
+      seats.push({
+        employeeId,
+        nickname: text(row.nickname) || employeeId,
+        assignmentId: text(row.assignment_id || row.id),
+        branchCode: text(row.branch_code),
+        shiftSlot: checkinSlot(text(row.shift_slot || row.shift_code), text(row.start_time)),
+      });
+    }
+  }
+  return seats;
+}
+
+export async function getEmployeeDailyCheckinContextAction(workDate: string): Promise<FnbActionResult<FnbDailyCheckinContext>> {
   noStore();
+  const empty: FnbDailyCheckinContext = { plannedBranchCode: "", plannedShiftSlot: "", plannedStart: "", plannedEnd: "", plannedLabel: "", seats: [] };
+  try {
+    const ctx = await requireAnyFnbModule(["store_portal", "sop_shift_settings", "people_payroll"]);
+    const saved = await callFnbRpc("get_employee_daily_checkin_context", { p_user_id: ctx.userId, p_work_date: workDate });
+    const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
+    const mineRows = await schemaAdmin().schema("fnb").from("employees").select("id, nickname, user_id, brand_code").eq("user_id", ctx.userId).limit(5);
+    const mine = asRows(mineRows.data)[0];
+    const brand = text(mine?.brand_code) || (ctx.assignedBrandCode === "CHATORN" ? "CHATORN" : "LUCKY_CUP");
+    const [roster, people] = await Promise.all([
+      schemaAdmin().schema("fnb").from("wfm_roster_assignments").select("id, branch_code, shift_code, start_time, end_time, planned_employee_id, actual_employee_id, assignment_status").eq("work_date", workDate).limit(500),
+      schemaAdmin().schema("fnb").from("employees").select("id, nickname, brand_code").eq("brand_code", brand).limit(400),
+    ]);
+    const names = new Map(asRows(people.data).map((row) => [text(row.id), text(row.nickname)]));
+    const seats = new Map<string, FnbCheckinSeat>();
+    for (const seat of seatsFromRpc(body)) {
+      if (seat.employeeId) seats.set(`${seat.branchCode}:${seat.shiftSlot}:${seat.employeeId}`, seat);
+    }
+    let plannedBranch = text(body.planned_branch_code);
+    let plannedSlot = text(body.planned_shift_slot || body.planned_shift_code);
+    let plannedStart = text(body.start_time || body.planned_start_time).slice(0, 5);
+    let plannedEnd = text(body.end_time || body.planned_end_time).slice(0, 5);
+    for (const row of asRows(roster.data)) {
+      const status = text(row.assignment_status).toUpperCase();
+      if (["CANCELLED", "VOID", "DELETED", "VACANT_RESIGNED"].includes(status)) continue;
+      const plannedId = text(row.planned_employee_id);
+      const actualId = text(row.actual_employee_id);
+      const owner = plannedId || actualId;
+      if (!owner) continue;
+      const slot = checkinSlot(text(row.shift_code), text(row.start_time));
+      const nickname = names.get(plannedId) || names.get(owner) || "เพื่อน";
+      if (plannedId) {
+        seats.set(`${text(row.branch_code)}:${slot}:${plannedId}`, {
+          employeeId: plannedId,
+          nickname,
+          assignmentId: text(row.id),
+          branchCode: text(row.branch_code),
+          shiftSlot: slot,
+        });
+      }
+      const mineId = text(mine?.id);
+      if (!plannedBranch && mineId && (plannedId === mineId || actualId === mineId)) {
+        plannedBranch = text(row.branch_code);
+        plannedSlot = slot;
+        plannedStart = text(row.start_time).slice(0, 5);
+        plannedEnd = text(row.end_time).slice(0, 5);
+      }
+    }
+    const plannedShiftSlot = plannedSlot === "SHIFT_1" || plannedSlot === "SHIFT_2" ? plannedSlot : plannedSlot ? checkinSlot(plannedSlot, plannedStart) : "";
+    const label = plannedBranch
+      ? `${plannedBranch} · ${plannedShiftSlot === "SHIFT_2" ? "🌤️ กะบ่าย" : "☀️ กะเช้า"}${plannedStart ? ` (${plannedStart}–${plannedEnd || ""})` : ""}`
+      : "";
+    return result({
+      plannedBranchCode: plannedBranch,
+      plannedShiftSlot,
+      plannedStart,
+      plannedEnd,
+      plannedLabel: label,
+      seats: [...seats.values()],
+    });
+  } catch (error) {
+    return caught(empty, error, "อ่านตารางกะวันนี้ไม่สำเร็จ");
+  }
+}
+
+export async function checkInShiftCrewAction(input: {
+  branchCode: string;
+  workDate: string;
+  shiftSlot: "SHIFT_1" | "SHIFT_2";
+  deviationType?: string;
+  replacedEmployeeId?: string;
+  swapReturnDate?: string;
+  deviationReason?: string;
+}): Promise<FnbActionResult<{ ok: boolean; needsDeviationConfirm?: boolean; provisionalDeviation?: boolean; linkedRequestId?: string | null }>> {
+  noStore();
+  const blank = { ok: false, needsDeviationConfirm: false, provisionalDeviation: false, linkedRequestId: null as string | null };
   try {
     const gate = await requireFnbStoreOperationAccess(input.branchCode);
-    if (!gate.ok) return result({ ok: false }, gate.error);
+    if (!gate.ok) return result(blank, gate.error);
     if (gate.ctx.isSuperAdmin) {
-      return result({ ok: false }, "ผู้บริหารไม่ใช้ที่นั่งพนักงาน — ใช้โหมดช่วยเหลือพร้อมระบุเหตุผล");
+      return result(blank, "ผู้บริหารไม่ใช้ที่นั่งพนักงาน — ใช้โหมดช่วยเหลือพร้อมระบุเหตุผล");
     }
-    const saved = await callFnbRpc("check_in_shift_crew_seat", {
+    const saved = await callFnbRpc("check_in_shift_crew_with_roster_sync", {
       p_branch_code: input.branchCode,
       p_work_date: input.workDate,
       p_shift_slot: input.shiftSlot,
       p_user_id: gate.userId,
       p_staff_name: gate.displayActorName,
       p_workspace_role: gate.ctx.workspaceRole || "FNB_STORE_STAFF",
+      p_deviation_type: input.deviationType || null,
+      p_replaced_employee_id: input.replacedEmployeeId || null,
+      p_swap_return_date: input.swapReturnDate || null,
+      p_deviation_reason: input.deviationReason || null,
     });
-    if (saved.error) return fail({ ok: false }, saved.error, "ลงชื่อเข้ากะไม่สำเร็จ");
+    if (saved.error) return fail(blank, saved.error, "ลงชื่อเข้ากะไม่สำเร็จ");
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
-    if (body.ok === false) return result({ ok: false }, text(body.error) || "ลงชื่อเข้ากะไม่สำเร็จ");
-    return result({ ok: true });
+    const needs = body.needs_deviation_confirm === true || body.needsDeviationConfirm === true;
+    const provisional = body.provisional_deviation === true || body.provisionalDeviation === true;
+    const linked = text(body.linked_request_id || body.linkedRequestId) || null;
+    if (needs && !input.deviationType) {
+      return result({ ok: false, needsDeviationConfirm: true, provisionalDeviation: false, linkedRequestId: linked });
+    }
+    if (body.ok === false) return result({ ok: false, needsDeviationConfirm: needs, provisionalDeviation: false, linkedRequestId: linked }, text(body.error) || "ลงชื่อเข้ากะไม่สำเร็จ");
+    return result({ ok: true, needsDeviationConfirm: false, provisionalDeviation: provisional, linkedRequestId: linked });
   } catch (error) {
-    return caught({ ok: false }, error, "ลงชื่อเข้ากะไม่สำเร็จ");
+    return caught(blank, error, "ลงชื่อเข้ากะไม่สำเร็จ");
   }
 }
 

@@ -1,7 +1,6 @@
 "use client";
 
-import { toast } from "sonner";
-import { checkInShiftCrewAction } from "@/lib/actions/fnb-live-sync";
+import { RosterCheckInButton } from "@/components/fnb/roster-checkin-dialog";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { progressSummary } from "@/lib/fnb/stage-progress";
 import type { FnbLiveShiftClosing, FnbShiftRoster } from "@/types/fnb";
@@ -28,20 +27,6 @@ export function DualShiftRoster({ interactive }: { interactive: boolean }) {
   const afternoonClose = live.snapshot?.closings.find((row) => row.shiftType === "AFTERNOON");
   const viewer = live.snapshot?.viewer;
 
-  function checkIn(slot: "SHIFT_1" | "SHIFT_2") {
-    void checkInShiftCrewAction({
-      branchCode: live.snapshot?.branchCode || "",
-      workDate: live.snapshot?.workDate || "",
-      shiftSlot: slot,
-    }).then((saved) => {
-      if (saved.error || saved.data.ok !== true) toast.error(saved.error || "ลงชื่อเข้ากะไม่สำเร็จ");
-      else {
-        toast.success("ลงชื่อเข้ากะแล้ว");
-        void live.refresh();
-      }
-    });
-  }
-
   return (
     <section className="grid grid-cols-1 gap-3 md:grid-cols-2">
       <article className="rounded-xl border border-amber-300 bg-amber-50 p-3">
@@ -58,7 +43,7 @@ export function DualShiftRoster({ interactive }: { interactive: boolean }) {
           <span className="rounded-full bg-white px-2 py-1">{morningCashLabel(morningClose)}</span>
         </div>
         {interactive && viewer && !viewer.isSuperAdmin && !(morningRoster?.members.some((member) => member.userId === viewer.userId)) && (morningRoster?.members.length ?? 0) < (morningRoster?.maxSeats ?? 2) ? (
-          <button type="button" className="mt-3 rounded-md bg-amber-700 px-3 py-2 text-sm font-semibold text-white" onClick={() => checkIn("SHIFT_1")}>👋 ลงชื่อกะเช้า</button>
+          <RosterCheckInButton branchCode={live.snapshot?.branchCode || ""} workDate={live.snapshot?.workDate || ""} shiftSlot="SHIFT_1" className="mt-3 rounded-md bg-amber-700 px-3 py-2 text-sm font-semibold text-white" label="👋 ลงชื่อกะเช้า" onSuccess={() => { void live.refresh(); }} />
         ) : null}
       </article>
       <article className="rounded-xl border border-sky-300 bg-sky-50 p-3">
@@ -76,7 +61,7 @@ export function DualShiftRoster({ interactive }: { interactive: boolean }) {
           <span className="rounded-full bg-white px-2 py-1">ปิดร้าน {closing.done}/{closing.total}</span>
         </div>
         {interactive && viewer && !viewer.isSuperAdmin && !(afternoonRoster?.members.some((member) => member.userId === viewer.userId)) && (afternoonRoster?.members.length ?? 0) < (afternoonRoster?.maxSeats ?? 2) ? (
-          <button type="button" className="mt-3 rounded-md bg-sky-700 px-3 py-2 text-sm font-semibold text-white" onClick={() => checkIn("SHIFT_2")}>👋 ลงชื่อกะบ่าย</button>
+          <RosterCheckInButton branchCode={live.snapshot?.branchCode || ""} workDate={live.snapshot?.workDate || ""} shiftSlot="SHIFT_2" className="mt-3 rounded-md bg-sky-700 px-3 py-2 text-sm font-semibold text-white" label="👋 ลงชื่อกะบ่าย" onSuccess={() => { void live.refresh(); }} />
         ) : null}
       </article>
     </section>

@@ -119,6 +119,7 @@ export type WfmRosterAssignment = {
   actual_employee_id: string | null;
   assignment_status: string;
   note: string;
+  actual_check_in_at: string | null;
 };
 
 export type WfmShiftRequest = {
@@ -141,6 +142,10 @@ export type WfmShiftRequest = {
   review_note: string;
   reviewed_at: string | null;
   cover_pay_mode: string;
+  cover_deduction_mode: string;
+  origin_source: string;
+  partner_acknowledged_at: string | null;
+  actual_check_in_at: string | null;
 };
 
 export type WfmLineGroup = {
@@ -200,6 +205,8 @@ export type WfmScheduleWorkspace = {
 
 export type WfmMyScheduleWorkspace = {
   brand: FnbBrandCode;
+  year: number;
+  month: number;
   employee: WfmRosterEmployee | null;
   coworkers: WfmRosterEmployee[];
   templates: WfmShiftTemplate[];
@@ -207,6 +214,40 @@ export type WfmMyScheduleWorkspace = {
   requests: WfmShiftRequest[];
   advanceRequests: WfmAdvanceRequest[];
   monthLabel: string;
+  branches: WfmBranchOption[];
+  allowedBranchCodes: string[];
+  rosters: WfmMonthlyRoster[];
+  partnerAcks: WfmShiftRequest[];
+};
+
+export type FnbCheckinSeat = {
+  employeeId: string;
+  nickname: string;
+  assignmentId: string;
+  branchCode: string;
+  shiftSlot: "SHIFT_1" | "SHIFT_2";
+};
+
+export type FnbDailyCheckinContext = {
+  plannedBranchCode: string;
+  plannedShiftSlot: "SHIFT_1" | "SHIFT_2" | "";
+  plannedStart: string;
+  plannedEnd: string;
+  plannedLabel: string;
+  seats: FnbCheckinSeat[];
+};
+
+export type FnbRosterDeviationCard = {
+  id: string;
+  requestNo: string;
+  branchCode: string;
+  targetDate: string;
+  shiftCode: string;
+  requestType: string;
+  status: string;
+  plannedName: string;
+  actualName: string;
+  checkInLabel: string;
 };
 
 export type WfmPastelSwatch = {

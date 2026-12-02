@@ -30,6 +30,36 @@ function optionLocked(person: WfmScheduleWorkspace["employees"][number], date: s
   return Boolean(advanceHit(payload.advanceRequests, person.id, date, template) || (person.scheduled_last_work_date && date > person.scheduled_last_work_date));
 }
 
+function checkInClock(iso: string | null): string {
+  if (!iso) return "";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso.slice(0, 5);
+  return new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(parsed);
+}
+
+function slotTrace(current: WfmRosterAssignment, payload: WfmScheduleWorkspace): string {
+  const planned = payload.employees.find((person) => person.id === current.planned_employee_id)?.nickname || "";
+  const actualId = current.actual_employee_id;
+  const changed = Boolean(current.planned_employee_id && actualId && actualId !== current.planned_employee_id);
+  const request = payload.requests.find((row) => row.source_assignment_id === current.id || (row.branch_code === current.branch_code && row.target_date === current.work_date && (!row.source_shift_code || row.source_shift_code === current.shift_code) && (row.requester_employee_id === current.planned_employee_id || row.swap_with_employee_id === actualId)));
+  const partner = payload.employees.find((person) => person.id === request?.swap_with_employee_id)?.nickname || planned;
+  const kind = request?.request_type || "";
+  const label = kind === "SHIFT_SWAP" || kind === "DAY_OFF_SWAP" ? `⇄ สลับกับ ${partner}` : kind === "EXTRA_SHIFT_ADD" ? "➕ เสริมกะ" : changed || kind === "SHIFT_COVER" ? `🔄 แทน ${planned || "แผนเดิม"}` : "";
+  const time = checkInClock(current.actual_check_in_at);
+  if (!label && !time) return "";
+  return [label, time ? `✓ เช็กอิน ${time}` : ""].filter(Boolean).join(" · ");
+}
+
+function payrollCondition(type: string, mode: string, status: string): string {
+  if (type === "SHIFT_SWAP" || type === "DAY_OFF_SWAP") return "วันทำงานสุทธิเท่าเดิม";
+  if (type === "SHIFT_COVER") {
+    if (mode === "USE_LEAVE_QUOTA") return "ใช้สิทธิ์วันลา";
+    if (mode === "WAIVE_DEDUCTION") return "อนุโลมไม่หัก";
+    return "หักตามสัดส่วนกะ";
+  }
+  return status.toUpperCase() === "APPROVED" ? "เสริมกะอนุมัติแล้ว" : "เสริมกะรอผู้บริหาร";
+}
+
 function optionLabel(person: WfmScheduleWorkspace["employees"][number], date: string, template: WfmShiftTemplate, payload: WfmScheduleWorkspace): string {
   const hit = advanceHit(payload.advanceRequests, person.id, date, template);
   const exited = person.scheduled_last_work_date && date > person.scheduled_last_work_date;
@@ -239,6 +269,7 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
                               </optgroup>
                             </select>
                             {cover && payload.canManage ? <button type="button" className="mt-1 text-[10px] font-semibold text-orange-800" onClick={() => setAdvisor(true)}>✨ แนะนำ</button> : null}
+                            {current && slotTrace(current, payload) ? <p className="mt-1 text-[10px] font-semibold text-emerald-800">{slotTrace(current, payload)}</p> : null}
                           </td>
                         );
                       })}
@@ -310,6 +341,31 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
                   <td className="px-2 py-2">{person?.employment_type === "PART_TIME_HOURLY" ? row.net_hours : "—"}</td>
                   <td className="px-2 py-2">{row.shift_count}</td>
                   <td className="px-2 py-2">{leave}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </section>
+      <section className="overflow-x-auto rounded-2xl border bg-white">
+        <h3 className="px-3 py-2 text-sm font-bold">📋 สรุปประวัติการสลับกะ / แทนกะ / เสริมกะประจำเดือน (เชื่อมข้อมูลคำนวณเงินเดือน)</h3>
+        <table className="w-full min-w-[880px] text-left text-xs">
+          <thead className="bg-slate-50"><tr>{["วันที่", "สาขา·กะ", "แผนตารางเดิม", "ผู้ปฏิบัติงานจริง (เวลาเข้างาน)", "รูปแบบ", "เงื่อนไขเงินเดือน", "สถานะ & ผู้อนุมัติ"].map((label) => <th key={label} className="px-2 py-2">{label}</th>)}</tr></thead>
+          <tbody>
+            {payload.requests.filter((row) => ["SHIFT_SWAP", "DAY_OFF_SWAP", "SHIFT_COVER", "EXTRA_SHIFT_ADD"].includes(row.request_type)).map((row) => {
+              const planned = payload.employees.find((person) => person.id === row.requester_employee_id)?.nickname || "-";
+              const actual = payload.employees.find((person) => person.id === row.swap_with_employee_id)?.nickname || planned;
+              const linked = payload.assignments.find((item) => item.id === row.source_assignment_id) || payload.assignments.find((item) => item.branch_code === row.branch_code && item.work_date === row.target_date && item.shift_code === row.source_shift_code);
+              const mode = row.request_type === "SHIFT_SWAP" || row.request_type === "DAY_OFF_SWAP" ? "สลับ" : row.request_type === "SHIFT_COVER" ? "แทน" : "เสริม";
+              return (
+                <tr key={row.id} className="border-t">
+                  <td className="px-2 py-2">{row.target_date}</td>
+                  <td className="px-2 py-2">{row.branch_code} · {row.source_shift_code || "-"}</td>
+                  <td className="px-2 py-2">{planned}</td>
+                  <td className="px-2 py-2">{actual}{checkInClock(row.actual_check_in_at || linked?.actual_check_in_at || null) ? ` (${checkInClock(row.actual_check_in_at || linked?.actual_check_in_at || null)})` : ""}</td>
+                  <td className="px-2 py-2">{mode}</td>
+                  <td className="px-2 py-2">{payrollCondition(row.request_type, row.cover_deduction_mode || row.cover_pay_mode, row.status)}</td>
+                  <td className="px-2 py-2">{row.status}{row.reviewed_by_name ? ` · ${row.reviewed_by_name}` : ""}</td>
                 </tr>
               );
             })}

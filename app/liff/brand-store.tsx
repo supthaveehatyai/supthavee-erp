@@ -8,6 +8,7 @@ import { ExpiryPanel, ManualReceive } from "@/app/fnb/procurement/procurement-wo
 import { ZoneCountDesk } from "@/components/fnb/zone-count-desk";
 import { BranchLoanDesk } from "@/components/fnb/branch-loan-desk";
 import { PinnedLoanBanner } from "@/components/fnb/pinned-loan-banner";
+import { MySchedulePanel } from "@/components/fnb/schedule/my-schedule-panel";
 import { StaffScheduleStrip } from "@/components/fnb/schedule/staff-schedule-strip";
 import { LiffShiftSession } from "@/components/fnb/shift-start-gate";
 import type { FnbBranchOption, FnbBrandCode, FnbExpiryLotRow, FnbItemRow, FnbUnpackLine } from "@/types/fnb";
@@ -43,7 +44,7 @@ export function BrandStore({
   showGoodsReceipt?: boolean;
   showMenuSales?: boolean;
 }) {
-  const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan">("ops");
+  const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan" | "schedule">("ops");
   return (
     <main className={`min-h-screen px-3 py-4 ${brand === "CHATORN" ? "fnb-chatorn bg-[#FDF2F4]" : "fnb-lucky bg-red-50"}`}>
       <LineBrowserTip />
@@ -52,10 +53,11 @@ export function BrandStore({
       <LiffShiftSession userId={userId} actorName={actorName} branches={branches} brand={brand} preferredBranch={initialBranch}>
         {(lock) => (
           <>
-            <StaffScheduleStrip brand={brand} branchCode={lock.branchCode} />
+            <StaffScheduleStrip brand={brand} branchCode={lock.branchCode} onOpenSchedule={() => setTab("schedule")} />
             <PinnedLoanBanner brand={brand} branchCode={lock.branchCode} actorSource="liff" isManagerOrAdmin={false} />
             <div className="mb-4 flex flex-wrap gap-2">
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "ops" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("ops")}>ปฏิบัติการร้าน</button>
+              <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "schedule" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("schedule")}>📅 ตารางงาน</button>
               {showGoodsReceipt ? <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "receive" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("receive")}>รับของเข้า</button> : null}
               {showGoodsReceipt ? <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "lots" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("lots")}>แกะล็อตหมดอายุ</button> : null}
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "count" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("count")}>นับสต็อก</button>
@@ -64,6 +66,7 @@ export function BrandStore({
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "loan" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("loan")}>🤝 ยืม–โอนสาขา</button>
             </div>
             {tab === "ops" ? <OperationsWorkspace branches={branches} shelfItems={shelfItems} brandLock={brand} activeBrand={brand} superAdmin={false} actorName={actorName} actorSource="liff" initialBranch={lock.branchCode} lockedShift={lock.shiftSlot} /> : null}
+            {tab === "schedule" ? <MySchedulePanel brand={brand} /> : null}
             {tab === "receive" && showGoodsReceipt ? <ManualReceive branches={branches} items={items} brandLock={brand} revealCost={false} actorSource="liff" branchCode={lock.branchCode} /> : null}
             {tab === "lots" && showGoodsReceipt ? <ExpiryPanel pending={pendingLots} lots={lots} brandLock={brand} actorSource="liff" /> : null}
             {tab === "count" ? <LiffStockCount brand={brand} branches={branches} branchCode={lock.branchCode} actorName={actorName} /> : null}

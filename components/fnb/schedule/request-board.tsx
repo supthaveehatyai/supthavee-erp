@@ -96,22 +96,42 @@ export function RequestBoard({ payload }: { payload: WfmScheduleWorkspace }) {
             {payload.requests.map((row) => {
               const requester = payload.employees.find((item) => item.id === row.requester_employee_id);
               const partner = payload.employees.find((item) => item.id === row.swap_with_employee_id);
-              const pending = !["APPROVED", "REJECTED", "CANCELLED"].includes(row.status.toUpperCase());
+              const status = row.status.toUpperCase();
+              const execQueue = status === "PENDING_EXEC_APPROVAL" || status === "PENDING_EXECUTIVE";
+              const pending = !["APPROVED", "REJECTED", "CANCELLED"].includes(status);
+              const adjustable = ["SHIFT_SWAP", "DAY_OFF_SWAP", "SHIFT_COVER"].includes(row.request_type) || row.origin_source === "CHECKIN_DEVIATION";
+              const targets = payload.assignments.filter((item) => item.branch_code === row.branch_code && item.work_date >= row.target_date).slice(0, 40);
+              const checkIn = row.actual_check_in_at ? new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(row.actual_check_in_at)) : "";
+              const approveLabel = row.request_type === "EXTRA_SHIFT_ADD" && !payload.isSuperAdmin
+                ? "📨 ตรวจทานผ่าน — ส่งต่อพี่มะเส็งอนุมัติ"
+                : row.request_type === "EXTRA_SHIFT_ADD" && payload.isSuperAdmin && execQueue
+                  ? "✅ อนุมัติขั้นสุดท้าย (เสริมกะพิเศษ)"
+                  : "อนุมัติ";
               return (
-                <tr key={row.id} className="border-t align-top">
+                <tr key={row.id} className={`border-t align-top ${execQueue ? "bg-amber-50" : ""}`}>
                   <td className="px-3 py-2">{row.request_no}<div className="text-xs text-slate-500">{row.branch_code}</div></td>
-                  <td className="px-3 py-2">{requester ? `${requester.nickname} · ${requester.full_name}` : row.requester_employee_id}{partner ? <div className="text-xs">กับ {partner.nickname}</div> : null}<div className="text-xs text-slate-500">{row.reason}</div></td>
+                  <td className="px-3 py-2">{requester ? `${requester.nickname} · ${requester.full_name}` : row.requester_employee_id}{partner ? <div className="text-xs">กับ {partner.nickname}</div> : null}<div className="text-xs text-slate-500">{row.reason}</div>
+                    {row.origin_source === "CHECKIN_DEVIATION" ? <div className="mt-1 text-xs font-semibold text-amber-900">🌅 เช็กอินหน้าร้านจริงเวลา {checkIn || "-"} น.<div>แผนเดิม: {requester?.nickname || "-"} ➡️ เข้าทำจริง: {partner?.nickname || requester?.nickname || "-"}</div></div> : null}
+                  </td>
                   <td className="px-3 py-2">{wfmRequestLabel(row.request_type)}</td>
                   <td className="px-3 py-2">{row.target_date}{row.target_end_date ? ` – ${row.target_end_date}` : ""} {row.source_shift_code || ""}</td>
                   <td className="px-3 py-2">{row.status}{row.review_note ? <div className="text-xs">{row.review_note}</div> : null}</td>
                   <td className="px-3 py-2">
-                    {payload.canApprove && pending && (row.status.toUpperCase() !== "PENDING_EXECUTIVE" || payload.isSuperAdmin) ? (
+                    {payload.canApprove && pending && (!execQueue || payload.isSuperAdmin) ? (
                       <form className="space-y-2" onSubmit={(event) => {
                         event.preventDefault();
                         const body = new FormData(event.currentTarget);
                         const decision = String(body.get("decision")) === "REJECTED" ? "REJECTED" : "APPROVED";
                         start(async () => {
-                          const saved = await reviewWfmShiftRequestAction({ brand: payload.brand, requestId: row.id, decision, reviewNote: String(body.get("review_note") || ""), coverPayMode: String(body.get("cover_pay_mode") || "") });
+                          const saved = await reviewWfmShiftRequestAction({
+                            brand: payload.brand,
+                            requestId: row.id,
+                            decision,
+                            reviewNote: String(body.get("review_note") || ""),
+                            coverPayMode: String(body.get("cover_pay_mode") || ""),
+                            overrideRequestType: String(body.get("override_request_type") || "") || undefined,
+                            overrideSwapTargetId: String(body.get("swap_target_assignment_id") || "") || null,
+                          });
                           if (!saved.ok) toast.error(saved.error);
                           else {
                             toast.success(saved.warning || "บันทึกผลและแจ้ง LINE แล้ว");
@@ -119,14 +139,16 @@ export function RequestBoard({ payload }: { payload: WfmScheduleWorkspace }) {
                           }
                         });
                       }}>
-                        {row.request_type === "SHIFT_COVER" ? <select name="cover_pay_mode" className="w-full rounded border px-2 py-1 text-xs" defaultValue={row.cover_pay_mode || payload.policy?.default_shift_cover_pay_mode || "DEDUCT_PRO_RATA"}><option value="DEDUCT_PRO_RATA">💸 หักตามสัดส่วนกะที่หยุด (นำงบไปจ่ายคนมาแทน)</option><option value="USE_LEAVE_QUOTA">🎟️ ใช้สิทธิ์วันลา/วันหยุดสะสม (ไม่หักเงิน)</option><option value="WAIVE_DEDUCTION">🛡️ ผู้บริหารอนุโลมพิเศษ (ไม่หักเงิน)</option></select> : null}
+                        {adjustable ? <select name="override_request_type" className="w-full rounded border px-2 py-1 text-xs" defaultValue={row.request_type}><option value="SHIFT_SWAP">สลับกะ</option><option value="DAY_OFF_SWAP">สลับวันหยุด</option><option value="SHIFT_COVER">แทนกะ</option></select> : null}
+                        {adjustable ? <select name="swap_target_assignment_id" className="w-full rounded border px-2 py-1 text-xs" defaultValue={row.swap_target_assignment_id || ""}><option value="">ช่องกะวันที่สลับคืน</option>{targets.map((item) => <option key={item.id} value={item.id}>{item.work_date} {item.shift_code}-{item.slot_no} {payload.employees.find((person) => person.id === (item.actual_employee_id || item.planned_employee_id))?.nickname || "ว่าง"}</option>)}</select> : null}
+                        {row.request_type === "SHIFT_COVER" || row.origin_source === "CHECKIN_DEVIATION" ? <select name="cover_pay_mode" className="w-full rounded border px-2 py-1 text-xs" defaultValue={row.cover_deduction_mode || row.cover_pay_mode || payload.policy?.default_shift_cover_pay_mode || "DEDUCT_PRO_RATA"}><option value="DEDUCT_PRO_RATA">💸 หักตามสัดส่วนกะที่หยุด (นำงบไปจ่ายคนมาแทน)</option><option value="USE_LEAVE_QUOTA">🎟️ ใช้สิทธิ์วันลา/วันหยุดสะสม (ไม่หักเงิน)</option><option value="WAIVE_DEDUCTION">🛡️ ผู้บริหารอนุโลมพิเศษ (ไม่หักเงิน)</option></select> : null}
                         <textarea name="review_note" required placeholder="หมายเหตุ" className="w-full rounded border px-2 py-1 text-xs" rows={2} />
                         <div className="flex gap-2">
-                          <button name="decision" value="APPROVED" className="rounded bg-emerald-700 px-2 py-1 text-xs font-semibold text-white" type="submit">{row.request_type === "EXTRA_SHIFT_ADD" && !payload.isSuperAdmin ? "📨 ตรวจทานและส่งต่อผู้บริหารอนุมัติ" : "อนุมัติ"}</button>
+                          <button name="decision" value="APPROVED" className="rounded bg-emerald-700 px-2 py-1 text-xs font-semibold text-white" type="submit">{approveLabel}</button>
                           <button name="decision" value="REJECTED" className="rounded bg-red-700 px-2 py-1 text-xs font-semibold text-white" type="submit">ไม่อนุมัติ</button>
                         </div>
                       </form>
-                    ) : <span className="text-xs text-slate-500">{row.reviewed_by_name || "—"}</span>}
+                    ) : <span className="text-xs text-slate-500">{execQueue && !payload.isSuperAdmin ? "รอพี่มะเส็งอนุมัติขั้นสุดท้าย" : row.reviewed_by_name || "—"}</span>}
                   </td>
                 </tr>
               );

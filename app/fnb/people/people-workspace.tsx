@@ -116,6 +116,7 @@ function PayrollTab({ payload }: { payload: FnbPeoplePayload }) {
   const [status, setStatus] = useState("DRAFT_HR");
   const [periodId, setPeriodId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [pendingShifts, setPendingShifts] = useState(0);
   const locked = status === "APPROVED_LOCKED" || status === "PAID";
 
   async function load() {
@@ -127,6 +128,7 @@ function PayrollTab({ payload }: { payload: FnbPeoplePayload }) {
     setLines(result.data.lines);
     setStatus(result.data.status);
     setPeriodId(result.data.periodId);
+    setPendingShifts(result.data.pendingShiftRequestsCount);
     setLoaded(true);
   }
 
@@ -144,6 +146,7 @@ function PayrollTab({ payload }: { payload: FnbPeoplePayload }) {
       </div>
       {loaded ? (
         <>
+          {pendingShifts > 0 ? <p className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950">⚠️ ยังมีรายการเข้างานนอกตาราง/ขอสลับกะรออนุมัติ {pendingShifts} รายการ — กรุณาอนุมัติให้ครบที่หน้าตารางกะก่อนล็อกงวดเงินเดือน</p> : null}
           <p className="text-sm text-slate-500">สถานะ {status} · ยอดโอนสุทธิรวม {totals.toLocaleString("th-TH", { minimumFractionDigits: 2 })} บาท</p>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -153,7 +156,7 @@ function PayrollTab({ payload }: { payload: FnbPeoplePayload }) {
                   const amounts = payrollAmounts(line);
                   return (
                     <tr key={line.employeeId} className="border-t">
-                      <td className="px-2 py-1">{line.name}{line.payNote ? <div className="text-[11px] font-semibold text-amber-800">{line.payNote}</div> : null}</td>
+                      <td className="px-2 py-1">{line.name}{line.payNote ? <div className="whitespace-pre-line text-[11px] font-semibold text-amber-800">{line.payNote}</div> : null}</td>
                       {(["hoursOrDays", "otPay", "salesCommission", "diligenceBonus", "positionAllowance", "otherDeduction"] as const).map((key) => (
                         <td key={key} className="px-1 py-1"><input disabled={locked} className="w-20 rounded border px-1" type="number" value={line[key]} onChange={(event) => {
                           const next = [...lines];

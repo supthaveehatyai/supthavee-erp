@@ -6,7 +6,7 @@ import { getActiveStaffPromoAlertsAction } from "@/app/actions/fnb/schedule-acti
 import type { FnbBrandCode } from "@/types/fnb";
 import type { WfmPromoAlert } from "@/types/fnb-wfm";
 
-export function StaffScheduleStrip({ brand, branchCode }: { brand: FnbBrandCode; branchCode: string }) {
+export function StaffScheduleStrip({ brand, branchCode, onOpenSchedule }: { brand: FnbBrandCode; branchCode: string; onOpenSchedule?: () => void }) {
   const [alerts, setAlerts] = useState<WfmPromoAlert[]>([]);
   useEffect(() => {
     if (!branchCode) return;
@@ -17,7 +17,7 @@ export function StaffScheduleStrip({ brand, branchCode }: { brand: FnbBrandCode;
     <section className="mb-4 space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-bold text-amber-950">📢 โปรโมชั่น & กิจกรรมเร็วๆ นี้</h2>
-        <Link href={href} className="rounded-full bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white">ตารางกะของฉัน & ขอสลับกะ/ลางาน</Link>
+        {onOpenSchedule ? <button type="button" className="rounded-full bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white" onClick={onOpenSchedule}>ตารางกะของฉัน & ขอสลับกะ/ลางาน</button> : <Link href={href} className="rounded-full bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white">ตารางกะของฉัน & ขอสลับกะ/ลางาน</Link>}
       </div>
       {alerts.length === 0 ? <p className="text-xs text-amber-900">ไม่มีโปรโมชั่นในช่วงเตือนล่วงหน้า</p> : null}
       <div className="grid gap-2">

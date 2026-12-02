@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
+import { DeviationApprovalBanner } from "@/components/fnb/schedule/deviation-approval-banner";
 import { ShowcaseRestockList } from "@/components/fnb/showcase-restock-list";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { cancelShowcaseRestockAction } from "@/lib/actions/fnb-store-day";
@@ -154,6 +155,7 @@ export function ExecutiveInspector(props: {
   const tone = props.brand === "CHATORN" ? "border-[#6B0F1A]" : "border-[#DC2626]";
   return (
     <section className="space-y-4">
+      <DeviationApprovalBanner brand={props.brand} />
       {error ? <p className="text-sm text-red-700">{error}</p> : null}
       <div className={`overflow-x-auto rounded-xl border bg-white ${tone}`}>
         <p className="px-3 pt-3 text-sm font-semibold">ภาพรวมสถานะปฏิบัติการทุกสาขา</p>

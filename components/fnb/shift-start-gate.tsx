@@ -4,9 +4,11 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { signOut } from "@/lib/actions/auth.actions";
-import { checkInShiftCrewAction, getLiveBranchShiftSnapshotAction, leaveUnusedShiftCrewSeatAction } from "@/lib/actions/fnb-live-sync";
+import { checkInShiftCrewAction, getEmployeeDailyCheckinContextAction, getLiveBranchShiftSnapshotAction, leaveUnusedShiftCrewSeatAction } from "@/lib/actions/fnb-live-sync";
+import { RosterDeviationSheet } from "@/components/fnb/roster-checkin-dialog";
 import { shouldSkipFnbBackgroundSync } from "@/lib/fnb/camera-guard";
 import type { FnbBranchOption, FnbBrandCode, FnbLiveSnapshot } from "@/types/fnb";
+import type { FnbDailyCheckinContext } from "@/types/fnb-wfm";
 
 function todayBangkok(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
@@ -16,6 +18,7 @@ export type FnbShiftLock = {
   branchCode: string;
   shiftSlot: "SHIFT_1" | "SHIFT_2";
   confirmedAt: string;
+  provisionalDeviation?: boolean;
 };
 
 const SHIFT_LABEL: Record<FnbShiftLock["shiftSlot"], string> = {
@@ -34,7 +37,7 @@ function readLock(userId: string, workDate: string): FnbShiftLock | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<FnbShiftLock>;
     if (!parsed.branchCode || (parsed.shiftSlot !== "SHIFT_1" && parsed.shiftSlot !== "SHIFT_2")) return null;
-    return { branchCode: parsed.branchCode, shiftSlot: parsed.shiftSlot, confirmedAt: parsed.confirmedAt || "" };
+    return { branchCode: parsed.branchCode, shiftSlot: parsed.shiftSlot, confirmedAt: parsed.confirmedAt || "", provisionalDeviation: parsed.provisionalDeviation === true };
   } catch {
     return null;
   }
@@ -155,7 +158,21 @@ function StartGate(props: {
   const [preview, setPreview] = useState<FnbLiveSnapshot | null>(null);
   const [ask, setAsk] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [context, setContext] = useState<FnbDailyCheckinContext | null>(null);
+  const [deviation, setDeviation] = useState(false);
   const selected = props.branches.find((branch) => branch.branch_code === branchCode) ?? null;
+
+  useEffect(() => {
+    let active = true;
+    void getEmployeeDailyCheckinContextAction(props.workDate).then((loaded) => {
+      if (!active) return;
+      setContext(loaded.data);
+      const planned = loaded.data.plannedBranchCode;
+      if (planned && props.branches.some((branch) => branch.branch_code === planned)) setBranchCode(planned);
+      if (loaded.data.plannedShiftSlot === "SHIFT_1" || loaded.data.plannedShiftSlot === "SHIFT_2") setShiftSlot(loaded.data.plannedShiftSlot);
+    });
+    return () => { active = false; };
+  }, [props.workDate, props.branches]);
 
   useEffect(() => {
     if (!branchCode) return;
@@ -178,29 +195,56 @@ function StartGate(props: {
   const alreadyIn = Boolean(chosen?.members.some((member) => member.userId === viewerId));
   const shiftFull = Boolean(chosen && chosen.members.length >= chosen.maxSeats && !alreadyIn);
 
-  async function confirm() {
+  async function confirm(extra?: { deviationType: "SHIFT_SWAP" | "SHIFT_COVER" | "EXTRA_SHIFT_ADD"; replacedEmployeeId: string; swapReturnDate: string; deviationReason: string }) {
     if (!selected || shiftFull) {
       toast.error(shiftFull ? "กะนี้ครบ 2 คนแล้ว" : "เลือกสาขาและกะก่อน");
       return;
     }
     setBusy(true);
+    let provisional = false;
     if (!preview?.viewer.isSuperAdmin) {
-      const saved = await checkInShiftCrewAction({ branchCode: selected.branch_code, workDate: props.workDate, shiftSlot });
+      const saved = await checkInShiftCrewAction({
+        branchCode: selected.branch_code,
+        workDate: props.workDate,
+        shiftSlot,
+        deviationType: extra?.deviationType,
+        replacedEmployeeId: extra?.replacedEmployeeId,
+        swapReturnDate: extra?.swapReturnDate,
+        deviationReason: extra?.deviationReason,
+      });
+      if (saved.data.needsDeviationConfirm && !extra) {
+        setBusy(false);
+        setAsk(false);
+        setDeviation(true);
+        return;
+      }
       if (saved.error || !saved.data.ok) {
         setBusy(false);
         toast.error(saved.error || "ลงชื่อเข้ากะไม่สำเร็จ");
         return;
       }
+      provisional = saved.data.provisionalDeviation === true;
     }
     setBusy(false);
     setAsk(false);
-    props.onLock({ branchCode: selected.branch_code, shiftSlot, confirmedAt: new Date().toISOString() });
-    toast.success("ล็อกสาขาและกะแล้ว");
+    setDeviation(false);
+    props.onLock({ branchCode: selected.branch_code, shiftSlot, confirmedAt: new Date().toISOString(), provisionalDeviation: provisional });
+    toast.success(provisional ? "เข้างานแล้ว และส่งรายการให้ผู้จัดการอนุมัติภายหลัง" : "ล็อกสาขาและกะแล้ว");
   }
+
+  const plannedBranch = context?.plannedBranchCode || "";
+  const wrongBranch = Boolean(plannedBranch && branchCode && branchCode !== plannedBranch);
 
   return (
     <section className="space-y-4 rounded-2xl bg-white p-4 shadow-sm" data-brand={props.brand}>
       <h2 className="text-xl font-bold">🚪 เริ่มปฏิบัติงานประจำวัน — เลือกสาขาและกะงาน</h2>
+      {context?.plannedLabel && !wrongBranch ? <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">✅ ตารางกะของคุณวันนี้: {context.plannedLabel}</p> : null}
+      {wrongBranch ? (
+        <div className="space-y-2 rounded-xl bg-orange-100 px-3 py-3 text-sm text-orange-950">
+          <p className="font-semibold">ตารางกะวันนี้คือ {plannedBranch} แต่กำลังเลือก {branchCode}</p>
+          <button type="button" className="rounded-full bg-orange-700 px-3 py-2 text-xs font-bold text-white" onClick={() => { setBranchCode(plannedBranch); if (context?.plannedShiftSlot === "SHIFT_1" || context?.plannedShiftSlot === "SHIFT_2") setShiftSlot(context.plannedShiftSlot); }}>📍 สลับไปสาขา {plannedBranch} ตามตารางวันนี้</button>
+        </div>
+      ) : null}
       <div className="space-y-2">
         <p className="text-sm font-semibold">เลือกสาขาที่เข้าทำงานวันนี้</p>
         <div className="grid gap-2">
@@ -241,6 +285,7 @@ function StartGate(props: {
           </div>
         </div>
       ) : null}
+      {deviation ? <RosterDeviationSheet branchCode={branchCode} shiftSlot={shiftSlot} seats={context?.seats ?? []} busy={busy} onCancel={() => setDeviation(false)} onConfirm={(input) => { void confirm(input); }} /> : null}
     </section>
   );
 }
@@ -256,7 +301,8 @@ function PinnedShiftCard(props: {
 }) {
   const branch = props.branches.find((item) => item.branch_code === props.lock.branchCode) ?? null;
   const [snapshot, setSnapshot] = useState<FnbLiveSnapshot | null>(null);
-  const [dialog, setDialog] = useState<"closed" | "menu" | "switch" | "switch-confirm">("closed");
+  const [dialog, setDialog] = useState<"closed" | "menu" | "switch" | "switch-confirm" | "deviation">("closed");
+  const [switchSeats, setSwitchSeats] = useState<FnbDailyCheckinContext["seats"]>([]);
   const [nextBranch, setNextBranch] = useState(props.lock.branchCode);
   const [nextSlot, setNextSlot] = useState<FnbShiftLock["shiftSlot"]>(props.lock.shiftSlot === "SHIFT_1" ? "SHIFT_2" : "SHIFT_1");
   const [busy, setBusy] = useState(false);
@@ -293,17 +339,32 @@ function PinnedShiftCard(props: {
     toast.success("ออกจากกะแล้ว เลือกสาขาและกะใหม่ได้");
   }
 
-  async function switchSession() {
+  async function switchSession(extra?: { deviationType: "SHIFT_SWAP" | "SHIFT_COVER" | "EXTRA_SHIFT_ADD"; replacedEmployeeId: string; swapReturnDate: string; deviationReason: string }) {
     setBusy(true);
-    const saved = await checkInShiftCrewAction({ branchCode: nextBranch, workDate: props.workDate, shiftSlot: nextSlot });
+    const saved = await checkInShiftCrewAction({
+      branchCode: nextBranch,
+      workDate: props.workDate,
+      shiftSlot: nextSlot,
+      deviationType: extra?.deviationType,
+      replacedEmployeeId: extra?.replacedEmployeeId,
+      swapReturnDate: extra?.swapReturnDate,
+      deviationReason: extra?.deviationReason,
+    });
+    if (saved.data.needsDeviationConfirm && !extra) {
+      const loaded = await getEmployeeDailyCheckinContextAction(props.workDate);
+      setSwitchSeats(loaded.data.seats);
+      setBusy(false);
+      setDialog("deviation");
+      return;
+    }
     setBusy(false);
     if (saved.error || !saved.data.ok) {
       toast.error(saved.error || "สลับกะไม่สำเร็จ");
       return;
     }
-    props.onLock({ branchCode: nextBranch, shiftSlot: nextSlot, confirmedAt: new Date().toISOString() });
+    props.onLock({ branchCode: nextBranch, shiftSlot: nextSlot, confirmedAt: new Date().toISOString(), provisionalDeviation: saved.data.provisionalDeviation === true });
     setDialog("closed");
-    toast.success("ล็อกกะใหม่แล้ว");
+    toast.success(saved.data.provisionalDeviation ? "เข้างานแล้ว และส่งรายการให้ผู้จัดการอนุมัติภายหลัง" : "ล็อกกะใหม่แล้ว");
   }
 
   const shiftName = props.lock.shiftSlot === "SHIFT_1" ? "☀️ กะเช้า" : "🌤️ กะบ่าย";
@@ -314,13 +375,15 @@ function PinnedShiftCard(props: {
           <p className="text-sm font-semibold text-red-800">{props.brand === "LUCKY_CUP" ? "🔴 Lucky Cup" : "🟠 ชาทรตะโหมด"} · {props.lock.branchCode}</p>
           <p className="mt-1 text-base font-bold">{shiftName} {count}: {myNames}</p>
           <p className="text-xs text-slate-500">{props.workDate}</p>
+          {props.lock.provisionalDeviation ? <p className="mt-1 text-xs font-semibold text-amber-800">⏳ เข้ากะนอกตาราง (รอน้องอัม/ผู้บริหารอนุมัติย้อนหลัง)</p> : null}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
           <button type="button" className="text-xs font-semibold text-slate-600 underline" onClick={() => setDialog("menu")}>⚙️ สลับกะ</button>
           <button type="button" className="rounded-lg bg-slate-900 px-2 py-1 text-xs font-semibold text-white" onClick={() => { void signOut(); }}>ออกจากระบบ</button>
         </div>
       </div>
-      {dialog === "closed" ? null : (
+      {dialog === "deviation" ? <RosterDeviationSheet branchCode={nextBranch} shiftSlot={nextSlot} seats={switchSeats} busy={busy} onCancel={() => setDialog("switch-confirm")} onConfirm={(input) => { void switchSession(input); }} /> : null}
+      {dialog === "closed" || dialog === "deviation" ? null : (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center">
           <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-4">
             <h3 className="text-lg font-bold">ยืนยันอีกชั้นก่อนเปลี่ยนกะ</h3>
