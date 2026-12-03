@@ -178,6 +178,21 @@ export type WfmEmployeeMonthSummary = {
   warnings: string[];
 };
 
+export type WfmAttendanceCheckin = {
+  branch_code: string;
+  work_date: string;
+  shift_slot: string;
+  employee_id: string;
+  staff_name: string;
+  checked_in_at: string | null;
+  match_status: string;
+  replaced_employee_id: string | null;
+  deviation_type: string;
+  linked_request_id: string | null;
+  deviation_reason: string;
+  approval_status: string;
+};
+
 export type WfmScheduleWorkspace = {
   brand: FnbBrandCode;
   year: number;
@@ -190,6 +205,7 @@ export type WfmScheduleWorkspace = {
   campaigns: WfmMarketingCampaign[];
   rosters: WfmMonthlyRoster[];
   assignments: WfmRosterAssignment[];
+  checkins: WfmAttendanceCheckin[];
   requests: WfmShiftRequest[];
   lineGroups: WfmLineGroup[];
   policy: WfmBrandPolicy | null;

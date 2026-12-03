@@ -3,9 +3,9 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { copyWfmWeekPatternAction, toggleExtraPromoDateAction, transitionWfmRosterStatusAction, upsertWfmRosterSlotAction } from "@/app/actions/fnb/schedule-actions";
+import { copyWfmWeekPatternAction, reviewWfmShiftRequestAction, toggleExtraPromoDateAction, transitionWfmRosterStatusAction, upsertWfmRosterSlotAction } from "@/app/actions/fnb/schedule-actions";
 import { conflictBadge, inMonth, monthWindow, recommendReplacementCandidates, slotNeedsCover, summarizeWfmMonth, workedEmployeeId } from "@/lib/fnb/wfm-calculator";
-import { wfmEmploymentLabel, type WfmAdvanceRequest, type WfmRosterAssignment, type WfmScheduleWorkspace, type WfmShiftTemplate } from "@/types/fnb-wfm";
+import { wfmEmploymentLabel, type WfmAdvanceRequest, type WfmAttendanceCheckin, type WfmRosterAssignment, type WfmScheduleWorkspace, type WfmShiftRequest, type WfmShiftTemplate } from "@/types/fnb-wfm";
 
 const WEEK_TINT = ["bg-amber-100", "bg-sky-100", "bg-rose-100", "bg-emerald-100", "bg-violet-100"];
 const THAI_DOW = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัส", "ศุกร์", "เสาร์"];
@@ -37,17 +37,47 @@ function checkInClock(iso: string | null): string {
   return new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(parsed);
 }
 
+function personName(payload: WfmScheduleWorkspace, id: string | null | undefined): string {
+  if (!id) return "";
+  return payload.employees.find((person) => person.id === id)?.nickname || "";
+}
+
+function approved(status: string): boolean {
+  return status.toUpperCase() === "APPROVED";
+}
+
+function waiting(status: string): boolean {
+  return ["PENDING", "PENDING_MANAGER", "PENDING_EXEC_APPROVAL", "PENDING_EXECUTIVE"].includes(status.toUpperCase());
+}
+
 function slotTrace(current: WfmRosterAssignment, payload: WfmScheduleWorkspace): string {
-  const planned = payload.employees.find((person) => person.id === current.planned_employee_id)?.nickname || "";
-  const actualId = current.actual_employee_id;
-  const changed = Boolean(current.planned_employee_id && actualId && actualId !== current.planned_employee_id);
-  const request = payload.requests.find((row) => row.source_assignment_id === current.id || (row.branch_code === current.branch_code && row.target_date === current.work_date && (!row.source_shift_code || row.source_shift_code === current.shift_code) && (row.requester_employee_id === current.planned_employee_id || row.swap_with_employee_id === actualId)));
-  const partner = payload.employees.find((person) => person.id === request?.swap_with_employee_id)?.nickname || planned;
-  const kind = request?.request_type || "";
-  const label = kind === "SHIFT_SWAP" || kind === "DAY_OFF_SWAP" ? `⇄ สลับกับ ${partner}` : kind === "EXTRA_SHIFT_ADD" ? "➕ เสริมกะ" : changed || kind === "SHIFT_COVER" ? `🔄 แทน ${planned || "แผนเดิม"}` : "";
+  const planned = personName(payload, current.planned_employee_id);
+  const changed = Boolean(current.planned_employee_id && current.actual_employee_id && current.actual_employee_id !== current.planned_employee_id);
+  const request = payload.requests.find((row) => approved(row.status) && (row.source_assignment_id === current.id || row.swap_target_assignment_id === current.id));
   const time = checkInClock(current.actual_check_in_at);
-  if (!label && !time) return "";
-  return [label, time ? `✓ เช็กอิน ${time}` : ""].filter(Boolean).join(" · ");
+  if (request && (request.request_type === "SHIFT_SWAP" || request.request_type === "DAY_OFF_SWAP")) {
+    if (request.swap_target_assignment_id === current.id) return `⇄ สลับจากกะเช้า (แลกกับ ${personName(payload, request.swap_with_employee_id) || planned})`;
+    return [`⇄ สลับกับ ${planned}`, time ? `✓ เช็กอิน ${time}` : ""].filter(Boolean).join(" · ");
+  }
+  if (request?.request_type === "EXTRA_SHIFT_ADD") return "➕ เสริมกะ";
+  if ((request?.request_type === "SHIFT_COVER") || changed) return [`🔄 แทน ${planned || "แผนเดิม"}`, time ? `✓ เช็กอิน ${time}` : ""].filter(Boolean).join(" · ");
+  return time ? `✓ เช็กอิน ${time}` : "";
+}
+
+function cellCheckin(payload: WfmScheduleWorkspace, date: string, template: WfmShiftTemplate, current: WfmRosterAssignment | undefined): WfmAttendanceCheckin | undefined {
+  return payload.checkins.find((row) => {
+    if (row.branch_code !== payload.branchCode || row.work_date !== date || !waiting(row.approval_status)) return false;
+    const slot = row.shift_slot.toUpperCase();
+    const zone = zoneOf(template);
+    if ((slot === "SHIFT_2" || slot === "AFTERNOON") && zone === "morning") return false;
+    if ((slot === "SHIFT_1" || slot === "MORNING") && zone !== "morning") return false;
+    if (current && row.linked_request_id) {
+      const request = payload.requests.find((item) => item.id === row.linked_request_id);
+      if (request?.source_assignment_id) return request.source_assignment_id === current.id;
+    }
+    if (row.replaced_employee_id && current?.planned_employee_id) return row.replaced_employee_id === current.planned_employee_id;
+    return false;
+  });
 }
 
 function payrollCondition(type: string, mode: string, status: string): string {
@@ -106,6 +136,7 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
   const [busy, start] = useTransition();
   const [spotlight, setSpotlight] = useState<string | null>(null);
   const [advisor, setAdvisor] = useState(false);
+  const [quick, setQuick] = useState<WfmShiftRequest | null>(null);
   const grid = monthWindow(payload.year, payload.month);
   const roster = payload.rosters.find((item) => item.branch_code === payload.branchCode);
   const extraDates = new Set(roster?.extra_slots_enabled_dates ?? []);
@@ -170,6 +201,11 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
           router.refresh();
         });
       }} /> : null}
+      {quick ? <QuickSwapModal payload={payload} request={quick} busy={busy} onClose={() => setQuick(null)} onSubmit={(input) => run(async () => {
+        const saved = await reviewWfmShiftRequestAction(input);
+        if (saved.ok) setQuick(null);
+        return saved;
+      }, "อนุมัติสลับกะแล้ว")} /> : null}
       <div className="flex flex-wrap gap-2">
         {rostered.map((person) => (
           <button key={person.id} type="button" className={`rounded-full border px-3 py-1 text-sm font-bold ${spotlight === person.id ? "ring-2 ring-slate-900" : ""}`} style={{ background: person.pastel_bg_hex, color: person.pastel_text_hex, borderColor: person.pastel_border_hex }} onClick={() => setSpotlight((current) => current === person.id ? null : person.id)}>
@@ -269,7 +305,19 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
                               </optgroup>
                             </select>
                             {cover && payload.canManage ? <button type="button" className="mt-1 text-[10px] font-semibold text-orange-800" onClick={() => setAdvisor(true)}>✨ แนะนำ</button> : null}
-                            {current && slotTrace(current, payload) ? <p className="mt-1 text-[10px] font-semibold text-emerald-800">{slotTrace(current, payload)}</p> : null}
+                            {(() => {
+                              const trace = current ? slotTrace(current, payload) : "";
+                              const live = cellCheckin(payload, date, template, current);
+                              const request = live?.linked_request_id ? payload.requests.find((item) => item.id === live.linked_request_id) : undefined;
+                              const came = personName(payload, live?.employee_id) || live?.staff_name || "";
+                              const was = personName(payload, live?.replaced_employee_id || current?.planned_employee_id);
+                              const clock = checkInClock(live?.checked_in_at || null);
+                              if (live && waiting(live.approval_status)) {
+                                const label = `⏳ ${came || "พนักงาน"} เข้าแทน ${was || "เจ้าของกะ"} · เช็กอิน ${clock || "--:--"} (กดเพื่ออนุมัติ)`;
+                                return payload.canApprove && request ? <button type="button" className="mt-1 w-full rounded bg-amber-200 px-1 py-1 text-left text-[10px] font-semibold text-amber-950" onClick={() => setQuick(request)}>{label}</button> : <p className="mt-1 text-[10px] font-semibold text-amber-900">{label}</p>;
+                              }
+                              return trace ? <><p className="mt-1 text-[10px] font-semibold">{painted?.nickname || came} · ประจำ</p><p className="text-[10px] font-semibold text-emerald-800">{trace}</p></> : null;
+                            })()}
                           </td>
                         );
                       })}
@@ -350,28 +398,73 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
       <section className="overflow-x-auto rounded-2xl border bg-white">
         <h3 className="px-3 py-2 text-sm font-bold">📋 สรุปประวัติการสลับกะ / แทนกะ / เสริมกะประจำเดือน (เชื่อมข้อมูลคำนวณเงินเดือน)</h3>
         <table className="w-full min-w-[880px] text-left text-xs">
-          <thead className="bg-slate-50"><tr>{["วันที่", "สาขา·กะ", "แผนตารางเดิม", "ผู้ปฏิบัติงานจริง (เวลาเข้างาน)", "รูปแบบ", "เงื่อนไขเงินเดือน", "สถานะ & ผู้อนุมัติ"].map((label) => <th key={label} className="px-2 py-2">{label}</th>)}</tr></thead>
+          <thead className="bg-slate-50"><tr>{["วันที่", "สาขา·กะ", "แผนตารางเดิม", "ผู้เข้าปฏิบัติงานจริง (เวลาเช็กอิน)", "รูปแบบ (สลับกะ/แทนกะ/เสริมกะ)", "เงื่อนไขเงินเดือน", "สถานะ & ปุ่มลัดอนุมัติ"].map((label) => <th key={label} className="px-2 py-2">{label}</th>)}</tr></thead>
           <tbody>
             {payload.requests.filter((row) => ["SHIFT_SWAP", "DAY_OFF_SWAP", "SHIFT_COVER", "EXTRA_SHIFT_ADD"].includes(row.request_type)).map((row) => {
-              const planned = payload.employees.find((person) => person.id === row.requester_employee_id)?.nickname || "-";
-              const actual = payload.employees.find((person) => person.id === row.swap_with_employee_id)?.nickname || planned;
+              const planned = personName(payload, row.requester_employee_id) || "-";
+              const checkin = payload.checkins.find((item) => item.linked_request_id === row.id);
+              const actual = personName(payload, row.swap_with_employee_id) || checkin?.staff_name || planned;
               const linked = payload.assignments.find((item) => item.id === row.source_assignment_id) || payload.assignments.find((item) => item.branch_code === row.branch_code && item.work_date === row.target_date && item.shift_code === row.source_shift_code);
-              const mode = row.request_type === "SHIFT_SWAP" || row.request_type === "DAY_OFF_SWAP" ? "สลับ" : row.request_type === "SHIFT_COVER" ? "แทน" : "เสริม";
+              const mode = row.request_type === "SHIFT_SWAP" || row.request_type === "DAY_OFF_SWAP" ? "สลับกะ" : row.request_type === "SHIFT_COVER" ? "แทนกะ" : "เสริมกะ";
+              const clock = checkInClock(row.actual_check_in_at || checkin?.checked_in_at || linked?.actual_check_in_at || null);
+              const [, monthText, dayText] = row.target_date.split("-");
+              const pendingRow = waiting(row.status) && payload.canApprove && (!["PENDING_EXEC_APPROVAL", "PENDING_EXECUTIVE"].includes(row.status.toUpperCase()) || payload.isSuperAdmin);
               return (
                 <tr key={row.id} className="border-t">
-                  <td className="px-2 py-2">{row.target_date}</td>
+                  <td className="px-2 py-2">{dayText}/{monthText}</td>
                   <td className="px-2 py-2">{row.branch_code} · {row.source_shift_code || "-"}</td>
                   <td className="px-2 py-2">{planned}</td>
-                  <td className="px-2 py-2">{actual}{checkInClock(row.actual_check_in_at || linked?.actual_check_in_at || null) ? ` (${checkInClock(row.actual_check_in_at || linked?.actual_check_in_at || null)})` : ""}</td>
+                  <td className="px-2 py-2">{actual}{clock ? ` (${clock})` : ""}</td>
                   <td className="px-2 py-2">{mode}</td>
                   <td className="px-2 py-2">{payrollCondition(row.request_type, row.cover_deduction_mode || row.cover_pay_mode, row.status)}</td>
-                  <td className="px-2 py-2">{row.status}{row.reviewed_by_name ? ` · ${row.reviewed_by_name}` : ""}</td>
+                  <td className="px-2 py-2">{row.status}{row.reviewed_by_name ? ` · ${row.reviewed_by_name}` : ""}{pendingRow ? <button type="button" className="ml-2 rounded bg-emerald-700 px-2 py-1 font-semibold text-white" onClick={() => setQuick(row)}>อนุมัติ</button> : null}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
       </section>
+    </div>
+  );
+}
+
+function QuickSwapModal(props: {
+  payload: WfmScheduleWorkspace;
+  request: WfmShiftRequest;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (input: { brand: string; requestId: string; decision: "APPROVED" | "REJECTED"; reviewNote: string; overrideRequestType?: string; overrideSwapTargetId?: string | null; allowDoubleShift?: boolean }) => void;
+}) {
+  const partner = props.payload.employees.find((item) => item.id === props.request.swap_with_employee_id);
+  const owner = props.payload.employees.find((item) => item.id === props.request.requester_employee_id);
+  const sameDay = props.payload.assignments
+    .filter((item) => item.branch_code === props.request.branch_code && item.work_date === props.request.target_date && item.id !== props.request.source_assignment_id && (item.planned_employee_id === props.request.swap_with_employee_id || item.actual_employee_id === props.request.swap_with_employee_id))
+    .sort((left, right) => left.start_time.localeCompare(right.start_time))[0] ?? null;
+  const [doubleShift, setDoubleShift] = useState(false);
+  const [, month, day] = props.request.target_date.split("-");
+  const note = sameDay ? "สลับที่นั่งในวันเดียวกัน" : "อนุมัติจากช่องตารางกะ";
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" onClick={props.onClose}>
+      <form className="w-full max-w-md space-y-3 rounded-2xl bg-white p-4" onClick={(event) => event.stopPropagation()} onSubmit={(event) => {
+        event.preventDefault();
+        props.onSubmit({
+          brand: props.payload.brand,
+          requestId: props.request.id,
+          decision: "APPROVED",
+          reviewNote: note,
+          overrideRequestType: doubleShift ? "SHIFT_COVER" : "SHIFT_SWAP",
+          overrideSwapTargetId: doubleShift ? null : sameDay?.id || props.request.swap_target_assignment_id,
+          allowDoubleShift: doubleShift,
+        });
+      }}>
+        <h3 className="font-semibold">อนุมัติจากช่องตาราง</h3>
+        {sameDay && partner ? <p className="rounded-md bg-sky-100 px-2 py-1 text-sm text-sky-950">💡 ตรวจพบว่า {partner.nickname} มีกะบ่าย ({sameDay.start_time.slice(0, 5)}–{sameDay.end_time.slice(0, 5)}) ในวันเดียวกัน ({day}/{month}) — ระบบตั้งค่าสลับที่นั่ง ({partner.nickname} ขึ้นกะเช้า ⇄ {owner?.nickname || "เจ้าของกะ"} ลงกะบ่าย) ให้พร้อมกดอนุมัติทันที</p> : <p className="text-sm">{owner?.nickname || "เจ้าของกะ"} · {props.request.target_date}</p>}
+        {sameDay && partner ? <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={doubleShift} onChange={(event) => setDoubleShift(event.target.checked)} />⚡ กรณีพิเศษ: ยืนยันให้ {partner.nickname} อยู่ควบ 2 กะทั้งวัน (เช้า + บ่าย) แทนเพื่อนที่ลาหยุด</label> : null}
+        <div className="flex gap-2">
+          <button className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={props.busy} type="submit">อนุมัติ</button>
+          <button className="rounded-lg border px-3 py-2 text-sm" type="button" onClick={props.onClose}>ปิด</button>
+        </div>
+      </form>
     </div>
   );
 }

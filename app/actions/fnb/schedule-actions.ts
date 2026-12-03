@@ -36,6 +36,7 @@ import {
   type WfmPromoAlert,
   type WfmRosterAssignment,
   type WfmRosterEmployee,
+  type WfmAttendanceCheckin,
   type WfmScheduleWorkspace,
   type WfmShiftRequest,
   type WfmShiftTemplate,
@@ -180,6 +181,23 @@ function mapRoster(row: Record<string, unknown>): WfmMonthlyRoster {
     extra_slots_enabled_dates: asList(row.extra_slots_enabled_dates).map(day),
     approval_note: text(row.approval_note),
     approved_at: text(row.approved_at) || null,
+  };
+}
+
+function mapCheckin(row: Record<string, unknown>): WfmAttendanceCheckin {
+  return {
+    branch_code: text(row.branch_code),
+    work_date: day(row.work_date),
+    shift_slot: text(row.shift_slot),
+    employee_id: text(row.employee_id),
+    staff_name: text(row.staff_name),
+    checked_in_at: text(row.checked_in_at) || null,
+    match_status: text(row.match_status),
+    replaced_employee_id: text(row.replaced_employee_id) || null,
+    deviation_type: text(row.deviation_type),
+    linked_request_id: text(row.linked_request_id) || null,
+    deviation_reason: text(row.deviation_reason),
+    approval_status: text(row.approval_status),
   };
 }
 
@@ -368,7 +386,7 @@ export async function getFnbScheduleWorkspaceAction(input: {
     const alertYear = viewingFuture ? year : calendarNext.year;
     const alertMonth = viewingFuture ? month : calendarNext.month;
     const alertWindow = monthWindow(alertYear, alertMonth);
-    const [people, branches, templates, holidays, campaigns, rosters, assignments, requests, policy, groups, advances, palette, alertAssignments] = await Promise.all([
+    const [people, branches, templates, holidays, campaigns, rosters, assignments, requests, policy, groups, advances, palette, alertAssignments, checkins] = await Promise.all([
       loadPeople(brand),
       schemaAdmin().schema("fnb").from("branches").select("branch_code, branch_name_th, brand_code, branch_status").eq("brand_code", brand).neq("branch_status", "INACTIVE").order("sort_order", { ascending: true }),
       schemaAdmin().schema("fnb").from("wfm_shift_templates").select("id, branch_code, shift_code, shift_name_th, start_time, end_time, break_minutes, normal_slot_count, max_promo_slot_count, is_special_only, badge_color, sort_order, is_active").eq("is_active", true).order("sort_order", { ascending: true }),
@@ -390,6 +408,7 @@ export async function getFnbScheduleWorkspaceAction(input: {
       schemaAdmin().schema("fnb").from("wfm_advance_requests").select("id, request_no, brand_code, primary_branch_code, employee_id, advance_type, leave_subtype, start_date, end_date, unavailable_scope, days_count, reason, status, reviewed_by_name, review_note").eq("brand_code", brand).order("created_at", { ascending: false }).limit(400),
       schemaAdmin().schema("fnb").from("wfm_pastel_palette").select("pastel_code, pastel_name_th, bg_hex, text_hex, border_hex, sort_order").order("sort_order", { ascending: true }),
       schemaAdmin().schema("fnb").from("wfm_roster_assignments").select("id, roster_id, branch_code, work_date, shift_code, slot_no, start_time, end_time, break_minutes, shift_weight, planned_employee_id, vacated_from_employee_id, actual_employee_id, assignment_status, note, actual_check_in_at").gte("work_date", alertWindow.monthStart).lte("work_date", alertWindow.monthEnd),
+      schemaAdmin().schema("fnb").from("wfm_attendance_checkins").select("branch_code, work_date, shift_slot, employee_id, staff_name, checked_in_at, match_status, replaced_employee_id, deviation_type, linked_request_id, deviation_reason, approval_status").gte("work_date", window.gridStart).lte("work_date", window.gridEnd).limit(2000),
     ]);
     const firstError = people.error || branches.error?.message || templates.error?.message || holidays.error?.message || campaigns.error?.message || rosters.error?.message || assignments.error?.message || requests.error?.message || policy.error?.message;
     if (firstError && people.employees.length === 0 && rows(branches.data).length === 0) {
@@ -447,6 +466,7 @@ export async function getFnbScheduleWorkspaceAction(input: {
         campaigns: rows(campaigns.data).map(mapCampaign),
         rosters: rows(rosters.data).map(mapRoster),
         assignments: rows(assignments.data).map(mapAssignment).filter((row) => codes.has(row.branch_code)),
+        checkins: checkins.error ? [] : rows(checkins.data).map(mapCheckin).filter((row) => codes.has(row.branch_code)),
         requests: requestRows,
         lineGroups,
         policy: mappedPolicy,
@@ -714,6 +734,7 @@ export async function reviewWfmShiftRequestAction(input: {
   coverPayMode?: string;
   overrideRequestType?: string;
   overrideSwapTargetId?: string | null;
+  allowDoubleShift?: boolean;
 }): Promise<Ok | Err> {
   try {
     const ctx = await gate();
@@ -739,6 +760,7 @@ export async function reviewWfmShiftRequestAction(input: {
       p_override_request_type: input.overrideRequestType || null,
       p_override_swap_target_id: input.overrideSwapTargetId || null,
       p_cover_deduction_mode: requestType === "SHIFT_COVER" ? coverMode : null,
+      p_allow_double_shift: Boolean(input.allowDoubleShift),
     });
     const parsed = rpcOk(saved.data, saved.error, "บันทึกผลอนุมัติไม่สำเร็จ");
     if (!parsed.ok) return { ok: false, error: parsed.error || "บันทึกผลอนุมัติไม่สำเร็จ" };
