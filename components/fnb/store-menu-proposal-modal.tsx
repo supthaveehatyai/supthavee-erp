@@ -166,6 +166,7 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
                 {ctx?.categories.map((row) => <option key={row.code} value={row.code}>{row.name}</option>)}
               </select>
             </label>
+            {ctx?.categories.some((row) => row.code === posCat && (row.groupType === "COMBO_VIRTUAL" || /ชุดเมนู|ชุดเดลิเวอรี/.test(row.name))) ? <p className="text-xs text-sky-800">หมายเหตุ: ในใบสลิปปิดกะ เครื่อง POS จะแตกชุดนี้ออกเป็นรายการน้ำและเบเกอรี่แยกชิ้นให้อัตโนมัติ</p> : null}
             <label className="text-sm">ชื่อเมนูตามใบสลิป POS<input className={field} value={name} onChange={(event) => setName(event.target.value)} /></label>
           </>
         ) : <p className="text-sm">หมวดสลิปถูกล็อกตามเมนูเดิม: {source?.category || source?.posCat || "—"}</p>}

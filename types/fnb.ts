@@ -369,6 +369,8 @@ export type FnbMenuRow = {
   cup_size: string;
   temperature: string;
   retail_price: number;
+  lineman_price: number | null;
+  grab_price: number | null;
   menu_category: string;
   is_active: boolean;
   is_bom_pending: boolean;

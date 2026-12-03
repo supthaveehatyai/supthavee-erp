@@ -63,6 +63,8 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         cup_size: text(row.cup_size),
         temperature: text(row.temperature),
         retail_price: num(row.retail_price),
+        lineman_price: row.lineman_price == null || row.lineman_price === "" ? null : num(row.lineman_price),
+        grab_price: row.grab_price == null || row.grab_price === "" ? null : num(row.grab_price),
         menu_category: text(row.menu_category) || "ไม่ระบุหมวด",
         is_active: row.is_active !== false,
         is_bom_pending: row.is_bom_pending === true,
@@ -215,6 +217,8 @@ export async function saveMenuAction(input: {
   cup_size: string;
   temperature: string;
   retail_price: number;
+  lineman_price?: number | null;
+  grab_price?: number | null;
   bom: { component_type: string; item_id: string; prep_base_code: string; usage_qty: number; usage_uom: string }[];
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
@@ -228,6 +232,8 @@ export async function saveMenuAction(input: {
       cup_size: input.cup_size,
       temperature: input.temperature,
       retail_price: Number(input.retail_price) || 0,
+      ...(input.lineman_price !== undefined ? { lineman_price: input.lineman_price } : {}),
+      ...(input.grab_price !== undefined ? { grab_price: input.grab_price } : {}),
       is_active: true,
     };
     const menuId = input.id || crypto.randomUUID();
@@ -254,6 +260,22 @@ export async function saveMenuAction(input: {
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกเมนูไม่สำเร็จ");
+  }
+}
+
+export async function updateMenuChannelPricesAction(menuId: string, retailPrice: number, linemanPrice: number | null, grabPrice: number | null): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    await requireFnbModuleAccess("master_items_bom");
+    const channel = (value: number | null) => value == null || !Number.isFinite(Number(value)) ? null : Math.round(Number(value) * 100) / 100;
+    const saved = await schemaAdmin().schema("fnb").from("menus").update({
+      retail_price: Math.round((Number(retailPrice) || 0) * 100) / 100,
+      lineman_price: channel(linemanPrice),
+      grab_price: channel(grabPrice),
+    }).eq("id", menuId);
+    if (saved.error) return fail({ ok: false }, saved.error, "บันทึกราคาช่องทางไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกราคาช่องทางไม่สำเร็จ");
   }
 }
 

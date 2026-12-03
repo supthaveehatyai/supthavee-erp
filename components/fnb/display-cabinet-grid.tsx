@@ -32,7 +32,12 @@ function isMerch(line: FnbZoneCountLine): boolean {
   return line.category === "MERCHANDISE" || groupOf(line) === "MERCH_DISPLAY";
 }
 
-type CountItem = { key: string; name: string; qty: number; uom: string };
+type CountItem = { key: string; name: string; qty: number; uom: string; carry?: string };
+
+function carryLabel(nightQty: number, morningQty: number, uom: string): string {
+  const unit = (uom || "ชิ้น").trim() || "ชิ้น";
+  return `(เมื่อคืนปิดร้านนับได้ ${nightQty} -> เช้านี้ ${morningQty}) · ${morningQty} ${unit}`;
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? value as Record<string, unknown> : null;
@@ -115,7 +120,7 @@ function CabinetRows(props: {
             return (
               <div key={line.itemId} className="mt-1 space-y-1 rounded-lg bg-slate-50 px-2 py-1.5">
                 <UnifiedCountRow name={line.nameTh} code={line.shortCode} unit={line.countUom || "ชิ้น"} value={props.qty[line.itemId] ?? ""} mark={props.marks?.[line.itemId] || ""} onChange={(value) => props.onQty(line.itemId, value)} />
-                {props.night[line.itemId] != null && props.qty[line.itemId] !== "" && props.qty[line.itemId] != null && Number(props.qty[line.itemId]) !== props.night[line.itemId] ? <p className="text-xs font-semibold text-orange-800">(เมื่อคืนปิดร้านนับได้ {props.night[line.itemId]} -&gt; เช้านี้ {props.qty[line.itemId]})</p> : null}
+                {props.night[line.itemId] != null && props.qty[line.itemId] !== "" && props.qty[line.itemId] != null && Number(props.qty[line.itemId]) !== props.night[line.itemId] ? <p className="text-xs font-semibold text-orange-800">{carryLabel(props.night[line.itemId], Number(props.qty[line.itemId]), line.countUom || "ชิ้น")}</p> : null}
                 {props.bakery ? <LotBadges lots={props.lots.filter((lot) => lot.itemId === line.itemId)} today={props.today} /> : null}
                 {props.bakery ? (
                   <button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={() => {
@@ -156,7 +161,7 @@ function CountLockedCard(props: { sectionNo: number; row: FnbStageConfirmation; 
               <div key={block.title || "all"} className="mb-2">
                 {block.title ? <p className="mb-1 font-semibold">{block.title}</p> : null}
                 <div className="space-y-1">
-                  {shown.map((item) => <p key={item.key} className="rounded-full bg-white px-2 py-1 font-semibold">{item.name}: {formatFnbQty(item.qty, item.uom, false)}</p>)}
+                  {shown.map((item) => <p key={item.key} className="rounded-full bg-white px-2 py-1 font-semibold">{item.name}: {item.carry || formatFnbQty(item.qty, item.uom, false)}</p>)}
                 </div>
               </div>
             );
@@ -250,8 +255,7 @@ export function DisplayCabinetGrid(props: {
         locationCode: props.frontCode,
         countedQty: Math.trunc(Number(value) || 0),
       }).then((saved) => {
-        setMarks((current) => ({ ...current, [itemId]: saved.ok ? "☁️ บันทึกแล้ว" : "" }));
-        if (!saved.ok) toast.error(saved.error || "บันทึกยอดนับไม่สำเร็จ");
+        setMarks((current) => ({ ...current, [itemId]: saved.ok ? "☁️ บันทึกแล้ว" : "⚠️ ยังไม่ขึ้นคลาวด์" }));
       });
     }, 700);
   }
@@ -326,7 +330,7 @@ export function DisplayCabinetGrid(props: {
     return (merged.size > 0 ? [...merged.values()] : payload).map((item) => {
       const prior = night[item.key];
       if (prior == null || Math.abs(prior - item.qty) < 0.001) return item;
-      return { ...item, name: `${item.name} (เมื่อคืนปิดร้านนับได้ ${prior} -> เช้านี้ ${item.qty})` };
+      return { ...item, carry: carryLabel(prior, item.qty, item.uom) };
     });
   }
   function familyBlocks(items: CountItem[], lines: FnbZoneCountLine[]) {

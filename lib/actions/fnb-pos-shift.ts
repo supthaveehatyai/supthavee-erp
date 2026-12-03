@@ -38,27 +38,28 @@ type PosCatalogRow = {
   bindMenuId: string | null;
 };
 
-export async function listPosSlipCatalogAction(brand: string): Promise<FnbActionResult<{ categories: { code: string; header: string; name: string }[]; rows: PosCatalogRow[] }>> {
-  const empty = { categories: [] as { code: string; header: string; name: string }[], rows: [] as PosCatalogRow[] };
+export async function listPosSlipCatalogAction(brand: string): Promise<FnbActionResult<{ categories: { code: string; header: string; name: string; groupType: string }[]; rows: PosCatalogRow[] }>> {
+  const empty = { categories: [] as { code: string; header: string; name: string; groupType: string }[], rows: [] as PosCatalogRow[] };
   try {
     await requireFnbModuleAccess("store_portal");
     const db = schemaAdmin().schema("fnb");
     const [categories, menus, items, proposals] = await Promise.all([
-      db.from("pos_slip_categories").select("pos_cat_code,slip_header_text,display_name_th,sort_order,is_active").eq("brand_code", brand).eq("is_active", true).order("sort_order", { ascending: true }).limit(30),
-      db.from("menus").select("id,menu_code,menu_name_th,menu_category,cup_size,pos_menu_name,pos_cat_code,is_active,is_bom_pending,retail_price").eq("brand_code", brand).eq("is_active", true).order("menu_name_th", { ascending: true }).limit(800),
-      db.from("items").select("id,short_code,name_th,item_category,count_uom,is_active").eq("brand_scope", brand).eq("is_active", true).limit(800),
+      db.from("pos_slip_categories").select("pos_cat_code,slip_header_text,display_name_th,sort_order,is_active,category_group_type").eq("brand_code", brand).eq("is_active", true).order("sort_order", { ascending: true }).limit(30),
+      db.from("menus").select("id,menu_code,menu_name_th,menu_category,cup_size,pos_menu_name,pos_cat_code,is_active,is_bom_pending,retail_price,linked_item_id").eq("brand_code", brand).eq("is_active", true).order("menu_name_th", { ascending: true }).limit(800),
+      db.from("items").select("id,short_code,name_th,item_category,count_uom,is_active,closing_count_mode").eq("brand_scope", brand).eq("is_active", true).limit(800),
       db.from("store_menu_proposals").select("target_menu_id,assigned_approver_name,status").eq("status", "PENDING_APPROVAL").limit(200),
     ]);
     const categoryRows = categories.error ? [] : asRows(categories.data);
     const cats = categoryRows.length > 0
-      ? categoryRows.map((row) => ({ code: text(row.pos_cat_code), header: text(row.slip_header_text) || text(row.display_name_th), name: text(row.display_name_th) }))
-      : FALLBACK_CATEGORIES.map(([code, header, name]) => ({ code, header, name }));
+      ? categoryRows.map((row) => ({ code: text(row.pos_cat_code), header: text(row.slip_header_text) || text(row.display_name_th), name: text(row.display_name_th), groupType: text(row.category_group_type) }))
+      : FALLBACK_CATEGORIES.map(([code, header, name]) => ({ code, header, name, groupType: "" }));
     function findCat(codes: string[], pattern: RegExp): string {
       return cats.find((cat) => codes.includes(cat.code) || pattern.test(`${cat.name} ${cat.header}`))?.code || cats[cats.length - 1]?.code || cats[0].code;
     }
     function pick(blob: string): string {
       const lower = blob.toLowerCase();
-      if (/พัฟครีมชีส|พัฟถั่วแดง/.test(blob)) return findCat(["UNCLASSIFIED_PUFF", "UNCATEGORIZED"], /无分类|พัฟ/);
+      if (/无分类/.test(blob)) return findCat(["LUCKY_BAKERY", "SNACK"], /ขนม/);
+      if (/พัฟครีมชีส|พัฟถั่วแดง/.test(blob)) return findCat(["LUCKY_BAKERY", "SNACK"], /ขนม|พัฟ/);
       if (/ของพรีเมียม|ของสะสม|มินิบล็อก|พัด|สแตนเลส|ทัมเบลอร์|สมุดโน้ต|ดินสอ|กระเป๋า/.test(blob)) return findCat(["LUCKY_COLLECTIBLE", "MERCH"], /ของสะสม/);
       const hit = cats.find((cat) => cat.code === blob || lower.includes(cat.name.toLowerCase()) || (cat.header && lower.includes(cat.header.toLowerCase())));
       if (hit) return hit.code;
@@ -73,14 +74,20 @@ export async function listPosSlipCatalogAction(brand: string): Promise<FnbAction
       return cats[0].code;
     }
     const approverByMenu = new Map(asRows(proposals.error ? [] : proposals.data).map((row) => [text(row.target_menu_id), text(row.assigned_approver_name)]));
+    const comboCodes = new Set(cats.filter((cat) => cat.groupType === "COMBO_VIRTUAL").map((cat) => cat.code));
+    const linkedItemIds = new Set<string>();
     const grouped = new Map<string, PosCatalogRow>();
     for (const row of asRows(menus.error ? [] : menus.data)) {
       const name = text(row.menu_name_th) || text(row.pos_menu_name);
       const size = text(row.cup_size).toUpperCase() || "R";
       const savedCat = text(row.pos_cat_code);
       const categoryCode = cats.some((cat) => cat.code === savedCat) ? savedCat : pick(`${text(row.menu_category)} ${name}`);
+      const linked = text(row.linked_item_id);
+      if (linked) linkedItemIds.add(linked);
+      if (comboCodes.has(categoryCode)) continue;
       const key = `${categoryCode}:${name}`;
       const current = grouped.get(key) || { key, categoryCode, label: name, shortCode: text(row.menu_code), menuIdR: null, menuIdL: null, itemId: null, unitLabel: "จำนวน", isSizedDrink: false, sizeLabel: "R", isBomPending: false, approverName: "", retailPrice: num(row.retail_price), bindMenuId: null };
+      if (linked && !current.itemId) current.itemId = linked;
       if (size === "L") current.menuIdL = text(row.id);
       else { current.menuIdR = text(row.id); current.sizeLabel = size === "SINGLE" ? "จำนวน" : size; }
       if (size === "R" || size === "L" || size === "16A") current.isSizedDrink = true;
@@ -96,13 +103,18 @@ export async function listPosSlipCatalogAction(brand: string): Promise<FnbAction
     for (const row of asRows(items.error ? [] : items.data)) {
       const category = text(row.item_category);
       const shortCode = text(row.short_code);
+      const itemId = text(row.id);
+      if (linkedItemIds.has(itemId)) continue;
+      if (text(row.closing_count_mode) === "FULL_BOX_PAR_CHECK" || ["VI", "CI", "TI", "CONE"].includes(shortCode)) continue;
+      if (shortCode === "SLEEVE-HOT" || shortCode === "SLEEVE-R") continue;
       if (!["BAKERY_FROZEN", "ICE_CREAM", "MERCHANDISE"].includes(category) && !/^(CJ|SLEEVE|0\.5CF|1CF)/.test(shortCode)) continue;
       const name = text(row.name_th);
       const code = category === "MERCHANDISE" ? findCat(["LUCKY_COLLECTIBLE", "MERCH"], /ของสะสม/) : pick(`${category} ${name} ${shortCode}`);
       const unit = text(row.count_uom) || "ชิ้น";
-      grouped.set(`item:${text(row.id)}`, { key: `item:${text(row.id)}`, categoryCode: code, label: name, shortCode, menuIdR: null, menuIdL: null, itemId: text(row.id), unitLabel: unit, isSizedDrink: false, sizeLabel: unit, isBomPending: false, approverName: "", retailPrice: 0, bindMenuId: null });
+      if (comboCodes.has(code)) continue;
+      grouped.set(`item:${itemId}`, { key: `item:${itemId}`, categoryCode: code, label: name, shortCode, menuIdR: null, menuIdL: null, itemId, unitLabel: unit, isSizedDrink: false, sizeLabel: unit, isBomPending: false, approverName: "", retailPrice: 0, bindMenuId: null });
     }
-    return result({ categories: cats, rows: [...grouped.values()] });
+    return result({ categories: cats.filter((cat) => cat.groupType !== "COMBO_VIRTUAL"), rows: [...grouped.values()] });
   } catch (error) {
     return caught(empty, error, "อ่านหมวดสลิป POS ไม่สำเร็จ");
   }

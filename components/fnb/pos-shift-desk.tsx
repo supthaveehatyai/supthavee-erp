@@ -263,6 +263,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         <input className="h-10 min-w-0 flex-1 rounded-md border px-3 text-base" placeholder="🔍 ค้นหาด่วน (พิมพ์ชื่อเมนูหรือรหัสย่อ)" value={query} onChange={(event) => setQuery(event.target.value)} />
         <button type="button" className="rounded-md bg-[#DC2626] px-3 py-2 text-sm font-semibold text-white" onClick={() => { setProposalPreset({ mode: "NEW_MENU", name: query.trim() }); setProposalOpen(true); }}>➕ เพิ่มเมนู / ไซส์ที่ขาด</button>
       </div>
+      <p className="rounded-md bg-sky-50 px-2 py-1 text-xs text-sky-900">หมายเหตุ: รายการชุดเมนูและชุดเดลิเวอรี เครื่อง POS แตกยอดไปรวมในหมวดน้ำและขนมตามจริงบนสลิปแล้ว</p>
       {query.trim() && !catalog.rows.some((row) => `${row.label} ${row.shortCode}`.toLowerCase().includes(query.toLowerCase())) ? (
         <button type="button" className="w-full rounded-xl bg-[#DC2626] px-3 py-3 text-left text-sm font-semibold text-white" onClick={() => { setProposalPreset({ mode: "NEW_MENU", name: query.trim() }); setProposalOpen(true); }}>➕ ไม่พบ "{query.trim()}" บนหน้าจอ? กดเพิ่มเมนูนี้และคีย์ยอดขายทันที</button>
       ) : null}

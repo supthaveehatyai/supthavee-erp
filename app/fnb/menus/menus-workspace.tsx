@@ -3,13 +3,40 @@
 import { useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
-import { archivePrepBaseAction, copyBrandStarterAction, copyMenuToChatornAction, getBomUsageForecastAction, restorePrepBaseAction, saveMenuAction, saveMenuBomAction, savePrepBaseAction } from "@/lib/actions/fnb-menus";
+import { archivePrepBaseAction, copyBrandStarterAction, copyMenuToChatornAction, getBomUsageForecastAction, restorePrepBaseAction, saveMenuAction, saveMenuBomAction, savePrepBaseAction, updateMenuChannelPricesAction } from "@/lib/actions/fnb-menus";
 import { setPrepBaseAvailabilityAction } from "@/lib/actions/fnb-shortage";
 import { PosAliasPanel } from "@/components/fnb/pos-shift-desk";
 import { MenuProposalBanner, StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
 import { FNB_SCOOP_HINTS, type FnbBomCatalogItem, type FnbBomVarianceRow, type FnbBranchOption, type FnbMenuBomLineRow, type FnbMenuRow, type FnbPrepBaseCost, type FnbPrepBaseRow } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
+
+function money(value: number): string {
+  return `${value.toFixed(2)} ฿`;
+}
+
+function profitTone(profit: number, net: number): string {
+  if (profit < 0) return "font-semibold text-red-700";
+  if (!(net > 0) || profit / net < 0.15) return "font-semibold text-orange-700";
+  return "text-emerald-800";
+}
+
+function ChannelProfit(props: { retail: number; lineman: number | null; grab: number | null; cost: number }) {
+  const storeProfit = props.retail - props.cost;
+  const storePct = props.retail > 0 ? (storeProfit / props.retail) * 100 : 0;
+  const linemanNet = (props.lineman || 0) * 0.75;
+  const linemanMkt = (props.lineman || 0) * (1 - 0.295);
+  const linemanProfit = linemanNet - props.cost;
+  const grabNet = (props.grab || 0) * (1 - 0.321);
+  const grabProfit = grabNet - props.cost;
+  return (
+    <div className="mt-1 space-y-0.5 text-xs text-slate-600">
+      <p>หน้าร้าน: ราคาขาย {money(props.retail)} -&gt; กำไรขั้นต้น {money(storeProfit)} ({storePct.toFixed(1)}%)</p>
+      {props.lineman != null && props.lineman > 0 ? <p className={profitTone(linemanProfit, linemanNet)}>LineMan: หัก GP 25.00% รับสุทธิ {money(linemanNet)} · เรตหักรวม MKT เฉลี่ย 29.5% รับสุทธิ {money(linemanMkt)} · กำไรต่อแก้วหลังหัก GP 25% และต้นทุนวัตถุดิบ = {money(linemanProfit)}</p> : null}
+      {props.grab != null && props.grab > 0 ? <p className={profitTone(grabProfit, grabNet)}>GrabFood: หัก GP 32.10% รับสุทธิ {money(grabNet)} · กำไรต่อแก้วหลังหัก GP และต้นทุนวัตถุดิบ {money(grabProfit)}</p> : null}
+    </div>
+  );
+}
 
 export function MenusWorkspace({
   bases,
@@ -37,6 +64,7 @@ export function MenusWorkspace({
   const [pending, start] = useTransition();
   const [pendingOnly, setPendingOnly] = useState(false);
   const [proposalOpen, setProposalOpen] = useState(false);
+  const [channelPrices, setChannelPrices] = useState<Record<string, { retail: string; lineman: string; grab: string }>>({});
   const branchCode = branches.find((item) => item.brand_code === brand)?.branch_code || branches[0]?.branch_code || "";
   const [editing, setEditing] = useState<string | null>(null);
   const visible = menus.filter((menu) => menu.brand_code === brand);
@@ -177,13 +205,17 @@ export function MenusWorkspace({
             <h2 className="font-semibold">{category}</h2>
             {rows.map((menu) => {
               const cost = menu.theoretical_cost_thb;
-              const margin = canViewCost && cost != null && menu.retail_price > 0 ? ((menu.retail_price - cost) / menu.retail_price) * 100 : null;
+              const draft = channelPrices[menu.id] || { retail: String(menu.retail_price || ""), lineman: menu.lineman_price == null ? "" : String(menu.lineman_price), grab: menu.grab_price == null ? "" : String(menu.grab_price) };
+              const retail = Number(draft.retail) || 0;
+              const lineman = draft.lineman.trim() === "" ? null : Number(draft.lineman);
+              const grab = draft.grab.trim() === "" ? null : Number(draft.grab);
               return (
                 <article key={menu.id} className="rounded-lg border bg-white p-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <p className="font-semibold">{menu.menu_code} · {menu.menu_name_th}{menu.is_bom_pending ? " · 🆕 รอผูกสูตร" : ""}</p>
-                      <p className="text-xs text-slate-500">{menu.cup_size} {menu.temperature} · ราคาขาย {menu.retail_price.toFixed(2)}{canViewCost && cost != null ? ` · ต้นทุนวัตถุดิบ + บรรจุภัณฑ์ต่อแก้ว ${cost.toFixed(2)} ฿ · กำไรขั้นต้นมาตรฐาน ${margin?.toFixed(1)}%` : ""}</p>
+                      <p className="text-xs text-slate-500">{menu.cup_size} {menu.temperature}</p>
+                      {canViewCost && cost != null ? <ChannelProfit retail={retail} lineman={lineman} grab={grab} cost={cost} /> : null}
                     </div>
                     <div className="flex gap-2">
                       <button type="button" className="rounded-md border px-3 py-1 text-sm" onClick={() => setEditing(editing === menu.id ? null : menu.id)}>ปรับสูตร</button>
@@ -195,6 +227,20 @@ export function MenusWorkspace({
                       ) : null}
                     </div>
                   </div>
+                  <form className="mt-2 grid gap-2 md:grid-cols-4" onSubmit={(event) => {
+                    event.preventDefault();
+                    start(async () => {
+                      const saved = await updateMenuChannelPricesAction(menu.id, retail, lineman != null && Number.isFinite(lineman) ? lineman : null, grab != null && Number.isFinite(grab) ? grab : null);
+                      if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกราคาไม่สำเร็จ"); return; }
+                      setChannelPrices((current) => ({ ...current, [menu.id]: draft }));
+                      toast.success("บันทึกราคา 3 ช่องทางแล้ว");
+                    });
+                  }}>
+                    <label className="text-xs">ราคาหน้าร้าน<input className={field} inputMode="decimal" value={draft.retail} onChange={(event) => setChannelPrices((current) => ({ ...current, [menu.id]: { ...draft, retail: event.target.value } }))} /></label>
+                    <label className="text-xs">ราคา LineMan<input className={field} inputMode="decimal" value={draft.lineman} onChange={(event) => setChannelPrices((current) => ({ ...current, [menu.id]: { ...draft, lineman: event.target.value } }))} /></label>
+                    <label className="text-xs">ราคา GrabFood<input className={field} inputMode="decimal" value={draft.grab} onChange={(event) => setChannelPrices((current) => ({ ...current, [menu.id]: { ...draft, grab: event.target.value } }))} /></label>
+                    <button className="h-10 self-end rounded-md bg-slate-900 px-3 text-sm text-white" disabled={pending}>บันทึกราคา</button>
+                  </form>
                   <ul className="mt-2 text-sm text-slate-600">
                     {lines.filter((line) => line.menu_id === menu.id).map((line) => (
                       <li key={line.id}>{line.is_packaging ? "บรรจุภัณฑ์" : line.component_type} {line.prep_base_code ?? catalog.find((item) => item.id === line.item_id)?.short_code ?? line.item_id} {line.usage_qty} {line.usage_uom} · ±{line.line_tolerance_pct}%</li>

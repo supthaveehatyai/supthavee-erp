@@ -17,7 +17,7 @@ type BomLine = {
 };
 
 type ProposalContext = {
-  categories: { code: string; name: string }[];
+  categories: { code: string; name: string; groupType: string }[];
   menus: { id: string; code: string; name: string; size: string; temp: string; category: string; posCat: string; price: number }[];
   lines: (BomLine & { menuId: string })[];
   items: { id: string; code: string; name: string; uom: string }[];
@@ -62,7 +62,7 @@ export async function listStoreMenuProposalContextAction(brand: string, branchCo
     if (!access.ok) return result(empty, access.error);
     const db = schemaAdmin().schema("fnb");
     const [categories, menus, lines, items, bases, employees, me] = await Promise.all([
-      db.from("pos_slip_categories").select("pos_cat_code,display_name_th,sort_order,is_active").eq("brand_code", brand).eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
+      db.from("pos_slip_categories").select("pos_cat_code,display_name_th,sort_order,is_active,category_group_type").eq("brand_code", brand).eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
       db.from("menus").select("id,menu_code,menu_name_th,cup_size,temperature,menu_category,pos_cat_code,retail_price,is_active").eq("brand_code", brand).eq("is_active", true).order("menu_name_th", { ascending: true }).limit(800),
       db.from("menu_bom_lines").select("menu_id,component_type,item_id,prep_base_code,usage_qty,usage_uom,is_packaging").limit(4000),
       db.from("items").select("id,short_code,name_th,recipe_uom,count_uom,is_active").eq("is_active", true).limit(800),
@@ -73,7 +73,7 @@ export async function listStoreMenuProposalContextAction(brand: string, branchCo
     const itemCode = new Map(asRows(items.data).map((row) => [text(row.id), text(row.short_code)]));
     const requesterId = text(me?.id);
     return result({
-      categories: asRows(categories.data).map((row) => ({ code: text(row.pos_cat_code), name: text(row.display_name_th) })),
+      categories: asRows(categories.data).map((row) => ({ code: text(row.pos_cat_code), name: text(row.display_name_th), groupType: text(row.category_group_type) })),
       menus: asRows(menus.data).map((row) => ({
         id: text(row.id),
         code: text(row.menu_code),

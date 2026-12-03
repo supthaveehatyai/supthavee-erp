@@ -11,12 +11,14 @@ function text(value: unknown): string {
 }
 
 export async function POST(request: Request) {
+  let action = "";
+  try {
   const user = await getCurrentAuthUser();
   if (!user) return Response.json({ ok: false, error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
   const body = await request.json().catch(() => null) as Record<string, unknown> | null;
   if (!body) return Response.json({ ok: false, error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 });
   const staffName = (await lookupFnbStaffNickname(user.userId)) || user.displayName || user.email || "พนักงาน";
-  const action = text(body.action);
+  action = text(body.action);
   const branchCode = text(body.branchCode);
   const workDate = text(body.workDate);
   if (!branchCode || !workDate) return Response.json({ ok: false, error: "ไม่พบสาขาหรือวันที่" }, { status: 400 });
@@ -45,12 +47,15 @@ export async function POST(request: Request) {
     })
     : action === "DISPLAY_ITEM_COUNT"
       ? await callFnbRpc("save_single_display_count_instant", {
-        ...common,
+        p_branch_code: branchCode,
+        p_work_date: workDate,
+        p_staff_name: staffName,
+        p_user_id: user.userId,
         p_stage_code: text(body.stageCode) || "OPENING",
-        p_section_key: text(body.sectionKey),
+        p_section_key: text(body.sectionKey) || null,
         p_item_id: text(body.itemId),
         p_location_code: text(body.locationCode) || null,
-        p_counted_qty: Number(body.countedQty) || 0,
+        p_counted_qty: Number.isFinite(Number(body.countedQty)) ? Number(body.countedQty) : 0,
       })
       : action === "SINGLE_WASTE_ITEM"
         ? await (async () => {
@@ -74,8 +79,18 @@ export async function POST(request: Request) {
           })
           : null;
   if (!saved) return Response.json({ ok: false, error: "ไม่รู้จักรายการที่บันทึก" }, { status: 400 });
-  if (saved.error) return Response.json({ ok: false, error: saved.error.message || "บันทึกไม่สำเร็จ" }, { status: 500 });
+  if (saved.error) {
+    const message = saved.error.message || "บันทึกไม่สำเร็จ";
+    return action === "DISPLAY_ITEM_COUNT" ? Response.json({ ok: false, error: message }) : Response.json({ ok: false, error: message }, { status: 500 });
+  }
   const payload = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
-  if (payload.ok === false) return Response.json({ ok: false, error: text(payload.error) || "บันทึกไม่สำเร็จ" }, { status: 400 });
+  if (payload.ok === false) {
+    const message = text(payload.error) || "บันทึกไม่สำเร็จ";
+    return action === "DISPLAY_ITEM_COUNT" ? Response.json({ ok: false, error: message }) : Response.json({ ok: false, error: message }, { status: 400 });
+  }
   return Response.json({ ok: true, staffName, checkedAt: new Date().toISOString(), serverTimeISO: new Date().toISOString() });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "บันทึกไม่สำเร็จ";
+    return action === "DISPLAY_ITEM_COUNT" ? Response.json({ ok: false, error: message }) : Response.json({ ok: false, error: message }, { status: 500 });
+  }
 }
