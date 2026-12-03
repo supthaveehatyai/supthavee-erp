@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
 import { approveOrAgreeBranchRequestAction, confirmLoanReturnReceiptAction, convertLoanToPermanentTransferAction, createBranchStockRequestAction, dispatchBranchRequestAction, listBranchLoanDeskAction, receiveBranchRequestAction, sendLoanReturnAction } from "@/lib/actions/fnb-branch-loans";
+import { listShiftCheckersAction } from "@/lib/actions/fnb-pos-shift";
 
 type Card = Awaited<ReturnType<typeof listBranchLoanDeskAction>>["data"][number];
 type Slot = "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE";
@@ -94,8 +95,8 @@ function LoanCard(props: { row: Card; branch: string; manager: boolean; onDone: 
       {lender && row.governance === "PENDING_QUORUM" ? (
         <div className="flex flex-wrap gap-2">
           <button type="button" className="rounded-md border px-2 py-1" onClick={() => { void approveOrAgreeBranchRequestAction({ requestId: row.id, branchCode: props.branch }).then((saved) => saved.error ? toast.error(saved.error) : (toast.success("ตกลงให้ยืมแล้ว"), props.onDone())); }}>👍 ตกลงให้ยืม</button>
-          <input className="h-10 w-28 rounded-md border px-2" placeholder="user คู่กะ" value={pinUser} onChange={(event) => setPinUser(event.target.value)} />
-          <input className="h-10 w-24 rounded-md border px-2" placeholder="PIN" value={pin} onChange={(event) => setPin(event.target.value)} />
+          <PartnerSelect branch={props.branch} value={pinUser} onChange={setPinUser} />
+          <input className="h-10 w-28 rounded-md border px-2" inputMode="numeric" maxLength={6} placeholder="PIN 6 หลัก" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))} />
           <button type="button" className="rounded-md border px-2 py-1" onClick={() => { void approveOrAgreeBranchRequestAction({ requestId: row.id, branchCode: props.branch, pinUserId: pinUser, pin }).then((saved) => saved.error ? toast.error(saved.error) : (toast.success("คู่กะลงชื่อแล้ว"), props.onDone())); }}>PIN คู่กะ</button>
           {props.manager ? <button type="button" className="rounded-md bg-slate-900 px-2 py-1 text-white" onClick={() => { void approveOrAgreeBranchRequestAction({ requestId: row.id, branchCode: props.branch }).then((saved) => saved.error ? toast.error(saved.error) : (toast.success("อนุมัติแล้ว"), props.onDone())); }}>🛡️ ผู้จัดการ/ผู้บริหารกดอนุมัติ</button> : null}
         </div>
@@ -111,6 +112,17 @@ function LoanCard(props: { row: Card; branch: string; manager: boolean; onDone: 
         </div>
       ) : null}
     </article>
+  );
+}
+
+function PartnerSelect(props: { branch: string; value: string; onChange: (id: string) => void }) {
+  const [rows, setRows] = useState<{ id: string; name: string; userId: string }[]>([]);
+  useEffect(() => { void listShiftCheckersAction(props.branch, "").then((loaded) => setRows(loaded.data)); }, [props.branch]);
+  return (
+    <select className="h-10 min-w-40 rounded-md border px-2" value={props.value} onChange={(event) => props.onChange(event.target.value)}>
+      <option value="">เลือกเพื่อนพนักงานในสาขา</option>
+      {rows.map((row) => <option key={row.id} value={row.userId || row.id}>{row.name}</option>)}
+    </select>
   );
 }
 

@@ -39,7 +39,22 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
   const [uomItem, setUomItem] = useState<string>("");
   const [quickUom, setQuickUom] = useState(false);
   const [skippedUom, setSkippedUom] = useState<Record<string, boolean>>({});
+  const [pulled, setPulled] = useState<Record<string, { qty: number; zone: string }>>({});
   useEffect(() => blockWindowFileDrop(), []);
+  function releaseMoved(itemId: string, detail?: { qty: number; fromLocationCode: string; toLocationCode: string }) {
+    const zones = desk.zones;
+    const source = zones.find((row) => row.mapped === detail?.fromLocationCode);
+    setLines((current) => {
+      const next = { ...current };
+      for (const row of zones) delete next[`${row.code}:${itemId}`];
+      return next;
+    });
+    if (typeof window !== "undefined") {
+      for (const row of zones) window.localStorage.removeItem(draftKey(props.branch, props.workDate, row.code, itemId));
+    }
+    if (source && detail) setPulled((current) => ({ ...current, [`${source.code}:${itemId}`]: { qty: detail.qty, zone: source.code } }));
+    reload();
+  }
   function reload() {
     void listZoneCountDeskAction(props.branch, props.workDate).then((loaded) => {
       setDesk(loaded.data);
@@ -135,7 +150,7 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
   }
   return (
     <section className="space-y-3">
-      <WarehouseToBackroomButton branch={props.branch} brand={props.brand} actorSource={props.actorSource || "desktop"} items={desk.items.map((item) => ({ id: item.id, code: item.code, name: item.name, uom: item.countUom }))} />
+      <WarehouseToBackroomButton branch={props.branch} brand={props.brand} actorSource={props.actorSource || "desktop"} items={desk.items.map((item) => ({ id: item.id, code: item.code, name: item.name, uom: item.countUom }))} onMoved={releaseMoved} />
       <div className="flex flex-wrap gap-2">
         {desk.zones.map((row, index) => {
           const done = desk.saved.filter((item) => item.zone === row.code).length;
@@ -185,7 +200,7 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
                   ))}
                   <button type="button" className="text-sm text-[var(--fnb-brand)]" onClick={() => setRows(item.id, [...entry, { qty: "", label: item.countUom, multiplier: 1 }])}>+ เพิ่มหน่วยย่อย</button>
                   {showOpen ? <label className="block text-xs">น้ำหนักแพ็คเปิดค้าง (g/ml)<input className="mt-1 h-10 w-28 rounded-md border px-2 text-base" type="text" inputMode="decimal" value={openOf(item.id)} onChange={(event) => { setOpenG((current) => ({ ...current, [cellKey(item.id)]: event.target.value })); window.localStorage.setItem(openKey(props.branch, props.workDate, zone, item.id), event.target.value); }} /></label> : null}
-                  <p className="rounded-md bg-sky-50 px-2 py-1 text-sm text-sky-950">รวมยอดในคลังนี้: {entry.filter((row) => Number(row.qty) > 0).map((row) => `${row.qty} ${row.label}`).join(" + ") || "0"} = {total} {item.countUom}</p>
+                  <p className="rounded-md bg-sky-50 px-2 py-1 text-sm text-sky-950">รวมยอดในคลังนี้: {entry.filter((row) => Number(row.qty) > 0).map((row) => `${row.qty} ${row.label}`).join(" + ") || "0"} = {Math.max(0, total - (pulled[`${zone}:${item.id}`]?.qty || 0))} {item.countUom}{pulled[`${zone}:${item.id}`] ? ` (หักย้ายออก ${pulled[`${zone}:${item.id}`].qty})` : ""}</p>
                   <button type="button" className="text-xs underline" onClick={() => setLotOpen((current) => ({ ...current, [cellKey(item.id)]: !current[cellKey(item.id)] }))}>{lotOpen[cellKey(item.id)] ? "หุบวันหมดอายุ" : "📅 กางระบุวันผลิตจีน (MFD) / วันหมดอายุ (EXP)"}</button>
                   {lotOpen[cellKey(item.id)] ? <MfdExpiryLotEditor lots={lotsOf(item.id).length ? lotsOf(item.id) : [emptyExpiryLot()]} countUom={item.countUom} expectedQty={total} onChange={(next) => { setLots((current) => ({ ...current, [cellKey(item.id)]: next })); window.localStorage.setItem(lotsKey(props.branch, props.workDate, zone, item.id), JSON.stringify(next)); }} /> : null}
                   {total > 0 && lotQty < total ? <p className="text-sm font-semibold text-red-700">🔴 ข้อมูลวันหมดอายุยังไม่ครบ</p> : null}

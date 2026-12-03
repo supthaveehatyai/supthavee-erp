@@ -231,7 +231,7 @@ export function InventoryWorkspace({
         </div>
       </div>
       <PinnedLoanBanner brand={brand} branchCode={branch} actorSource="desktop" isManagerOrAdmin={canAudit} />
-      <WarehouseToBackroomButton branch={branch} brand={brand} actorSource="desktop" items={items.map((item) => ({ id: item.id, code: item.short_code, name: item.name_th, uom: item.count_uom }))} />
+      <WarehouseToBackroomButton branch={branch} brand={brand} actorSource="desktop" items={items.map((item) => ({ id: item.id, code: item.short_code, name: item.name_th, uom: item.count_uom }))} onMoved={() => setAuditTick((value) => value + 1)} />
       {message ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{message}</p> : null}
       <FnbStockCardSheet open={sheetOpen} onOpenChange={setSheetOpen} branch={branch} itemId={cardItem} category={items.find((item) => item.id === cardItem)?.item_category || overview?.items.find((item) => item.item_id === cardItem)?.item_category || ""} zones={zones} fromDate={ledgerFrom} toDate={ledgerTo} />
       {tab === "work" && lens === "executive" ? <ExecutiveOverview overview={overview} zones={zones} zoneRows={zoneRows} showCost={showCost} canAudit={canAudit} fromDate={ledgerFrom} toDate={ledgerTo} onDates={(from, to) => { setLedgerFrom(from); setLedgerTo(to); }} onOpen={(itemId) => { setCardItem(itemId); setSheetOpen(true); }} onAudited={() => setAuditTick((value) => value + 1)} /> : null}

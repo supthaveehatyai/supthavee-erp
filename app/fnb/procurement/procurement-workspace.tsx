@@ -181,6 +181,7 @@ export function ManualReceive({
   actorSource = "desktop",
   setMessage,
   branchCode = "",
+  onSwitchToInternalMove,
 }: {
   branches: FnbBranchOption[];
   items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean })[];
@@ -189,6 +190,7 @@ export function ManualReceive({
   actorSource?: "desktop" | "liff";
   setMessage?: (message: string) => void;
   branchCode?: string;
+  onSwitchToInternalMove?: () => void;
 }) {
   const blankLine = { item_id: items[0]?.id ?? "", qty: "", uom: items[0]?.default_purchase_uom ?? "", mode: "WEIGHT" as "WEIGHT" | "PIECE", pieces: "", grams: "", gramUnit: "kg" as "g" | "kg", lots: [] as ExpiryLotDraft[], storeSlot: "BACKROOM" as "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE", split: false, splitQty: "", splitSlot: "WAREHOUSE" as "BACKROOM" | "WAREHOUSE" };
   const [lines, setLines] = useState([blankLine]);
@@ -273,6 +275,8 @@ export function ManualReceive({
           })),
         };
       })));
+      form.set("receiving_branch_code", receiveBranch || branchCode || branches[0]?.branch_code || "");
+      form.set("target_location_code", location);
       setBusy(true);
       start(async () => {
         const saved = await submitBlindGoodsReceiptAction(form);
@@ -281,6 +285,12 @@ export function ManualReceive({
         else { clearSectionDraft(receiveBranch, draftDay, "GOODS_RECEIPT"); toast.success(`รับของ ${saved.data.gr_no} เข้าคลังแล้ว`); setMessage?.(`รับของ ${saved.data.gr_no} แล้ว`); }
       });
     }}>
+      {actorSource === "liff" ? (
+        <div className="space-y-2 rounded-lg bg-sky-100 px-3 py-2 text-sm text-sky-950">
+          <p>🚛 หน้านี้สำหรับรับสินค้าที่มาส่งใหม่เข้าสาขา (จากรถขนส่ง / ซัพพลายเออร์) — หากต้องการเบิกย้ายของที่มีอยู่แล้วในร้าน (เช่น ชั้น 2 -&gt; หลังร้าน หรือ หลังร้าน -&gt; เติมตู้โชว์หน้าร้าน) กดปุ่มด้านล่าง</p>
+          {onSwitchToInternalMove ? <button type="button" className="rounded-lg bg-sky-800 px-3 py-2 text-sm font-semibold text-white" onClick={onSwitchToInternalMove}>ไปหน้าเบิกย้ายคลังในร้าน</button> : null}
+        </div>
+      ) : null}
       <h2 className="font-semibold">รับวัตถุดิบเข้าด่วน</h2>
       <div className="grid gap-2 md:grid-cols-2">
         <select className={field} name="receiving_branch_code" value={receiveBranch} disabled={branches.length <= 1} onChange={(event) => setReceiveBranch(event.target.value)}>{branches.map((branch) => <option key={branch.branch_code} value={branch.branch_code}>{branch.branch_code} {branch.branch_name_th}</option>)}</select>

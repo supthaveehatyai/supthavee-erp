@@ -125,7 +125,7 @@ export async function createBranchStockRequestAction(input: { brand: string; fro
     const [from, to, item] = await Promise.all([
       db.from("branches").select("brand_code,legal_entity_id").eq("branch_code", input.fromBranch).maybeSingle(),
       db.from("branches").select("brand_code,legal_entity_id").eq("branch_code", input.toBranch).maybeSingle(),
-      db.from("items").select("id,short_code,name_th,count_uom,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,allow_direct_front_receive").eq("id", input.itemId).maybeSingle(),
+      db.from("items").select("id,short_code,name_th,count_uom,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,recipe_per_count_uom,allow_direct_front_receive").eq("id", input.itemId).maybeSingle(),
     ]);
     const fromRow = from.data as Record<string, unknown> | null;
     const toRow = to.data as Record<string, unknown> | null;
@@ -148,7 +148,7 @@ export async function createBranchStockRequestAction(input: { brand: string; fro
       requested_qty: input.qty,
       count_uom: catchWeight ? (text(itemRow.piece_uom_label) || "ลูก") : (text(itemRow.count_uom) || "ชิ้น"),
       is_catch_weight_piece: catchWeight,
-      uom_to_recipe_factor: catchWeight ? (num(itemRow.avg_gross_grams_per_piece) || 110) : 1,
+      uom_to_recipe_factor: catchWeight ? (num(itemRow.avg_gross_grams_per_piece) || 110) : (num(itemRow.recipe_per_count_uom) || 1),
       note: input.note,
       status: "REQUESTED",
       governance_status: "PENDING_QUORUM",
@@ -174,11 +174,19 @@ export async function approveOrAgreeBranchRequestAction(input: { requestId: stri
     let userId = access.userId;
     let name = access.displayActorName;
     if (input.pinUserId && input.pinUserId !== access.userId) {
-      const profile = await schemaAdmin().from("user_profiles").select("pin_code,full_name").eq("id", input.pinUserId).maybeSingle();
+      const token = text(input.pinUserId);
+      const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token);
+      if (!uuid) return result(blank, "เลือกชื่อเพื่อนพนักงานในสาขา");
+      const byEmployee = asRows((await db.from("employees").select("id,nickname,full_name_th,user_id,employment_status,is_active").eq("id", token).limit(1)).data)[0];
+      const employee = byEmployee || asRows((await db.from("employees").select("id,nickname,full_name_th,user_id,employment_status,is_active").eq("user_id", token).limit(1)).data)[0];
+      if (!employee || text(employee.employment_status) !== "ACTIVE" || employee.is_active === false) return result(blank, "ไม่พบพนักงานที่ใช้งานอยู่");
+      const profileId = text(employee.user_id);
+      if (!profileId) return result(blank, "พนักงานคนนี้ยังไม่ผูกบัญชีสำหรับตรวจ PIN");
+      const profile = await schemaAdmin().from("user_profiles").select("pin_code,full_name").eq("id", profileId).maybeSingle();
       const pin = text((profile.data as { pin_code?: string } | null)?.pin_code);
       if (!pin || pin !== text(input.pin)) return result(blank, "รหัส PIN ไม่ถูกต้อง");
-      userId = input.pinUserId;
-      name = text((profile.data as { full_name?: string } | null)?.full_name) || "คู่กะ";
+      userId = profileId;
+      name = text(employee.nickname) || text(employee.full_name_th) || text((profile.data as { full_name?: string } | null)?.full_name) || "คู่กะ";
     }
     const manager = access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits;
     const roster = asRows((await db.from("shift_crew_rosters").select("crew_members_json").eq("branch_code", text(request.from_branch_code)).eq("work_date", todayBangkok()).limit(4)).data);

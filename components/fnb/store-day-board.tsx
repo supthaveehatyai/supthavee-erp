@@ -549,7 +549,8 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
           workDate={props.workDate}
           actorSource={props.actorSource}
           brandLock={brandLock}
-          fromCode={warehouse?.locationCode || back.locationCode}
+          fromCode={back.locationCode}
+          warehouseCode={warehouse?.locationCode || ""}
           toCode={front.locationCode}
           onDone={reload}
         />
@@ -571,12 +572,15 @@ function ShowcaseMoveForm(props: {
   actorSource: "desktop" | "liff";
   brandLock: string;
   fromCode: string;
+  warehouseCode: string;
   toCode: string;
   onDone: () => void;
 }) {
   const [qty, setQty] = useState<Record<string, number>>({});
   const [moves, setMoves] = useState<FnbShowcaseMove[]>([]);
   const [busy, setBusy] = useState(false);
+  const [source, setSource] = useState<"back" | "warehouse">("back");
+  const fromCode = source === "warehouse" && props.warehouseCode ? props.warehouseCode : props.fromCode;
   function reloadMoves() {
     void listShowcaseMovesAction(props.branch, props.workDate, props.actorSource, props.brandLock).then((listed) => setMoves(listed.data));
   }
@@ -588,6 +592,10 @@ function ShowcaseMoveForm(props: {
   }
   return (
     <div className="space-y-3">
+      <div className="flex flex-wrap gap-2 text-sm">
+        <button type="button" className={`rounded-full px-3 py-1 ${source === "back" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setSource("back")}>📦 2. คลังหลังร้าน</button>
+        <button type="button" className={`rounded-full px-3 py-1 ${source === "warehouse" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} disabled={!props.warehouseCode} onClick={() => setSource("warehouse")}>🏢 3. ชั้น 2 / โกดัง</button>
+      </div>
       {SHOWCASE_GROUPS.map((group) => {
         const rows = props.items.filter((item) => group.categories.includes(item.item_category || ""));
         if (rows.length === 0) return null;
@@ -612,7 +620,7 @@ function ShowcaseMoveForm(props: {
         void saveShowcaseRestockBatchAction({
           branchCode: props.branch,
           workDate: props.workDate,
-          fromLocationCode: props.fromCode,
+          fromLocationCode: fromCode,
           toLocationCode: props.toCode,
           actorSource: props.actorSource,
           brandLock: props.brandLock,
