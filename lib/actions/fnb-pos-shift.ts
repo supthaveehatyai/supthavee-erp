@@ -120,40 +120,39 @@ export async function listPosSlipCatalogAction(brand: string): Promise<FnbAction
   }
 }
 
-export async function loadMorningShiftFiguresAction(branchCode: string, workDate: string): Promise<FnbActionResult<{ verified: boolean; status: string; orderCount: number; gross: number; discount: number; net: number; cash: number; qr: number; lineman: number; grab: number; webapp: number; drawerBaseline: number; openingFloat: number; lines: { key: string; qtyR: number; qtyL: number }[] }>> {
-  const empty = { verified: false, status: "", orderCount: 0, gross: 0, discount: 0, net: 0, cash: 0, qr: 0, lineman: 0, grab: 0, webapp: 0, drawerBaseline: 0, openingFloat: 0, lines: [] as { key: string; qtyR: number; qtyL: number }[] };
+export async function loadMorningShiftFiguresAction(branchCode: string, workDate: string): Promise<FnbActionResult<{ hasMorning: boolean; verified: boolean; verificationStatus: string; orderCount: number; gross: number; discount: number; net: number; cash: number; qr: number; lineman: number; grab: number; webapp: number; drawerBaseline: number; morningCashInDrawer: number; openingFloat: number; lines: { key: string; qtyR: number; qtyL: number }[] }>> {
+  const empty = { hasMorning: false, verified: false, verificationStatus: "", orderCount: 0, gross: 0, discount: 0, net: 0, cash: 0, qr: 0, lineman: 0, grab: 0, webapp: 0, drawerBaseline: 0, morningCashInDrawer: 0, openingFloat: 0, lines: [] as { key: string; qtyR: number; qtyL: number }[] };
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result(empty, access.error);
-    const row = await schemaAdmin().schema("fnb").from("shift_closings").select("verification_status,order_count,gross_sales,discount_total,net_sales_inc_vat,cash_pos_amount,qr_amount,lineman_gross_amount,grab_gross_amount,webapp_amount,handover_counted_drawer_cash,actual_drawer_total_cash,drawer_total_cash_counted,opening_float_amount,full_day_raw_snapshot_json").eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", "MORNING").limit(1);
+    const row = await schemaAdmin().schema("fnb").from("shift_closings").select("verification_status,order_count,gross_sales,discount_total,net_sales_inc_vat,cash_pos_amount,qr_amount,lineman_gross_amount,grab_gross_amount,webapp_amount,opening_float_amount,handover_counted_drawer_cash,actual_drawer_total_cash,drawer_total_cash_counted,handover_status,handover_accepted_by_name,maker_name,staff_name,full_day_raw_snapshot_json").eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", "MORNING").limit(1);
     const morning = asRows(row.data)[0];
     if (!morning) return result(empty);
     const morningStatus = text(morning.verification_status);
-    const openingFloat = num(morning.opening_float_amount) || 1200;
-    const cash = num(morning.cash_pos_amount);
-    const composed = Math.round((openingFloat + cash) * 100) / 100;
-    const countedHandover = num(morning.handover_counted_drawer_cash);
-    const drawerBaseline = countedHandover > 0
-      ? countedHandover
-      : Math.max(composed, num(morning.actual_drawer_total_cash), num(morning.drawer_total_cash_counted));
-    const keyed = cash > 0 || num(morning.net_sales_inc_vat) > 0 || num(morning.gross_sales) > 0 || drawerBaseline > openingFloat;
-    const ready = keyed || morningStatus === "PENDING_CO_WORKER" || morningStatus === "VERIFIED_BY_CO_WORKER" || morningStatus === "PENDING_MANAGER_SOLO";
-    if (!ready) return result({ ...empty, status: morningStatus, drawerBaseline, openingFloat });
+    const floatAmt = num(morning.opening_float_amount) > 0 ? num(morning.opening_float_amount) : 1200;
+    const drawerBaseline = num(morning.handover_counted_drawer_cash) > 0
+      ? num(morning.handover_counted_drawer_cash)
+      : (num(morning.actual_drawer_total_cash) || num(morning.drawer_total_cash_counted) || (floatAmt + num(morning.cash_pos_amount)));
+    const morningCashInDrawer = Math.max(0, Math.round((drawerBaseline - floatAmt) * 100) / 100);
+    const hasData = num(morning.order_count) > 0 || num(morning.gross_sales) > 0 || num(morning.net_sales_inc_vat) > 0 || num(morning.cash_pos_amount) > 0 || num(morning.qr_amount) > 0 || num(morning.lineman_gross_amount) > 0 || num(morning.grab_gross_amount) > 0 || num(morning.webapp_amount) > 0 || drawerBaseline > 0 || ["PENDING_CO_WORKER", "VERIFIED_BY_CO_WORKER", "PENDING_MANAGER_SOLO", "RETURNED_FOR_EDIT", "REJECTED_NEEDS_FIX"].includes(morningStatus);
+    if (!hasData) return result(empty);
     const snapshot = morning.full_day_raw_snapshot_json && typeof morning.full_day_raw_snapshot_json === "object" ? morning.full_day_raw_snapshot_json as { lines?: { key?: string; qtyR?: number; qtyL?: number }[] } : {};
     return result({
-      verified: true,
-      status: morningStatus,
+      hasMorning: true,
+      verified: morningStatus === "VERIFIED_BY_CO_WORKER" || morningStatus === "PENDING_MANAGER_SOLO",
+      verificationStatus: morningStatus,
       orderCount: num(morning.order_count),
       gross: num(morning.gross_sales),
       discount: num(morning.discount_total),
       net: num(morning.net_sales_inc_vat),
-      cash,
+      cash: num(morning.cash_pos_amount),
       qr: num(morning.qr_amount),
       lineman: num(morning.lineman_gross_amount),
       grab: num(morning.grab_gross_amount),
       webapp: num(morning.webapp_amount),
       drawerBaseline,
-      openingFloat,
+      morningCashInDrawer,
+      openingFloat: floatAmt,
       lines: Array.isArray(snapshot.lines) ? snapshot.lines.map((line) => ({ key: text(line.key), qtyR: num(line.qtyR), qtyL: num(line.qtyL) })) : [],
     });
   } catch (error) {
@@ -209,9 +208,9 @@ export async function submitPosShiftAction(input: {
     });
     if (blocked) return result({ ok: false }, blocked);
     const morningPack = input.shiftType === "AFTERNOON" ? (await loadMorningShiftFiguresAction(input.branchCode, workDate)).data : null;
-    const morning = input.periodScope === "FULL_DAY" ? morningPack : null;
-    const net = (value: number, morningValue: number) => Math.max(0, Math.round((value - (morning?.verified ? morningValue : 0)) * 100) / 100);
-    const orderCount = morning?.verified ? Math.max(0, input.orderCount - morning.orderCount) : input.orderCount;
+    const morning = input.periodScope === "FULL_DAY" && morningPack?.hasMorning ? morningPack : null;
+    const net = (value: number, morningValue: number) => Math.max(0, Math.round((value - (morning ? morningValue : 0)) * 100) / 100);
+    const orderCount = morning ? Math.max(0, input.orderCount - morning.orderCount) : input.orderCount;
     const gross = net(input.grossSales, morning?.gross || 0);
     const discount = net(input.freeBillDiscount + input.instantDiscount + input.onlineDiscount + input.deliveryGap, morning?.discount || 0);
     const sales = net(input.netSales, morning?.net || 0);
@@ -240,6 +239,8 @@ export async function submitPosShiftAction(input: {
     const preListed = await db.from("shift_closings").select("id,status,verification_status,report_attachments_json").eq("branch_code", input.branchCode).eq("work_date", workDate).eq("shift_type", input.shiftType).limit(1);
     const preExisting = asRows(preListed.data)[0];
     const preExistingId = text(preExisting?.id);
+    const priorStatus = text(preExisting?.verification_status) || text(preExisting?.status);
+    const reopenEdit = ["DRAFT", "RETURNED_FOR_EDIT", "REJECTED_NEEDS_FIX"].includes(priorStatus);
     const maker = input.makerEmployeeId ? asRows((await db.from("employees").select("id,nickname,full_name_th").eq("id", input.makerEmployeeId).limit(1)).data)[0] : null;
     const resolvedStaffName = text(maker?.nickname) || text(maker?.full_name_th) || input.staffName || access.displayActorName;
     const mappedDepositChannel = input.shiftType === "MORNING"
@@ -279,7 +280,7 @@ export async function submitPosShiftAction(input: {
       ...(preExistingId ? {
         p_is_edit: true,
         p_edit_reason: input.cashReason?.trim() || "บันทึกปรับปรุงข้อมูลปิดกะก่อนยืนยัน",
-        p_is_super_admin: text(preExisting?.verification_status) !== "VERIFIED_BY_CO_WORKER" ? true : access.ctx.isSuperAdmin,
+        p_is_super_admin: reopenEdit ? true : (text(preExisting?.verification_status) !== "VERIFIED_BY_CO_WORKER" ? true : access.ctx.isSuperAdmin),
         p_actor_user_id: access.userId,
         p_seven_eleven_deposit_amount: mappedDepositChannel === "SEVEN_ELEVEN_EOD" ? eodDepositCash : 0,
         p_seven_eleven_slip_url: input.shiftType === "AFTERNOON" ? (input.photos.seven[0] || null) : null,
@@ -287,7 +288,7 @@ export async function submitPosShiftAction(input: {
     });
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกปิดกะไม่สำเร็จ");
     const rpcBody = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
-    if (rpcBody.ok === false) return result({ ok: false }, text(rpcBody.error) || text(rpcBody.message) || "บันทึกปิดกะไม่สำเร็จ กรุณาตรวจสอบยอดเงินสดในเก๊ะและสาเหตุส่วนต่าง");
+    if (rpcBody.ok === false) return result({ ok: false }, text(rpcBody.error) || text(rpcBody.message) || "บันทึกปิดกะไม่สำเร็จ");
     if (rpcBody.mode === "PENDING_APPROVAL") return result({ ok: true });
     const existingAfter = await db.from("shift_closings").select("id,report_attachments_json").eq("branch_code", input.branchCode).eq("work_date", workDate).eq("shift_type", input.shiftType).limit(1);
     const attachmentRow = asRows(existingAfter.data)[0] || preExisting;
@@ -326,11 +327,14 @@ export async function submitPosShiftAction(input: {
         morning_sender_employee_id: input.makerEmployeeId || null,
       } : {}),
       ...(input.shiftType === "AFTERNOON" && Number.isFinite(actualDrawer) ? {
+        pos_slip_mode: input.periodScope === "FULL_DAY" ? "CUMULATIVE_FULL_DAY" : "SHIFT_ONLY",
         opening_float_amount: float,
+        expected_drawer_cash: Math.round((drawerBaseline + cash) * 100) / 100,
+        drawer_baseline_from_morning: drawerBaseline,
+        morning_cash_brought_forward: Math.max(0, Math.round((drawerBaseline - float) * 100) / 100),
         actual_drawer_total_cash: actualDrawer,
         drawer_total_cash_counted: actualDrawer,
         cash_counted_amount: salesCash,
-        drawer_baseline_from_morning: drawerBaseline,
         total_cash_for_eod_deposit: eodDepositCash,
         deposit_channel: mappedDepositChannel,
         seven_eleven_deposit_amount: mappedDepositChannel === "SEVEN_ELEVEN_EOD" ? eodDepositCash : 0,
@@ -389,18 +393,51 @@ async function signedShots(value: unknown): Promise<{ url: string; previewUrl: s
   return Promise.all(list.map(async (url) => ({ url, previewUrl: await signFnbOperationsPhoto(url) })));
 }
 
-export async function loadCurrentShiftDeskAction(branchCode: string, workDate: string, shiftType: string): Promise<FnbActionResult<{ id: string; status: string; makerName: string; makerEmployeeId: string; checkerName: string; checkerMethod: string; net: number; keyed: number; footer: number; photos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[]; lineman: { url: string; previewUrl: string }[]; grab: { url: string; previewUrl: string }[]; seven: { url: string; previewUrl: string }[] }; supplemental: { slot: string; url: string; previewUrl: string; reason: string; addedBy: string; addedAt: string }[] } | null>> {
+export async function loadCurrentShiftDeskAction(branchCode: string, workDate: string, shiftType: string): Promise<FnbActionResult<{ id: string; status: string; makerName: string; makerEmployeeId: string; checkerName: string; checkerMethod: string; net: number; keyed: number; footer: number; photos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[]; lineman: { url: string; previewUrl: string }[]; grab: { url: string; previewUrl: string }[]; seven: { url: string; previewUrl: string }[] }; supplemental: { slot: string; url: string; previewUrl: string; reason: string; addedBy: string; addedAt: string }[]; draft: { periodScope: "SHIFT_ONLY" | "FULL_DAY"; orders: string; gross: string; free: string; instant: string; online: string; gap: string; net: string; cash: string; qr: string; lineman: string; grab: string; webapp: string; reason: string; footer: string; actualDrawer: string; depositChannel: string; lines: { key: string; qtyR: number; qtyL: number }[] } | null } | null>> {
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result(null, access.error);
-    const listed = await schemaAdmin().schema("fnb").from("shift_closings").select("id,verification_status,maker_name,maker_employee_id,checker_name,checker_method,net_sales_inc_vat,keyed_menu_total_qty,pos_slip_footer_total_qty,slip_image_urls,pos_menu_slip_urls,lineman_report_urls,grab_report_urls,seven_eleven_slip_url,report_attachments_json").eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", shiftType).limit(1);
+    const listed = await schemaAdmin().schema("fnb").from("shift_closings").select("id,verification_status,maker_name,maker_employee_id,checker_name,checker_method,net_sales_inc_vat,keyed_menu_total_qty,pos_slip_footer_total_qty,slip_image_urls,pos_menu_slip_urls,lineman_report_urls,grab_report_urls,seven_eleven_slip_url,report_attachments_json,full_day_raw_snapshot_json").eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", shiftType).limit(1);
     const row = asRows(listed.data)[0];
     if (!row) return result(null);
+    const status = text(row.verification_status);
+    const editable = status === "DRAFT" || status === "RETURNED_FOR_EDIT" || status === "REJECTED_NEEDS_FIX";
+    const snap = row.full_day_raw_snapshot_json && typeof row.full_day_raw_snapshot_json === "object" ? row.full_day_raw_snapshot_json as Record<string, unknown> : null;
+    const raw = snap?.raw && typeof snap.raw === "object" ? snap.raw as Record<string, unknown> : null;
+    const show = (value: unknown) => {
+      if (value == null || value === "") return "";
+      const amount = Number(value);
+      return Number.isFinite(amount) ? String(amount) : "";
+    };
+    const rawLines = Array.isArray(raw?.lines) ? raw.lines : [];
+    const draft = editable && raw ? {
+      periodScope: text(raw.periodScope) === "FULL_DAY" ? "FULL_DAY" as const : "SHIFT_ONLY" as const,
+      orders: show(raw.orderCount),
+      gross: show(raw.grossSales),
+      free: show(raw.freeBillDiscount),
+      instant: show(raw.instantDiscount),
+      online: show(raw.onlineDiscount),
+      gap: show(raw.deliveryGap),
+      net: show(raw.netSales),
+      cash: show(raw.cashPos),
+      qr: show(raw.qr),
+      lineman: show(raw.lineman),
+      grab: show(raw.grab),
+      webapp: show(raw.webapp),
+      reason: text(raw.cashReason),
+      footer: show(raw.footerQty),
+      actualDrawer: show(raw.actualDrawer),
+      depositChannel: text(raw.depositChannel),
+      lines: rawLines.map((line) => {
+        const rec = line && typeof line === "object" ? line as Record<string, unknown> : {};
+        return { key: text(rec.key), qtyR: num(rec.qtyR), qtyL: num(rec.qtyL) };
+      }).filter((line) => line.key),
+    } : null;
     const attachments = row.report_attachments_json && typeof row.report_attachments_json === "object" ? row.report_attachments_json as { lineman?: unknown; grab?: unknown; supplemental?: unknown } : {};
     const extras = Array.isArray(attachments.supplemental) ? attachments.supplemental : [];
     return result({
       id: text(row.id),
-      status: text(row.verification_status),
+      status,
       makerName: text(row.maker_name),
       makerEmployeeId: text(row.maker_employee_id),
       checkerName: text(row.checker_name),
@@ -420,6 +457,7 @@ export async function loadCurrentShiftDeskAction(branchCode: string, workDate: s
         const url = text(rec.url);
         return { slot: text(rec.slot), url, previewUrl: url ? await signFnbOperationsPhoto(url) : "", reason: text(rec.reason), addedBy: text(rec.addedBy), addedAt: text(rec.addedAt) };
       })),
+      draft,
     });
   } catch (error) {
     return caught(null, error, "อ่านสถานะกะไม่สำเร็จ");
