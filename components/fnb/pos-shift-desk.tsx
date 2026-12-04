@@ -87,10 +87,24 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
     return sum + Math.max(0, number(qty[row.key]?.r || "") - (prior?.qtyR || 0)) + Math.max(0, number(qty[row.key]?.l || "") - (prior?.qtyL || 0));
   }, 0), [catalog.rows, fullDay, morning, qty]);
   const actualDrawer = Number(drawer) || 0;
+  const snapshotBaseline = morningClose && morningClose.handoverCounted > 0 ? morningClose.handoverCounted : (morningClose?.actualDrawer || morningClose?.drawerTotal || 0);
   const drawerBaseline = props.shiftType === "AFTERNOON"
-    ? (morningClose && morningClose.handoverCounted > 0 ? morningClose.handoverCounted : (morningClose?.actualDrawer || morningClose?.drawerTotal || float))
+    ? (morning && morning.drawerBaseline > 0 ? morning.drawerBaseline : (snapshotBaseline > 0 ? snapshotBaseline : float))
     : float;
+  const morningFloat = morning && morning.openingFloat > 0 ? morning.openingFloat : float;
+  const morningCash = morning?.cash || 0;
   const expectedDrawer = drawerBaseline + cashNet;
+  const slipCash = number(money.cash);
+  const expectedNet = Math.round((number(money.gross) - number(money.free) - number(money.instant) - number(money.online) - number(money.gap)) * 100) / 100;
+  const netGap = Math.round((number(money.net) - expectedNet) * 100) / 100;
+  const hasSatang = (value: string) => {
+    const amount = Number(value);
+    return value.trim() !== "" && Number.isFinite(amount) && Math.abs(amount - Math.round(amount)) > 0.001;
+  };
+  const channelSatang = !netBlank && tenders + 0.5 < netSales && (hasSatang(money.lineman) || hasSatang(money.grab));
+  const mixedSlip = props.shiftType === "AFTERNOON" && scope === "SHIFT_ONLY" && number(money.gross) > 0 && number(money.net) > number(money.gross);
+  const morningAwaiting = props.shiftType === "AFTERNOON" && morning?.verified === true && morning.status !== "VERIFIED_BY_CO_WORKER" && morning.status !== "PENDING_MANAGER_SOLO";
+  const baht = (value: number) => `${value.toLocaleString()} ฿`;
   const cashDiff = drawer.trim() === "" ? 0 : actualDrawer - expectedDrawer;
   const depositCash = Math.max(0, actualDrawer - float);
   async function submit(mode: "PENDING_CO_WORKER" | "PENDING_MANAGER_SOLO") {
@@ -192,7 +206,9 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
           <button type="button" className={`rounded-full px-3 py-1 text-sm ${scope === "FULL_DAY" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setScope("FULL_DAY")}>📊 สลิปยอดรวมทั้งวัน (00:00–23:59)</button>
         </div>
       ) : null}
-      {scope === "FULL_DAY" ? <p className="text-sm text-sky-900">{morning?.verified ? `ยอดทั้งวัน − กะเช้า = ยอดสุทธิกะบ่าย (หักยอดสุทธิกะเช้า ${morning.net.toLocaleString()} บาท)` : "กะเช้ายังไม่ถูกตรวจอนุมัติ จึงยังไม่หักออก"}</p> : null}
+      {morningAwaiting ? <p className="rounded-md bg-orange-100 px-2 py-1 text-sm font-semibold text-orange-950">กะเช้ายอดเงินสดคีย์แล้วแต่ยังไม่อนุมัติ — กรุณากดอนุมัติกะเช้าก่อนส่งกะบ่าย</p> : null}
+      {scope === "FULL_DAY" ? <p className="text-sm text-sky-900">{morning?.verified ? `ยอดทั้งวัน − กะเช้า = ยอดสุทธิกะบ่าย (หักยอดสุทธิกะเช้า ${morning.net.toLocaleString()} บาท ขายสดเช้า ${baht(morningCash)})` : "กะเช้ายังไม่ถูกตรวจอนุมัติ จึงยังไม่หักออก"}</p> : null}
+      {mixedSlip ? <p className="rounded-md bg-orange-100 px-2 py-1 text-sm font-semibold text-orange-950">⚠️ ตัวเลขดูเหมือนปนกันระหว่าง &apos;สลิปเฉพาะกะบ่าย&apos; กับ &apos;สลิปรวมทั้งวัน&apos; — กรุณาใช้ตัวเลขจากใบสลิปช่วงเวลาเดียวกันทุกช่อง และเลือกปุ่มโหมดสลิปด้านบนให้ตรงกับใบสลิปที่ถืออยู่</p> : null}
       <MakerSelect branch={props.branch} shift={props.shiftType === "MORNING" ? "SHIFT_1" : "SHIFT_2"} value={makerId} onChange={setMakerId} />
       <div className="grid gap-2">
         {photoSlots.filter(([slot]) => props.shiftType === "AFTERNOON" || slot !== "seven").map(([slot, label]) => (
@@ -228,10 +244,17 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
           <Money label="ส่วนลดออนไลน์ / โปรสมาชิก" value={money.online} onChange={(value) => setMoney({ ...money, online: value })} />
           <Money label="ส่วนต่างราคาเดลิเวอรี่" value={money.gap} onChange={(value) => setMoney({ ...money, gap: value })} />
           <Money label="ยอดขายสุทธิ (ยอดรวมที่รับจริงตามสลิป)" value={money.net} onChange={(value) => setMoney({ ...money, net: value })} hint={fullDay ? `สุทธิกะบ่าย ${netSales}` : ""} />
+          {money.gross.trim() || money.net.trim() ? (
+            <p className={`md:col-span-2 rounded-md px-2 py-1 text-sm ${Math.abs(netGap) < 0.5 ? "bg-emerald-50 text-emerald-900" : "bg-orange-100 font-semibold text-orange-950"}`}>
+              {Math.abs(netGap) < 0.5
+                ? `ตรวจสมการ: ยอดขายรวม ${baht(number(money.gross))} − ฟรีทั้งบิล ${baht(number(money.free))} − ลดทันทีหน้าร้าน ${baht(number(money.instant))} − ส่วนลดออนไลน์ ${baht(number(money.online))} − ส่วนต่างราคาเดลิเวอรี่ ${baht(number(money.gap))} = ${baht(expectedNet)} ตรงกับยอดขายสุทธิ`
+                : `ตรวจสมการ: ยอดขายรวม − ฟรีทั้งบิล − ลดทันทีหน้าร้าน − ส่วนลดออนไลน์ − ส่วนต่างราคาเดลิเวอรี่ = ${baht(expectedNet)} แต่ยอดขายสุทธิที่กรอกคือ ${baht(number(money.net))} ส่วนต่าง ${baht(netGap)} กรุณาเช็กก่อนกดบันทึก`}
+            </p>
+          ) : null}
           <Money label="1. เงินสด POS (Cash)" value={money.cash} onChange={(value) => setMoney({ ...money, cash: value })} />
           <Money label="2. เงินโอน (THAI QR)" value={money.qr} onChange={(value) => setMoney({ ...money, qr: value })} />
-          <Money label="3. LINEMAN" value={money.lineman} onChange={(value) => setMoney({ ...money, lineman: value })} />
-          <Money label="4. GRABFOOD" value={money.grab} onChange={(value) => setMoney({ ...money, grab: value })} />
+          <Money label="3. LINEMAN (ยอดตามใบสลิป POS ก่อนหัก GP)" value={money.lineman} onChange={(value) => setMoney({ ...money, lineman: value })} />
+          <Money label="4. GRABFOOD (ยอดตามใบสลิป POS ก่อนหัก GP — ห้ามใส่ยอดโอนสุทธิทศนิยมจากแอป)" value={money.grab} onChange={(value) => setMoney({ ...money, grab: value })} />
           <Money label="5. Web & App (App-LuckyCup / ออนไลน์)" value={money.webapp} onChange={(value) => setMoney({ ...money, webapp: value })} />
           <div>
             <Money label={props.shiftType === "AFTERNOON" ? `ยอดเงินสดรวมทั้งวันในเก๊ะที่นับได้จริงตอนปิดร้าน (รวมฐานกะเช้า ${drawerBaseline.toLocaleString()} ฿ + ขายสดบ่าย)` : "ยอดเงินสดรวมทั้งหมดที่นับได้จริงในเก๊ะ (รวมเงินทอน 1,200 ฿ แล้ว)"} value={drawer} onChange={(value) => { setDrawer(value); setConfirmHigh(false); }} />
@@ -247,14 +270,23 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         </article>
       ) : (
         <article className="space-y-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
-          <p>ฐานเงินในเก๊ะจากกะเช้า {drawerBaseline.toLocaleString()} ฿ + ขายสด POS กะบ่าย {cashNet.toLocaleString()} ฿ = ควรมีในเก๊ะ {expectedDrawer.toLocaleString()} ฿</p>
-          <p>ยอดเงินสดรวมทั้งวันในเก๊ะ {actualDrawer.toLocaleString()} ฿ - เก็บเงินทอนติดเก๊ะไว้พรุ่งนี้ {float.toLocaleString()} ฿ = ยอดเงินสดขายรวม (เช้า + บ่าย) ที่ต้องนำไปฝาก {depositCash.toLocaleString()} ฿</p>
+          <p>เงินในเก๊ะส่งต่อจากกะเช้า {baht(drawerBaseline)} (เงินทอน {baht(morningFloat)} + ขายสดเช้า {baht(morningCash)})</p>
+          {scope === "FULL_DAY" ? (
+            <>
+              <p>ขายสดทั้งวันตามสลิป {baht(slipCash)} − ขายสดกะเช้า {baht(morningCash)} = ขายสดเฉพาะกะบ่าย {baht(cashNet)}</p>
+              <p>ดังนั้นเงินรวมในเก๊ะตอนปิดร้านควรมี: {drawerBaseline.toLocaleString()} + {cashNet.toLocaleString()} = {baht(expectedDrawer)} (หักเงินทอนติดเก๊ะไว้พรุ่งนี้ {baht(float)} = เงินสดขายรวมเช้า+บ่ายที่ต้องนำไปฝาก {baht(expectedDrawer - float)})</p>
+            </>
+          ) : (
+            <p>ขายสดเฉพาะกะบ่ายตามสลิป {baht(cashNet)} ดังนั้นเงินรวมในเก๊ะตอนปิดร้านควรมี {drawerBaseline.toLocaleString()} + {cashNet.toLocaleString()} = {baht(expectedDrawer)}</p>
+          )}
+          <p>ยอดเงินสดรวมทั้งวันในเก๊ะที่นับได้ {baht(actualDrawer)} − เก็บเงินทอนติดเก๊ะไว้พรุ่งนี้ {baht(float)} = ยอดเงินสดขายรวม (เช้า + บ่าย) ที่ต้องนำไปฝาก {baht(depositCash)}</p>
           <label className="flex gap-2"><input type="radio" checked={deposit === "SEVEN_ELEVEN_EOD"} onChange={() => setDeposit("SEVEN_ELEVEN_EOD")} />ฝาก 7-Eleven หลังปิดร้าน ค่าธรรมเนียม 15 ฿</label>
           <label className="flex gap-2"><input type="radio" checked={deposit === "BANK_DIRECT"} onChange={() => setDeposit("BANK_DIRECT")} />ฝากธนาคาร</label>
           <label className="flex gap-2"><input type="radio" checked={deposit === "SAFE_OVERNIGHT"} onChange={() => setDeposit("SAFE_OVERNIGHT")} />เก็บตู้เซฟ</label>
         </article>
       )}
       {netBlank ? <p className="rounded-md bg-amber-100 px-2 py-1 text-sm text-amber-950">⚠️ กรุณากรอกช่อง &apos;ยอดขายสุทธิ (ยอดรวมที่รับจริง)&apos; ด้านบนให้ครบ (ขณะนี้รวม 5 ช่องทางได้ {tenders.toLocaleString()} บาท)</p> : <p className={`rounded-md px-2 py-1 text-sm ${balanced ? "bg-emerald-50 text-emerald-900" : "bg-red-50 font-semibold text-red-800"}`}>รวม 5 ช่องทางรับเงิน {tenders.toLocaleString()} {balanced ? "เท่ากับยอดขายสุทธิ" : `ไม่เท่ากับยอดขายสุทธิ ${netSales.toLocaleString()}`}</p>}
+      {channelSatang ? <p className="rounded-md bg-red-50 px-2 py-1 text-sm font-semibold text-red-800">💡 ช่อง GrabFood/LineMan มีเศษทศนิยม (เช่น ยอดหลังหัก GP จากแอป) — กรุณากรอกยอดเต็มตามที่พิมพ์ในใบสลิปเครื่อง POS เพื่อให้รวม 5 ช่องทางตรงกับยอดขายสุทธิ</p> : null}
       {drawer.trim() !== "" && Math.abs(cashDiff) >= 0.5 ? <input className="h-10 w-full rounded-md border px-2 text-base" placeholder="สาเหตุส่วนต่างเงินสด" value={money.reason} onChange={(event) => setMoney({ ...money, reason: event.target.value })} /> : null}
       <section className="space-y-2">
         <h3 className="font-semibold">🍹 ส่วนที่ 2: รายการเมนูและสินค้าขายตามสลิป</h3>

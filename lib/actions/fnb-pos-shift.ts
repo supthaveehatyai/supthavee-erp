@@ -120,27 +120,40 @@ export async function listPosSlipCatalogAction(brand: string): Promise<FnbAction
   }
 }
 
-export async function loadMorningShiftFiguresAction(branchCode: string, workDate: string): Promise<FnbActionResult<{ verified: boolean; orderCount: number; gross: number; discount: number; net: number; cash: number; qr: number; lineman: number; grab: number; webapp: number; lines: { key: string; qtyR: number; qtyL: number }[] }>> {
-  const empty = { verified: false, orderCount: 0, gross: 0, discount: 0, net: 0, cash: 0, qr: 0, lineman: 0, grab: 0, webapp: 0, lines: [] as { key: string; qtyR: number; qtyL: number }[] };
+export async function loadMorningShiftFiguresAction(branchCode: string, workDate: string): Promise<FnbActionResult<{ verified: boolean; status: string; orderCount: number; gross: number; discount: number; net: number; cash: number; qr: number; lineman: number; grab: number; webapp: number; drawerBaseline: number; openingFloat: number; lines: { key: string; qtyR: number; qtyL: number }[] }>> {
+  const empty = { verified: false, status: "", orderCount: 0, gross: 0, discount: 0, net: 0, cash: 0, qr: 0, lineman: 0, grab: 0, webapp: 0, drawerBaseline: 0, openingFloat: 0, lines: [] as { key: string; qtyR: number; qtyL: number }[] };
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result(empty, access.error);
-    const row = await schemaAdmin().schema("fnb").from("shift_closings").select("verification_status,order_count,gross_sales,discount_total,net_sales_inc_vat,cash_pos_amount,qr_amount,lineman_gross_amount,grab_gross_amount,webapp_amount,full_day_raw_snapshot_json").eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", "MORNING").limit(1);
+    const row = await schemaAdmin().schema("fnb").from("shift_closings").select("verification_status,order_count,gross_sales,discount_total,net_sales_inc_vat,cash_pos_amount,qr_amount,lineman_gross_amount,grab_gross_amount,webapp_amount,handover_counted_drawer_cash,actual_drawer_total_cash,drawer_total_cash_counted,opening_float_amount,full_day_raw_snapshot_json").eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", "MORNING").limit(1);
     const morning = asRows(row.data)[0];
-    const morningStatus = text(morning?.verification_status);
-    if (!morning || (morningStatus !== "VERIFIED_BY_CO_WORKER" && morningStatus !== "PENDING_MANAGER_SOLO")) return result(empty);
+    if (!morning) return result(empty);
+    const morningStatus = text(morning.verification_status);
+    const openingFloat = num(morning.opening_float_amount) || 1200;
+    const cash = num(morning.cash_pos_amount);
+    const composed = Math.round((openingFloat + cash) * 100) / 100;
+    const countedHandover = num(morning.handover_counted_drawer_cash);
+    const drawerBaseline = countedHandover > 0
+      ? countedHandover
+      : Math.max(composed, num(morning.actual_drawer_total_cash), num(morning.drawer_total_cash_counted));
+    const keyed = cash > 0 || num(morning.net_sales_inc_vat) > 0 || num(morning.gross_sales) > 0 || drawerBaseline > openingFloat;
+    const ready = keyed || morningStatus === "PENDING_CO_WORKER" || morningStatus === "VERIFIED_BY_CO_WORKER" || morningStatus === "PENDING_MANAGER_SOLO";
+    if (!ready) return result({ ...empty, status: morningStatus, drawerBaseline, openingFloat });
     const snapshot = morning.full_day_raw_snapshot_json && typeof morning.full_day_raw_snapshot_json === "object" ? morning.full_day_raw_snapshot_json as { lines?: { key?: string; qtyR?: number; qtyL?: number }[] } : {};
     return result({
       verified: true,
+      status: morningStatus,
       orderCount: num(morning.order_count),
       gross: num(morning.gross_sales),
       discount: num(morning.discount_total),
       net: num(morning.net_sales_inc_vat),
-      cash: num(morning.cash_pos_amount),
+      cash,
       qr: num(morning.qr_amount),
       lineman: num(morning.lineman_gross_amount),
       grab: num(morning.grab_gross_amount),
       webapp: num(morning.webapp_amount),
+      drawerBaseline,
+      openingFloat,
       lines: Array.isArray(snapshot.lines) ? snapshot.lines.map((line) => ({ key: text(line.key), qtyR: num(line.qtyR), qtyL: num(line.qtyL) })) : [],
     });
   } catch (error) {
@@ -195,7 +208,8 @@ export async function submitPosShiftAction(input: {
       isSupervisorOverride: input.supervisorOverride === true,
     });
     if (blocked) return result({ ok: false }, blocked);
-    const morning = input.shiftType === "AFTERNOON" && input.periodScope === "FULL_DAY" ? (await loadMorningShiftFiguresAction(input.branchCode, workDate)).data : null;
+    const morningPack = input.shiftType === "AFTERNOON" ? (await loadMorningShiftFiguresAction(input.branchCode, workDate)).data : null;
+    const morning = input.periodScope === "FULL_DAY" ? morningPack : null;
     const net = (value: number, morningValue: number) => Math.max(0, Math.round((value - (morning?.verified ? morningValue : 0)) * 100) / 100);
     const orderCount = morning?.verified ? Math.max(0, input.orderCount - morning.orderCount) : input.orderCount;
     const gross = net(input.grossSales, morning?.gross || 0);
@@ -214,12 +228,8 @@ export async function submitPosShiftAction(input: {
     const float = input.openingFloat && input.openingFloat > 0 ? input.openingFloat : 1200;
     const actualDrawer = Number(input.actualDrawer);
     const db = schemaAdmin().schema("fnb");
-    const morningDrawer = input.shiftType === "AFTERNOON"
-      ? asRows((await db.from("shift_closings").select("handover_counted_drawer_cash,actual_drawer_total_cash,drawer_total_cash_counted").eq("branch_code", input.branchCode).eq("work_date", workDate).eq("shift_type", "MORNING").limit(1)).data)[0]
-      : null;
-    const countedHandover = num(morningDrawer?.handover_counted_drawer_cash);
     const drawerBaseline = input.shiftType === "AFTERNOON"
-      ? (countedHandover > 0 ? countedHandover : (num(morningDrawer?.actual_drawer_total_cash) || num(morningDrawer?.drawer_total_cash_counted) || float))
+      ? (morningPack && morningPack.drawerBaseline > 0 ? morningPack.drawerBaseline : float)
       : float;
     const salesCash = Number.isFinite(actualDrawer)
       ? Math.round((actualDrawer - (input.shiftType === "AFTERNOON" ? drawerBaseline : float)) * 100) / 100
