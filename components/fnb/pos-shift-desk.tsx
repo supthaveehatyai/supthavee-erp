@@ -51,7 +51,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const [noWaste, setNoWaste] = useState(false);
   const [deposit, setDeposit] = useState<"SEVEN_ELEVEN_EOD" | "BANK_DIRECT" | "SAFE_OVERNIGHT">("SEVEN_ELEVEN_EOD");
   const [proposalOpen, setProposalOpen] = useState(false);
-  const [proposalPreset, setProposalPreset] = useState<{ mode: "ADD_SIZE" | "NEW_MENU" | "EDIT_BOM"; sourceMenuId?: string; name?: string } | null>(null);
+  const [proposalPreset, setProposalPreset] = useState<{ mode: "ADD_SIZE" | "NEW_MENU" | "EDIT_BOM" | "REMOVE_NONEXISTENT" | "DEACTIVATE_DISCONTINUED"; sourceMenuId?: string; itemId?: string; name?: string } | null>(null);
   const [handoverCount, setHandoverCount] = useState("");
   const [handoverEmployeeId, setHandoverEmployeeId] = useState("");
   const [handoverPin, setHandoverPin] = useState("");
@@ -314,7 +314,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
             </button>
             {open[category.code] !== false ? rows.map((row) => (
               <div key={row.key} className="flex items-center justify-between gap-2 border-t px-3 py-2 text-sm odd:bg-white even:bg-slate-50">
-                <span><strong>{row.shortCode}</strong> {row.label}{row.isBomPending ? <em className="ml-1 text-xs text-amber-800">⏳ รออนุมัติสูตรโดย {row.approverName || "ผู้จัดการสาขา"}</em> : null}{(row.isBomPending || row.retailPrice === 0) && row.bindMenuId ? <button type="button" className="ml-2 rounded-full bg-amber-500 px-2 py-1 text-xs font-semibold text-white" onClick={() => { setProposalPreset({ mode: "EDIT_BOM", sourceMenuId: row.bindMenuId || "" }); setProposalOpen(true); }}>📝 กดใส่สูตร & ราคาตามสลิป</button> : null}</span>
+                <span><strong>{row.shortCode}</strong> {row.label}{row.isBomPending ? <em className="ml-1 text-xs text-amber-800">⏳ รออนุมัติสูตรโดย {row.approverName || "ผู้จัดการสาขา"}</em> : null}{(row.isBomPending || row.retailPrice === 0) && row.bindMenuId ? <button type="button" className="ml-2 rounded-full bg-amber-500 px-2 py-1 text-xs font-semibold text-white" onClick={() => { setProposalPreset({ mode: "EDIT_BOM", sourceMenuId: row.bindMenuId || "" }); setProposalOpen(true); }}>📝 กดใส่สูตร & ราคาตามสลิป</button> : null}<button type="button" className="ml-2 rounded-full bg-red-100 px-2 py-1 text-xs font-semibold text-red-800" onClick={() => { setProposalPreset({ mode: "REMOVE_NONEXISTENT", sourceMenuId: row.bindMenuId || row.menuIdR || row.menuIdL || "", itemId: row.itemId || "", name: row.label }); setProposalOpen(true); }}>🚫 แจ้งยกเลิก</button></span>
                 <span className="flex gap-2">
                   {row.isSizedDrink ? (
                     <>

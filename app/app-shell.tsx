@@ -43,6 +43,7 @@ type NavigationGroup = {
 const WORKSPACE_NAV: Record<Exclude<WorkspaceKey, "supthavee">, NavigationItem[]> = {
   fnb: [
     { label: "ภาพรวม & ยอดขาย 5 สาขา", href: "/fnb" },
+    { label: "✅ ศูนย์อนุมัติร้านน้ำ (Approval Center)", href: "/fnb/approvals" },
     { label: "ปฏิบัติการหน้าร้าน 3 ช่วงเวลา", href: "/fnb/operations" },
     { label: "ตารางกะ & ปฏิทินโปรโมชั่น", href: "/fnb/schedule" },
     { label: "ตั้งค่าระเบียบหน้าร้าน & กะสาขา", href: "/fnb/sop-settings" },
@@ -423,7 +424,7 @@ function SidebarContent({
               }`}
             >
               <Icon name="clipboard" />
-              <span className="font-medium">ศูนย์อนุมัติ</span>
+              <span className="font-medium">🔵 ศูนย์อนุมัติทรัพย์ทวี</span>
             </Link>
           ) : null}
         </div>
@@ -616,7 +617,29 @@ export default function AppShell({
           </div>
 
           <div className="flex items-center gap-3">
-            {canOpenApprovals ? (
+            {workspace === "fnb" && (isSuperAdmin || allowsFnbHref("/fnb/approvals", fnbModulePermissions)) ? (
+              <Link
+                href={`/fnb/approvals?brand=${fnbBrand}`}
+                className={`inline-flex h-9 items-center rounded-lg border px-3 text-xs font-semibold transition ${
+                  pathname.startsWith("/fnb/approvals")
+                    ? "border-red-300 bg-red-700 text-white"
+                    : "border-red-200 bg-red-50 text-red-800 hover:bg-red-100"
+                }`}
+              >
+                🔴 ศูนย์อนุมัติร้านน้ำ
+              </Link>
+            ) : workspace === "supthavee" && canOpenApprovals ? (
+              <Link
+                href="/approvals"
+                className={`inline-flex h-9 items-center rounded-lg border px-3 text-xs font-semibold transition ${
+                  pathname === "/approvals" || pathname.startsWith("/approvals/")
+                    ? "border-blue-300 bg-blue-700 text-white"
+                    : "border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100"
+                }`}
+              >
+                🔵 ศูนย์อนุมัติทรัพย์ทวี
+              </Link>
+            ) : canOpenApprovals ? (
               <Link
                 href="/approvals"
                 className={`inline-flex h-9 items-center rounded-lg border px-3 text-xs font-semibold transition ${

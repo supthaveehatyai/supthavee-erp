@@ -2,7 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
+import Link from "next/link";
 import { OpenShelfLifePanel } from "@/components/fnb/open-shelf-life-panel";
+import { StoreItemProposalModal } from "@/components/fnb/store-item-proposal-modal";
 import { UomLadderModal } from "@/components/fnb/uom-ladder-modal";
 import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
 import { commitFnbPriceExcelAction, previewFnbPriceExcelAction, saveFnbItemAction, saveFnbVendorPackAction, toggleDirectFrontReceiveAction, uploadFnbItemPhotoAction } from "@/lib/actions/fnb-items";
@@ -21,6 +23,7 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
   const [preview, setPreview] = useState<FnbExcelPriceRow[]>([]);
   const [message, setMessage] = useState("");
   const [pending, start] = useTransition();
+  const [proposalOpen, setProposalOpen] = useState(false);
   const visible = useMemo(
     () => items.filter((item) => item.brand_scope === brand && (category === "ALL" || item.item_category === category) && itemMatches(query, item)),
     [items, brand, category, query],
@@ -40,6 +43,11 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold text-slate-900">วัตถุดิบหลายแหล่งซื้อ</h1>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setProposalOpen(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button>
+        <Link href={`/fnb/approvals?brand=${brand}`} className="rounded-md border border-red-200 px-3 py-2 text-sm text-red-800">ไปศูนย์อนุมัติร้านน้ำ</Link>
+      </div>
+      {proposalOpen ? <StoreItemProposalModal brand={brand} branch="" onClose={() => setProposalOpen(false)} /> : null}
       <UomReviewBanner brand={brand} admin={admin} />
       {item ? <UomItemButton item={item} brand={brand} admin={admin} /> : null}
       {message ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{message}</p> : null}
@@ -60,7 +68,7 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
         <div className="max-h-[32rem] space-y-2 overflow-auto">
           {visible.map((row) => (
             <button key={row.id} type="button" onClick={() => setSelected(row.id)} className={`block w-full rounded-lg border p-3 text-left ${row.id === selected ? "border-red-700 bg-red-50" : "border-slate-200 bg-white"}`}>
-              <p className="font-semibold">{row.short_code}{row.alias_codes?.length ? ` / ${row.alias_codes.join(" ")}` : ""} · {row.name_th}{row.is_catch_weight_produce ? " · 🍋 นับคู่" : ""}</p>
+              <p className="font-semibold">{row.short_code}{row.alias_codes?.length ? ` / ${row.alias_codes.join(" ")}` : ""} · {row.name_th}{row.is_catch_weight_produce ? " · 🍋 นับคู่" : ""}{row.approval_status === "PENDING_APPROVAL" ? <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">⏳ เปิดใช้ชั่วคราว (รออนุมัติ)</span> : null}</p>
               <p className="text-xs text-slate-500">{row.brand_scope} · อายุยังไม่เปิดซอง {row.shelf_life_text || shelfLifeLabel(row.shelf_life_value, row.shelf_life_unit)} · คลาดเคลื่อน ±{row.usage_tolerance_pct}% · อายุตู้โชว์ {row.display_shelf_life_days ?? "-"} วัน</p>
             </button>
           ))}

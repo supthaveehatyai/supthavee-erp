@@ -5,6 +5,8 @@ import { toast } from "sonner";
 import { emptyExpiryLot, MfdExpiryLotEditor, resolvedExpiry, type ExpiryLotDraft } from "@/components/fnb/mfd-expiry-lot-editor";
 import { UomLadderModal } from "@/components/fnb/uom-ladder-modal";
 import { fileToWebp, blockWindowFileDrop } from "@/lib/fnb/client-webp";
+import { FnbApprovalBanner } from "@/app/fnb/approvals/fnb-approvals-workspace";
+import { StoreItemProposalModal } from "@/components/fnb/store-item-proposal-modal";
 import { WarehouseToBackroomButton } from "@/components/fnb/warehouse-to-backroom-modal";
 import { listZoneCountDeskAction, saveZoneItemCountAction, setItemCoverFromUploadAction } from "@/lib/actions/fnb-zone-uom";
 import { FNB_OVERVIEW_CATEGORIES } from "@/lib/utils/fnb-inventory-groups";
@@ -28,6 +30,7 @@ function lotsKey(branch: string, date: string, zone: string, itemId: string) {
 
 export function ZoneCountDesk(props: { branch: string; workDate: string; brand: string; staffName: string; stage: string; admin?: boolean; actorSource?: "desktop" | "liff" }) {
   const [desk, setDesk] = useState<Desk>({ zones: [], items: [], conversions: [], saved: [] });
+  const [itemProposal, setItemProposal] = useState(false);
   const [zone, setZone] = useState("");
   const [query, setQuery] = useState("");
   const [openCat, setOpenCat] = useState<Record<string, boolean>>({});
@@ -150,6 +153,9 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
   }
   return (
     <section className="space-y-3">
+      <FnbApprovalBanner brand={props.brand} />
+      <button type="button" className="rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setItemProposal(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button>
+      {itemProposal ? <StoreItemProposalModal brand={props.brand} branch={props.branch} onClose={() => setItemProposal(false)} /> : null}
       <WarehouseToBackroomButton branch={props.branch} brand={props.brand} actorSource={props.actorSource || "desktop"} items={desk.items.map((item) => ({ id: item.id, code: item.code, name: item.name, uom: item.countUom }))} onMoved={releaseMoved} />
       <div className="flex flex-wrap gap-2">
         {desk.zones.map((row, index) => {

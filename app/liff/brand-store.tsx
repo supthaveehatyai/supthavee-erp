@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { BranchMenuSales } from "@/app/liff/branch-menu-sales";
 import { OperationsWorkspace, ReimburseBox } from "@/app/fnb/operations/operations-workspace";
+import { FnbApprovalBanner } from "@/app/fnb/approvals/fnb-approvals-workspace";
 import { ExpiryPanel, ManualReceive } from "@/app/fnb/procurement/procurement-workspace";
+import { StoreItemProposalModal } from "@/components/fnb/store-item-proposal-modal";
 import { ZoneCountDesk } from "@/components/fnb/zone-count-desk";
 import { BranchLoanDesk } from "@/components/fnb/branch-loan-desk";
 import { PinnedLoanBanner } from "@/components/fnb/pinned-loan-banner";
@@ -45,6 +47,7 @@ export function BrandStore({
   showMenuSales?: boolean;
 }) {
   const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan" | "schedule">("ops");
+  const [itemProposal, setItemProposal] = useState(false);
   return (
     <main className={`min-h-screen px-3 py-4 ${brand === "CHATORN" ? "fnb-chatorn bg-[#FDF2F4]" : "fnb-lucky bg-red-50"}`}>
       <LineBrowserTip />
@@ -55,6 +58,7 @@ export function BrandStore({
           <>
             <StaffScheduleStrip brand={brand} branchCode={lock.branchCode} onOpenSchedule={() => setTab("schedule")} />
             <PinnedLoanBanner brand={brand} branchCode={lock.branchCode} actorSource="liff" isManagerOrAdmin={false} />
+            <FnbApprovalBanner brand={brand} />
             <div className="mb-4 flex flex-wrap gap-2">
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "ops" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("ops")}>ปฏิบัติการร้าน</button>
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "schedule" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("schedule")}>📅 ตารางงาน</button>
@@ -67,7 +71,8 @@ export function BrandStore({
             </div>
             {tab === "ops" ? <OperationsWorkspace branches={branches} shelfItems={shelfItems} brandLock={brand} activeBrand={brand} superAdmin={false} actorName={actorName} actorSource="liff" initialBranch={lock.branchCode} lockedShift={lock.shiftSlot} /> : null}
             {tab === "schedule" ? <MySchedulePanel brand={brand} /> : null}
-            {tab === "receive" && showGoodsReceipt ? <ManualReceive branches={branches} items={items} brandLock={brand} revealCost={false} actorSource="liff" branchCode={lock.branchCode} onSwitchToInternalMove={() => setTab("count")} /> : null}
+            {tab === "receive" && showGoodsReceipt ? <><button type="button" className="mb-3 rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setItemProposal(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button><ManualReceive branches={branches} items={items} brandLock={brand} revealCost={false} actorSource="liff" branchCode={lock.branchCode} onSwitchToInternalMove={() => setTab("count")} /></> : null}
+            {itemProposal ? <StoreItemProposalModal brand={brand} branch={lock.branchCode} onClose={() => setItemProposal(false)} /> : null}
             {tab === "lots" && showGoodsReceipt ? <ExpiryPanel pending={pendingLots} lots={lots} brandLock={brand} actorSource="liff" /> : null}
             {tab === "count" ? <LiffStockCount brand={brand} branches={branches} branchCode={lock.branchCode} actorName={actorName} /> : null}
             {tab === "sales" && showMenuSales ? <BranchMenuSales branches={branches} branchCode={lock.branchCode} /> : null}

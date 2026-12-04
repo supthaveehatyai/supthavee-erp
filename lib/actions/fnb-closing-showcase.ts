@@ -98,7 +98,7 @@ export async function listClosingShowcaseAction(branchCode: string, workDate: st
     if (!actor.ok) return result(blankBoard(), actor.error);
     const db = schemaAdmin().schema("fnb");
     const [items, checks, move] = await Promise.all([
-      db.from("items").select("id,short_code,name_th,count_uom,carton_uom_label,image_url,image_urls,closing_cabinet_group,closing_count_mode,brand_scope,display_walk_order").eq("is_active", true).limit(800),
+      db.from("items").select("id,short_code,name_th,count_uom,carton_uom_label,image_url,image_urls,closing_cabinet_group,closing_count_mode,brand_scope,display_walk_order,is_provisional_hidden").eq("is_active", true).limit(800),
       db.from("daily_shelf_checks").select("item_id,actual_closing_front_qty,recount_attempts,variance_reason_code,variance_note").eq("branch_code", branchCode).eq("check_date", workDate).limit(500),
       movement(branchCode, workDate),
     ]);
@@ -106,6 +106,7 @@ export async function listClosingShowcaseAction(branchCode: string, workDate: st
     const saved = new Map(asRows(checks.data).map((row) => [text(row.item_id), row]));
     const brand = actor.actor.brandCode || brandLock;
     const catalog = asRows(items.data).filter((row) => {
+      if (row.is_provisional_hidden === true) return false;
       const group = text(row.closing_cabinet_group);
       if (!group) return false;
       const scope = text(row.brand_scope);

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
 import { UnifiedCountRow } from "@/components/fnb/unified-count-row";
 import { listClosingShowcaseAction, saveClosingShowcaseItemAction } from "@/lib/actions/fnb-closing-showcase";
 import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
@@ -38,6 +39,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
   const [qty, setQty] = useState<Record<string, string>>({});
   const [marks, setMarks] = useState<Record<string, FnbClosingSaveStatus | "">>({});
   const [pending, setPending] = useState<Record<string, boolean>>({});
+  const [removeItem, setRemoveItem] = useState<FnbClosingShowcaseItem | null>(null);
   const [reasonFor, setReasonFor] = useState("");
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [pickedReasons, setPickedReasons] = useState<Record<string, string>>({});
@@ -175,6 +177,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
       <article key={item.itemId} className="space-y-2 rounded-xl border bg-white p-3 text-sm">
         <p className="text-xs font-semibold text-slate-700">จำนวนที่เหลือจริงในตู้</p>
         <UnifiedCountRow name={item.name} code={item.code} imageUrl={item.imageUrl} unit={item.unitLabel} value={qty[item.itemId] ?? ""} mark={mark} onChange={(value) => remember(item, value)} />
+        <button type="button" className="rounded-md border border-red-200 px-2 py-1 text-xs font-semibold text-red-800" onClick={() => setRemoveItem(item)}>🚫 แจ้งไม่มีสินค้านี้ / เลิกขาย</button>
         {blind ? null : item.mode === "FULL_BOX_PAR_CHECK" ? (
           <p>เปิดเช้า {item.opening} + เบิกเติม {item.restock} = รวมเข้าตู้หน้า {item.opening + item.restock} กล่อง • ปิดร้านเหลือ {qty[item.itemId] || item.actual || 0} กล่องเต็ม</p>
         ) : (
@@ -224,6 +227,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
           </div>
         );
       })}
+      {removeItem ? <StoreMenuProposalModal brand={props.brandLock} branch={props.branch} preset={{ mode: "REMOVE_NONEXISTENT", itemId: removeItem.itemId, name: `${removeItem.code} ${removeItem.name}` }} onClose={() => setRemoveItem(null)} onSaved={() => { setRemoveItem(null); void listClosingShowcaseAction(props.branch, props.workDate, props.actorSource, props.brandLock).then((loaded) => { if (loaded.data) setBoard(loaded.data); }); }} /> : null}
     </section>
   );
 }

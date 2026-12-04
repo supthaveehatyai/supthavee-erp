@@ -1,0 +1,325 @@
+"use server";
+
+import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
+import { schemaAdmin } from "@/lib/holding/schema-db";
+import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
+import type { FnbActionResult } from "@/types/fnb";
+
+type ItemContext = {
+  isSuperAdmin: boolean;
+  workspaceRole: string;
+  userId: string;
+  displayActorName: string;
+  canApprove: boolean;
+};
+
+function queueOf(ctx: { isSuperAdmin: boolean; workspaceRole: string }): "PENDING_EXEC" | "PENDING_MANAGER" {
+  return ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" ? "PENDING_EXEC" : "PENDING_MANAGER";
+}
+
+async function actorFor(branchCode: string): Promise<{ ok: true; ctx: ItemContext } | { ok: false; error: string }> {
+  if (branchCode) {
+    const access = await requireFnbStoreOperationAccess(branchCode);
+    if (!access.ok) return { ok: false, error: access.error };
+    return {
+      ok: true,
+      ctx: {
+        isSuperAdmin: access.ctx.isSuperAdmin,
+        workspaceRole: access.ctx.workspaceRole,
+        userId: access.userId,
+        displayActorName: access.displayActorName,
+        canApprove: access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits,
+      },
+    };
+  }
+  const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer"]);
+  return {
+    ok: true,
+    ctx: {
+      isSuperAdmin: ctx.isSuperAdmin,
+      workspaceRole: ctx.workspaceRole,
+      userId: ctx.userId,
+      displayActorName: ctx.displayActorName,
+      canApprove: ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits,
+    },
+  };
+}
+
+function snapshotOf(row: Record<string, unknown>) {
+  return {
+    name_th: text(row.name_th),
+    item_category: text(row.item_category),
+    recipe_uom: text(row.recipe_uom),
+    count_uom: text(row.count_uom),
+    recipe_per_count_uom: num(row.recipe_per_count_uom) || 1,
+    default_purchase_uom: text(row.default_purchase_uom),
+    shelf_life_value: num(row.shelf_life_value),
+    shelf_life_unit: text(row.shelf_life_unit) || "MONTHS",
+    shelf_life_months: row.shelf_life_months == null ? null : num(row.shelf_life_months),
+    backroom_count_schedule: text(row.backroom_count_schedule) || "WEEKLY_2X",
+    display_sub_group: row.display_sub_group == null ? null : text(row.display_sub_group),
+    track_front_display_daily: row.track_front_display_daily === true,
+    closing_cabinet_group: row.closing_cabinet_group == null ? null : text(row.closing_cabinet_group),
+    is_active: row.is_active !== false,
+    is_provisional_hidden: row.is_provisional_hidden === true,
+    approval_status: text(row.approval_status),
+  };
+}
+
+export async function listStoreItemProposalContextAction(brand: string): Promise<FnbActionResult<{ items: { id: string; code: string; name: string; category: string; countUom: string; recipeUom: string; recipePer: number; purchaseUom: string; shelfValue: number; shelfUnit: string; schedule: string; displayGroup: string }[] }>> {
+  try {
+    await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer"]);
+    const listed = await schemaAdmin().schema("fnb").from("items").select("id,short_code,name_th,item_category,count_uom,recipe_uom,recipe_per_count_uom,default_purchase_uom,shelf_life_value,shelf_life_unit,backroom_count_schedule,display_sub_group,brand_scope,is_active").eq("brand_scope", brand).eq("is_active", true).order("short_code", { ascending: true }).limit(800);
+    if (listed.error) return fail({ items: [] }, listed.error, "อ่านวัตถุดิบไม่สำเร็จ");
+    return result({
+      items: asRows(listed.data).map((row) => ({
+        id: text(row.id),
+        code: text(row.short_code),
+        name: text(row.name_th),
+        category: text(row.item_category),
+        countUom: text(row.count_uom) || "ชิ้น",
+        recipeUom: text(row.recipe_uom) || "g",
+        recipePer: num(row.recipe_per_count_uom) || 1,
+        purchaseUom: text(row.default_purchase_uom) || text(row.count_uom) || "ชิ้น",
+        shelfValue: num(row.shelf_life_value),
+        shelfUnit: text(row.shelf_life_unit) || "MONTHS",
+        schedule: text(row.backroom_count_schedule) || "WEEKLY_2X",
+        displayGroup: text(row.display_sub_group),
+      })),
+    });
+  } catch (error) {
+    return caught({ items: [] }, error, "อ่านวัตถุดิบไม่สำเร็จ");
+  }
+}
+
+export async function submitStoreItemProposalAction(input: {
+  brand: string;
+  branchCode: string;
+  mode: "CREATE_ITEM" | "UPDATE_ITEM" | "REMOVE_NONEXISTENT" | "DEACTIVATE_DISCONTINUED";
+  itemId?: string;
+  shortCode?: string;
+  name: string;
+  category?: string;
+  recipeUom?: string;
+  countUom?: string;
+  recipePer?: number;
+  purchaseUom?: string;
+  shelfValue?: number;
+  shelfUnit?: string;
+  schedule?: string;
+  displayGroup?: string;
+  photoUrl?: string;
+  reason?: string;
+}): Promise<FnbActionResult<{ ok: boolean; itemCode: string }>> {
+  try {
+    const actor = await actorFor(input.branchCode);
+    if (!actor.ok) return result({ ok: false, itemCode: "" }, actor.error);
+    if (input.brand !== "LUCKY_CUP" && input.brand !== "CHATORN") return result({ ok: false, itemCode: "" }, "เลือกแบรนด์ร้านน้ำ");
+    const db = schemaAdmin().schema("fnb");
+    const queue = queueOf(actor.ctx);
+    const name = input.name.trim();
+    if (input.mode === "CREATE_ITEM") {
+      const shortCode = text(input.shortCode).trim().toUpperCase();
+      if (!shortCode || !name) return result({ ok: false, itemCode: "" }, "กรอกรหัสย่อและชื่อวัตถุดิบ");
+      const clash = await db.from("items").select("id").eq("short_code", shortCode).limit(1);
+      if (asRows(clash.data).length > 0) return result({ ok: false, itemCode: shortCode }, `รหัส ${shortCode} มีอยู่แล้ว`);
+      const itemId = crypto.randomUUID();
+      const created = await db.from("items").insert({
+        id: itemId,
+        short_code: shortCode,
+        brand_scope: input.brand,
+        item_category: input.category || "RAW_MATERIAL",
+        name_th: name,
+        recipe_uom: input.recipeUom || "g",
+        count_uom: input.countUom || "ชิ้น",
+        recipe_per_count_uom: Number(input.recipePer) || 1,
+        default_purchase_uom: input.purchaseUom || input.countUom || "ชิ้น",
+        recipe_per_purchase_uom: Number(input.recipePer) || 1,
+        reference_purchase_price: 0,
+        default_vat_mode: "EX_VAT",
+        is_active: true,
+        approval_status: "PENDING_APPROVAL",
+        shelf_life_value: Number(input.shelfValue) || 0,
+        shelf_life_unit: input.shelfUnit || "MONTHS",
+        shelf_life_months: input.shelfUnit === "MONTHS" ? Number(input.shelfValue) || 0 : 0,
+        display_sub_group: input.displayGroup || null,
+        track_front_display_daily: Boolean(input.displayGroup),
+        image_urls: input.photoUrl ? [input.photoUrl] : [],
+        requires_expiry_tracking: true,
+        backroom_count_schedule: input.schedule || "WEEKLY_2X",
+      });
+      if (created.error) return fail({ ok: false, itemCode: shortCode }, created.error, "เปิดใช้วัตถุดิบชั่วคราวไม่สำเร็จ");
+      const saved = await db.from("item_master_proposals").insert({
+        id: crypto.randomUUID(),
+        brand_code: input.brand,
+        branch_code: input.branchCode || null,
+        proposal_type: "CREATE_ITEM",
+        target_item_id: itemId,
+        item_short_code: shortCode,
+        item_name_th: name,
+        before_snapshot_json: {},
+        proposed_json: { name, category: input.category, photoUrl: input.photoUrl || "" },
+        change_reason: input.reason?.trim() || "เพิ่มวัตถุดิบใหม่",
+        requested_by_user_id: actor.ctx.userId,
+        requested_by_name: actor.ctx.displayActorName,
+        status: queue,
+      });
+      if (saved.error) return fail({ ok: false, itemCode: shortCode }, saved.error, "บันทึกคำขอวัตถุดิบไม่สำเร็จ");
+      if (actor.ctx.isSuperAdmin) {
+        const problem = await finalizeItem(itemId, "CREATE_ITEM", actor.ctx, undefined);
+        if (problem) return result({ ok: false, itemCode: shortCode }, problem);
+        await db.from("item_master_proposals").update({ status: "APPROVED" }).eq("target_item_id", itemId).eq("status", queue);
+      }
+      return result({ ok: true, itemCode: shortCode });
+    }
+    const current = asRows((await db.from("items").select("*").eq("id", input.itemId || "").limit(1)).data)[0];
+    if (!current) return result({ ok: false, itemCode: "" }, "ไม่พบวัตถุดิบเดิม");
+    const before = snapshotOf(current);
+    if (input.mode === "UPDATE_ITEM") {
+      if (!name) return result({ ok: false, itemCode: text(current.short_code) }, "กรอกชื่อวัตถุดิบ");
+      const patch: Record<string, unknown> = {
+        name_th: name,
+        count_uom: input.countUom || before.count_uom,
+        recipe_per_count_uom: Number(input.recipePer) || before.recipe_per_count_uom,
+        default_purchase_uom: input.purchaseUom || before.default_purchase_uom,
+        shelf_life_value: Number(input.shelfValue) || 0,
+        shelf_life_unit: input.shelfUnit || before.shelf_life_unit,
+        shelf_life_months: (input.shelfUnit || before.shelf_life_unit) === "MONTHS" ? Number(input.shelfValue) || 0 : before.shelf_life_months,
+        backroom_count_schedule: input.schedule || before.backroom_count_schedule,
+        display_sub_group: input.displayGroup || null,
+        track_front_display_daily: Boolean(input.displayGroup),
+        approval_status: "PENDING_APPROVAL",
+      };
+      if (input.photoUrl) patch.image_urls = [input.photoUrl];
+      const updated = await db.from("items").update(patch).eq("id", text(current.id));
+      if (updated.error) return fail({ ok: false, itemCode: text(current.short_code) }, updated.error, "แก้ไขวัตถุดิบชั่วคราวไม่สำเร็จ");
+    } else {
+      const hidden = await db.from("items").update({ is_provisional_hidden: true, approval_status: "PENDING_APPROVAL" }).eq("id", text(current.id));
+      if (hidden.error) return fail({ ok: false, itemCode: text(current.short_code) }, hidden.error, "ซ่อนวัตถุดิบชั่วคราวไม่สำเร็จ");
+    }
+    const saved = await db.from("item_master_proposals").insert({
+      id: crypto.randomUUID(),
+      brand_code: input.brand,
+      branch_code: input.branchCode || null,
+      proposal_type: input.mode,
+      target_item_id: text(current.id),
+      item_short_code: text(current.short_code),
+      item_name_th: name || text(current.name_th),
+      before_snapshot_json: before,
+      proposed_json: { name, countUom: input.countUom, recipePer: input.recipePer, photoUrl: input.photoUrl || "" },
+      change_reason: input.reason?.trim() || input.mode,
+      requested_by_user_id: actor.ctx.userId,
+      requested_by_name: actor.ctx.displayActorName,
+      status: queue,
+    });
+    if (saved.error) return fail({ ok: false, itemCode: text(current.short_code) }, saved.error, "บันทึกคำขอวัตถุดิบไม่สำเร็จ");
+    if (actor.ctx.isSuperAdmin) {
+      const problem = await finalizeItem(text(current.id), input.mode, actor.ctx, before);
+      if (problem) return result({ ok: false, itemCode: text(current.short_code) }, problem);
+      await db.from("item_master_proposals").update({ status: "APPROVED" }).eq("target_item_id", text(current.id)).eq("status", queue);
+    }
+    return result({ ok: true, itemCode: text(current.short_code) });
+  } catch (error) {
+    return caught({ ok: false, itemCode: "" }, error, "ส่งคำขอวัตถุดิบไม่สำเร็จ");
+  }
+}
+
+async function finalizeItem(itemId: string, mode: string, actor: ItemContext, before: ReturnType<typeof snapshotOf> | undefined, price?: number, vatMode?: string): Promise<string | null> {
+  const db = schemaAdmin().schema("fnb");
+  if (mode === "CREATE_ITEM" || mode === "UPDATE_ITEM") {
+    const patch: Record<string, unknown> = { approval_status: "APPROVED", is_provisional_hidden: false };
+    if (actor.isSuperAdmin && price != null && price > 0) {
+      patch.reference_purchase_price = price;
+      patch.default_vat_mode = vatMode || "EX_VAT";
+    }
+    const saved = await db.from("items").update(patch).eq("id", itemId);
+    return saved.error ? saved.error.message || "ล็อกวัตถุดิบไม่สำเร็จ" : null;
+  }
+  const [ledger, receipts, bom] = await Promise.all([
+    db.from("stock_ledger").select("id").eq("item_id", itemId).limit(1),
+    db.from("goods_receipt_lines").select("id").eq("item_id", itemId).limit(1),
+    db.from("menu_bom_lines").select("id").eq("item_id", itemId).limit(1),
+  ]);
+  const history = asRows(ledger.data).length + asRows(receipts.data).length + asRows(bom.data).length > 0;
+  if (!history) {
+    const removed = await db.from("items").delete().eq("id", itemId);
+    return removed.error ? removed.error.message || "ลบวัตถุดิบไม่สำเร็จ" : null;
+  }
+  const archived = await db.from("items").update({
+    is_active: false,
+    track_front_display_daily: false,
+    closing_cabinet_group: null,
+    is_provisional_hidden: false,
+    approval_status: "APPROVED",
+  }).eq("id", itemId);
+  return archived.error ? archived.error.message || "ระงับวัตถุดิบไม่สำเร็จ" : null;
+}
+
+async function rejectItem(proposal: Record<string, unknown>): Promise<string | null> {
+  const db = schemaAdmin().schema("fnb");
+  const itemId = text(proposal.target_item_id);
+  const mode = text(proposal.proposal_type);
+  if (!itemId) return "คำขอไม่มีวัตถุดิบเป้าหมาย";
+  if (mode === "CREATE_ITEM") {
+    const ledger = await db.from("stock_ledger").select("id").eq("item_id", itemId).limit(1);
+    if (asRows(ledger.data).length === 0) {
+      const removed = await db.from("items").delete().eq("id", itemId);
+      return removed.error ? removed.error.message || "ยกเลิกวัตถุดิบไม่สำเร็จ" : null;
+    }
+    const hidden = await db.from("items").update({ is_active: false, approval_status: "REJECTED" }).eq("id", itemId);
+    return hidden.error ? hidden.error.message || "ปิดวัตถุดิบไม่สำเร็จ" : null;
+  }
+  if (mode === "UPDATE_ITEM") {
+    const before = proposal.before_snapshot_json && typeof proposal.before_snapshot_json === "object" ? proposal.before_snapshot_json as Record<string, unknown> : null;
+    if (!before) return "ไม่มีค่าเดิมให้ย้อนกลับ";
+    const restored = await db.from("items").update({ ...snapshotOf(before), approval_status: text(before.approval_status) || "APPROVED" }).eq("id", itemId);
+    return restored.error ? restored.error.message || "ย้อนค่าวัตถุดิบไม่สำเร็จ" : null;
+  }
+  const restored = await db.from("items").update({ is_provisional_hidden: false, approval_status: "APPROVED" }).eq("id", itemId);
+  return restored.error ? restored.error.message || "เปิดวัตถุดิบกลับไม่สำเร็จ" : null;
+}
+
+export async function reviewStoreItemProposalAction(input: {
+  proposalId: string;
+  decision: "PASS" | "REJECT" | "FINAL" | "SKIP";
+  note?: string;
+  purchasePrice?: number;
+  vatMode?: string;
+}): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer", "own_branch_menu_sales"]);
+    const exec = ctx.isSuperAdmin;
+    const manager = exec || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits;
+    if (!manager) return result({ ok: false }, "เฉพาะผู้จัดการกะหรือพี่มะเส็งพิจารณาคำขอวัตถุดิบได้");
+    const db = schemaAdmin().schema("fnb");
+    const proposal = asRows((await db.from("item_master_proposals").select("*").eq("id", input.proposalId).limit(1)).data)[0];
+    const status = text(proposal?.status);
+    if (!proposal || !["PENDING_MANAGER", "PENDING_EXEC", "PENDING_APPROVAL"].includes(status)) return result({ ok: false }, "ไม่พบคำขอวัตถุดิบที่รออนุมัติ");
+    if (!exec && status === "PENDING_EXEC") return result({ ok: false }, "รอพี่มะเส็งอนุมัติขั้นสุดท้าย");
+    if (input.decision === "REJECT") {
+      const problem = await rejectItem(proposal);
+      if (problem) return result({ ok: false }, problem);
+      const marked = await db.from("item_master_proposals").update({ status: "REJECTED" }).eq("id", input.proposalId);
+      if (marked.error) return fail({ ok: false }, marked.error, "ปฏิเสธคำขอไม่สำเร็จ");
+      return result({ ok: true });
+    }
+    if (!exec) {
+      const forwarded = await db.from("item_master_proposals").update({ status: "PENDING_EXEC" }).eq("id", input.proposalId);
+      if (forwarded.error) return fail({ ok: false }, forwarded.error, "ส่งต่อพี่มะเส็งไม่สำเร็จ");
+      return result({ ok: true });
+    }
+    const problem = await finalizeItem(text(proposal.target_item_id), text(proposal.proposal_type), {
+      isSuperAdmin: true,
+      workspaceRole: ctx.workspaceRole,
+      userId: ctx.userId,
+      displayActorName: ctx.displayActorName,
+      canApprove: true,
+    }, undefined, Number(input.purchasePrice) || 0, input.vatMode);
+    if (problem) return result({ ok: false }, problem);
+    const marked = await db.from("item_master_proposals").update({ status: "APPROVED" }).eq("id", input.proposalId);
+    if (marked.error) return fail({ ok: false }, marked.error, "ปิดคำขอวัตถุดิบไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "พิจารณาคำขอวัตถุดิบไม่สำเร็จ");
+  }
+}

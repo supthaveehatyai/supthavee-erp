@@ -51,6 +51,8 @@ function mapItem(row: Record<string, unknown>): FnbItemRow {
     usage_tolerance_pct: num(row.usage_tolerance_pct) || 5,
     image_urls: Array.isArray(row.image_urls) ? row.image_urls.map((url) => text(url)).filter(Boolean) : [],
     allow_direct_front_receive: row.allow_direct_front_receive === true,
+    approval_status: text(row.approval_status),
+    is_provisional_hidden: row.is_provisional_hidden === true,
     image_captions: Array.isArray(row.image_captions) ? row.image_captions.map((caption) => text(caption)) : [],
   };
 }

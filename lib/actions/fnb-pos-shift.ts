@@ -45,9 +45,9 @@ export async function listPosSlipCatalogAction(brand: string): Promise<FnbAction
     const db = schemaAdmin().schema("fnb");
     const [categories, menus, items, proposals] = await Promise.all([
       db.from("pos_slip_categories").select("pos_cat_code,slip_header_text,display_name_th,sort_order,is_active,category_group_type").eq("brand_code", brand).eq("is_active", true).order("sort_order", { ascending: true }).limit(30),
-      db.from("menus").select("id,menu_code,menu_name_th,menu_category,cup_size,pos_menu_name,pos_cat_code,is_active,is_bom_pending,retail_price,linked_item_id").eq("brand_code", brand).eq("is_active", true).order("menu_name_th", { ascending: true }).limit(800),
-      db.from("items").select("id,short_code,name_th,item_category,count_uom,is_active,closing_count_mode").eq("brand_scope", brand).eq("is_active", true).limit(800),
-      db.from("store_menu_proposals").select("target_menu_id,assigned_approver_name,status").eq("status", "PENDING_APPROVAL").limit(200),
+      db.from("menus").select("id,menu_code,menu_name_th,menu_category,cup_size,pos_menu_name,pos_cat_code,is_active,is_bom_pending,retail_price,linked_item_id,is_provisional_hidden").eq("brand_code", brand).eq("is_active", true).order("menu_name_th", { ascending: true }).limit(800),
+      db.from("items").select("id,short_code,name_th,item_category,count_uom,is_active,closing_count_mode,is_provisional_hidden").eq("brand_scope", brand).eq("is_active", true).limit(800),
+      db.from("store_menu_proposals").select("target_menu_id,assigned_approver_name,status").order("created_at", { ascending: false }).limit(200),
     ]);
     const categoryRows = categories.error ? [] : asRows(categories.data);
     const cats = categoryRows.length > 0
@@ -73,11 +73,12 @@ export async function listPosSlipCatalogAction(brand: string): Promise<FnbAction
       if (/กาแฟ/.test(blob)) return cats.find((cat) => /คลาสสิก/.test(cat.name))?.code || cats[3]?.code || cats[0].code;
       return cats[0].code;
     }
-    const approverByMenu = new Map(asRows(proposals.error ? [] : proposals.data).map((row) => [text(row.target_menu_id), text(row.assigned_approver_name)]));
+    const approverByMenu = new Map(asRows(proposals.error ? [] : proposals.data).filter((row) => ["PENDING_APPROVAL", "PENDING_MANAGER", "PENDING_EXEC"].includes(text(row.status))).map((row) => [text(row.target_menu_id), text(row.assigned_approver_name)]));
     const comboCodes = new Set(cats.filter((cat) => cat.groupType === "COMBO_VIRTUAL").map((cat) => cat.code));
     const linkedItemIds = new Set<string>();
     const grouped = new Map<string, PosCatalogRow>();
     for (const row of asRows(menus.error ? [] : menus.data)) {
+      if (row.is_provisional_hidden === true) continue;
       const name = text(row.menu_name_th) || text(row.pos_menu_name);
       const size = text(row.cup_size).toUpperCase() || "R";
       const savedCat = text(row.pos_cat_code);
@@ -101,6 +102,7 @@ export async function listPosSlipCatalogAction(brand: string): Promise<FnbAction
       grouped.set(key, current);
     }
     for (const row of asRows(items.error ? [] : items.data)) {
+      if (row.is_provisional_hidden === true) continue;
       const category = text(row.item_category);
       const shortCode = text(row.short_code);
       const itemId = text(row.id);

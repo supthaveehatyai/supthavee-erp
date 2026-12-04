@@ -55,9 +55,13 @@ export function MenuProposalBanner({ brand, branch, onChanged }: { brand: string
   );
 }
 
-export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset }: { brand: string; branch: string; onClose: () => void; onSaved?: () => void; preset?: { mode: "ADD_SIZE" | "NEW_MENU" | "EDIT_BOM"; sourceMenuId?: string; name?: string } | null }) {
+type MenuMode = "ADD_SIZE" | "NEW_MENU" | "EDIT_BOM" | "REMOVE_NONEXISTENT" | "DEACTIVATE_DISCONTINUED";
+
+export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset }: { brand: string; branch: string; onClose: () => void; onSaved?: () => void; preset?: { mode: MenuMode; sourceMenuId?: string; itemId?: string; name?: string } | null }) {
   const [ctx, setCtx] = useState<Context | null>(null);
-  const [mode, setMode] = useState<"ADD_SIZE" | "NEW_MENU" | "EDIT_BOM">(preset?.mode || "ADD_SIZE");
+  const [mode, setMode] = useState<MenuMode>(preset?.mode || "ADD_SIZE");
+  const [itemId, setItemId] = useState(preset?.itemId || "");
+  const [removeReason, setRemoveReason] = useState<"REMOVE_NONEXISTENT" | "DEACTIVATE_DISCONTINUED">(preset?.mode === "DEACTIVATE_DISCONTINUED" ? "DEACTIVATE_DISCONTINUED" : "REMOVE_NONEXISTENT");
   const [sourceId, setSourceId] = useState(preset?.sourceMenuId || "");
   const [name, setName] = useState(preset?.name || "");
   const [posCat, setPosCat] = useState("");
@@ -116,11 +120,13 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
   async function submit() {
     if (!ctx) return;
     setBusy(true);
+    const removal = mode === "REMOVE_NONEXISTENT" || mode === "DEACTIVATE_DISCONTINUED";
     const category = ctx.categories.find((row) => row.code === (mode === "ADD_SIZE" ? source?.posCat : posCat));
     const saved = await submitStoreMenuProposalAction({
       brand,
       branchCode: branch,
-      mode,
+      mode: removal ? removeReason : mode,
+      itemId,
       sourceMenuId: sourceId,
       name: mode === "ADD_SIZE" ? (source?.name || name) : name,
       posCatCode: mode === "ADD_SIZE" ? (source?.posCat || "") : posCat,
@@ -134,7 +140,7 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
     });
     setBusy(false);
     if (saved.error || !saved.data.ok) { toast.error(saved.error || "ส่งคำขอไม่สำเร็จ"); return; }
-    toast.success(mode === "EDIT_BOM" ? "ส่งคำขอแก้สูตรแล้ว สูตรเดิมยังใช้จนกว่าจะอนุมัติ" : `เปิดขายรหัส ${saved.data.menuCode} แล้ว รออนุมัติสูตร`);
+    toast.success(removal ? "ซ่อนรายการนี้ชั่วคราวแล้ว และส่งเข้าศูนย์อนุมัติร้านน้ำ" : mode === "EDIT_BOM" ? "ส่งคำขอแก้สูตรแล้ว สูตรเดิมยังใช้จนกว่าจะอนุมัติ" : `เปิดขายรหัส ${saved.data.menuCode} แล้ว รออนุมัติสูตร`);
     onSaved?.();
     onClose();
   }
@@ -149,8 +155,24 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
           <button type="button" className={`rounded-md px-3 py-2 text-left text-sm ${mode === "ADD_SIZE" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setMode("ADD_SIZE")}>➕ เพิ่มไซส์แก้วจากเมนูเดิม</button>
           <button type="button" className={`rounded-md px-3 py-2 text-left text-sm ${mode === "NEW_MENU" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setMode("NEW_MENU")}>🆕 เพิ่มเมนูขายใหม่ตามโครงสร้างมาตรฐาน</button>
           <button type="button" className={`rounded-md px-3 py-2 text-left text-sm ${mode === "EDIT_BOM" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setMode("EDIT_BOM")}>✏️ ขอแก้ไขสูตร BOM / ราคาขายของเมนูเดิม</button>
+          <button type="button" className={`rounded-md px-3 py-2 text-left text-sm ${mode === "REMOVE_NONEXISTENT" || mode === "DEACTIVATE_DISCONTINUED" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setMode("REMOVE_NONEXISTENT")}>🗑️ ขอยกเลิก / ลบเมนูที่ไม่มีจริงหรือเลิกขาย</button>
         </div>
-        {mode !== "NEW_MENU" ? (
+        {mode === "REMOVE_NONEXISTENT" || mode === "DEACTIVATE_DISCONTINUED" ? (
+          <div className="space-y-2 text-sm">
+            {preset?.name ? <p className="rounded-md bg-amber-50 px-2 py-1">รายการที่แจ้ง: {preset.name}</p> : null}
+            <label className="flex gap-2"><input type="radio" checked={removeReason === "REMOVE_NONEXISTENT"} onChange={() => setRemoveReason("REMOVE_NONEXISTENT")} />🗑️ ไม่มีเมนู/สินค้านี้จริงในร้าน (ขอถอดออกจากระบบ)</label>
+            <label className="flex gap-2"><input type="radio" checked={removeReason === "DEACTIVATE_DISCONTINUED"} onChange={() => setRemoveReason("DEACTIVATE_DISCONTINUED")} />🚫 ซัพพลายเออร์ยกเลิกการขาย / เลิกจำหน่าย</label>
+            <label className="text-sm">เมนูที่จะถอด
+              <select className={field} value={sourceId} onChange={(event) => loadSource(event.target.value)}>
+                <option value="">{preset?.itemId ? "ใช้สินค้าจากหน้านับนี้" : "เลือกเมนู"}</option>
+                {ctx?.menus.map((menu) => <option key={menu.id} value={menu.id}>{menu.name} · {menu.size}</option>)}
+              </select>
+            </label>
+            <label>หมายเหตุ<textarea className="min-h-16 w-full rounded-md border px-2 py-2" value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+            <button type="button" className="w-full rounded-md bg-[#DC2626] px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void submit()}>{busy ? "กำลังส่ง..." : "ซ่อนชั่วคราวและส่งคำขอ"}</button>
+          </div>
+        ) : null}
+        {mode !== "NEW_MENU" && mode !== "REMOVE_NONEXISTENT" && mode !== "DEACTIVATE_DISCONTINUED" ? (
           <label className="text-sm">เมนูต้นแบบ
             <select className={field} value={sourceId} onChange={(event) => loadSource(event.target.value)}>
               <option value="">เลือกเมนู</option>
@@ -169,8 +191,8 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
             {ctx?.categories.some((row) => row.code === posCat && (row.groupType === "COMBO_VIRTUAL" || /ชุดเมนู|ชุดเดลิเวอรี/.test(row.name))) ? <p className="text-xs text-sky-800">หมายเหตุ: ในใบสลิปปิดกะ เครื่อง POS จะแตกชุดนี้ออกเป็นรายการน้ำและเบเกอรี่แยกชิ้นให้อัตโนมัติ</p> : null}
             <label className="text-sm">ชื่อเมนูตามใบสลิป POS<input className={field} value={name} onChange={(event) => setName(event.target.value)} /></label>
           </>
-        ) : <p className="text-sm">หมวดสลิปถูกล็อกตามเมนูเดิม: {source?.category || source?.posCat || "—"}</p>}
-        {mode !== "EDIT_BOM" ? (
+        ) : mode === "ADD_SIZE" || mode === "EDIT_BOM" ? <p className="text-sm">หมวดสลิปถูกล็อกตามเมนูเดิม: {source?.category || source?.posCat || "—"}</p> : null}
+        {mode === "ADD_SIZE" || mode === "NEW_MENU" ? (
           <div className="grid grid-cols-2 gap-2">
             <label className="text-sm">ขนาดแก้ว
               <select className={field} value={size} onChange={(event) => { const next = event.target.value; setSize(next); if (source) loadSource(source.id, next); }}>
@@ -184,20 +206,20 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
             </label>
           </div>
         ) : null}
-        <label className="text-sm">ราคาขายตามสลิป (บาท)<input className={field} inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} /></label>
+        {mode === "REMOVE_NONEXISTENT" || mode === "DEACTIVATE_DISCONTINUED" ? null : <label className="text-sm">ราคาขายตามสลิป (บาท)<input className={field} inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} /></label>}
         {mode === "EDIT_BOM" ? <label className="text-sm">เหตุผลการปรับสูตร/ราคา<textarea className="min-h-20 w-full rounded-md border px-2 py-2 text-base" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="เช่น แฟรนไชส์ปรับปริมาณไซรัปใหม่" /></label> : null}
-        <label className="text-sm">ผู้ตรวจอนุมัติ
+        {mode === "REMOVE_NONEXISTENT" || mode === "DEACTIVATE_DISCONTINUED" ? null : <label className="text-sm">ผู้ตรวจอนุมัติ
           <select className={field} value={approverId} onChange={(event) => setApproverId(event.target.value)}>
             <option value="MANAGER">ส่งให้ผู้จัดการสาขา / ผู้บริหารอนุมัติ</option>
             {ctx?.approvers.map((row) => <option key={row.id} value={row.id}>{row.name} · {row.position}</option>)}
           </select>
-        </label>
-        <div className="flex flex-wrap gap-2">
+        </label>}
+        {mode === "REMOVE_NONEXISTENT" || mode === "DEACTIVATE_DISCONTINUED" ? null : <div className="flex flex-wrap gap-2">
           <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => void fillPack()}>🥤 เติมชุดแก้ว+ฝา+หลอดมาตรฐานอัตโนมัติ</button>
           <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => addLine("PREP_BASE")}>+ เบสเตรียมขาย</button>
           <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => addLine("RAW_ITEM")}>+ วัตถุดิบ</button>
-        </div>
-        {lines.map((line, index) => (
+        </div>}
+        {mode === "REMOVE_NONEXISTENT" || mode === "DEACTIVATE_DISCONTINUED" ? null : lines.map((line, index) => (
           <div key={`${line.shortCode}-${index}`} className="grid grid-cols-[1fr_5rem_5rem] gap-2">
             {line.componentType === "PREP_BASE" ? (
               <select className={field} value={line.prepBaseCode} onChange={(event) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, prepBaseCode: event.target.value, shortCode: event.target.value } : row))}>
@@ -219,7 +241,7 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
             </select>
           </div>
         ))}
-        <button type="button" className="w-full rounded-md bg-[#DC2626] px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void submit()}>{busy ? "กำลังส่ง..." : "ส่งคำขอ"}</button>
+        {mode === "REMOVE_NONEXISTENT" || mode === "DEACTIVATE_DISCONTINUED" ? null : <button type="button" className="w-full rounded-md bg-[#DC2626] px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void submit()}>{busy ? "กำลังส่ง..." : "ส่งคำขอ"}</button>}
       </div>
     </div>
   );

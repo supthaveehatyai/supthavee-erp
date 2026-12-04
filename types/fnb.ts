@@ -331,6 +331,8 @@ export type FnbItemRow = {
   image_urls: string[];
   image_captions: string[];
   allow_direct_front_receive?: boolean;
+  approval_status?: string;
+  is_provisional_hidden?: boolean;
 };
 
 export type FnbVendorPackRow = {

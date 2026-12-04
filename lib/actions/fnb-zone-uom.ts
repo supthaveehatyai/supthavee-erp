@@ -240,7 +240,7 @@ export async function saveItemUomLadderAction(input: {
     const firstSetup = asRows(before.data).length === 0;
     const reason = input.reason.trim() || (firstSetup ? "พนักงานกำหนดหน่วยนับหลังร้านครั้งแรก" : "");
     if (reason.length < 3) return result({ ok: false }, "กรอกเหตุผลการตั้งค่าหน่วยนับ");
-    const approved = ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER";
+    const reviewStatus = ctx.isSuperAdmin ? "REVIEWED_LOCKED" : ctx.workspaceRole === "FNB_BRANCH_MANAGER" ? "PENDING_ADMIN_REVIEW" : "PENDING_MANAGER_REVIEW";
     const next = input.rows.filter((line) => line.name.trim() && line.qty > 0).map((line, index) => ({
       item_id: input.itemId,
       uom_code: `${text(row.short_code)}-${index + 1}`.slice(0, 40),
@@ -253,7 +253,7 @@ export async function saveItemUomLadderAction(input: {
       sort_order: index + 1,
       is_active: true,
       default_zone_codes: ["ZONE_2_BACKROOM", "ZONE_3_FLOOR2_WAREHOUSE"],
-      approval_status: approved ? "APPROVED" : "PENDING_APPROVAL",
+      approval_status: ctx.isSuperAdmin ? "APPROVED" : "PENDING_APPROVAL",
       created_by_name: actorName,
       updated_by_name: actorName,
     }));
@@ -274,8 +274,11 @@ export async function saveItemUomLadderAction(input: {
       reason,
       actor_user_id: actorId,
       actor_name: actorName,
-      review_status: "PENDING_ADMIN_REVIEW",
+      review_status: reviewStatus,
     });
+    if (ctx.isSuperAdmin) {
+      await db.from("items").update({ is_uom_locked: true, uom_locked_by: actorId, uom_locked_by_name: actorName, uom_locked_at: new Date().toISOString() }).eq("id", input.itemId);
+    }
     if (logged.error) return fail({ ok: false }, logged.error, "บันทึกประวัติหน่วยนับไม่สำเร็จ");
     return result({ ok: true });
   } catch (error) {
@@ -308,6 +311,16 @@ export async function lockItemUomAction(input: { itemId: string; lock: boolean }
     const ctx = await requireAnyFnbModule(["store_portal", "master_items_bom", "branch_inventory_transfer"]);
     if (!ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result({ ok: false }, "เฉพาะผู้จัดการสาขาหรือผู้บริหารล็อกหน่วยนับได้");
     const db = schemaAdmin().schema("fnb");
+    if (!ctx.isSuperAdmin) {
+      const forwarded = await db.from("item_uom_conversion_logs").update({
+        review_status: "PENDING_ADMIN_REVIEW",
+        reviewed_by: ctx.userId,
+        reviewed_by_name: ctx.displayActorName,
+        reviewed_at: new Date().toISOString(),
+      }).eq("item_id", input.itemId).eq("review_status", "PENDING_MANAGER_REVIEW");
+      if (forwarded.error) return fail({ ok: false }, forwarded.error, "ส่งต่อหน่วยแพ็คไม่สำเร็จ");
+      return result({ ok: true });
+    }
     const saved = await db.from("items").update({
       is_uom_locked: input.lock,
       uom_locked_by: input.lock ? ctx.userId : null,

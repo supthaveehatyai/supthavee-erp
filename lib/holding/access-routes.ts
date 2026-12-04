@@ -45,6 +45,7 @@ export function fnbPermissionForPath(pathname: string): FnbModulePermissionKey |
   if (path.startsWith("/fnb/procurement")) return "procurement";
   if (path.startsWith("/fnb/inventory")) return "branch_inventory_transfer";
   if (path.startsWith("/fnb/people")) return "people_payroll";
+  if (path === "/fnb/approvals" || path.startsWith("/fnb/approvals/")) return null;
   if (path === "/fnb" || path.startsWith("/fnb/")) return "all_branch_analytics";
   return null;
 }
@@ -56,6 +57,9 @@ export function allowsFnbSchedule(perms: FnbModulePermissions): boolean {
 export function allowsFnbHref(href: string, perms: FnbModulePermissions): boolean {
   const path = href.split("?")[0] ?? href;
   if (path.startsWith("/fnb/schedule")) return allowsFnbSchedule(perms);
+  if (path === "/fnb/approvals" || path.startsWith("/fnb/approvals/")) {
+    return perms.master_items_bom || perms.own_branch_menu_sales || perms.branch_inventory_transfer;
+  }
   if (path.startsWith("/fnb/audit")) return perms.all_branch_analytics || perms.tax_accounting_reports;
   const key = fnbPermissionForPath(path);
   return key ? allowsFnbModule(perms, key) : false;
@@ -174,6 +178,12 @@ export function accessRedirect(pathname: string, ctx: UserAccessContext): string
       if (!perms.all_branch_analytics && !perms.tax_accounting_reports) return home;
     } else if (path.startsWith("/fnb/schedule")) {
       return null;
+    } else if (path === "/fnb/approvals" || path.startsWith("/fnb/approvals/")) {
+      const allowed = ctx.workspaceRole === "FNB_BRANCH_MANAGER"
+        || ctx.fnbGuardrailPermissions.can_approve_financial_edits
+        || perms.master_items_bom
+        || perms.own_branch_menu_sales;
+      return allowed ? null : home;
     } else {
       const needed = fnbPermissionForPath(path);
       if (!needed || !allowsFnbModule(perms, needed)) return home;
