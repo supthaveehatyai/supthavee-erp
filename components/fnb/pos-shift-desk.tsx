@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { blockWindowFileDrop } from "@/lib/fnb/client-webp";
 import { PhotoAttachmentSlot, type FnbPhotoShot } from "@/components/fnb/photo-attachment-slot";
@@ -30,7 +30,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const [morning, setMorning] = useState<Awaited<ReturnType<typeof loadMorningShiftFiguresAction>>["data"] | null>(null);
   const [desk, setDesk] = useState<Awaited<ReturnType<typeof loadCurrentShiftDeskAction>>["data"]>(null);
   const [checkers, setCheckers] = useState<{ id: string; name: string }[]>([]);
-  const [scope, setScope] = useState<"SHIFT_ONLY" | "FULL_DAY">("SHIFT_ONLY");
+  const [scope, setScope] = useState<"SHIFT_ONLY" | "FULL_DAY">(props.shiftType === "AFTERNOON" && props.brand !== "CHATORN" ? "FULL_DAY" : "SHIFT_ONLY");
   const [makerId, setMakerId] = useState("");
   const [query, setQuery] = useState("");
   const [qty, setQty] = useState<Record<string, Qty>>({});
@@ -56,6 +56,8 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const [handoverEmployeeId, setHandoverEmployeeId] = useState("");
   const [handoverPin, setHandoverPin] = useState("");
   const [handoverPinOpen, setHandoverPinOpen] = useState(false);
+  const cashReasonRef = useRef<HTMLInputElement>(null);
+  const balanceBannerRef = useRef<HTMLDivElement>(null);
   const [morningReady, setMorningReady] = useState(props.shiftType !== "AFTERNOON");
   const live = useLiveBranch();
   const crossLocked = useCrossShiftLocked();
@@ -79,7 +81,10 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   useEffect(() => blockWindowFileDrop(), []);
   useEffect(() => {
     void listPosSlipCatalogAction(props.brand).then((loaded) => setCatalog(loaded.data));
-    void loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType).then((loaded) => takeDesk(loaded.data));
+    void loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType).then((loaded) => {
+      takeDesk(loaded.data);
+      if (!loaded.data?.draft) setScope(props.shiftType === "AFTERNOON" && props.brand !== "CHATORN" ? "FULL_DAY" : "SHIFT_ONLY");
+    });
     if (props.shiftType === "AFTERNOON") {
       setMorningReady(false);
       void loadMorningShiftFiguresAction(props.branch, props.workDate).then((loaded) => setMorning(loaded.data)).finally(() => setMorningReady(true));
@@ -120,12 +125,50 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const baht = (value: number) => `${value.toLocaleString()} ฿`;
   const cashDiff = drawer.trim() === "" ? 0 : actualDrawer - expectedDrawer;
   const depositCash = Math.max(0, actualDrawer - float);
+  const qrNet = netOf(money.qr, morning?.qr || 0);
+  const linemanNet = netOf(money.lineman, morning?.lineman || 0);
+  const grabNet = netOf(money.grab, morning?.grab || 0);
+  const webappNet = netOf(money.webapp, morning?.webapp || 0);
+  const expectedIfFullDay = drawerBaseline + Math.max(0, number(money.cash) - (morning?.cash || 0));
+  const expectedIfShiftOnly = drawerBaseline + number(money.cash);
+  const slipModeReady = props.shiftType === "AFTERNOON" && Boolean(morning?.hasMorning) && (morning?.cash || 0) > 0 && drawer.trim() !== "" && money.cash.trim() !== "";
+  const looksLikeFullDaySlip = slipModeReady && scope === "SHIFT_ONLY" && Math.abs(actualDrawer - expectedIfFullDay) < 0.5 && Math.abs(cashDiff) >= 0.5;
+  const looksLikeShiftOnlySlip = slipModeReady && scope === "FULL_DAY" && Math.abs(actualDrawer - expectedIfShiftOnly) < 0.5 && Math.abs(cashDiff) >= 0.5;
+  const channelHint = (raw: string, morningAmount: number, net: number) => fullDay ? `สลิปทั้งวัน ${number(raw).toLocaleString()} − กะเช้า ${morningAmount.toLocaleString()} = สุทธิกะบ่าย ${net.toLocaleString()} ฿` : "";
+  const cashVariancePanel = drawer.trim() === "" ? (
+    <p>⚪ กรุณากรอกยอดเงินสดรวมในเก๊ะที่นับได้จริงด้านบน</p>
+  ) : Math.abs(cashDiff) < 0.5 ? (
+    <p className="rounded-md bg-emerald-100 px-2 py-1 font-semibold text-emerald-900">✅ เงินสดในเก๊ะครบตรงเป๊ะ (ส่วนต่าง 0.00 ฿)</p>
+  ) : (
+    <div className="space-y-1 rounded-md border-2 border-red-500 bg-red-50 p-2">
+      <p className="font-bold text-red-700">⚠️ เงินสดในเก๊ะ{cashDiff < 0 ? `ขาดไป ${baht(Math.abs(cashDiff))}` : `เกินมา +${baht(cashDiff)}`} (นับจริง ${baht(actualDrawer)} เทียบกับที่ควรมี ${baht(expectedDrawer)})</p>
+      <label className="block text-sm font-semibold text-red-800">ระบุสาเหตุส่วนต่างเงินสด (อย่างน้อย 3 ตัวอักษร) *
+        <input ref={cashReasonRef} className="mt-1 h-11 w-full rounded-md border-2 border-red-400 bg-white px-3 text-base text-slate-900" placeholder="ระบุสาเหตุ เช่น ทอนเงินผิด / เหรียญตกหล่น..." value={money.reason} onChange={(event) => setMoney({ ...money, reason: event.target.value })} />
+      </label>
+    </div>
+  );
+  const slipModeDetector = looksLikeFullDaySlip ? (
+    <div className="space-y-2 rounded-md border-2 border-sky-400 bg-sky-50 p-2 text-sky-950">
+      <p className="font-semibold">💡 ระบบตรวจพบว่าตัวเลขเงินสดที่คีย์ ({baht(number(money.cash))}) เป็นยอดจาก &apos;ใบสลิปรวมทั้งวัน&apos; (ทำให้นำเงินสดกะเช้า {baht(morning?.cash || 0)} มาบวกซ้ำเป็น {baht(expectedIfShiftOnly)})</p>
+      <button type="button" className="w-full rounded-md bg-sky-700 px-3 py-3 text-base font-semibold text-white" onClick={() => setScope("FULL_DAY")}>🔄 แตะสลับเป็น &apos;สลิปยอดรวมทั้งวัน&apos; — ยอดในเก๊ะจะตรง {baht(expectedIfFullDay)} พอดีทันที</button>
+    </div>
+  ) : looksLikeShiftOnlySlip ? (
+    <div className="space-y-2 rounded-md border-2 border-sky-400 bg-sky-50 p-2 text-sky-950">
+      <p className="font-semibold">💡 ระบบตรวจพบว่าตัวเลขเงินสดที่คีย์ ({baht(number(money.cash))}) เป็นยอดจาก &apos;สลิปเฉพาะช่วงกะบ่าย&apos;</p>
+      <button type="button" className="w-full rounded-md bg-sky-700 px-3 py-3 text-base font-semibold text-white" onClick={() => setScope("SHIFT_ONLY")}>🔄 แตะสลับเป็น &apos;สลิปเฉพาะช่วงกะบ่าย&apos; — ยอดในเก๊ะจะตรง {baht(expectedIfShiftOnly)} พอดีทันที</button>
+    </div>
+  ) : null;
   async function submit(mode: "PENDING_CO_WORKER" | "PENDING_MANAGER_SOLO") {
-    if (!balanced) { toast.error("รวม 4 ช่องทางรับเงินต้องเท่ากับยอดขายสุทธิ"); return; }
+    if (!balanced) { toast.error("รวม 5 ช่องทางรับเงินต้องเท่ากับยอดขายสุทธิ"); balanceBannerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
     if (!makerId) { toast.error("เลือกชื่อผู้คีย์ก่อนส่ง"); return; }
     if (!noWaste) { toast.error("ยืนยันรายการทำเมนูผิดหรือติ๊กว่าไม่มีของเสียหายก่อนส่ง"); return; }
     if (drawer.trim() === "") { toast.error("กรุณากรอกช่องยอดเงินสดรวมทั้งหมดที่นับได้จริงในเก๊ะ (ท้ายส่วนที่ 1) ก่อนกดบันทึก"); return; }
-    if (Math.abs(cashDiff) >= 0.5 && money.reason.trim().length < 3) { toast.error("ยอดเงินสดในเก๊ะต่างจากยอดขายสดตามสลิป กรุณาระบุสาเหตุส่วนต่างเงินสดอย่างน้อย 3 ตัวอักษร"); return; }
+    if (Math.abs(cashDiff) >= 0.5 && money.reason.trim().length < 3) {
+      toast.error("ยอดเงินสดในเก๊ะต่างจากยอดขายสดตามสลิป กรุณาระบุสาเหตุส่วนต่างเงินสดอย่างน้อย 3 ตัวอักษร");
+      cashReasonRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      cashReasonRef.current?.focus();
+      return;
+    }
     if (props.shiftType === "MORNING" && actualDrawer > expectedDrawer + 900 && !confirmHigh) {
       toast.error("ยอดเงินในเก๊ะสูงกว่ายอดที่ควรมีเกิน 900 บาท กรุณากดยืนยันว่าไม่ได้บวกเงินทอนซ้ำ");
       setConfirmHigh(true);
@@ -213,14 +256,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
           <button type="button" className="w-full rounded-md border px-3 py-2 text-sm" onClick={() => { const reason = window.prompt("สาเหตุที่ตีกลับให้กะเช้าแก้", "") || ""; void returnMorningCashForFixAction({ branchCode: props.branch, workDate: props.workDate, reason, brandLock: props.brand }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "ตีกลับไม่สำเร็จ") : (toast.success("ตีกลับให้กะเช้าแล้ว"), void live.refresh())); }}>↩️ ตีกลับให้กะเช้าแก้ไขยอดที่คีย์ผิด</button>
         </article>
       ) : null}
-      {props.shiftType === "AFTERNOON" ? (
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={`rounded-full px-4 py-2 text-base font-semibold ${scope === "SHIFT_ONLY" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setScope("SHIFT_ONLY")}>🌤️ สลิปเฉพาะช่วงกะบ่าย</button>
-          <button type="button" className={`rounded-full px-4 py-2 text-base font-semibold ${scope === "FULL_DAY" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setScope("FULL_DAY")}>📊 สลิปยอดรวมทั้งวัน 00:00–ปิดร้าน (หักยอดกะเช้า {(morning?.net || 0).toLocaleString()} ฿ อัตโนมัติ)</button>
-        </div>
-      ) : null}
       {props.shiftType === "AFTERNOON" && morning?.hasMorning && morning.verified === false ? <p className="rounded-md bg-orange-100 px-2 py-1 text-sm font-semibold text-orange-950">กะเช้ามียอดแล้วแต่ยังไม่ถูกยืนยัน — กรุณากดยืนยันกะเช้าให้เรียบร้อยก่อนส่งกะบ่าย</p> : null}
-      {scope === "FULL_DAY" && morning?.hasMorning ? <p className="text-sm text-sky-900">ยอดทั้งวัน − กะเช้า = ยอดสุทธิกะบ่าย (หักยอดสุทธิกะเช้า {morning.net.toLocaleString()} บาท และขายสดเช้า {baht(morning.cash)} อัตโนมัติ)</p> : null}
       <MakerSelect branch={props.branch} shift={props.shiftType === "MORNING" ? "SHIFT_1" : "SHIFT_2"} value={makerId} onChange={setMakerId} />
       <div className="grid gap-2">
         {photoSlots.filter(([slot]) => props.shiftType === "AFTERNOON" || slot !== "seven").map(([slot, label]) => (
@@ -248,6 +284,13 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       </div>
       <section className="space-y-2 rounded-xl border bg-white p-3">
         <h3 className="font-semibold">🧾 ส่วนที่ 1: ยอดเงินตามใบสลิปสรุปยอดขาย (หน่วย: บาท)</h3>
+        {props.shiftType === "AFTERNOON" ? (
+          <div className="space-y-2">
+            <button type="button" className={`w-full rounded-full px-4 py-2 text-left text-base font-semibold ${scope === "FULL_DAY" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setScope("FULL_DAY")}>📊 สลิปยอดรวมทั้งวัน 00:00–ปิดร้าน (หักยอดกะเช้าอัตโนมัติ)</button>
+            <button type="button" className={`w-full rounded-full px-4 py-2 text-left text-base font-semibold ${scope === "SHIFT_ONLY" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setScope("SHIFT_ONLY")}>🌤️ สลิปเฉพาะช่วงกะบ่าย (ตั้งเวลาเริ่มพิมพ์หลังกะเช้า)</button>
+            {scope === "FULL_DAY" && morning?.hasMorning ? <p className="text-sm text-sky-900">ยอดทั้งวัน − กะเช้า = ยอดสุทธิกะบ่าย (หักยอดสุทธิกะเช้า {morning.net.toLocaleString()} บาท และขายสดเช้า {baht(morning.cash)} อัตโนมัติ)</p> : null}
+          </div>
+        ) : null}
         <div className="grid gap-2 md:grid-cols-2">
           <Money label="จำนวนออเดอร์รวม (บิล)" value={money.orders} onChange={(value) => setMoney({ ...money, orders: value })} hint={fullDay ? `สุทธิ ${Math.max(0, number(money.orders) - (morning?.orderCount || 0))}` : ""} />
           <Money label="ยอดขายรวม (หักบิลยกเลิก / ก่อนส่วนลด)" value={money.gross} onChange={(value) => setMoney({ ...money, gross: value })} hint={fullDay ? `สุทธิ ${netOf(money.gross, morning?.gross || 0)}` : ""} />
@@ -262,11 +305,11 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
               {props.shiftType === "AFTERNOON" && scope !== "FULL_DAY" ? <button type="button" className="rounded-full bg-slate-900 px-3 py-2 text-sm text-white" onClick={() => setScope("FULL_DAY")}>📊 สลิปยอดรวมทั้งวัน</button> : null}
             </div>
           ) : null}
-          <Money label="1. เงินสด POS (Cash)" value={money.cash} onChange={(value) => setMoney({ ...money, cash: value })} />
-          <Money label="2. เงินโอน (THAI QR)" value={money.qr} onChange={(value) => setMoney({ ...money, qr: value })} />
-          <Money label="3. LINEMAN (ยอดเต็มตามใบสลิป POS ก่อนหัก GP)" value={money.lineman} onChange={(value) => setMoney({ ...money, lineman: value })} />
-          <Money label="4. GRABFOOD (ยอดเต็มตามใบสลิป POS ก่อนหัก GP)" value={money.grab} onChange={(value) => setMoney({ ...money, grab: value })} />
-          <Money label="5. Web & App (App-LuckyCup / ออนไลน์)" value={money.webapp} onChange={(value) => setMoney({ ...money, webapp: value })} />
+          <Money label="1. เงินสด POS (Cash)" value={money.cash} onChange={(value) => setMoney({ ...money, cash: value })} hint={channelHint(money.cash, morning?.cash || 0, cashNet)} />
+          <Money label="2. เงินโอน (THAI QR)" value={money.qr} onChange={(value) => setMoney({ ...money, qr: value })} hint={channelHint(money.qr, morning?.qr || 0, qrNet)} />
+          <Money label="3. LINEMAN (ยอดเต็มตามใบสลิป POS ก่อนหัก GP)" value={money.lineman} onChange={(value) => setMoney({ ...money, lineman: value })} hint={channelHint(money.lineman, morning?.lineman || 0, linemanNet)} />
+          <Money label="4. GRABFOOD (ยอดเต็มตามใบสลิป POS ก่อนหัก GP)" value={money.grab} onChange={(value) => setMoney({ ...money, grab: value })} hint={channelHint(money.grab, morning?.grab || 0, grabNet)} />
+          <Money label="5. Web & App (App-LuckyCup / ออนไลน์)" value={money.webapp} onChange={(value) => setMoney({ ...money, webapp: value })} hint={channelHint(money.webapp, morning?.webapp || 0, webappNet)} />
           <div>
             <Money label={props.shiftType === "AFTERNOON" ? `ยอดเงินสดรวมทั้งวันในเก๊ะที่นับได้จริงตอนปิดร้าน (รวมฐานกะเช้า ${drawerBaseline.toLocaleString()} ฿ + ขายสดบ่าย)` : "ยอดเงินสดรวมทั้งหมดที่นับได้จริงในเก๊ะ (รวมเงินทอน 1,200 ฿ แล้ว)"} value={drawer} onChange={(value) => { setDrawer(value); setConfirmHigh(false); }} />
             {props.shiftType === "AFTERNOON" && morningReady && money.cash.trim() !== "" ? <button type="button" className="mt-1 text-xs text-sky-800 underline" onClick={() => { setDrawer(String(expectedDrawer)); setConfirmHigh(false); }}>[ เติมตามยอดที่ควรมีในเก๊ะ {expectedDrawer.toLocaleString()} ฿ ]</button> : null}
@@ -276,6 +319,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       {props.shiftType === "MORNING" ? (
         <article className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
           <p>เงินทอนตั้งต้น {float.toLocaleString()} ฿ + ขายสด POS (Cash) {cashNet.toLocaleString()} ฿ = ยอดเงินสดรวมที่ควรมีในเก๊ะ {expectedDrawer.toLocaleString()} ฿</p>
+          {cashVariancePanel}
           {returned ? <p className="mt-1 rounded-md bg-orange-100 px-2 py-1">กะบ่ายตีกลับให้แก้ยอด: {morningClose?.handoverReturnReason || "ตรวจยอดในเก๊ะอีกครั้ง"}</p> : null}
           {confirmHigh ? <p className="mt-1 font-semibold">ยืนยันแล้วว่าไม่ได้บวกเงินทอนซ้ำ กดส่งอีกครั้ง</p> : null}
         </article>
@@ -284,15 +328,18 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
           <p>1) เงินในเก๊ะรับต่อจากกะเช้า: {baht(drawerBaseline)} (เงินทอนตั้งต้น {baht(float)} + เงินขายสดกะเช้าค้างในเก๊ะ {baht(morningCashCarry)})</p>
           {scope === "FULL_DAY" ? <p>2) ขายสดเฉพาะกะบ่าย: {baht(cashNet)} (จากสลิปเงินสดรวมทั้งวัน {baht(number(money.cash))} − หักขายสดกะเช้า {baht(morning?.cash || 0)})</p> : <p>2) ขายสดเฉพาะกะบ่าย (ตามสลิปช่วงบ่าย): {baht(cashNet)}</p>}
           <p>3) ยอดเงินสดรวมทั้งวันที่ควรมีในเก๊ะตอนปิดร้าน (1 + 2): {baht(expectedDrawer)}</p>
+          {slipModeDetector}
+          {cashVariancePanel}
           <p>4) หักเก็บเงินทอนติดเก๊ะไว้พรุ่งนี้ {baht(float)} ➡️ ยอดเงินสดขายรวม (เช้า + บ่าย) ที่ต้องนำไปฝาก 7-Eleven รวบยอดเดียว = {baht(depositCash)}</p>
           <label className="flex gap-2"><input type="radio" checked={deposit === "SEVEN_ELEVEN_EOD"} onChange={() => setDeposit("SEVEN_ELEVEN_EOD")} />ฝาก 7-Eleven หลังปิดร้าน ค่าธรรมเนียม 15 ฿</label>
           <label className="flex gap-2"><input type="radio" checked={deposit === "BANK_DIRECT"} onChange={() => setDeposit("BANK_DIRECT")} />ฝากธนาคาร</label>
           <label className="flex gap-2"><input type="radio" checked={deposit === "SAFE_OVERNIGHT"} onChange={() => setDeposit("SAFE_OVERNIGHT")} />เก็บตู้เซฟ</label>
         </article>
       )}
-      {netBlank ? <p className="rounded-md bg-amber-100 px-2 py-1 text-sm text-amber-950">⚠️ กรุณากรอกช่อง &apos;ยอดขายสุทธิ (ยอดรวมที่รับจริง)&apos; ด้านบนให้ครบ (ขณะนี้รวม 5 ช่องทางได้ {tenders.toLocaleString()} บาท)</p> : <p className={`rounded-md px-2 py-1 text-sm ${balanced ? "bg-emerald-50 text-emerald-900" : "bg-red-50 font-semibold text-red-800"}`}>รวม 5 ช่องทางรับเงิน {tenders.toLocaleString()} {balanced ? "เท่ากับยอดขายสุทธิ" : `ไม่เท่ากับยอดขายสุทธิ ${netSales.toLocaleString()}`}</p>}
+      <div ref={balanceBannerRef}>
+        {netBlank ? <p className="rounded-md bg-amber-100 px-2 py-1 text-sm text-amber-950">⚠️ กรุณากรอกช่อง &apos;ยอดขายสุทธิ (ยอดรวมที่รับจริง)&apos; ด้านบนให้ครบ (ขณะนี้รวม 5 ช่องทางได้ {tenders.toLocaleString()} บาท)</p> : <p className={`rounded-md px-2 py-1 text-sm ${balanced ? "bg-emerald-50 text-emerald-900" : "bg-red-50 font-semibold text-red-800"}`}>รวม 5 ช่องทางรับเงิน {tenders.toLocaleString()} {balanced ? "เท่ากับยอดขายสุทธิ" : `ไม่เท่ากับยอดขายสุทธิ ${netSales.toLocaleString()}`}</p>}
+      </div>
       {channelSatang ? <p className="rounded-md bg-red-50 px-2 py-1 text-sm font-semibold text-red-800">💡 ตรวจพบเศษสตางค์ในช่อง GrabFood/LineMan — กรุณากรอกยอดขายเต็มตามใบสลิปเครื่อง POS (ก่อนหัก GP) ห้ามนำยอดโอนสุทธิจากแอปเดลิเวอรีมากรอกในช่องนี้</p> : null}
-      {drawer.trim() !== "" && Math.abs(cashDiff) >= 0.5 ? <input className="h-10 w-full rounded-md border px-2 text-base" placeholder="สาเหตุส่วนต่างเงินสด" value={money.reason} onChange={(event) => setMoney({ ...money, reason: event.target.value })} /> : null}
       <section className="space-y-2">
         <h3 className="font-semibold">🍹 ส่วนที่ 2: รายการเมนูและสินค้าขายตามสลิป</h3>
         <Money label="จำนวนสินค้ารวมท้ายสลิป (แก้ว/ชิ้น)" value={money.footer} onChange={(value) => setMoney({ ...money, footer: value })} />

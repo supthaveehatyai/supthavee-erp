@@ -279,13 +279,13 @@ export async function submitPosShiftAction(input: {
       p_webapp_amount: webapp,
       p_deposit_method: rpcDepositMethod,
       p_seven_eleven_fee_thb: rpcSevenFee,
+      p_seven_eleven_deposit_amount: mappedDepositChannel === "SEVEN_ELEVEN_EOD" ? eodDepositCash : 0,
+      p_seven_eleven_slip_url: input.shiftType === "AFTERNOON" ? (input.photos.seven[0] || null) : null,
       ...(preExistingId ? {
         p_is_edit: true,
         p_edit_reason: input.cashReason?.trim() || "บันทึกปรับปรุงข้อมูลปิดกะก่อนยืนยัน",
         p_is_super_admin: reopenEdit ? true : (text(preExisting?.verification_status) !== "VERIFIED_BY_CO_WORKER" ? true : access.ctx.isSuperAdmin),
         p_actor_user_id: access.userId,
-        p_seven_eleven_deposit_amount: mappedDepositChannel === "SEVEN_ELEVEN_EOD" ? eodDepositCash : 0,
-        p_seven_eleven_slip_url: input.shiftType === "AFTERNOON" ? (input.photos.seven[0] || null) : null,
       } : {}),
     });
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกปิดกะไม่สำเร็จ");
