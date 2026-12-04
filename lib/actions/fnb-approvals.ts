@@ -5,14 +5,13 @@ import { approveOrAgreeBranchRequestAction } from "@/lib/actions/fnb-branch-loan
 import { reviewStoreItemProposalAction } from "@/lib/actions/fnb-item-proposals";
 import { reviewStoreMenuProposalAction } from "@/lib/actions/fnb-menu-proposals";
 import { reviewShiftChangeAction } from "@/lib/actions/fnb-operations";
-import { asRows, caught, result, text } from "@/lib/fnb/rows";
+import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
 import type { FnbActionResult } from "@/types/fnb";
 
 const MANAGER_OPEN = new Set(["PENDING_MANAGER", "PENDING_APPROVAL", "PENDING", "PENDING_MANAGER_REVIEW", "PENDING_QUORUM"]);
 const EXEC_OPEN = new Set(["PENDING_EXEC", "PENDING_ADMIN_REVIEW", "PENDING_EXEC_APPROVAL", "PENDING_EXECUTIVE", "QUORUM_APPROVED"]);
-const DONE = new Set(["APPROVED", "REJECTED", "REVIEWED_LOCKED", "PUBLISHED"]);
 
 function laneOf(status: string): "manager" | "exec" | "done" {
   if (MANAGER_OPEN.has(status)) return "manager";
@@ -21,9 +20,53 @@ function laneOf(status: string): "manager" | "exec" | "done" {
 }
 
 function photoOf(value: unknown): string {
+  if (Array.isArray(value)) return text(value[0]);
   if (!value || typeof value !== "object") return "";
   const row = value as Record<string, unknown>;
   return text(row.photoUrl) || text(row.imageUrl) || "";
+}
+
+function homeBranch(brand: string): string {
+  return brand === "CHATORN" ? "CT-KLN" : "LC-HDY";
+}
+
+function payloadOf(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+type ApprovalCard = {
+  id: string;
+  tab: "menu" | "item" | "shift" | "ops";
+  kind: string;
+  brand: string;
+  branch: string;
+  title: string;
+  detail: string;
+  status: string;
+  lane: "manager" | "exec" | "done";
+  photo: string;
+  beforeText: string;
+  afterText: string;
+  year: number;
+  month: number;
+  itemId: string;
+  menuCode: string;
+  cupSize: string;
+  retailPrice: number;
+};
+
+function blankCard(partial: Pick<ApprovalCard, "id" | "tab" | "kind" | "brand" | "branch" | "title" | "detail" | "status" | "lane"> & Partial<ApprovalCard>): ApprovalCard {
+  return { photo: "", beforeText: "", afterText: "", year: 0, month: 0, itemId: "", menuCode: "", cupSize: "", retailPrice: 0, ...partial };
+}
+
+async function readDomain(label: string, run: () => Promise<{ data: unknown; error: { message?: string } | null }>, map: (rows: Record<string, unknown>[]) => ApprovalCard[]): Promise<{ cards: ApprovalCard[]; warning: string }> {
+  try {
+    const listed = await run();
+    if (listed.error) return { cards: [], warning: `${label}: ${listed.error.message || "อ่านไม่สำเร็จ"}` };
+    return { cards: map(asRows(listed.data)), warning: "" };
+  } catch (error) {
+    return { cards: [], warning: `${label}: ${error instanceof Error ? error.message : "อ่านไม่สำเร็จ"}` };
+  }
 }
 
 export async function getFnbApprovalBannerAction(brand: string): Promise<FnbActionResult<{ show: boolean; count: number }>> {
@@ -46,83 +89,109 @@ export async function getFnbApprovalBannerAction(brand: string): Promise<FnbActi
   }
 }
 
-export async function listFnbApprovalCenterAction(brand: string): Promise<FnbActionResult<{ role: "exec" | "manager" | "viewer"; canViewCost: boolean; warning: string; cards: { id: string; tab: "menu" | "item" | "shift" | "ops"; kind: string; brand: string; branch: string; title: string; detail: string; status: string; lane: "manager" | "exec" | "done"; photo: string; beforeText: string; afterText: string; year: number; month: number; itemId: string }[] }>> {
-  const empty = { role: "viewer" as const, canViewCost: false, warning: "", cards: [] as { id: string; tab: "menu" | "item" | "shift" | "ops"; kind: string; brand: string; branch: string; title: string; detail: string; status: string; lane: "manager" | "exec" | "done"; photo: string; beforeText: string; afterText: string; year: number; month: number; itemId: string }[] };
+export async function listFnbApprovalCenterAction(brand: string): Promise<FnbActionResult<{ role: "exec" | "manager" | "viewer"; canViewCost: boolean; warning: string; cards: ApprovalCard[] }>> {
+  const empty = { role: "viewer" as const, canViewCost: false, warning: "", cards: [] as ApprovalCard[] };
   try {
     const ctx = await requireAnyFnbModule(["master_items_bom", "own_branch_menu_sales", "branch_inventory_transfer", "store_portal"]);
     const exec = ctx.isSuperAdmin;
     const manager = exec || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits || ctx.fnbModulePermissions.master_items_bom;
     if (!manager) return result(empty, "ไม่มีสิทธิ์ศูนย์อนุมัติร้านน้ำ");
     const db = schemaAdmin().schema("fnb");
-    const [menus, items, uom, shifts, rosters, operations, loans] = await Promise.all([
-      db.from("store_menu_proposals").select("id,brand_code,branch_code,proposal_type,menu_name_th,menu_code,change_reason,status,requested_by_name,target_linked_item_id").order("requested_by_name", { ascending: true }).limit(120),
-      db.from("item_master_proposals").select("id,brand_code,branch_code,proposal_type,item_name_th,item_short_code,change_reason,status,requested_by_name,before_snapshot_json,proposed_json,target_item_id").limit(120),
-      db.from("item_uom_conversion_logs").select("id,brand_code,branch_code,item_id,change_summary_th,reason,actor_name,review_status").order("created_at", { ascending: false }).limit(80),
-      db.from("wfm_shift_requests").select("id,brand_code,branch_code,request_no,request_type,status,reason,target_date").order("created_at", { ascending: false }).limit(80),
-      db.from("wfm_monthly_rosters").select("id,brand_code,branch_code,roster_year,roster_month,status").limit(40),
-      db.from("operation_change_requests").select("id,request_no,branch_code,work_date,shift_type,requested_by_name,edit_reason,approval_status").limit(80),
-      db.from("branch_stock_requests").select("id,request_no,brand_code,from_branch_code,to_branch_code,item_name_th,requested_qty,count_uom,governance_status,note").order("created_at", { ascending: false }).limit(80),
-    ]);
-    const warning = [menus.error, items.error, uom.error, shifts.error, rosters.error, operations.error, loans.error].map((error) => error?.message || "").filter(Boolean).join(" · ");
-    const cards = [
-      ...asRows(menus.data).map((row) => ({
-        id: text(row.id), tab: "menu" as const, kind: "MENU", brand: text(row.brand_code), branch: text(row.branch_code),
+    const openMenu = new Set([...MANAGER_OPEN, ...EXEC_OPEN]);
+    const domains = await Promise.all([
+      readDomain("คำขอเมนู", () => db.from("store_menu_proposals").select("id,brand_code,branch_code,proposal_type,menu_name_th,menu_code,change_reason,status,requested_by_name,target_linked_item_id,target_menu_id").limit(160), (rows) => rows.map((row) => blankCard({
+        id: text(row.id), tab: "menu", kind: "MENU", brand: text(row.brand_code), branch: text(row.branch_code) || homeBranch(text(row.brand_code)),
         title: `${text(row.proposal_type)} · ${text(row.menu_name_th) || text(row.menu_code)}`,
         detail: `${text(row.requested_by_name)} · ${text(row.change_reason)}`,
-        status: text(row.status), lane: laneOf(text(row.status)), photo: "", beforeText: "", afterText: text(row.menu_code), year: 0, month: 0, itemId: text(row.target_linked_item_id),
-      })),
-      ...asRows(items.data).map((row) => {
-        const before = row.before_snapshot_json && typeof row.before_snapshot_json === "object" ? row.before_snapshot_json as Record<string, unknown> : {};
-        const after = row.proposed_json && typeof row.proposed_json === "object" ? row.proposed_json as Record<string, unknown> : {};
-        return {
-          id: text(row.id), tab: "item" as const, kind: "ITEM", brand: text(row.brand_code), branch: text(row.branch_code),
-          title: `${text(row.proposal_type)} · ${text(row.item_short_code)} ${text(row.item_name_th)}`,
-          detail: `${text(row.requested_by_name)} · ${text(row.change_reason)}`,
-          status: text(row.status), lane: laneOf(text(row.status)), photo: photoOf(after),
+        status: text(row.status), lane: laneOf(text(row.status)), afterText: text(row.menu_code), itemId: text(row.target_linked_item_id), menuCode: text(row.menu_code),
+      }))),
+      readDomain("เมนูรอสูตร", async () => {
+        const [menuRows, proposalRows] = await Promise.all([
+          db.from("menus").select("id,brand_code,menu_code,menu_name_th,cup_size,retail_price,is_active,is_bom_pending,is_provisional_hidden").eq("is_active", true).eq("is_bom_pending", true).limit(200),
+          db.from("store_menu_proposals").select("target_menu_id,status").limit(300),
+        ]);
+        if (menuRows.error) return menuRows;
+        const covered = new Set(asRows(proposalRows.data).filter((row) => openMenu.has(text(row.status))).map((row) => text(row.target_menu_id)));
+        return { data: asRows(menuRows.data).filter((row) => row.is_provisional_hidden !== true && !covered.has(text(row.id))), error: null };
+      }, (rows) => rows.map((row) => blankCard({
+        id: text(row.id), tab: "menu", kind: "PENDING_BOM_MENU", brand: text(row.brand_code), branch: homeBranch(text(row.brand_code)),
+        title: text(row.menu_name_th),
+        detail: `${text(row.menu_code)} · ไซส์ ${text(row.cup_size) || "—"} · ราคาขาย ฿${num(row.retail_price).toLocaleString("th-TH")}`,
+        status: "PENDING_BOM", lane: "manager", menuCode: text(row.menu_code), cupSize: text(row.cup_size), retailPrice: num(row.retail_price),
+      }))),
+      readDomain("สลิปยังจับคู่", () => db.from("pos_unmapped_menu_queue").select("id,brand_code,branch_code,slip_item_label,qty_sold,status,pos_cat_code").limit(80), (rows) => rows.filter((row) => text(row.status) !== "RESOLVED").map((row) => blankCard({
+        id: text(row.id), tab: "menu", kind: "UNMAPPED_SLIP", brand: text(row.brand_code), branch: text(row.branch_code) || homeBranch(text(row.brand_code)),
+        title: text(row.slip_item_label),
+        detail: `${text(row.branch_code)} · ขาย ${num(row.qty_sold)} · หมวด ${text(row.pos_cat_code) || "—"}`,
+        status: text(row.status) || "OPEN", lane: "manager",
+      }))),
+      readDomain("คำขอวัตถุดิบ", () => db.from("item_master_proposals").select("id,proposal_no,brand_code,branch_code,proposal_type,item_name_th,short_code,item_category,reason,status,requested_by_name,before_snapshot_json,proposed_payload_json,photo_urls,target_item_id,created_at").order("created_at", { ascending: false }).limit(120), (rows) => rows.map((row) => {
+        const before = payloadOf(row.before_snapshot_json);
+        const after = payloadOf(row.proposed_payload_json);
+        return blankCard({
+          id: text(row.id), tab: "item", kind: "ITEM", brand: text(row.brand_code), branch: text(row.branch_code),
+          title: `${text(row.proposal_no)} · ${text(row.proposal_type)} · ${text(row.short_code)} ${text(row.item_name_th)}`,
+          detail: `${text(row.requested_by_name)} · ${text(row.item_category)} · ${text(row.reason)}`,
+          status: text(row.status), lane: laneOf(text(row.status)), photo: photoOf(row.photo_urls) || photoOf(after),
           beforeText: text(before.name_th) ? `${text(before.name_th)} · ${text(before.count_uom)} · ${text(before.recipe_per_count_uom)}` : "วัตถุดิบใหม่",
           afterText: `${text(after.name) || text(row.item_name_th)} · ${text(after.countUom)}`,
-          year: 0, month: 0, itemId: text(row.target_item_id),
-        };
-      }),
-      ...asRows(uom.data).map((row) => ({
-        id: text(row.id), tab: "item" as const, kind: "UOM", brand: text(row.brand_code) || brand, branch: text(row.branch_code),
+          itemId: text(row.target_item_id),
+        });
+      })),
+      readDomain("หน่วยแพ็ค", () => db.from("item_uom_conversion_logs").select("id,brand_code,branch_code,item_id,change_summary_th,reason,actor_name,review_status").order("created_at", { ascending: false }).limit(80), (rows) => rows.map((row) => blankCard({
+        id: text(row.id), tab: "item", kind: "UOM", brand: text(row.brand_code) || brand, branch: text(row.branch_code),
         title: `ล็อกหน่วยแพ็ค · ${text(row.change_summary_th)}`,
         detail: `${text(row.actor_name)} · ${text(row.reason)}`,
-        status: text(row.review_status), lane: laneOf(text(row.review_status)), photo: "", beforeText: "", afterText: text(row.change_summary_th), year: 0, month: 0, itemId: text(row.item_id),
-      })),
-      ...asRows(shifts.data).map((row) => ({
-        id: text(row.id), tab: "shift" as const, kind: "SHIFT", brand: text(row.brand_code), branch: text(row.branch_code),
+        status: text(row.review_status), lane: laneOf(text(row.review_status)), afterText: text(row.change_summary_th), itemId: text(row.item_id),
+      }))),
+      readDomain("คำขอกะ", () => db.from("wfm_shift_requests").select("id,brand_code,branch_code,request_no,request_type,status,reason,target_date").order("created_at", { ascending: false }).limit(80), (rows) => rows.map((row) => blankCard({
+        id: text(row.id), tab: "shift", kind: "SHIFT", brand: text(row.brand_code), branch: text(row.branch_code),
         title: `${text(row.request_no)} · ${text(row.request_type)}`,
         detail: `${text(row.target_date)} · ${text(row.reason)}`,
-        status: text(row.status), lane: laneOf(text(row.status)), photo: "", beforeText: "", afterText: "", year: 0, month: 0, itemId: "",
-      })),
-      ...asRows(rosters.data).filter((row) => text(row.status) === "PENDING_APPROVAL").map((row) => ({
-        id: text(row.id), tab: "shift" as const, kind: "ROSTER", brand: text(row.brand_code), branch: text(row.branch_code),
+        status: text(row.status), lane: laneOf(text(row.status)),
+      }))),
+      readDomain("ตารางกะ", () => db.from("wfm_monthly_rosters").select("id,brand_code,branch_code,roster_year,roster_month,status").limit(40), (rows) => rows.filter((row) => text(row.status) === "PENDING_APPROVAL").map((row) => blankCard({
+        id: text(row.id), tab: "shift", kind: "ROSTER", brand: text(row.brand_code), branch: text(row.branch_code),
         title: `ตารางกะ ${text(row.branch_code)} ${text(row.roster_month)}/${text(row.roster_year)}`,
         detail: "รอประกาศตารางกะรายเดือน",
-        status: text(row.status), lane: "exec" as const, photo: "", beforeText: "", afterText: "", year: Number(row.roster_year) || 0, month: Number(row.roster_month) || 0, itemId: "",
-      })),
-      ...asRows(operations.data).map((row) => ({
-        id: text(row.id), tab: "ops" as const, kind: "OPERATION", brand: brand, branch: text(row.branch_code),
+        status: text(row.status), lane: "exec", year: Number(row.roster_year) || 0, month: Number(row.roster_month) || 0,
+      }))),
+      readDomain("แก้ยอดปิดกะ", () => db.from("operation_change_requests").select("id,request_no,branch_code,work_date,shift_type,requested_by_name,edit_reason,approval_status").limit(80), (rows) => rows.map((row) => blankCard({
+        id: text(row.id), tab: "ops", kind: "OPERATION", brand, branch: text(row.branch_code),
         title: `${text(row.request_no)} · แก้ยอดปิดกะ ${text(row.shift_type)}`,
         detail: `${text(row.work_date)} · ${text(row.requested_by_name)} · ${text(row.edit_reason)}`,
-        status: text(row.approval_status), lane: laneOf(text(row.approval_status) === "PENDING" ? "PENDING" : text(row.approval_status)), photo: "", beforeText: "", afterText: "", year: 0, month: 0, itemId: "",
-      })),
-      ...asRows(loans.data).map((row) => ({
-        id: text(row.id), tab: "ops" as const, kind: "LOAN", brand: text(row.brand_code), branch: text(row.from_branch_code),
+        status: text(row.approval_status), lane: laneOf(text(row.approval_status) === "PENDING" ? "PENDING" : text(row.approval_status)),
+      }))),
+      readDomain("ยืมสาขา", () => db.from("branch_stock_requests").select("id,request_no,brand_code,from_branch_code,to_branch_code,item_name_th,requested_qty,count_uom,governance_status,note").order("created_at", { ascending: false }).limit(80), (rows) => rows.map((row) => blankCard({
+        id: text(row.id), tab: "ops", kind: "LOAN", brand: text(row.brand_code), branch: text(row.from_branch_code),
         title: `${text(row.request_no)} · ยืม ${text(row.item_name_th)}`,
         detail: `${text(row.from_branch_code)} → ${text(row.to_branch_code)} · ${text(row.requested_qty)} ${text(row.count_uom)} · ${text(row.note)}`,
-        status: text(row.governance_status), lane: laneOf(text(row.governance_status)), photo: "", beforeText: "", afterText: "", year: 0, month: 0, itemId: "",
-      })),
-    ].filter((card) => !brand || brand === "ALL" || !card.brand || card.brand === brand);
+        status: text(row.governance_status), lane: laneOf(text(row.governance_status)),
+      }))),
+    ]);
+    const cards = domains.flatMap((domain) => domain.cards).filter((card) => !brand || brand === "ALL" || !card.brand || card.brand === brand);
     return result({
       role: exec ? "exec" : ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits ? "manager" : "viewer",
       canViewCost: ctx.fnbGuardrailPermissions.can_view_cost_price === true,
-      warning,
+      warning: domains.map((domain) => domain.warning).filter(Boolean).join(" · "),
       cards,
     });
   } catch (error) {
     return caught(empty, error, "อ่านศูนย์อนุมัติร้านน้ำไม่สำเร็จ");
+  }
+}
+
+export async function resolvePosUnmappedQueueAction(id: string): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const ctx = await requireAnyFnbModule(["master_items_bom", "own_branch_menu_sales", "branch_inventory_transfer", "store_portal"]);
+    if (!ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER" && !ctx.fnbGuardrailPermissions.can_approve_financial_edits) {
+      return result({ ok: false }, "ไม่มีสิทธิ์ปิดคิวสลิป");
+    }
+    const saved = await schemaAdmin().schema("fnb").from("pos_unmapped_menu_queue").update({ status: "RESOLVED" }).eq("id", id);
+    if (saved.error) return result({ ok: false }, saved.error.message || "ปิดรายการสลิปไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "ปิดรายการสลิปไม่สำเร็จ");
   }
 }
 

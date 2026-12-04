@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { decideFnbApprovalAction, listFnbApprovalCenterAction } from "@/lib/actions/fnb-approvals";
+import { StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
+import { decideFnbApprovalAction, listFnbApprovalCenterAction, resolvePosUnmappedQueueAction } from "@/lib/actions/fnb-approvals";
 
 type Center = Awaited<ReturnType<typeof listFnbApprovalCenterAction>>["data"];
 type Card = Center["cards"][number];
 type Tab = Card["tab"];
-type Lane = "exec" | "manager" | "done";
+type Lane = "all_open" | "exec" | "manager" | "done";
+type MenuPreset = { brand: string; branch: string; mode: "EDIT_BOM" | "REMOVE_NONEXISTENT" | "NEW_MENU"; sourceMenuId?: string; name?: string };
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "menu", label: "🍰 เมนูขาย · สูตรชง · ขอยกเลิก/ลบเมนู" },
@@ -16,15 +18,16 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "ops", label: "🧾 แก้ไขยอดปิดกะ & ยืม-โอนสาขา" },
 ];
 
-export function FnbApprovalsWorkspace({ brand }: { brand: "LUCKY_CUP" | "CHATORN" }) {
-  const [brandFilter, setBrandFilter] = useState<"ALL" | "LUCKY_CUP" | "CHATORN">(brand);
-  const [lane, setLane] = useState<Lane>("exec");
+export function FnbApprovalsWorkspace({ brand, isSuperAdmin = false }: { brand: "LUCKY_CUP" | "CHATORN"; isSuperAdmin?: boolean }) {
+  const [brandFilter, setBrandFilter] = useState<"ALL" | "LUCKY_CUP" | "CHATORN">(isSuperAdmin ? "ALL" : brand);
+  const [lane, setLane] = useState<Lane>(isSuperAdmin ? "all_open" : "manager");
   const [tab, setTab] = useState<Tab>("menu");
   const [center, setCenter] = useState<Center | null>(null);
-  const [note, setNote] = useState("");
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const [price, setPrice] = useState<Record<string, string>>({});
   const [vat, setVat] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
+  const [menuPreset, setMenuPreset] = useState<MenuPreset | null>(null);
   function load(next = brandFilter) {
     void listFnbApprovalCenterAction(next).then((loaded) => {
       if (loaded.error) toast.error(loaded.error);
@@ -32,15 +35,21 @@ export function FnbApprovalsWorkspace({ brand }: { brand: "LUCKY_CUP" | "CHATORN
     });
   }
   useEffect(() => { load(brandFilter); }, [brandFilter]);
-  const cards = (center?.cards || []).filter((card) => card.tab === tab && (lane === "done" ? card.lane === "done" : card.lane === lane));
-  const count = (nextTab: Tab, nextLane: Lane) => (center?.cards || []).filter((card) => card.tab === nextTab && card.lane === nextLane).length;
+  const all = center?.cards || [];
+  const visibleLane = (card: Card) => lane === "all_open" ? card.lane !== "done" : card.lane === lane;
+  const cards = all.filter((card) => card.tab === tab && visibleLane(card));
+  const execTotal = all.filter((card) => card.lane === "exec").length;
+  const managerTotal = all.filter((card) => card.lane === "manager").length;
+  const doneTotal = all.filter((card) => card.lane === "done").length;
+  const openTotal = execTotal + managerTotal;
+  const tabCount = (nextTab: Tab) => all.filter((card) => card.tab === nextTab && visibleLane(card)).length;
   async function decide(card: Card, decision: "PASS" | "REJECT" | "FINAL" | "SKIP") {
     setBusy(card.id + decision);
     const saved = await decideFnbApprovalAction({
       kind: card.kind,
       id: card.id,
       decision,
-      note,
+      note: notes[card.id] || "",
       brand: card.brand || brandFilter,
       branch: card.branch,
       year: card.year,
@@ -54,6 +63,14 @@ export function FnbApprovalsWorkspace({ brand }: { brand: "LUCKY_CUP" | "CHATORN
     toast.success(decision === "REJECT" ? "ตีกลับแล้ว" : decision === "PASS" ? "ส่งต่อพี่มะเส็งแล้ว" : "อนุมัติขั้นสุดท้ายแล้ว");
     load();
   }
+  async function closeSlip(card: Card) {
+    setBusy(card.id + "CLOSE");
+    const saved = await resolvePosUnmappedQueueAction(card.id);
+    setBusy("");
+    if (saved.error || !saved.data.ok) { toast.error(saved.error || "ปิดรายการไม่สำเร็จ"); return; }
+    toast.success("ปิดรายการสลิปแล้ว");
+    load();
+  }
   const role = center?.role || "viewer";
   return (
     <div className="space-y-4">
@@ -64,27 +81,27 @@ export function FnbApprovalsWorkspace({ brand }: { brand: "LUCKY_CUP" | "CHATORN
         ))}
       </div>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "exec" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("exec")}>รอผู้บริหารอนุมัติ (ผ่านผู้จัดการแล้ว)</button>
-        <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "manager" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("manager")}>รอผู้จัดการกลั่นกรองขั้นที่ 1</button>
-        <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "done" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("done")}>ประวัติที่พิจารณาแล้ว</button>
+        <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "all_open" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("all_open")}>📌 งานค้างทั้งหมด ({openTotal})</button>
+        <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "exec" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("exec")}>🔴 รอผู้บริหารอนุมัติ ({execTotal})</button>
+        <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "manager" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("manager")}>🟡 รอผู้จัดการขั้นที่ 1 / รอผูกสูตร ({managerTotal})</button>
+        <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "done" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("done")}>✅ ประวัติที่พิจารณาแล้ว ({doneTotal})</button>
       </div>
       <div className="flex flex-wrap gap-2">
         {TABS.map((item) => (
           <button key={item.id} type="button" className={`rounded-xl px-3 py-2 text-left text-sm ${tab === item.id ? "bg-[#7F1D1D] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab(item.id)}>
-            {item.label} <span className="ml-1 rounded-full bg-amber-200 px-1.5 text-xs text-amber-950">{count(item.id, lane)}</span>
+            {item.label} <span className="ml-1 rounded-full bg-amber-200 px-1.5 text-xs text-amber-950">{tabCount(item.id)}</span>
           </button>
         ))}
       </div>
       {center?.warning ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{center.warning}</p> : null}
-      <label className="block text-sm">หมายเหตุประกอบการพิจารณา
-        <textarea className="mt-1 min-h-16 w-full rounded-md border px-3 py-2" value={note} onChange={(event) => setNote(event.target.value)} />
-      </label>
       <div className="space-y-3">
         {cards.length === 0 ? <p className="rounded-xl bg-white p-4 text-sm text-slate-500">ไม่มีรายการในคิวนี้</p> : null}
         {cards.map((card) => (
           <article key={`${card.kind}-${card.id}`} className="space-y-2 rounded-xl border border-red-100 bg-white p-4">
-            <p className="font-semibold text-slate-900">{card.title}</p>
-            <p className="text-sm text-slate-600">{card.branch} · {card.status} · {card.detail}</p>
+            {card.kind === "PENDING_BOM_MENU" ? <p className="text-sm font-semibold text-red-800">🆕 เมนูใหม่รอผูกสูตร BOM</p> : null}
+            {card.kind === "UNMAPPED_SLIP" ? <p className="text-sm font-semibold text-amber-800">คิวสลิป POS รอจับคู่</p> : null}
+            <p className="font-semibold text-slate-900">{card.menuCode ? `${card.menuCode} · ` : ""}{card.title}</p>
+            <p className="text-sm text-slate-600">{card.branch} · {card.status} · {card.detail}{card.cupSize ? ` · ไซส์ ${card.cupSize}` : ""}{card.kind === "PENDING_BOM_MENU" ? ` · ราคาขายหน้าร้าน ฿${card.retailPrice.toLocaleString("th-TH")}` : ""}</p>
             {card.beforeText || card.afterText ? <p className="text-sm">ค่าเดิม → ค่าใหม่: {card.beforeText || "—"} → {card.afterText || "—"}</p> : null}
             {card.photo ? <img src={card.photo} alt="รูปฉลาก" className="h-24 w-24 rounded-lg object-cover" /> : null}
             {role === "exec" && center?.canViewCost && card.kind === "ITEM" && card.lane !== "done" ? (
@@ -93,7 +110,22 @@ export function FnbApprovalsWorkspace({ brand }: { brand: "LUCKY_CUP" | "CHATORN
                 <label className="text-xs">โหมด VAT<select className="h-10 w-full rounded-md border px-2" value={vat[card.id] || "EX_VAT"} onChange={(event) => setVat((current) => ({ ...current, [card.id]: event.target.value }))}><option value="EX_VAT">EXCLUDE VAT</option><option value="INC_VAT">INCLUDE VAT</option><option value="NON_VAT">NON VAT</option></select></label>
               </div>
             ) : null}
-            {card.lane !== "done" ? (
+            {card.lane !== "done" && card.kind !== "PENDING_BOM_MENU" && card.kind !== "UNMAPPED_SLIP" ? (
+              <label className="block text-xs text-slate-600">หมายเหตุ
+                <input className="mt-1 h-10 w-full rounded-md border px-2 text-sm" value={notes[card.id] || ""} onChange={(event) => setNotes((current) => ({ ...current, [card.id]: event.target.value }))} />
+              </label>
+            ) : null}
+            {card.kind === "PENDING_BOM_MENU" ? (
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm text-white" onClick={() => setMenuPreset({ brand: card.brand || brand, branch: card.branch, mode: "EDIT_BOM", sourceMenuId: card.id })}>📝 กดผูกสูตร BOM & อนุมัติเมนูนี้</button>
+                <button type="button" className="rounded-md border border-red-300 px-3 py-2 text-sm text-red-800" onClick={() => setMenuPreset({ brand: card.brand || brand, branch: card.branch, mode: "REMOVE_NONEXISTENT", sourceMenuId: card.id, name: card.title })}>🗑️ ไม่มีเมนูนี้จริง / ยกเลิกเมนู</button>
+              </div>
+            ) : card.kind === "UNMAPPED_SLIP" ? (
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="rounded-md bg-red-800 px-3 py-2 text-sm text-white" onClick={() => setMenuPreset({ brand: card.brand || brand, branch: card.branch, mode: "NEW_MENU", name: card.title })}>➕ สร้างเมนูมาตรฐานจากสลิปนี้</button>
+                <button type="button" className="rounded-md border border-emerald-300 px-3 py-2 text-sm text-emerald-800" disabled={busy !== ""} onClick={() => void closeSlip(card)}>✓ ปิดรายการ (จับคู่แล้ว)</button>
+              </div>
+            ) : card.lane !== "done" ? (
               <div className="flex flex-wrap gap-2">
                 {role === "manager" && card.lane === "manager" ? <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm text-white" disabled={busy !== ""} onClick={() => void decide(card, "PASS")}>👍 ผู้จัดการตรวจผ่าน -&gt; ส่งต่อพี่มะเส็ง</button> : null}
                 {role === "exec" && card.lane === "exec" ? <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm text-white" disabled={busy !== ""} onClick={() => void decide(card, "FINAL")}>✅ อนุมัติขั้นสุดท้าย</button> : null}
@@ -104,6 +136,7 @@ export function FnbApprovalsWorkspace({ brand }: { brand: "LUCKY_CUP" | "CHATORN
           </article>
         ))}
       </div>
+      {menuPreset ? <StoreMenuProposalModal brand={menuPreset.brand} branch={menuPreset.branch} preset={menuPreset} onClose={() => setMenuPreset(null)} onSaved={() => { setMenuPreset(null); load(); }} /> : null}
     </div>
   );
 }

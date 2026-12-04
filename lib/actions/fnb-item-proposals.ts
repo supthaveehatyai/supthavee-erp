@@ -17,6 +17,51 @@ function queueOf(ctx: { isSuperAdmin: boolean; workspaceRole: string }): "PENDIN
   return ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" ? "PENDING_EXEC" : "PENDING_MANAGER";
 }
 
+function proposalNo(): string {
+  const stamp = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date()).slice(2).replaceAll("-", "");
+  const rand = Math.floor(Math.random() * 36 ** 4).toString(36).toUpperCase().padStart(4, "0");
+  return `IMP-${stamp}-${rand}`;
+}
+
+function itemProposalRow(input: {
+  brand: string;
+  branchCode: string;
+  mode: string;
+  itemId: string;
+  shortCode: string;
+  name: string;
+  category: string;
+  before: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  photoUrl: string;
+  reason: string;
+  userId: string;
+  actorName: string;
+  queue: string;
+}) {
+  return {
+    id: crypto.randomUUID(),
+    proposal_no: proposalNo(),
+    brand_code: input.brand,
+    branch_code: input.branchCode || null,
+    proposal_type: input.mode,
+    target_item_id: input.itemId,
+    short_code: input.shortCode,
+    item_short_code: input.shortCode,
+    item_name_th: input.name,
+    item_category: input.category,
+    before_snapshot_json: input.before,
+    proposed_payload_json: input.payload,
+    proposed_json: input.payload,
+    photo_urls: input.photoUrl ? [input.photoUrl] : [],
+    reason: input.reason,
+    change_reason: input.reason,
+    requested_by_user_id: input.userId,
+    requested_by_name: input.actorName,
+    status: input.queue,
+  };
+}
+
 async function actorFor(branchCode: string): Promise<{ ok: true; ctx: ItemContext } | { ok: false; error: string }> {
   if (branchCode) {
     const access = await requireFnbStoreOperationAccess(branchCode);
@@ -149,21 +194,22 @@ export async function submitStoreItemProposalAction(input: {
         backroom_count_schedule: input.schedule || "WEEKLY_2X",
       });
       if (created.error) return fail({ ok: false, itemCode: shortCode }, created.error, "เปิดใช้วัตถุดิบชั่วคราวไม่สำเร็จ");
-      const saved = await db.from("item_master_proposals").insert({
-        id: crypto.randomUUID(),
-        brand_code: input.brand,
-        branch_code: input.branchCode || null,
-        proposal_type: "CREATE_ITEM",
-        target_item_id: itemId,
-        item_short_code: shortCode,
-        item_name_th: name,
-        before_snapshot_json: {},
-        proposed_json: { name, category: input.category, photoUrl: input.photoUrl || "" },
-        change_reason: input.reason?.trim() || "เพิ่มวัตถุดิบใหม่",
-        requested_by_user_id: actor.ctx.userId,
-        requested_by_name: actor.ctx.displayActorName,
-        status: queue,
-      });
+      const saved = await db.from("item_master_proposals").insert(itemProposalRow({
+        brand: input.brand,
+        branchCode: input.branchCode,
+        mode: "CREATE_ITEM",
+        itemId,
+        shortCode,
+        name,
+        category: input.category || "RAW_MATERIAL",
+        before: {},
+        payload: { name, category: input.category || "RAW_MATERIAL", countUom: input.countUom || "ชิ้น", recipePer: Number(input.recipePer) || 1, photoUrl: input.photoUrl || "" },
+        photoUrl: input.photoUrl || "",
+        reason: input.reason?.trim() || "เพิ่มวัตถุดิบใหม่",
+        userId: actor.ctx.userId,
+        actorName: actor.ctx.displayActorName,
+        queue,
+      }));
       if (saved.error) return fail({ ok: false, itemCode: shortCode }, saved.error, "บันทึกคำขอวัตถุดิบไม่สำเร็จ");
       if (actor.ctx.isSuperAdmin) {
         const problem = await finalizeItem(itemId, "CREATE_ITEM", actor.ctx, undefined);
@@ -197,21 +243,22 @@ export async function submitStoreItemProposalAction(input: {
       const hidden = await db.from("items").update({ is_provisional_hidden: true, approval_status: "PENDING_APPROVAL" }).eq("id", text(current.id));
       if (hidden.error) return fail({ ok: false, itemCode: text(current.short_code) }, hidden.error, "ซ่อนวัตถุดิบชั่วคราวไม่สำเร็จ");
     }
-    const saved = await db.from("item_master_proposals").insert({
-      id: crypto.randomUUID(),
-      brand_code: input.brand,
-      branch_code: input.branchCode || null,
-      proposal_type: input.mode,
-      target_item_id: text(current.id),
-      item_short_code: text(current.short_code),
-      item_name_th: name || text(current.name_th),
-      before_snapshot_json: before,
-      proposed_json: { name, countUom: input.countUom, recipePer: input.recipePer, photoUrl: input.photoUrl || "" },
-      change_reason: input.reason?.trim() || input.mode,
-      requested_by_user_id: actor.ctx.userId,
-      requested_by_name: actor.ctx.displayActorName,
-      status: queue,
-    });
+    const saved = await db.from("item_master_proposals").insert(itemProposalRow({
+      brand: input.brand,
+      branchCode: input.branchCode,
+      mode: input.mode,
+      itemId: text(current.id),
+      shortCode: text(current.short_code),
+      name: name || text(current.name_th),
+      category: text(current.item_category),
+      before,
+      payload: { name: name || text(current.name_th), countUom: input.countUom || before.count_uom, recipePer: Number(input.recipePer) || before.recipe_per_count_uom, photoUrl: input.photoUrl || "" },
+      photoUrl: input.photoUrl || "",
+      reason: input.reason?.trim() || input.mode,
+      userId: actor.ctx.userId,
+      actorName: actor.ctx.displayActorName,
+      queue,
+    }));
     if (saved.error) return fail({ ok: false, itemCode: text(current.short_code) }, saved.error, "บันทึกคำขอวัตถุดิบไม่สำเร็จ");
     if (actor.ctx.isSuperAdmin) {
       const problem = await finalizeItem(text(current.id), input.mode, actor.ctx, before);

@@ -452,13 +452,15 @@ export async function reviewStoreMenuProposalAction(input: {
     return approveMenuProposalAction({ branchCode: input.branchCode, proposalId: input.proposalId, method: "SESSION" });
   }
   try {
-    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    const db = schemaAdmin().schema("fnb");
+    const proposal = asRows((await db.from("store_menu_proposals").select("id,status,proposal_type,target_menu_id,target_linked_item_id,branch_code").eq("id", input.proposalId).limit(1)).data)[0];
+    const branchCode = text(input.branchCode) || text(proposal?.branch_code);
+    const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
     const exec = access.ctx.isSuperAdmin;
     const manager = exec || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits;
     if (!manager) return result({ ok: false }, "เฉพาะผู้จัดการกะหรือพี่มะเส็งปฏิเสธคำขอได้");
-    const db = schemaAdmin().schema("fnb");
-    const proposal = asRows((await db.from("store_menu_proposals").select("id,status,proposal_type,target_menu_id,target_linked_item_id,branch_code").eq("id", input.proposalId).limit(1)).data)[0];
+    if (!exec && text(proposal?.branch_code) && text(proposal?.branch_code) !== branchCode) return result({ ok: false }, "คำขอนี้ไม่ได้อยู่ในสาขานี้");
     const status = text(proposal?.status);
     if (!proposal || !["PENDING_APPROVAL", "PENDING_MANAGER", "PENDING_EXEC"].includes(status)) return result({ ok: false }, "ไม่พบคำขอที่รออนุมัติ");
     if (status === "PENDING_EXEC" && !exec) return result({ ok: false }, "ขั้นนี้พี่มะเส็งเป็นผู้พิจารณา");
@@ -486,13 +488,14 @@ export async function approveMenuProposalAction(input: {
   pin?: string;
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
-    const access = await requireFnbStoreOperationAccess(input.branchCode);
-    if (!access.ok) return result({ ok: false }, access.error);
     const db = schemaAdmin().schema("fnb");
     const proposal = asRows((await db.from("store_menu_proposals").select("*").eq("id", input.proposalId).limit(1)).data)[0];
     const status = text(proposal?.status);
     if (!proposal || !["PENDING_APPROVAL", "PENDING_MANAGER", "PENDING_EXEC"].includes(status)) return result({ ok: false }, "ไม่พบคำขอที่รออนุมัติ");
-    if (text(proposal.branch_code) !== input.branchCode) return result({ ok: false }, "คำขอนี้ไม่ได้อยู่ในสาขานี้");
+    const branchCode = text(input.branchCode) || text(proposal.branch_code);
+    const access = await requireFnbStoreOperationAccess(branchCode);
+    if (!access.ok) return result({ ok: false }, access.error);
+    if (!access.ctx.isSuperAdmin && text(proposal.branch_code) !== branchCode) return result({ ok: false }, "คำขอนี้ไม่ได้อยู่ในสาขานี้");
     const me = await employeeOf(access.userId);
     let approverEmployeeId = text(me?.id);
     let approverName = text(me?.nickname) || access.displayActorName;
