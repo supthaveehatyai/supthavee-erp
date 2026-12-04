@@ -3,13 +3,13 @@ import { FnbBrandBar } from "@/components/fnb/fnb-brand-bar";
 import { listFnbBranchOptionsAction } from "@/lib/actions/fnb-operations";
 import { listFnbMenusAction } from "@/lib/actions/fnb-menus";
 import { fnbToneClass, resolveActiveBrand } from "@/lib/fnb/active-brand";
-import { requireFnbModuleAccess } from "@/lib/holding/workspace-access";
+import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
 import { MenusWorkspace } from "@/app/fnb/menus/menus-workspace";
 
 export const dynamic = "force-dynamic";
 
 export default async function FnbMenusPage({ searchParams }: { searchParams: Promise<{ brand?: string }> }) {
-  const ctx = await requireFnbModuleAccess("master_items_bom");
+  const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "own_branch_menu_sales"]);
   const brand = resolveActiveBrand(ctx.isSuperAdmin, ctx.assignedBrandCode, (await searchParams).brand);
   const [listed, branches] = await Promise.all([listFnbMenusAction(), listFnbBranchOptionsAction()]);
   const menus = listed.data.menus.filter((item) => item.brand_code === brand);

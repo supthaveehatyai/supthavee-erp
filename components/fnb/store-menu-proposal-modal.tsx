@@ -2,60 +2,99 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { approveMenuProposalAction, listPendingMenuProposalsAction, listStoreMenuProposalContextAction, packagingPresetAction, submitStoreMenuProposalAction } from "@/lib/actions/fnb-menu-proposals";
+import { approveMenuProposalAction, listPendingMenuProposalsAction, listStoreMenuProposalContextAction, packagingPresetAction, reviewStoreMenuProposalAction, submitStoreMenuProposalAction } from "@/lib/actions/fnb-menu-proposals";
 
 type Line = { componentType: "RAW_ITEM" | "PREP_BASE"; itemId: string; prepBaseCode: string; shortCode: string; usageQty: number; usageUom: string; isPackaging: boolean };
 type Context = Awaited<ReturnType<typeof listStoreMenuProposalContextAction>>["data"];
-type Proposal = Awaited<ReturnType<typeof listPendingMenuProposalsAction>>["data"][number];
+type PendingBook = Awaited<ReturnType<typeof listPendingMenuProposalsAction>>["data"];
+type Proposal = PendingBook["proposals"][number];
+type MenuMode = "ADD_SIZE" | "NEW_MENU" | "EDIT_BOM" | "REMOVE_NONEXISTENT" | "DEACTIVATE_DISCONTINUED";
 
 const field = "h-10 w-full rounded-md border px-2 text-base";
 
 export function MenuProposalBanner({ brand, branch, onChanged }: { brand: string; branch: string; onChanged?: () => void }) {
-  const [rows, setRows] = useState<Proposal[]>([]);
+  const [book, setBook] = useState<PendingBook>({ proposals: [], pendingBomMenus: [] });
+  const [openBom, setOpenBom] = useState(false);
   const [pinFor, setPinFor] = useState("");
   const [pin, setPin] = useState("");
   const [approverId, setApproverId] = useState("");
   const [approvers, setApprovers] = useState<{ id: string; name: string; position: string }[]>([]);
+  const [preset, setPreset] = useState<{ mode: MenuMode; sourceMenuId?: string; name?: string } | null>(null);
   function reload() {
-    void listPendingMenuProposalsAction(branch).then((loaded) => setRows(loaded.data));
+    void listPendingMenuProposalsAction(brand, branch).then((loaded) => setBook(loaded.data));
   }
-  useEffect(() => { reload(); }, [branch]);
+  useEffect(() => { reload(); }, [brand, branch]);
   useEffect(() => { void listStoreMenuProposalContextAction(brand, branch).then((loaded) => setApprovers(loaded.data.approvers)); }, [brand, branch]);
-  if (rows.length === 0) return null;
+  const rows = book.proposals;
+  const pendingBom = book.pendingBomMenus;
+  if (rows.length === 0 && pendingBom.length === 0) return null;
   async function approve(row: Proposal, method: "SESSION" | "PIN") {
-    const saved = await approveMenuProposalAction({ branchCode: branch, proposalId: row.id, method, approverEmployeeId: approverId || row.approverEmployeeId, pin });
+    const saved = await approveMenuProposalAction({ branchCode: row.branchCode || branch, proposalId: row.id, method, approverEmployeeId: approverId || row.approverEmployeeId, pin });
     if (saved.error || !saved.data.ok) { toast.error(saved.error || "อนุมัติไม่สำเร็จ"); return; }
-    toast.success("อนุมัติสูตรแล้ว และตัดสต็อกย้อนหลังรายการที่ตรวจกะแล้ว");
+    toast.success(saved.data.mode === "FINAL_APPROVED" ? "✅ อนุมัติสูตรขั้นสุดท้ายเรียบร้อยแล้ว" : "👍 ผู้จัดการตรวจผ่านขั้นที่ 1 แล้ว — ส่งต่อให้พี่มะเส็งอนุมัติขั้นสุดท้าย");
     setPinFor("");
     reload();
     onChanged?.();
   }
+  async function reject(row: Proposal) {
+    const saved = await reviewStoreMenuProposalAction({ branchCode: row.branchCode || branch, proposalId: row.id, decision: "REJECT", note: "ตีกลับให้แก้สูตร" });
+    if (saved.error || !saved.data.ok) { toast.error(saved.error || "ตีกลับไม่สำเร็จ"); return; }
+    toast.success("ตีกลับให้แก้สูตรแล้ว");
+    reload();
+    onChanged?.();
+  }
   return (
-    <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm">
-      <p className="font-semibold">คำขอเมนู/สูตรรอตรวจ {rows.length} รายการ</p>
-      {rows.map((row) => (
-        <article key={row.id} className="space-y-2 rounded-lg bg-white p-3">
-          <p className="font-semibold">{row.code} · {row.name}</p>
-          <p>ผู้ขอ {row.requesterName} · ผู้อนุมัติที่ระบุ {row.approverName}{row.reason ? ` · ${row.reason}` : ""}</p>
-          <ul className="text-xs text-slate-600">{row.lines.map((line, index) => <li key={`${row.id}-${index}`}>{line.shortCode || line.prepBaseCode} {line.usageQty} {line.usageUom}</li>)}</ul>
-          <button type="button" className="w-full rounded-md bg-emerald-700 px-3 py-2 text-white" onClick={() => void approve(row, "SESSION")}>✅ อนุมัติสูตรและราคา</button>
-          <button type="button" className="w-full rounded-md border px-3 py-2" onClick={() => { setPinFor(row.id); setApproverId(row.approverEmployeeId); }}>🔐 ให้ผู้อนุมัติ ({row.approverName}) กดรหัส PIN 6 หลักอนุมัติบนเครื่องนี้</button>
-          {pinFor === row.id ? (
-            <div className="space-y-2">
-              <select className={field} value={approverId} onChange={(event) => setApproverId(event.target.value)}>
-                {approvers.map((person) => <option key={person.id} value={person.id}>{person.name} · {person.position}</option>)}
-              </select>
-              <input className={field} inputMode="numeric" maxLength={6} placeholder="PIN 6 หลัก" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))} />
-              <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-white" onClick={() => void approve(row, "PIN")}>ยืนยัน PIN</button>
-            </div>
-          ) : null}
-        </article>
-      ))}
+    <div className="space-y-2">
+      {pendingBom.length > 0 ? (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm">
+          <button type="button" className="w-full text-left font-semibold text-amber-950" onClick={() => setOpenBom((value) => !value)}>🆕 มีเมนูใหม่รอพนักงานช่วยผูกสูตรชง {pendingBom.length} รายการ — [ กดดูรายการ & ผูกสูตรส่งอนุมัติ ]</button>
+          {openBom ? pendingBom.map((menu) => (
+            <article key={menu.id} className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-3">
+              <p className="font-semibold">{menu.code} · {menu.name} · {menu.size}</p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-white" onClick={() => setPreset({ mode: "EDIT_BOM", sourceMenuId: menu.id })}>[ 📝 กดผูกสูตร ]</button>
+                <button type="button" className="rounded-md border border-red-300 px-3 py-2 text-red-800" onClick={() => setPreset({ mode: "REMOVE_NONEXISTENT", sourceMenuId: menu.id, name: menu.name })}>[ 🗑️ ไม่มีเมนูนี้จริง ]</button>
+              </div>
+            </article>
+          )) : null}
+        </div>
+      ) : null}
+      {rows.length > 0 ? (
+        <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm">
+          <p className="font-semibold">คำขอเมนู/สูตรรอตรวจ {rows.length} รายการ</p>
+          {rows.map((row) => {
+            const tier1 = row.status === "PENDING_MANAGER" || row.status === "PENDING_APPROVAL";
+            return (
+              <article key={row.id} className="space-y-2 rounded-lg bg-white p-3">
+                <p className="font-semibold">{row.code} · {row.name}</p>
+                <p>สาขา {row.branchCode || "—"} · ผู้ขอ {row.requesterName} · ผู้อนุมัติที่ระบุ {row.approverName}{row.reason ? ` · ${row.reason}` : ""}</p>
+                <ul className="text-xs text-slate-600">{row.lines.map((line, index) => <li key={`${row.id}-${index}`}>{line.shortCode || line.prepBaseCode} {line.usageQty} {line.usageUom}</li>)}</ul>
+                {row.status === "PENDING_EXEC" ? <p className="rounded-md bg-sky-100 px-2 py-1 font-semibold text-sky-900">⏳ ผู้จัดการกะตรวจผ่านแล้ว · รอพี่มะเส็งอนุมัติขั้นสุดท้ายที่ศูนย์อนุมัติร้านน้ำ</p> : null}
+                {tier1 ? (
+                  <>
+                    <button type="button" className="w-full rounded-md bg-emerald-700 px-3 py-2 text-white" onClick={() => void approve(row, "SESSION")}>👍 ผู้จัดการตรวจสูตรผ่าน -&gt; ส่งต่อพี่มะเส็ง</button>
+                    <button type="button" className="w-full rounded-md border border-red-300 px-3 py-2 text-red-800" onClick={() => void reject(row)}>✕ ตีกลับให้แก้</button>
+                    <button type="button" className="w-full rounded-md border px-3 py-2" onClick={() => { setPinFor(row.id); setApproverId(row.approverEmployeeId); }}>🔐 ผู้จัดการกะกดรหัส PIN 6 หลักบนเครื่องนี้</button>
+                    {pinFor === row.id ? (
+                      <div className="space-y-2">
+                        <select className={field} value={approverId} onChange={(event) => setApproverId(event.target.value)}>
+                          {approvers.map((person) => <option key={person.id} value={person.id}>{person.name} · {person.position}</option>)}
+                        </select>
+                        <input className={field} inputMode="numeric" maxLength={6} placeholder="PIN 6 หลัก" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+                        <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-white" onClick={() => void approve(row, "PIN")}>ยืนยัน PIN</button>
+                      </div>
+                    ) : null}
+                  </>
+                ) : null}
+              </article>
+            );
+          })}
+        </div>
+      ) : null}
+      {preset ? <StoreMenuProposalModal brand={brand} branch={branch} preset={preset} onClose={() => setPreset(null)} onSaved={() => { setPreset(null); reload(); onChanged?.(); }} /> : null}
     </div>
   );
 }
-
-type MenuMode = "ADD_SIZE" | "NEW_MENU" | "EDIT_BOM" | "REMOVE_NONEXISTENT" | "DEACTIVATE_DISCONTINUED";
 
 export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset }: { brand: string; branch: string; onClose: () => void; onSaved?: () => void; preset?: { mode: MenuMode; sourceMenuId?: string; itemId?: string; name?: string } | null }) {
   const [ctx, setCtx] = useState<Context | null>(null);
@@ -71,6 +110,7 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
   const [reason, setReason] = useState("");
   const [approverId, setApproverId] = useState("");
   const [lines, setLines] = useState<Line[]>([]);
+  const [templateId, setTemplateId] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     void listStoreMenuProposalContextAction(brand, branch).then((loaded) => {
@@ -83,8 +123,9 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
         setPosCat(menu.posCat);
         setTemp(menu.temp || "ICE");
         setPrice(String(menu.price || ""));
-        if (preset.mode === "ADD_SIZE") setSize("L");
+        setSize(menu.size || "R");
         setLines(loaded.data.lines.filter((line) => line.menuId === menu.id).map((line) => ({ ...line })));
+        if (preset.mode === "EDIT_BOM" && menu.isBomPending) setReason((current) => current || "ผูกสูตรมาตรฐานครั้งแรกสำหรับเมนูใหม่");
       }
     });
   }, [brand, branch, preset?.sourceMenuId, preset?.mode]);
@@ -97,6 +138,7 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
     setPosCat(menu.posCat);
     setTemp(menu.temp || "ICE");
     setPrice(String(menu.price || ""));
+    if (!nextSize) setSize(menu.size || "R");
     const copied = ctx.lines.filter((line) => line.menuId === id).map((line) => ({ ...line }));
     const target = nextSize || size;
     setLines(copied.map((line) => swapPack(line, menu.size, target, menu.temp)));
@@ -114,6 +156,14 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
     if (preset.error) { toast.error(preset.error); return; }
     setLines((current) => [...current.filter((line) => !line.isPackaging), ...preset.data]);
   }
+  function applyTemplate(id: string) {
+    setTemplateId(id);
+    if (!ctx || !id) return;
+    const menu = ctx.menus.find((row) => row.id === id);
+    if (!menu) return;
+    const copied = ctx.lines.filter((line) => line.menuId === id).map((line) => ({ ...line }));
+    setLines(copied.map((line) => swapPack(line, menu.size, size, temp || menu.temp)));
+  }
   function addLine(kind: "RAW_ITEM" | "PREP_BASE") {
     setLines((current) => [...current, { componentType: kind, itemId: "", prepBaseCode: "", shortCode: "", usageQty: 0, usageUom: kind === "PREP_BASE" ? "ml" : "g", isPackaging: false }]);
   }
@@ -122,6 +172,7 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
     setBusy(true);
     const removal = mode === "REMOVE_NONEXISTENT" || mode === "DEACTIVATE_DISCONTINUED";
     const category = ctx.categories.find((row) => row.code === (mode === "ADD_SIZE" ? source?.posCat : posCat));
+    const reasonText = reason.trim() || (mode === "EDIT_BOM" && source?.isBomPending ? "ผูกสูตรมาตรฐานครั้งแรกสำหรับเมนูใหม่" : reason);
     const saved = await submitStoreMenuProposalAction({
       brand,
       branchCode: branch,
@@ -134,7 +185,7 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
       size,
       temp,
       price: Number(price) || 0,
-      reason,
+      reason: reasonText,
       approverEmployeeId: approverId,
       lines,
     });
@@ -207,7 +258,17 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
           </div>
         ) : null}
         {mode === "REMOVE_NONEXISTENT" || mode === "DEACTIVATE_DISCONTINUED" ? null : <label className="text-sm">ราคาขายตามสลิป (บาท)<input className={field} inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} /></label>}
-        {mode === "EDIT_BOM" ? <label className="text-sm">เหตุผลการปรับสูตร/ราคา<textarea className="min-h-20 w-full rounded-md border px-2 py-2 text-base" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="เช่น แฟรนไชส์ปรับปริมาณไซรัปใหม่" /></label> : null}
+        {mode === "EDIT_BOM" ? (
+          <>
+            <label className="text-sm">📋 คัดลอกโครงส่วนผสมตั้งต้นจากเมนูใกล้เคียง (ไม่บังคับ)
+              <select className={field} value={templateId} onChange={(event) => applyTemplate(event.target.value)}>
+                <option value="">ไม่คัดลอก — ใช้สูตรของเมนูนี้</option>
+                {ctx?.menus.filter((menu) => menu.id !== sourceId).map((menu) => <option key={menu.id} value={menu.id}>{menu.name} · {menu.size}</option>)}
+              </select>
+            </label>
+            <label className="text-sm">เหตุผลการปรับสูตร/ราคา<textarea className="min-h-20 w-full rounded-md border px-2 py-2 text-base" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="เช่น แฟรนไชส์ปรับปริมาณไซรัปใหม่" /></label>
+          </>
+        ) : null}
         {mode === "REMOVE_NONEXISTENT" || mode === "DEACTIVATE_DISCONTINUED" ? null : <label className="text-sm">ผู้ตรวจอนุมัติ
           <select className={field} value={approverId} onChange={(event) => setApproverId(event.target.value)}>
             <option value="MANAGER">ส่งให้ผู้จัดการสาขา / ผู้บริหารอนุมัติ</option>

@@ -3,13 +3,13 @@
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
-import { requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
+import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult, FnbBomCatalogItem, FnbBomVarianceRow, FnbMenuBomLineRow, FnbMenuRow, FnbPrepBaseCost, FnbPrepBaseRow } from "@/types/fnb";
 
 export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: FnbPrepBaseRow[]; menus: FnbMenuRow[]; lines: FnbMenuBomLineRow[]; catalog: FnbBomCatalogItem[]; prepCosts: FnbPrepBaseCost[] }>> {
   try {
-    const ctx = await requireFnbModuleAccess("master_items_bom");
-    const canCost = ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price;
+    const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "own_branch_menu_sales"]);
+    const canCost = ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price === true;
     const db = schemaAdmin().schema("fnb");
     const [bases, menus, lines, items, prepLines] = await Promise.all([
       db.from("prep_bases").select("*").order("base_code", { ascending: true }).limit(50),
@@ -55,7 +55,7 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         availability_mode: text(row.availability_mode) || "AVAILABLE",
         shortage_pause_note: text(row.shortage_pause_note),
       })),
-      menus: asRows(menus.data).map((row) => ({
+      menus: asRows(menus.data).filter((row) => row.is_provisional_hidden !== true).map((row) => ({
         id: text(row.id),
         brand_code: text(row.brand_code),
         menu_code: text(row.menu_code),
@@ -87,10 +87,10 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         count_uom: text(row.count_uom),
         unit_cost: canCost ? num(row.moving_avg_cost_per_recipe_unit) : 0,
       })),
-      prepCosts: [...prepCost.entries()].map(([key, batch]) => ({
+      prepCosts: canCost ? [...prepCost.entries()].map(([key, batch]) => ({
         base_code: key.split("|")[1] || "",
-        cost_per_ml: canCost ? batch / (yieldMl.get(key) || 1) : 0,
-      })),
+        cost_per_ml: batch / (yieldMl.get(key) || 1),
+      })) : [],
     });
   } catch (error) {
     return caught({ bases: [], menus: [], lines: [], catalog: [], prepCosts: [] }, error, "อ่านเมนูไม่สำเร็จ");
@@ -105,7 +105,8 @@ export async function savePrepBaseAction(input: {
   shelf_life_hours: number;
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
-    await requireFnbModuleAccess("master_items_bom");
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกเบสถาวรได้");
     if (input.brand_code !== "LUCKY_CUP" && input.brand_code !== "CHATORN") return result({ ok: false }, "เบสต้องสังกัดแบรนด์เดียว");
     const existing = await schemaAdmin().schema("fnb").from("prep_bases").select("base_code").eq("base_code", input.base_code.trim().toUpperCase()).eq("brand_code", input.brand_code).maybeSingle();
     if (existing.error) return fail({ ok: false }, existing.error, "บันทึกเบสไม่สำเร็จ");
@@ -130,6 +131,7 @@ export async function savePrepBaseAction(input: {
 export async function archivePrepBaseAction(input: { brand_code: string; base_code: string; reason: string }): Promise<FnbActionResult<{ ok: boolean; mode: string }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false, mode: "" }, "เฉพาะผู้บริหารระงับเบสถาวรได้");
     const reason = input.reason.trim();
     if (reason.length < 3) return result({ ok: false, mode: "" }, "กรอกสาเหตุการลบ/ระงับการใช้งาน");
     const code = input.base_code.trim().toUpperCase();
@@ -186,6 +188,7 @@ export async function archivePrepBaseAction(input: { brand_code: string; base_co
 export async function restorePrepBaseAction(input: { brand_code: string; base_code: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารเปิดใช้เบสถาวรได้");
     const restored = await schemaAdmin().schema("fnb").from("prep_bases").update({
       is_active: true,
       archived_at: null,
@@ -222,7 +225,8 @@ export async function saveMenuAction(input: {
   bom: { component_type: string; item_id: string; prep_base_code: string; usage_qty: number; usage_uom: string }[];
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
-    await requireFnbModuleAccess("master_items_bom");
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกเมนูถาวรได้");
     if (input.brand_code !== "LUCKY_CUP" && input.brand_code !== "CHATORN") return result({ ok: false }, "เมนูต้องสังกัดแบรนด์เดียว");
     const db = schemaAdmin().schema("fnb");
     const payload = {
@@ -265,7 +269,8 @@ export async function saveMenuAction(input: {
 
 export async function updateMenuChannelPricesAction(menuId: string, retailPrice: number, linemanPrice: number | null, grabPrice: number | null): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
-    await requireFnbModuleAccess("master_items_bom");
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารแก้ราคาถาวรได้");
     const channel = (value: number | null) => value == null || !Number.isFinite(Number(value)) ? null : Math.round(Number(value) * 100) / 100;
     const saved = await schemaAdmin().schema("fnb").from("menus").update({
       retail_price: Math.round((Number(retailPrice) || 0) * 100) / 100,
@@ -281,7 +286,8 @@ export async function updateMenuChannelPricesAction(menuId: string, retailPrice:
 
 export async function copyMenuToChatornAction(menuId: string): Promise<FnbActionResult<{ menu_code: string }>> {
   try {
-    await requireFnbModuleAccess("master_items_bom");
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ menu_code: "" }, "เฉพาะผู้บริหารคัดลอกเมนูข้ามแบรนด์ได้");
     const db = schemaAdmin().schema("fnb");
     const menu = await db.from("menus").select("*").eq("id", menuId).maybeSingle();
     if (menu.error || !menu.data) return fail({ menu_code: "" }, menu.error, "ไม่พบเมนูต้นทาง");
@@ -387,7 +393,8 @@ export async function saveMenuBomAction(input: {
   lines: { component_type: string; item_id: string; prep_base_code: string; usage_qty: number; usage_uom: string; line_tolerance_pct: number; is_packaging: boolean }[];
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
-    await requireFnbModuleAccess("master_items_bom");
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารเขียนทับสูตรถาวรได้");
     const db = schemaAdmin().schema("fnb");
     const menu = await db.from("menus").select("id,brand_code").eq("id", input.menu_id).maybeSingle();
     if (menu.error || !menu.data) return fail({ ok: false }, menu.error, "ไม่พบเมนู");

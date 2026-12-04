@@ -19,7 +19,7 @@ type BomLine = {
 
 type ProposalContext = {
   categories: { code: string; name: string; groupType: string }[];
-  menus: { id: string; code: string; name: string; size: string; temp: string; category: string; posCat: string; price: number }[];
+  menus: { id: string; code: string; name: string; size: string; temp: string; category: string; posCat: string; price: number; isBomPending: boolean }[];
   lines: (BomLine & { menuId: string })[];
   items: { id: string; code: string; name: string; uom: string }[];
   bases: { code: string; name: string }[];
@@ -51,6 +51,16 @@ async function employeeOf(userId: string): Promise<Record<string, unknown> | nul
   return asRows(listed.data)[0] ?? null;
 }
 
+async function sameBrandBranches(left: string, right: string): Promise<boolean> {
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const listed = await schemaAdmin().schema("fnb").from("branches").select("branch_code,brand_code").limit(30);
+  const brand = new Map(asRows(listed.data).map((row) => [text(row.branch_code), text(row.brand_code)]));
+  const first = brand.get(left);
+  const second = brand.get(right);
+  return Boolean(first && second && first === second);
+}
+
 function inBranch(row: Record<string, unknown>, branchCode: string): boolean {
   const allowed = Array.isArray(row.allowed_branch_codes) ? row.allowed_branch_codes.map((code) => text(code)) : [];
   return text(row.primary_branch_code) === branchCode || allowed.includes(branchCode);
@@ -64,7 +74,7 @@ export async function listStoreMenuProposalContextAction(brand: string, branchCo
     const db = schemaAdmin().schema("fnb");
     const [categories, menus, lines, items, bases, employees, me] = await Promise.all([
       db.from("pos_slip_categories").select("pos_cat_code,display_name_th,sort_order,is_active,category_group_type").eq("brand_code", brand).eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
-      db.from("menus").select("id,menu_code,menu_name_th,cup_size,temperature,menu_category,pos_cat_code,retail_price,is_active").eq("brand_code", brand).eq("is_active", true).order("menu_name_th", { ascending: true }).limit(800),
+      db.from("menus").select("id,menu_code,menu_name_th,cup_size,temperature,menu_category,pos_cat_code,retail_price,is_active,is_bom_pending,is_provisional_hidden").eq("brand_code", brand).eq("is_active", true).order("menu_name_th", { ascending: true }).limit(800),
       db.from("menu_bom_lines").select("menu_id,component_type,item_id,prep_base_code,usage_qty,usage_uom,is_packaging").limit(4000),
       db.from("items").select("id,short_code,name_th,recipe_uom,count_uom,is_active").eq("is_active", true).limit(800),
       db.from("prep_bases").select("base_code,base_name_th,brand_code,is_active").eq("brand_code", brand).eq("is_active", true).limit(40),
@@ -75,7 +85,7 @@ export async function listStoreMenuProposalContextAction(brand: string, branchCo
     const requesterId = text(me?.id);
     return result({
       categories: asRows(categories.data).map((row) => ({ code: text(row.pos_cat_code), name: text(row.display_name_th), groupType: text(row.category_group_type) })),
-      menus: asRows(menus.data).map((row) => ({
+      menus: asRows(menus.data).filter((row) => row.is_provisional_hidden !== true).map((row) => ({
         id: text(row.id),
         code: text(row.menu_code),
         name: text(row.menu_name_th),
@@ -84,6 +94,7 @@ export async function listStoreMenuProposalContextAction(brand: string, branchCo
         category: text(row.menu_category),
         posCat: text(row.pos_cat_code),
         price: num(row.retail_price),
+        isBomPending: row.is_bom_pending === true,
       })),
       lines: asRows(lines.data).map((row) => ({
         menuId: text(row.menu_id),
@@ -109,13 +120,19 @@ export async function listStoreMenuProposalContextAction(brand: string, branchCo
   }
 }
 
-export async function listPendingMenuProposalsAction(branchCode: string): Promise<FnbActionResult<{ id: string; type: string; name: string; code: string; reason: string; approverName: string; approverEmployeeId: string; requesterName: string; requesterUserId: string; menuId: string; price: number; lines: BomLine[] }[]>> {
+export async function listPendingMenuProposalsAction(brand: string, branchCode: string): Promise<FnbActionResult<{ proposals: { id: string; type: string; name: string; code: string; reason: string; approverName: string; approverEmployeeId: string; requesterName: string; requesterUserId: string; menuId: string; price: number; lines: BomLine[]; status: string; branchCode: string }[]; pendingBomMenus: { id: string; code: string; name: string; size: string; price: number }[] }>> {
+  const empty = { proposals: [] as { id: string; type: string; name: string; code: string; reason: string; approverName: string; approverEmployeeId: string; requesterName: string; requesterUserId: string; menuId: string; price: number; lines: BomLine[]; status: string; branchCode: string }[], pendingBomMenus: [] as { id: string; code: string; name: string; size: string; price: number }[] };
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
-    if (!access.ok) return result([], access.error);
-    const listed = await schemaAdmin().schema("fnb").from("store_menu_proposals").select("id,proposal_type,menu_name_th,menu_code,change_reason,assigned_approver_name,assigned_approver_employee_id,requested_by_name,requested_by_user_id,target_menu_id,retail_price,proposed_bom_json,status").eq("branch_code", branchCode).limit(100);
-    if (listed.error) return fail([], listed.error, "อ่านคำขอเมนูไม่สำเร็จ");
-    return result(asRows(listed.data).filter((row) => ["PENDING_APPROVAL", "PENDING_MANAGER", "PENDING_EXEC"].includes(text(row.status))).map((row) => ({
+    if (!access.ok) return result(empty, access.error);
+    const db = schemaAdmin().schema("fnb");
+    const [listed, menus] = await Promise.all([
+      db.from("store_menu_proposals").select("id,proposal_type,menu_name_th,menu_code,change_reason,assigned_approver_name,assigned_approver_employee_id,requested_by_name,requested_by_user_id,target_menu_id,retail_price,proposed_bom_json,status,branch_code,brand_code").eq("brand_code", brand).limit(200),
+      db.from("menus").select("id,menu_code,menu_name_th,cup_size,retail_price,is_active,is_bom_pending,is_provisional_hidden,brand_code").eq("brand_code", brand).eq("is_active", true).eq("is_bom_pending", true).limit(200),
+    ]);
+    if (listed.error) return fail(empty, listed.error, "อ่านคำขอเมนูไม่สำเร็จ");
+    const open = ["PENDING_APPROVAL", "PENDING_MANAGER", "PENDING_EXEC"];
+    const proposals = asRows(listed.data).filter((row) => open.includes(text(row.status))).map((row) => ({
       id: text(row.id),
       type: text(row.proposal_type),
       name: text(row.menu_name_th),
@@ -128,9 +145,20 @@ export async function listPendingMenuProposalsAction(branchCode: string): Promis
       menuId: text(row.target_menu_id),
       price: num(row.retail_price),
       lines: Array.isArray(row.proposed_bom_json) ? row.proposed_bom_json as BomLine[] : [],
-    })));
+      status: text(row.status),
+      branchCode: text(row.branch_code),
+    }));
+    const covered = new Set(proposals.map((row) => row.menuId));
+    const pendingBomMenus = asRows(menus.error ? [] : menus.data).filter((row) => row.is_provisional_hidden !== true && !covered.has(text(row.id))).map((row) => ({
+      id: text(row.id),
+      code: text(row.menu_code),
+      name: text(row.menu_name_th),
+      size: text(row.cup_size),
+      price: num(row.retail_price),
+    }));
+    return result({ proposals, pendingBomMenus });
   } catch (error) {
-    return caught([], error, "อ่านคำขอเมนูไม่สำเร็จ");
+    return caught(empty, error, "อ่านคำขอเมนูไม่สำเร็จ");
   }
 }
 
@@ -460,7 +488,7 @@ export async function reviewStoreMenuProposalAction(input: {
     const exec = access.ctx.isSuperAdmin;
     const manager = exec || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits;
     if (!manager) return result({ ok: false }, "เฉพาะผู้จัดการกะหรือพี่มะเส็งปฏิเสธคำขอได้");
-    if (!exec && text(proposal?.branch_code) && text(proposal?.branch_code) !== branchCode) return result({ ok: false }, "คำขอนี้ไม่ได้อยู่ในสาขานี้");
+    if (!exec && text(proposal?.branch_code) && text(proposal?.branch_code) !== branchCode && !(access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" && await sameBrandBranches(branchCode, text(proposal?.branch_code)))) return result({ ok: false }, "คำขอนี้ไม่ได้อยู่ในสาขานี้");
     const status = text(proposal?.status);
     if (!proposal || !["PENDING_APPROVAL", "PENDING_MANAGER", "PENDING_EXEC"].includes(status)) return result({ ok: false }, "ไม่พบคำขอที่รออนุมัติ");
     if (status === "PENDING_EXEC" && !exec) return result({ ok: false }, "ขั้นนี้พี่มะเส็งเป็นผู้พิจารณา");
@@ -486,7 +514,7 @@ export async function approveMenuProposalAction(input: {
   method: "SESSION" | "PIN";
   approverEmployeeId?: string;
   pin?: string;
-}): Promise<FnbActionResult<{ ok: boolean }>> {
+}): Promise<FnbActionResult<{ ok: boolean; mode?: "FORWARDED_TO_EXEC" | "FINAL_APPROVED" }>> {
   try {
     const db = schemaAdmin().schema("fnb");
     const proposal = asRows((await db.from("store_menu_proposals").select("*").eq("id", input.proposalId).limit(1)).data)[0];
@@ -495,7 +523,10 @@ export async function approveMenuProposalAction(input: {
     const branchCode = text(input.branchCode) || text(proposal.branch_code);
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
-    if (!access.ctx.isSuperAdmin && text(proposal.branch_code) !== branchCode) return result({ ok: false }, "คำขอนี้ไม่ได้อยู่ในสาขานี้");
+    const proposalBranch = text(proposal.branch_code);
+    const crossBrand = proposalBranch && proposalBranch !== branchCode && await sameBrandBranches(branchCode, proposalBranch);
+    if (!access.ctx.isSuperAdmin && proposalBranch !== branchCode && !(access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" && crossBrand) && input.method !== "PIN") return result({ ok: false }, "คำขอนี้ไม่ได้อยู่ในสาขานี้");
+    if (!access.ctx.isSuperAdmin && input.method === "PIN" && proposalBranch !== branchCode && !crossBrand) return result({ ok: false }, "คำขอนี้ไม่ได้อยู่ในแบรนด์นี้");
     const me = await employeeOf(access.userId);
     let approverEmployeeId = text(me?.id);
     let approverName = text(me?.nickname) || access.displayActorName;
@@ -517,9 +548,18 @@ export async function approveMenuProposalAction(input: {
       if (approverUserId && approverUserId === text(proposal.requested_by_user_id)) return result({ ok: false }, "ผู้ขอสร้างคำขออนุมัติสูตรของตัวเองไม่ได้");
       if (approverEmployeeId && approverEmployeeId === text(proposal.requested_by_employee_id)) return result({ ok: false }, "ผู้ขอสร้างคำขออนุมัติสูตรของตัวเองไม่ได้");
       if (status === "PENDING_EXEC") return result({ ok: false }, "รอพี่มะเส็งอนุมัติขั้นสุดท้ายที่ศูนย์อนุมัติร้านน้ำ");
-      const forwarded = await db.from("store_menu_proposals").update({ status: "PENDING_EXEC" }).eq("id", input.proposalId);
-      if (forwarded.error) return fail({ ok: false }, forwarded.error, "ส่งต่อพี่มะเส็งไม่สำเร็จ");
-      return result({ ok: true });
+      const reviewedAt = new Date().toISOString();
+      const forwarded = await db.from("store_menu_proposals").update({
+        status: "PENDING_EXEC",
+        manager_reviewed_by_user_id: approverUserId || null,
+        manager_reviewed_by_name: approverName,
+        manager_reviewed_at: reviewedAt,
+      }).eq("id", input.proposalId);
+      if (forwarded.error) {
+        const fallback = await db.from("store_menu_proposals").update({ status: "PENDING_EXEC" }).eq("id", input.proposalId);
+        if (fallback.error) return fail({ ok: false }, fallback.error, "ส่งต่อพี่มะเส็งไม่สำเร็จ");
+      }
+      return result({ ok: true, mode: "FORWARDED_TO_EXEC" });
     }
     const problem = await applyApprovedMenu(db, proposal, approverName, approverEmployeeId);
     if (problem) return result({ ok: false }, problem);
@@ -533,7 +573,7 @@ export async function approveMenuProposalAction(input: {
       approved_at: approvedAt,
     }).eq("id", input.proposalId);
     if (marked.error) return fail({ ok: false }, marked.error, "ปิดคำขอไม่สำเร็จ");
-    return result({ ok: true });
+    return result({ ok: true, mode: "FINAL_APPROVED" });
   } catch (error) {
     return caught({ ok: false }, error, "อนุมัติสูตรไม่สำเร็จ");
   }

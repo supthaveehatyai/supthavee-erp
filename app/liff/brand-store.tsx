@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { MenusWorkspace } from "@/app/fnb/menus/menus-workspace";
+import { listFnbMenusAction } from "@/lib/actions/fnb-menus";
+import { listPendingMenuProposalsAction } from "@/lib/actions/fnb-menu-proposals";
 import { toast } from "sonner";
 import { BranchMenuSales } from "@/app/liff/branch-menu-sales";
 import { OperationsWorkspace, ReimburseBox } from "@/app/fnb/operations/operations-workspace";
@@ -46,7 +49,7 @@ export function BrandStore({
   showGoodsReceipt?: boolean;
   showMenuSales?: boolean;
 }) {
-  const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan" | "schedule">("ops");
+  const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan" | "schedule" | "menus">("ops");
   const [itemProposal, setItemProposal] = useState(false);
   return (
     <main className={`min-h-screen px-3 py-4 ${brand === "CHATORN" ? "fnb-chatorn bg-[#FDF2F4]" : "fnb-lucky bg-red-50"}`}>
@@ -61,6 +64,7 @@ export function BrandStore({
             <FnbApprovalBanner brand={brand} />
             <div className="mb-4 flex flex-wrap gap-2">
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "ops" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("ops")}>ปฏิบัติการร้าน</button>
+              <LiffRecipeTab brand={brand} branch={lock.branchCode} active={tab === "menus"} onOpen={() => setTab("menus")} />
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "schedule" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("schedule")}>📅 ตารางงาน</button>
               {showGoodsReceipt ? <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "receive" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("receive")}>🚛 รับของมาส่งใหม่</button> : null}
               {showGoodsReceipt ? <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "lots" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("lots")}>แกะล็อตหมดอายุ</button> : null}
@@ -70,6 +74,7 @@ export function BrandStore({
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "loan" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("loan")}>🤝 ยืม–โอนสาขา</button>
             </div>
             {tab === "ops" ? <OperationsWorkspace branches={branches} shelfItems={shelfItems} brandLock={brand} activeBrand={brand} superAdmin={false} actorName={actorName} actorSource="liff" initialBranch={lock.branchCode} lockedShift={lock.shiftSlot} /> : null}
+            {tab === "menus" ? <LiffRecipeBook brand={brand} branch={lock.branchCode} /> : null}
             {tab === "schedule" ? <MySchedulePanel brand={brand} /> : null}
             {tab === "receive" && showGoodsReceipt ? <><button type="button" className="mb-3 rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setItemProposal(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button><ManualReceive branches={branches} items={items} brandLock={brand} revealCost={false} actorSource="liff" branchCode={lock.branchCode} onSwitchToInternalMove={() => setTab("count")} /></> : null}
             {itemProposal ? <StoreItemProposalModal brand={brand} branch={lock.branchCode} onClose={() => setItemProposal(false)} /> : null}
@@ -82,6 +87,46 @@ export function BrandStore({
         )}
       </LiffShiftSession>
     </main>
+  );
+}
+
+function LiffRecipeTab(props: { brand: FnbBrandCode; branch: string; active: boolean; onOpen: () => void }) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!props.branch) return;
+    void listPendingMenuProposalsAction(props.brand, props.branch).then((loaded) => setCount(loaded.data.pendingBomMenus.length));
+  }, [props.brand, props.branch]);
+  const label = count > 0 ? `🍹 เมนู · สูตรชง & เบส (รอผูกสูตร ${count})` : "🍹 เมนู · สูตรชง & เบส";
+  return <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${props.active ? "bg-[var(--fnb-brand)] text-white" : count > 0 ? "bg-amber-100 text-amber-950 ring-1 ring-amber-400" : "bg-white ring-1 ring-red-200"}`} onClick={props.onOpen}>{label}</button>;
+}
+
+function LiffRecipeBook(props: { brand: FnbBrandCode; branch: string }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof listFnbMenusAction>>["data"] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    void listFnbMenusAction().then((loaded) => {
+      if (loaded.error) setError(loaded.error);
+      setData(loaded.data);
+    });
+  }, [props.brand]);
+  if (error) return <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{error}</p>;
+  if (!data) return <p className="text-sm text-slate-600">กำลังเปิดคู่มือสูตรชง...</p>;
+  const menus = data.menus.filter((menu) => menu.brand_code === props.brand);
+  const ids = new Set(menus.map((menu) => menu.id));
+  return (
+    <MenusWorkspace
+      bases={data.bases.filter((base) => base.brand_code === props.brand)}
+      menus={menus}
+      lines={data.lines.filter((line) => ids.has(line.menu_id))}
+      catalog={data.catalog}
+      prepCosts={[]}
+      branches={[]}
+      brand={props.brand}
+      isSuperAdmin={false}
+      canViewCost={false}
+      activeBranch={props.branch}
+      actorSource="liff"
+    />
   );
 }
 

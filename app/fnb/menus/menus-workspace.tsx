@@ -1,12 +1,13 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { archivePrepBaseAction, copyBrandStarterAction, copyMenuToChatornAction, getBomUsageForecastAction, restorePrepBaseAction, saveMenuAction, saveMenuBomAction, savePrepBaseAction, updateMenuChannelPricesAction } from "@/lib/actions/fnb-menus";
 import { setPrepBaseAvailabilityAction } from "@/lib/actions/fnb-shortage";
 import { PosAliasPanel } from "@/components/fnb/pos-shift-desk";
 import { MenuProposalBanner, StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
+import { listPendingMenuProposalsAction } from "@/lib/actions/fnb-menu-proposals";
 import { FNB_SCOOP_HINTS, type FnbBomCatalogItem, type FnbBomVarianceRow, type FnbBranchOption, type FnbMenuBomLineRow, type FnbMenuRow, type FnbPrepBaseCost, type FnbPrepBaseRow } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
@@ -48,6 +49,8 @@ export function MenusWorkspace({
   brand,
   isSuperAdmin = false,
   canViewCost = false,
+  activeBranch = "",
+  actorSource = "desktop",
 }: {
   bases: FnbPrepBaseRow[];
   menus: FnbMenuRow[];
@@ -58,6 +61,8 @@ export function MenusWorkspace({
   brand: "LUCKY_CUP" | "CHATORN";
   isSuperAdmin?: boolean;
   canViewCost?: boolean;
+  activeBranch?: string;
+  actorSource?: "desktop" | "liff";
 }) {
   const [tab, setTab] = useState<"bom" | "forecast">("bom");
   const [message, setMessage] = useState("");
@@ -65,7 +70,8 @@ export function MenusWorkspace({
   const [pendingOnly, setPendingOnly] = useState(false);
   const [proposalOpen, setProposalOpen] = useState(false);
   const [channelPrices, setChannelPrices] = useState<Record<string, { retail: string; lineman: string; grab: string }>>({});
-  const branchCode = branches.find((item) => item.brand_code === brand)?.branch_code || branches[0]?.branch_code || "";
+  const branchCode = activeBranch || branches.find((item) => item.brand_code === brand)?.branch_code || branches[0]?.branch_code || "";
+  void actorSource;
   const [editing, setEditing] = useState<string | null>(null);
   const visible = menus.filter((menu) => menu.brand_code === brand);
   const pendingCount = visible.filter((menu) => menu.is_bom_pending).length;
@@ -77,6 +83,9 @@ export function MenusWorkspace({
   const [archiveReason, setArchiveReason] = useState("");
   const [pauseTarget, setPauseTarget] = useState<FnbPrepBaseRow | null>(null);
   const [pauseNote, setPauseNote] = useState("");
+  if (!isSuperAdmin) {
+    return <StaffRecipeBook bases={bases} menus={menus} lines={lines} catalog={catalog} brand={brand} branchCode={branchCode} />;
+  }
   return (
     <div className="space-y-4">
       <h1 className="text-2xl font-bold text-slate-900">เมนู สูตรชง และเบส</h1>
@@ -260,6 +269,101 @@ export function MenusWorkspace({
         ))}
       </div>
       </> : null}
+    </div>
+  );
+}
+
+function StaffRecipeBook(props: {
+  bases: FnbPrepBaseRow[];
+  menus: FnbMenuRow[];
+  lines: FnbMenuBomLineRow[];
+  catalog: FnbBomCatalogItem[];
+  brand: "LUCKY_CUP" | "CHATORN";
+  branchCode: string;
+}) {
+  const [query, setQuery] = useState("");
+  const [requested, setRequested] = useState<Set<string>>(new Set());
+  const [preset, setPreset] = useState<{ mode: "EDIT_BOM" | "REMOVE_NONEXISTENT"; sourceMenuId: string; name?: string } | null>(null);
+  useEffect(() => {
+    if (!props.branchCode) return;
+    void listPendingMenuProposalsAction(props.brand, props.branchCode).then((loaded) => {
+      setRequested(new Set(loaded.data.proposals.map((row) => row.menuId).filter(Boolean)));
+    });
+  }, [props.brand, props.branchCode, preset]);
+  const needle = query.trim().toLowerCase();
+  const visible = props.menus.filter((menu) => menu.brand_code === props.brand && menu.is_active);
+  const pending = visible.filter((menu) => menu.is_bom_pending);
+  const filtered = visible.filter((menu) => !needle || `${menu.menu_code} ${menu.menu_name_th}`.toLowerCase().includes(needle));
+  const bases = props.bases.filter((base) => base.brand_code === props.brand && base.is_active);
+  function partName(line: FnbMenuBomLineRow): string {
+    if (line.component_type === "PREP_BASE") {
+      const base = props.bases.find((row) => row.base_code === line.prep_base_code);
+      return base ? `${base.base_code} ${base.base_name_th}` : (line.prep_base_code || "เบส");
+    }
+    const item = props.catalog.find((row) => row.id === line.item_id);
+    return item ? `${item.short_code} ${item.name_th}` : "วัตถุดิบ";
+  }
+  function kind(line: FnbMenuBomLineRow): string {
+    if (line.is_packaging) return "บรรจุภัณฑ์";
+    if (line.component_type === "PREP_BASE") return "เบส";
+    return "วัตถุดิบ";
+  }
+  return (
+    <div className="space-y-4">
+      <h1 className="text-xl font-bold text-slate-900">🍹 ทะเบียนเมนู · สูตรชงมาตรฐาน (BOM) & เบสเตรียมขาย</h1>
+      {props.branchCode ? <MenuProposalBanner brand={props.brand} branch={props.branchCode} /> : null}
+      {pending.length > 0 ? (
+        <section className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3">
+          <p className="font-semibold">🆕 เมนูใหม่รอผูกสูตรชง ({pending.length} รายการ)</p>
+          {pending.map((menu) => (
+            <article key={menu.id} className="space-y-2 rounded-lg bg-white p-3 text-sm">
+              <p className="font-semibold">{menu.menu_code} · {menu.menu_name_th} · {menu.cup_size}</p>
+              <p>ราคาขายหน้าร้าน {menu.retail_price.toFixed(2)} ฿</p>
+              {requested.has(menu.id) ? <p className="font-semibold text-sky-800">⏳ ส่งคำขอสูตรแล้ว · รอตรวจอนุมัติ</p> : (
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-white" onClick={() => setPreset({ mode: "EDIT_BOM", sourceMenuId: menu.id })}>[ 📝 กดผูกสูตรชง & ส่งอนุมัติ ]</button>
+                  <button type="button" className="rounded-md border border-red-300 px-3 py-2 text-red-800" onClick={() => setPreset({ mode: "REMOVE_NONEXISTENT", sourceMenuId: menu.id, name: menu.menu_name_th })}>[ 🗑️ ไม่มีเมนูนี้จริง / เลิกขาย ]</button>
+                </div>
+              )}
+            </article>
+          ))}
+        </section>
+      ) : null}
+      <section className="space-y-2">
+        <h2 className="font-semibold">🫖 มาตรฐานเบสเตรียมขาย & ช้อนตวงหน้าบาร์</h2>
+        <div className="flex flex-wrap gap-2">{FNB_SCOOP_HINTS.map((hint) => <span key={hint} className="rounded-full bg-red-50 px-3 py-1 text-xs text-red-800">ช้อนตวง {hint}</span>)}</div>
+        <div className="grid gap-2 md:grid-cols-2">
+          {bases.map((base) => (
+            <article key={base.base_code} className="rounded-xl border bg-white p-3 text-sm">
+              <p className="font-semibold">{base.base_code} · {base.base_name_th}</p>
+              <p>ปริมาตรที่ได้ {base.yield_qty_ml} ml · อายุหลังต้ม {base.shelf_life_hours ?? "—"} ชม.</p>
+            </article>
+          ))}
+        </div>
+      </section>
+      <input className={field} value={query} placeholder="ค้นหาชื่อหรือรหัสเมนู" onChange={(event) => setQuery(event.target.value)} />
+      {groupMenus(filtered).map(([category, rows]) => (
+        <section key={category} className="space-y-2">
+          <h2 className="font-semibold">{category}</h2>
+          {rows.map((menu) => {
+            const recipe = props.lines.filter((line) => line.menu_id === menu.id);
+            return (
+              <article key={menu.id} className="space-y-2 rounded-xl border bg-white p-3 text-sm">
+                <p className="font-semibold">{menu.menu_code} · {menu.menu_name_th}</p>
+                <p>ราคาขายหน้าร้าน {menu.retail_price.toFixed(2)} ฿ · ไซส์ {menu.cup_size || "—"} · {menu.temperature || "—"}</p>
+                {requested.has(menu.id) ? <p className="font-semibold text-sky-800">⏳ ส่งคำขอสูตรแล้ว · รอตรวจอนุมัติ</p> : null}
+                <ul className="space-y-1">
+                  {recipe.length === 0 ? <li>ยังไม่มีสูตรชง</li> : recipe.map((line) => (
+                    <li key={line.id}>{kind(line)} · {partName(line)} · {line.usage_qty} {line.usage_uom}</li>
+                  ))}
+                </ul>
+                <button type="button" className="rounded-md border px-3 py-2" onClick={() => setPreset({ mode: "EDIT_BOM", sourceMenuId: menu.id, name: menu.menu_name_th })}>[ ✏️ ขอปรับสูตร / เพิ่มไซส์ / แจ้งยกเลิก ]</button>
+              </article>
+            );
+          })}
+        </section>
+      ))}
+      {preset && props.branchCode ? <StoreMenuProposalModal brand={props.brand} branch={props.branchCode} preset={preset} onClose={() => setPreset(null)} onSaved={() => setPreset(null)} /> : null}
     </div>
   );
 }

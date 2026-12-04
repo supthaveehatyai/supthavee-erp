@@ -26,7 +26,7 @@ const ROLES: WorkspaceRole[] = [
   "AGRI_MANAGER",
 ];
 
-const EXECUTIVE_FNB = ["/fnb/analytics", "/fnb/items", "/fnb/menus", "/fnb/sop-settings"];
+const EXECUTIVE_FNB = ["/fnb/analytics", "/fnb/items", "/fnb/sop-settings"];
 
 export function allowsFnbModule(perms: FnbModulePermissions, key: FnbModulePermissionKey | "procurement"): boolean {
   if (key === "procurement") return perms.goods_receipt_expiry || perms.hq_tax_reimburse;
@@ -41,7 +41,8 @@ export function fnbPermissionForPath(pathname: string): FnbModulePermissionKey |
   if (path.startsWith("/fnb/operations")) return "store_portal";
   if (path.startsWith("/fnb/schedule")) return "store_portal";
   if (path.startsWith("/fnb/sop-settings")) return "sop_shift_settings";
-  if (path.startsWith("/fnb/items") || path.startsWith("/fnb/menus")) return "master_items_bom";
+  if (path.startsWith("/fnb/items")) return "master_items_bom";
+  if (path === "/fnb/menus" || path.startsWith("/fnb/menus/")) return null;
   if (path.startsWith("/fnb/procurement")) return "procurement";
   if (path.startsWith("/fnb/inventory")) return "branch_inventory_transfer";
   if (path.startsWith("/fnb/people")) return "people_payroll";
@@ -59,6 +60,9 @@ export function allowsFnbHref(href: string, perms: FnbModulePermissions): boolea
   if (path.startsWith("/fnb/schedule")) return allowsFnbSchedule(perms);
   if (path === "/fnb/approvals" || path.startsWith("/fnb/approvals/")) {
     return perms.master_items_bom || perms.own_branch_menu_sales || perms.branch_inventory_transfer;
+  }
+  if (path === "/fnb/menus" || path.startsWith("/fnb/menus/")) {
+    return perms.master_items_bom || perms.store_portal || perms.own_branch_menu_sales;
   }
   if (path.startsWith("/fnb/audit")) return perms.all_branch_analytics || perms.tax_accounting_reports;
   const key = fnbPermissionForPath(path);
@@ -178,6 +182,9 @@ export function accessRedirect(pathname: string, ctx: UserAccessContext): string
       if (!perms.all_branch_analytics && !perms.tax_accounting_reports) return home;
     } else if (path.startsWith("/fnb/schedule")) {
       return null;
+    } else if (path === "/fnb/menus" || path.startsWith("/fnb/menus/")) {
+      const allowed = perms.master_items_bom || perms.store_portal || perms.own_branch_menu_sales;
+      return allowed ? null : home;
     } else if (path === "/fnb/approvals" || path.startsWith("/fnb/approvals/")) {
       const allowed = ctx.workspaceRole === "FNB_BRANCH_MANAGER"
         || ctx.fnbGuardrailPermissions.can_approve_financial_edits
