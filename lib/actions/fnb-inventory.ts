@@ -392,6 +392,7 @@ export async function getFnbItemStockCardAction(input: {
       };
       return movement;
     });
+    const packRow = asRows((await schemaAdmin().schema("fnb").from("items").select("has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty").eq("id", input.item_id).limit(1)).data)[0];
     const lotRows = await schemaAdmin().schema("fnb").from("inventory_expiry_lots").select("location_code,entry_mode,mfg_date,expiry_date,lot_qty_in_count_uom,count_uom").eq("branch_code", input.branch_code).eq("item_id", input.item_id).gt("lot_qty_in_count_uom", 0).order("expiry_date", { ascending: true }).limit(40);
     const expiryLots: FnbStockCardLot[] = asRows(lotRows.data).filter((row) => !input.location_code || input.location_code === "ALL" || text(row.location_code) === input.location_code).map((row) => ({
       location_code: text(row.location_code),
@@ -408,6 +409,11 @@ export async function getFnbItemStockCardAction(input: {
       count_uom: text(body.count_uom),
       recipe_uom: text(body.recipe_uom),
       recipe_per_count_uom: num(body.recipe_per_count_uom) || 1,
+      has_carton_uom: body.has_carton_uom === true || packRow?.has_carton_uom === true,
+      packs_per_carton: num(body.packs_per_carton) || num(packRow?.packs_per_carton),
+      carton_uom_label: text(body.carton_uom_label) || text(packRow?.carton_uom_label) || "ลัง",
+      allow_decimal_count_qty: body.allow_decimal_count_qty === true || packRow?.allow_decimal_count_qty === true,
+      open_remainder_recipe_qty: num(body.open_remainder_recipe_qty),
       from_date: text(body.from_date),
       to_date: text(body.to_date),
       brought_forward_count_qty: num(body.brought_forward_count_qty),
@@ -433,8 +439,9 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
     const canView = access.ctx.isSuperAdmin || access.ctx.fnbGuardrailPermissions.can_view_cost_price;
     const zoneRows = await schemaAdmin().schema("fnb").from("storage_locations").select("location_code,location_name_th,short_label,sort_order").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(40);
     const zoneShort = new Map(asRows(zoneRows.error ? [] : zoneRows.data).map((row) => [text(row.location_code), text(row.short_label)]));
-    const subgroupRows = await schemaAdmin().schema("fnb").from("items").select("id,display_sub_group").eq("is_active", true).limit(800);
+    const subgroupRows = await schemaAdmin().schema("fnb").from("items").select("id,display_sub_group,has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty").eq("is_active", true).limit(800);
     const subgroups = new Map(asRows(subgroupRows.data).map((row) => [text(row.id), text(row.display_sub_group)]));
+    const packsByItem = new Map(asRows(subgroupRows.data).map((row) => [text(row.id), row]));
     const hintRows = await schemaAdmin().schema("fnb").from("items").select("id,external_code,spec_text,shelf_life_text,is_reference_cost_fallback").eq("is_active", true).limit(800);
     const hintSource = hintRows.error
       ? asRows((await schemaAdmin().schema("fnb").from("items").select("id,external_code,shelf_life_text").eq("is_active", true).limit(800)).data)
@@ -455,6 +462,7 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
         const item = lot && typeof lot === "object" ? lot as Record<string, unknown> : {};
         return { location_code: text(item.location_code), mfg_date: text(item.mfg_date), expiry_date: text(item.expiry_date), qty: num(item.qty), uom: text(item.uom) };
       });
+      const pack = packsByItem.get(text(rec.item_id));
       return {
         item_id: text(rec.item_id),
         short_code: text(rec.short_code),
@@ -475,6 +483,11 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
         last_counted_at: text(rec.last_counted_at),
         last_counted_by: text(rec.last_counted_by),
         open_pack_net_recipe_qty: num(rec.open_pack_net_recipe_qty),
+        has_carton_uom: rec.has_carton_uom === true || pack?.has_carton_uom === true,
+        packs_per_carton: num(rec.packs_per_carton) || num(pack?.packs_per_carton),
+        carton_uom_label: text(rec.carton_uom_label) || text(pack?.carton_uom_label) || "ลัง",
+        allow_decimal_count_qty: rec.allow_decimal_count_qty === true || pack?.allow_decimal_count_qty === true,
+        open_remainder_recipe_qty: num(rec.open_remainder_recipe_qty),
         display_sub_group: text(rec.display_sub_group) || subgroups.get(text(rec.item_id)) || "",
         unit_cost_per_count_uom: canView ? num(rec.unit_cost_per_count_uom) || num(rec.unit_cost) || (num(rec.total_count_qty) ? Math.round((num(rec.total_stock_value_thb) / num(rec.total_count_qty)) * 100) / 100 : 0) : null,
         active_lot_count: num(rec.active_lot_count) || lots.length,
@@ -553,6 +566,113 @@ export async function submitManagerZoneAuditAction(input: { zoneCountId: string;
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกผลสุ่มตรวจไม่สำเร็จ");
+  }
+}
+
+function slotLabel(slot: string, locationCode: string): string {
+  const blob = `${slot} ${locationCode}`.toUpperCase();
+  if (blob.includes("FRONT") || blob.includes("BAR") || blob.includes("ZONE_1")) return "ตู้หน้า";
+  if (blob.includes("WAREHOUSE") || blob.includes("FLOOR") || blob.includes("ZONE_3")) return "ชั้น 2";
+  if (blob.includes("BACK") || blob.includes("ZONE_2")) return "ด้านหลัง";
+  return locationCode || slot || "คลัง";
+}
+
+function bangkokStamp(value: string): string {
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).format(parsed);
+}
+
+type StaffStockOverview = {
+  branchCode: string;
+  branchName: string;
+  locations: { code: string; name: string; shortLabel: string }[];
+  items: {
+    itemId: string;
+    shortCode: string;
+    name: string;
+    countUom: string;
+    recipeUom: string;
+    totalCountQty: number;
+    packsPerCarton: number;
+    cartonLabel: string;
+    openRemainderRecipeQty: number;
+    nearestExpiry: string;
+    locations: { code: string; label: string; qty: number }[];
+    lots: { location: string; expiry: string; qty: number; uom: string }[];
+  }[];
+  receipts: {
+    grNo: string;
+    when: string;
+    receiver: string;
+    lines: { name: string; qty: number; uom: string; slot: string; expiry: string }[];
+  }[];
+};
+
+export async function getStaffBranchStockOverviewAction(branchCode: string): Promise<FnbActionResult<StaffStockOverview | null>> {
+  const empty: StaffStockOverview = { branchCode, branchName: "", locations: [], items: [], receipts: [] };
+  try {
+    const access = await requireFnbStoreOperationAccess(branchCode);
+    if (!access.ok) return result(null, access.error);
+    const overview = await getExecutiveInventoryOverviewAction(branchCode);
+    if (overview.error || !overview.data) return result(null, overview.error || "อ่านสต็อกสาขาไม่สำเร็จ");
+    const board = overview.data;
+    const db = schemaAdmin().schema("fnb");
+    const listed = await db.from("goods_receipts").select("id,gr_no,received_date,received_by_staff,created_at").eq("receiving_branch_code", branchCode).order("created_at", { ascending: false }).limit(15);
+    const headers = listed.error
+      ? asRows((await db.from("goods_receipts").select("id,gr_no,received_date,received_by_staff").eq("receiving_branch_code", branchCode).order("received_date", { ascending: false }).limit(15)).data)
+      : asRows(listed.data);
+    const receipts: StaffStockOverview["receipts"] = [];
+    for (const header of headers) {
+      const lines = asRows((await db.from("goods_receipt_lines").select("item_description,received_qty,received_uom,expiry_date,target_location_code,split_allocations_json").eq("gr_id", text(header.id)).limit(40)).data);
+      receipts.push({
+        grNo: text(header.gr_no),
+        when: bangkokStamp(text(header.created_at) || text(header.received_date)),
+        receiver: text(header.received_by_staff) || "พนักงาน",
+        lines: lines.flatMap((line) => {
+          const allocations = Array.isArray(line.split_allocations_json) ? line.split_allocations_json : [];
+          const base = { name: text(line.item_description) || "สินค้า", expiry: text(line.expiry_date) };
+          if (allocations.length === 0) {
+            return [{ ...base, qty: num(line.received_qty), uom: text(line.received_uom) || "หน่วย", slot: slotLabel("", text(line.target_location_code)) }];
+          }
+          return allocations.map((entry) => {
+            const rec = entry && typeof entry === "object" ? entry as Record<string, unknown> : {};
+            return { ...base, qty: num(rec.qty), uom: text(line.received_uom) || "หน่วย", slot: slotLabel(text(rec.slot), text(rec.location_code) || text(line.target_location_code)) };
+          });
+        }),
+      });
+    }
+    return result({
+      branchCode: board.branch_code,
+      branchName: board.branch_name_th,
+      locations: board.locations.map((row) => ({ code: row.location_code, name: row.location_name_th, shortLabel: row.short_label })),
+      items: board.items.map((item) => ({
+        itemId: item.item_id,
+        shortCode: item.short_code,
+        name: item.name_th,
+        countUom: item.count_uom,
+        recipeUom: item.recipe_uom,
+        totalCountQty: item.total_count_qty,
+        packsPerCarton: item.packs_per_carton,
+        cartonLabel: item.carton_uom_label || "ลัง",
+        openRemainderRecipeQty: item.open_remainder_recipe_qty,
+        nearestExpiry: item.nearest_expiry_date,
+        locations: board.locations.map((zone) => ({
+          code: zone.location_code,
+          label: zone.short_label || zone.location_name_th,
+          qty: item.by_location_count_qty[zone.location_code] ?? 0,
+        })),
+        lots: item.expiry_lots.filter((lot) => lot.qty > 0).map((lot) => ({
+          location: board.locations.find((zone) => zone.location_code === lot.location_code)?.short_label || slotLabel("", lot.location_code),
+          expiry: lot.expiry_date,
+          qty: lot.qty,
+          uom: lot.uom || item.count_uom,
+        })),
+      })),
+      receipts,
+    });
+  } catch (error) {
+    return caught(empty, error, "อ่านสต็อกสาขาไม่สำเร็จ");
   }
 }
 

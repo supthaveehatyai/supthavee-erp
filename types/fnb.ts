@@ -472,6 +472,11 @@ export type FnbStockCard = {
   count_uom: string;
   recipe_uom: string;
   recipe_per_count_uom: number;
+  has_carton_uom: boolean;
+  packs_per_carton: number;
+  carton_uom_label: string;
+  allow_decimal_count_qty: boolean;
+  open_remainder_recipe_qty: number;
   from_date: string;
   to_date: string;
   brought_forward_count_qty: number;
@@ -510,6 +515,11 @@ export type FnbExecutiveInventoryItem = {
   last_counted_at: string;
   last_counted_by: string;
   open_pack_net_recipe_qty: number;
+  has_carton_uom: boolean;
+  packs_per_carton: number;
+  carton_uom_label: string;
+  allow_decimal_count_qty: boolean;
+  open_remainder_recipe_qty: number;
   display_sub_group: string;
   unit_cost_per_count_uom: number | null;
   active_lot_count: number;

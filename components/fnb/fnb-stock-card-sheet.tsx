@@ -9,7 +9,8 @@ import { getFnbItemStockCardAction } from "@/lib/actions/fnb-inventory";
 import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
 import { formatShortDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
 import { locationShortLabel } from "@/lib/utils/fnb-location-label";
-import type { FnbStockCard, FnbStorageZone } from "@/types/fnb";
+import { cartonParts, wholeCount } from "@/lib/utils/fnb-stock-pack";
+import type { FnbStockCard, FnbStockCardMovement, FnbStorageZone } from "@/types/fnb";
 
 function isoDaysAgo(days: number): string {
   const date = new Date();
@@ -25,18 +26,28 @@ function qty(value: number): string {
   return value.toLocaleString("th-TH", { maximumFractionDigits: 2 });
 }
 
-function movementKind(type: string, inbound: number, outbound: number): "IN" | "OUT" | "ADJ" {
-  const key = type.toUpperCase();
-  if (key.includes("ADJ") || key.includes("COUNT") || key.includes("CYCLE")) return "ADJ";
-  if (outbound > 0 && inbound === 0) return "OUT";
-  if (inbound > 0) return "IN";
-  return "ADJ";
+function movementBadge(type: string): { label: string; className: string } {
+  if (type === "GR_IN") return { label: "🚛 รับของเข้า (IN)", className: "bg-emerald-50 text-emerald-700 ring-emerald-200" };
+  if (type === "TRANSFER_IN" || type === "TRANSFER_OUT") return { label: "🔁 ย้ายคลังในร้าน", className: "bg-sky-50 text-sky-800 ring-sky-200" };
+  if (type === "LOAN_IN" || type === "LOAN_OUT" || type === "LOAN_RETURN_IN" || type === "LOAN_RETURN_OUT") return { label: "🤝 ยืม-คืนสาขา", className: "bg-violet-50 text-violet-800 ring-violet-200" };
+  if (type === "BAR_ISSUE_OUT") return { label: "🥫 เบิกเปิดขึ้นบาร์", className: "bg-cyan-50 text-cyan-900 ring-cyan-200" };
+  if (type === "POS_SALE_OUT") return { label: "🍹 ตัดขายตามสูตร", className: "bg-pink-100 text-pink-900 ring-pink-300" };
+  if (type === "NIGHT_WASTE_OUT") return { label: "🗑️ ตัดเสีย/เททิ้ง", className: "bg-orange-100 text-orange-900 ring-orange-200" };
+  if (type === "CYCLE_COUNT_ADJ" || type === "BLIND_COUNT_ADJ") return { label: "📋 ปรับตามนับจริง (ADJ)", className: "bg-amber-50 text-amber-800 ring-amber-200" };
+  return { label: type || "รายการ", className: "bg-slate-50 text-slate-700 ring-slate-200" };
 }
 
-function badgeClass(kind: "IN" | "OUT" | "ADJ"): string {
-  if (kind === "IN") return "bg-emerald-50 text-emerald-700 ring-emerald-200";
-  if (kind === "OUT") return "bg-rose-50 text-rose-700 ring-rose-200";
-  return "bg-amber-50 text-amber-800 ring-amber-200";
+function countMoveText(row: FnbStockCardMovement, direction: "in" | "out", card: FnbStockCard | null): string {
+  const count = direction === "in" ? row.in_count_qty : row.out_count_qty;
+  const recipe = direction === "in" ? row.in_recipe_qty : row.out_recipe_qty;
+  if (!count && !recipe) return "—";
+  if (row.tx_type === "POS_SALE_OUT" && direction === "out" && recipe > 0 && Math.abs(count) < 1) return `-${Math.round(recipe)} ${card?.recipe_uom || "ml"}`;
+  const whole = wholeCount(count);
+  if (row.tx_type === "GR_IN" && direction === "in") {
+    const parts = cartonParts(whole, card?.packs_per_carton || 0);
+    return parts ? `+${whole} (${parts.cartons} ${card?.carton_uom_label || "ลัง"})` : `+${whole}`;
+  }
+  return String(whole);
 }
 
 export function FnbStockCardSheet(props: {
@@ -93,8 +104,9 @@ export function FnbStockCardSheet(props: {
             </div>
             <div className="shrink-0 text-right">
               <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">คงเหลือปลายงวด</p>
-              <p className="text-xl font-bold tabular-nums text-slate-900">{qty(card?.closing_count_qty ?? 0)}</p>
-              <p className="text-[11px] text-slate-400">{card?.count_uom}</p>
+              <p className="text-xl font-bold tabular-nums text-slate-900">{wholeCount(card?.closing_count_qty ?? 0)} {card?.count_uom}</p>
+              {card && cartonParts(card.closing_count_qty, card.packs_per_carton) ? <p className="text-[11px] text-slate-500">{cartonParts(card.closing_count_qty, card.packs_per_carton)?.cartons} {card.carton_uom_label || "ลัง"} + {cartonParts(card.closing_count_qty, card.packs_per_carton)?.loose} {card.count_uom}</p> : null}
+              {card && card.open_remainder_recipe_qty > 0 ? <p className="text-[11px] text-sky-700">+ เปิดใช้ {Math.round(card.open_remainder_recipe_qty)} {card.recipe_uom}</p> : null}
             </div>
           </div>
         </SheetHeader>
@@ -158,18 +170,22 @@ export function FnbStockCardSheet(props: {
                 {(card?.movements ?? []).map((row) => {
                   const inbound = countMode ? row.in_count_qty : row.in_recipe_qty;
                   const outbound = countMode ? row.out_count_qty : row.out_recipe_qty;
-                  const balance = countMode ? row.balance_count_qty : row.balance_recipe_qty;
-                  const kind = movementKind(row.tx_type, inbound, outbound);
+                  const balance = countMode ? wholeCount(row.balance_count_qty) : row.balance_recipe_qty;
+                  const badge = movementBadge(row.tx_type);
+                  const inboundText = countMode ? countMoveText(row, "in", card) : inbound ? qty(inbound) : "—";
+                  const outboundText = countMode ? countMoveText(row, "out", card) : outbound ? qty(outbound) : "—";
                   return (
                     <tr key={row.id}>
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         <p className="font-medium text-slate-700">{formatShortDateTH(row.tx_datetime_th)} {formatTimeHHMM(row.tx_datetime_th)}</p>
                         <p className="text-[11px] text-slate-400">{row.actor_name || "—"}</p>
+                        {row.location_name_th ? <p className="text-[11px] text-slate-500">{row.location_name_th}</p> : null}
+                        {row.notes ? <p className="max-w-48 text-[11px] text-slate-500">{row.notes}</p> : null}
                       </td>
-                      <td className="px-3 py-2.5"><span className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${badgeClass(kind)}`}>{kind}</span></td>
-                      <td className={`px-3 py-2.5 text-right tabular-nums ${inbound ? "font-semibold text-emerald-600" : "text-slate-300"}`}>{inbound ? qty(inbound) : "—"}</td>
-                      <td className={`px-3 py-2.5 text-right tabular-nums ${outbound ? "font-semibold text-rose-600" : "text-slate-300"}`}>{outbound ? qty(outbound) : "—"}</td>
-                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{qty(balance)} {uom}</td>
+                      <td className="px-3 py-2.5"><span className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${badge.className}`}>{badge.label}</span></td>
+                      <td className={`px-3 py-2.5 text-right tabular-nums ${inboundText !== "—" ? "font-semibold text-emerald-600" : "text-slate-300"}`}>{inboundText}</td>
+                      <td className={`px-3 py-2.5 text-right tabular-nums ${outboundText !== "—" ? "font-semibold text-rose-600" : "text-slate-300"}`}>{outboundText}</td>
+                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{countMode ? balance : qty(balance)} {uom}</td>
                     </tr>
                   );
                 })}
@@ -177,7 +193,7 @@ export function FnbStockCardSheet(props: {
               <tfoot>
                 <tr className="border-t bg-slate-50/80">
                   <td className="px-3 py-2.5 text-right text-xs font-semibold" colSpan={4}>ยอดคงเหลือปลายงวด</td>
-                  <td className="px-3 py-2.5 text-right text-sm font-bold tabular-nums">{qty(closing)} {uom}</td>
+                  <td className="px-3 py-2.5 text-right text-sm font-bold tabular-nums">{countMode ? wholeCount(closing) : qty(closing)} {uom}</td>
                 </tr>
               </tfoot>
             </table>

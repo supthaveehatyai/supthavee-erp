@@ -238,13 +238,66 @@ async function stampCatchWeightReceipt(grNo: string, stamps: { item_id: string; 
   return null;
 }
 
-async function stampReceiptExpiryLots(grNo: string, branch: string, location: string, staff: string, workDate: string, lines: ReceiptLine[]) {
+function countMultiplier(item: Record<string, unknown> | undefined, receivedUom: string): { factor: number; countUom: string } {
+  const countUom = text(item?.count_uom) || "ชิ้น";
+  const purchase = text(item?.default_purchase_uom);
+  const carton = text(item?.carton_uom_label);
+  const perCount = num(item?.recipe_per_count_uom);
+  const perPurchase = num(item?.recipe_per_purchase_uom);
+  const packs = num(item?.packs_per_carton);
+  const ratio = packs >= 2 ? packs : perCount > 0 && perPurchase > 0 ? perPurchase / perCount : 1;
+  const uom = receivedUom.trim();
+  if (!uom || uom === countUom) return { factor: 1, countUom };
+  const purchaseLike = uom === purchase || uom === carton || uom === "ลัง";
+  if (purchaseLike && ratio > 1) return { factor: ratio, countUom };
+  return { factor: 1, countUom };
+}
+
+async function upsertExpiryLot(branch: string, location: string, itemId: string, countUom: string, staff: string, workDate: string, lot: { mode: string; mfg: string; unit: string; value: number; expiry: string }, countQty: number) {
+  if (!location || countQty <= 0) return;
+  const db = schemaAdmin().schema("fnb");
+  const existing = await db.from("inventory_expiry_lots").select("id,lot_qty_in_count_uom").eq("location_code", location).eq("item_id", itemId).eq("expiry_date", lot.expiry).maybeSingle();
+  const found = existing.data as { id?: string; lot_qty_in_count_uom?: number } | null;
+  if (found?.id) {
+    await db.from("inventory_expiry_lots").update({
+      lot_qty_in_count_uom: Math.round((num(found.lot_qty_in_count_uom) + countQty) * 1000) / 1000,
+      count_uom: countUom,
+      entry_mode: lot.mode,
+      mfg_date: lot.mfg || null,
+      shelf_life_value: lot.value || null,
+      shelf_life_unit: lot.unit,
+      recorded_by_name: staff,
+      last_counted_date: workDate,
+      updated_at: new Date().toISOString(),
+    }).eq("id", found.id);
+    return;
+  }
+  await db.from("inventory_expiry_lots").insert({
+    branch_code: branch,
+    location_code: location,
+    item_id: itemId,
+    entry_mode: lot.mode,
+    mfg_date: lot.mfg || null,
+    shelf_life_value: lot.value || null,
+    shelf_life_unit: lot.unit,
+    expiry_date: lot.expiry,
+    lot_qty_in_count_uom: Math.round(countQty * 1000) / 1000,
+    count_uom: countUom,
+    last_counted_date: workDate,
+    recorded_by_name: staff,
+    updated_at: new Date().toISOString(),
+  });
+}
+
+async function stampReceiptExpiryLots(grNo: string, branch: string, staff: string, workDate: string, placed: { line: ReceiptLine; total: number; split: number; main: string; other: string }[]) {
   const db = schemaAdmin().schema("fnb");
   const header = await db.from("goods_receipts").select("id").eq("gr_no", grNo).maybeSingle();
   const grId = text((header.data as { id?: string } | null)?.id);
-  const grLines = grId ? asRows((await db.from("goods_receipt_lines").select("id,item_id").eq("gr_id", grId).order("id", { ascending: true }).limit(200)).data) : [];
+  const grLines = grId ? asRows((await db.from("goods_receipt_lines").select("id,item_id,received_qty").eq("gr_id", grId).order("id", { ascending: true }).limit(200)).data) : [];
+  const catalog = new Map(asRows((await db.from("items").select("id,count_uom,default_purchase_uom,carton_uom_label,packs_per_carton,recipe_per_count_uom,recipe_per_purchase_uom").eq("is_active", true).limit(800)).data).map((row) => [text(row.id), row]));
   const used = new Set<string>();
-  for (const line of lines) {
+  for (const placedLine of placed) {
+    const line = placedLine.line;
     const lots = (line.expiry_lots ?? []).flatMap((lot) => {
       const qty = Number(lot.qty) || 0;
       if (qty <= 0) return [];
@@ -258,49 +311,35 @@ async function stampReceiptExpiryLots(grNo: string, branch: string, location: st
       return [{ mode, mfg, unit, value: Math.trunc(Number(lot.shelf_life_value) || 0), expiry, qty }];
     });
     if (lots.length === 0) continue;
+    const measure = countMultiplier(catalog.get(line.item_id), line.received_uom);
     const grLine = grLines.find((row) => text(row.item_id) === line.item_id && !used.has(text(row.id)));
     if (grLine) {
       used.add(text(grLine.id));
       const first = lots[0];
+      const specified = lots.reduce((sum, lot) => sum + lot.qty, 0);
+      const receivedQty = num(grLine.received_qty) || placedLine.total;
+      const complete = specified + 0.0001 >= receivedQty;
       await db.from("goods_receipt_lines").update({
         date_stamp_mode: first.mode,
         mfg_date: first.mfg || null,
         shelf_life_value: first.value || null,
         shelf_life_unit: first.unit,
         expiry_date: first.expiry,
+        allocated_lot_qty: complete ? receivedQty : specified,
+        ...(complete ? { expiry_tracking_status: "COMPLETED" } : {}),
       }).eq("id", text(grLine.id));
     }
+    const splitActive = Boolean(placedLine.other && placedLine.split > 0 && placedLine.split < placedLine.total);
+    let remainingOther = splitActive ? placedLine.split : 0;
     for (const lot of lots) {
-      const existing = await db.from("inventory_expiry_lots").select("id,lot_qty_in_count_uom").eq("location_code", location).eq("item_id", line.item_id).eq("expiry_date", lot.expiry).maybeSingle();
-      const found = existing.data as { id?: string; lot_qty_in_count_uom?: number } | null;
-      if (found?.id) {
-        await db.from("inventory_expiry_lots").update({
-          lot_qty_in_count_uom: num(found.lot_qty_in_count_uom) + lot.qty,
-          entry_mode: lot.mode,
-          mfg_date: lot.mfg || null,
-          shelf_life_value: lot.value || null,
-          shelf_life_unit: lot.unit,
-          recorded_by_name: staff,
-          last_counted_date: workDate,
-          updated_at: new Date().toISOString(),
-        }).eq("id", found.id);
-      } else {
-        await db.from("inventory_expiry_lots").insert({
-          branch_code: branch,
-          location_code: location,
-          item_id: line.item_id,
-          entry_mode: lot.mode,
-          mfg_date: lot.mfg || null,
-          shelf_life_value: lot.value || null,
-          shelf_life_unit: lot.unit,
-          expiry_date: lot.expiry,
-          lot_qty_in_count_uom: lot.qty,
-          count_uom: line.received_uom || "ชิ้น",
-          last_counted_date: workDate,
-          recorded_by_name: staff,
-          updated_at: new Date().toISOString(),
-        });
+      let left = lot.qty;
+      if (remainingOther > 0 && placedLine.other) {
+        const take = Math.min(left, remainingOther);
+        await upsertExpiryLot(branch, placedLine.other, line.item_id, measure.countUom, staff, workDate, lot, take * measure.factor);
+        remainingOther -= take;
+        left -= take;
       }
+      if (left > 0) await upsertExpiryLot(branch, placedLine.main, line.item_id, measure.countUom, staff, workDate, lot, left * measure.factor);
     }
   }
 }
@@ -329,7 +368,7 @@ async function applyReceiptStoreSplits(grNo: string, branch: string, fallback: s
   }));
   const primary = placed[0]?.main || fallback;
   if (grId && primary) await db.from("goods_receipts").update({ target_location_code: primary }).eq("id", grId);
-  await stampReceiptExpiryLots(grNo, branch, primary, actor, receivedDate, lines);
+  await stampReceiptExpiryLots(grNo, branch, actor, receivedDate, placed);
   if (!grId) return;
   const ledger = asRows((await db.from("stock_ledger").select("id,item_id,qty_delta,piece_qty_delta,unit_cost_ex_vat,total_cost_ex_vat,tx_date,notes").eq("ref_table", "goods_receipts").eq("ref_id", grId).limit(200)).data);
   const grLines = asRows((await db.from("goods_receipt_lines").select("id,item_id").eq("gr_id", grId).limit(200)).data);
@@ -347,8 +386,8 @@ async function applyReceiptStoreSplits(grNo: string, branch: string, fallback: s
     const pieceMain = pieces ? pieces - pieceOther : 0;
     if (entry && splitNow) {
       const base = num(entry.qty_delta);
-      await db.from("stock_ledger").update({ location_code: placedLine.other, qty_delta: Math.round(base * ratio * 10000) / 10000, piece_qty_delta: pieceOther || null, total_cost_ex_vat: Math.round(num(entry.total_cost_ex_vat) * ratio * 100) / 100 }).eq("id", text(entry.id));
-      await db.from("stock_ledger").insert({ branch_code: branch, item_id: placedLine.line.item_id, tx_date: text(entry.tx_date) || receivedDate, tx_type: "GR_IN", qty_delta: Math.round(base * (1 - ratio) * 10000) / 10000, piece_qty_delta: pieceMain || null, unit_cost_ex_vat: num(entry.unit_cost_ex_vat), total_cost_ex_vat: Math.round(num(entry.total_cost_ex_vat) * (1 - ratio) * 100) / 100, location_code: placedLine.main, ref_table: "goods_receipts", ref_id: grId, notes: text(entry.notes) });
+      await db.from("stock_ledger").update({ location_code: placedLine.other, qty_delta: Math.round(base * ratio * 10000) / 10000, piece_qty_delta: pieceOther || 0, total_cost_ex_vat: Math.round(num(entry.total_cost_ex_vat) * ratio * 100) / 100 }).eq("id", text(entry.id));
+      await db.from("stock_ledger").insert({ branch_code: branch, item_id: placedLine.line.item_id, tx_date: text(entry.tx_date) || receivedDate, tx_type: "GR_IN", qty_delta: Math.round(base * (1 - ratio) * 10000) / 10000, piece_qty_delta: pieceMain || 0, unit_cost_ex_vat: num(entry.unit_cost_ex_vat), total_cost_ex_vat: Math.round(num(entry.total_cost_ex_vat) * (1 - ratio) * 100) / 100, location_code: placedLine.main, ref_table: "goods_receipts", ref_id: grId, notes: text(entry.notes) });
     } else if (entry) {
       await db.from("stock_ledger").update({ location_code: placedLine.main }).eq("id", text(entry.id));
     }
@@ -362,6 +401,28 @@ async function applyReceiptStoreSplits(grNo: string, branch: string, fallback: s
       await db.from("goods_receipt_lines").update({ target_location_code: placedLine.main, split_allocations_json: allocations }).eq("id", text(grLine.id));
     }
   }
+}
+
+function receiptFingerprint(lines: { item_id: string; received_qty: number; received_uom: string }[]): string {
+  return lines.map((line) => `${line.item_id}|${Math.round((Number(line.received_qty) || 0) * 1000) / 1000}|${line.received_uom}`).sort().join("~");
+}
+
+async function recentDuplicateReceipt(branch: string, staff: string, lines: { item_id: string; received_qty: number; received_uom: string }[]): Promise<string> {
+  if (!branch || !staff || lines.length === 0) return "";
+  const db = schemaAdmin().schema("fnb");
+  const listed = await db.from("goods_receipts").select("id,gr_no,received_by_staff,created_at").eq("receiving_branch_code", branch).order("created_at", { ascending: false }).limit(8);
+  if (listed.error) return "";
+  const wanted = receiptFingerprint(lines);
+  const cutoff = Date.now() - 20_000;
+  for (const header of asRows(listed.data)) {
+    if (text(header.received_by_staff) !== staff) continue;
+    const at = Date.parse(text(header.created_at));
+    if (!Number.isFinite(at) || at < cutoff) continue;
+    const savedLines = asRows((await db.from("goods_receipt_lines").select("item_id,received_qty,received_uom").eq("gr_id", text(header.id)).limit(40)).data);
+    const found = receiptFingerprint(savedLines.map((line) => ({ item_id: text(line.item_id), received_qty: num(line.received_qty), received_uom: text(line.received_uom) })));
+    if (found === wanted) return text(header.gr_no);
+  }
+  return "";
 }
 
 export async function submitBlindGoodsReceiptAction(formData: FormData): Promise<FnbActionResult<{ gr_no: string; line_count: number }>> {
@@ -400,6 +461,8 @@ export async function submitBlindGoodsReceiptAction(formData: FormData): Promise
       line_vat_mode: line.line_vat_mode,
     }));
     const safeLines = reveal ? lines : lines.map((line) => ({ ...line, unit_price: 0 }));
+    const duplicate = await recentDuplicateReceipt(branch, text(formData.get("staff_name")), safeLines);
+    if (duplicate) return result({ gr_no: duplicate, line_count: safeLines.length });
     const photos = [
       ...await Promise.all(
         formData.getAll("photos").filter((entry): entry is File => entry instanceof File && entry.size > 0).map((file) => storeFile(branch, "gr", file)),

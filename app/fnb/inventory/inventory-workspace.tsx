@@ -21,6 +21,7 @@ import { listBranchZonesAction } from "@/lib/actions/fnb-store-day";
 import { branchForBrand } from "@/lib/fnb/brand-branch";
 import { hidesOpenPackWeight, openPackNetQty } from "@/lib/utils/fnb-expiry";
 import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
+import { cartonParts, wholeCount, zoneStockText } from "@/lib/utils/fnb-stock-pack";
 import { formatFnbQty, formatShortDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
 import { FNB_OVERVIEW_CATEGORIES, inventorySections } from "@/lib/utils/fnb-inventory-groups";
 import { locationShortLabel } from "@/lib/utils/fnb-location-label";
@@ -606,14 +607,16 @@ function ExecutiveOverview(props: {
                                   <div className="flex flex-wrap gap-1">
                                     {locations.map((zone) => {
                                       const amount = row.by_location_count_qty[zone.location_code] ?? 0;
-                                      const tone = amount < 0 ? "border border-red-200 bg-red-50 font-semibold text-red-700" : amount > 0 ? "border border-emerald-200 bg-emerald-50 font-semibold text-emerald-800" : "bg-slate-50 text-slate-400";
-                                      return <span key={zone.location_code} title={zone.location_name_th} className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs tabular-nums ${tone}`}>{zone.short_label} {formatFnbQty(amount, "", false)}</span>;
+                                      const whole = wholeCount(amount);
+                                      const tone = whole < 0 ? "border border-red-200 bg-red-50 font-semibold text-red-700" : whole > 0 ? "border border-emerald-200 bg-emerald-50 font-semibold text-emerald-800" : "bg-slate-50 text-slate-400";
+                                      return <span key={zone.location_code} title={zone.location_name_th} className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs tabular-nums ${tone}`}>{zone.short_label} {zoneStockText(amount, row.packs_per_carton, row.carton_uom_label)}</span>;
                                     })}
                                   </div>
                                 </td>
                                 <td className={`px-3 py-2.5 text-right text-sm font-semibold tabular-nums ${row.total_count_qty < 0 ? "text-red-600" : "text-slate-900"}`}>
-                                  {formatFnbQty(row.total_count_qty, row.count_uom)}
-                                  {row.open_pack_net_recipe_qty > 0 ? <span className="block text-[11px] font-normal text-slate-500">+ เปิดค้าง {formatFnbQty(row.open_pack_net_recipe_qty, row.recipe_uom)}</span> : null}
+                                  <span className="block">{wholeCount(row.total_count_qty)} {row.count_uom}</span>
+                                  {cartonParts(row.total_count_qty, row.packs_per_carton) ? <span className="block text-[11px] font-normal text-slate-500">= {cartonParts(row.total_count_qty, row.packs_per_carton)?.cartons} {row.carton_uom_label || "ลัง"} + {cartonParts(row.total_count_qty, row.packs_per_carton)?.loose} {row.count_uom}</span> : null}
+                                  {row.open_remainder_recipe_qty > 0 ? <span className="block text-[11px] font-normal text-sky-700">+ เปิดใช้หน้าบาร์ {Math.round(row.open_remainder_recipe_qty)} {row.recipe_uom}</span> : null}
                                 </td>
                                 {props.showCost ? <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">฿{(row.unit_cost_per_count_uom ?? 0).toFixed(2)}{row.is_reference_cost_fallback ? <span className="block text-[10px] font-normal text-slate-400">อ้างอิง</span> : null}</td> : null}
                                 {props.showCost ? <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900">฿{(row.total_stock_value_thb ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td> : null}

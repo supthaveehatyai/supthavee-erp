@@ -14,6 +14,7 @@ import { ZoneCountDesk } from "@/components/fnb/zone-count-desk";
 import { BranchLoanDesk } from "@/components/fnb/branch-loan-desk";
 import { AssignedMenuCard } from "@/components/fnb/store-menu-proposal-modal";
 import { PinnedLoanBanner } from "@/components/fnb/pinned-loan-banner";
+import { StaffBranchStockView } from "@/components/fnb/staff-branch-stock-view";
 import { MySchedulePanel } from "@/components/fnb/schedule/my-schedule-panel";
 import { StaffScheduleStrip } from "@/components/fnb/schedule/staff-schedule-strip";
 import { LiffShiftSession } from "@/components/fnb/shift-start-gate";
@@ -50,7 +51,7 @@ export function BrandStore({
   showGoodsReceipt?: boolean;
   showMenuSales?: boolean;
 }) {
-  const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan" | "schedule" | "menus">("ops");
+  const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan" | "schedule" | "menus" | "stock">("ops");
   const [itemProposal, setItemProposal] = useState(false);
   return (
     <main className={`min-h-screen px-3 py-4 ${brand === "CHATORN" ? "fnb-chatorn bg-[#FDF2F4]" : "fnb-lucky bg-red-50"}`}>
@@ -66,6 +67,7 @@ export function BrandStore({
             <FnbApprovalBanner brand={brand} />
             <div className="mb-4 flex flex-wrap gap-2">
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "ops" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("ops")}>ปฏิบัติการร้าน</button>
+              <button type="button" className={`rounded-full px-3 py-2 text-sm font-semibold ${tab === "stock" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-2 ring-red-400"}`} onClick={() => setTab("stock")}>📦 สต็อกคลัง & ล็อตหมดอายุ</button>
               <LiffRecipeTab brand={brand} branch={lock.branchCode} active={tab === "menus"} onOpen={() => setTab("menus")} />
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "schedule" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("schedule")}>📅 ตารางงาน</button>
               {showGoodsReceipt ? <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "receive" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("receive")}>🚛 รับของมาส่งใหม่</button> : null}
@@ -78,7 +80,8 @@ export function BrandStore({
             {tab === "ops" ? <OperationsWorkspace branches={branches} shelfItems={shelfItems} brandLock={brand} activeBrand={brand} superAdmin={false} actorName={actorName} actorSource="liff" initialBranch={lock.branchCode} lockedShift={lock.shiftSlot} /> : null}
             {tab === "menus" ? <LiffRecipeBook brand={brand} branch={lock.branchCode} /> : null}
             {tab === "schedule" ? <MySchedulePanel brand={brand} /> : null}
-            {tab === "receive" && showGoodsReceipt ? <><button type="button" className="mb-3 rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setItemProposal(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button><ManualReceive branches={branches} items={items} brandLock={brand} revealCost={false} actorSource="liff" branchCode={lock.branchCode} onSwitchToInternalMove={() => setTab("count")} /></> : null}
+            {tab === "stock" ? <StaffBranchStockView branches={branches} branchCode={lock.branchCode} /> : null}
+            {tab === "receive" && showGoodsReceipt ? <><button type="button" className="mb-3 rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setItemProposal(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button><ManualReceive branches={branches} items={items} brandLock={brand} revealCost={false} actorSource="liff" branchCode={lock.branchCode} onSwitchToInternalMove={() => setTab("count")} onViewStock={() => setTab("stock")} /></> : null}
             {itemProposal ? <StoreItemProposalModal brand={brand} branch={lock.branchCode} onClose={() => setItemProposal(false)} /> : null}
             {tab === "lots" && showGoodsReceipt ? <ExpiryPanel pending={pendingLots} lots={lots} brandLock={brand} actorSource="liff" /> : null}
             {tab === "count" ? <LiffStockCount brand={brand} branches={branches} branchCode={lock.branchCode} actorName={actorName} /> : null}

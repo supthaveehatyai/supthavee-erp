@@ -37,13 +37,20 @@ export function FnbPeopleWorkspace({ payload }: { payload: FnbPeoplePayload }) {
 }
 
 function thaiDate(iso: string): string {
-  const [year, month, day] = iso.slice(0, 10).split("-").map(Number);
-  return `${day}/${month}/${(year || 0) + 543}`;
+  const match = iso.match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return "";
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!year || !month || !day) return "";
+  return `${day}/${month}/${year + 543}`;
 }
 
 function nextDate(iso: string): string {
-  const [year, month, day] = iso.slice(0, 10).split("-").map(Number);
-  const date = new Date(Date.UTC(year || 1970, (month || 1) - 1, day || 1));
+  const match = iso.match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return "";
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  if (Number.isNaN(date.getTime())) return "";
   date.setUTCDate(date.getUTCDate() + 1);
   return thaiDate(date.toISOString().slice(0, 10));
 }
@@ -71,7 +78,7 @@ function PeopleTab({ payload }: { payload: FnbPeoplePayload }) {
           <tbody>
             {payload.employees.map((row) => (
               <tr key={row.id} className="border-t">
-                <td className="px-3 py-2">{row.nickname} · {row.fullNameTh}<div className="text-xs text-slate-500">{row.employmentStatus} {row.hidePay ? "" : row.employmentType}</div>{row.scheduledLastWorkDate ? <p className="mt-1 text-xs font-semibold text-amber-800">⏳ แจ้งลาออกล่วงหน้า · วันทำงานสุดท้าย {thaiDate(row.scheduledLastWorkDate)} (ตัดสิทธิ์อัตโนมัติ {thaiDate(nextDate(row.scheduledLastWorkDate))})</p> : null}</td>
+                <td className="px-3 py-2">{row.nickname} · {row.fullNameTh}<div className="text-xs text-slate-500">{row.employmentStatus} {row.hidePay ? "" : row.employmentType}</div>{row.scheduledLastWorkDate && thaiDate(row.scheduledLastWorkDate) ? <p className="mt-1 text-xs font-semibold text-amber-800">⏳ แจ้งลาออกล่วงหน้า · วันทำงานสุดท้าย {thaiDate(row.scheduledLastWorkDate)} (ตัดสิทธิ์อัตโนมัติ {nextDate(row.scheduledLastWorkDate)})</p> : null}</td>
                 <td className="px-3 py-2">{row.username || "—"}</td>
                 <td className="px-3 py-2">{row.brandCode} {row.allowedBranchCodes.join(", ")}</td>
                 <td className="px-3 py-2">

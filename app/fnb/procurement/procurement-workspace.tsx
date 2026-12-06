@@ -182,6 +182,7 @@ export function ManualReceive({
   setMessage,
   branchCode = "",
   onSwitchToInternalMove,
+  onViewStock,
 }: {
   branches: FnbBranchOption[];
   items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean })[];
@@ -191,6 +192,7 @@ export function ManualReceive({
   setMessage?: (message: string) => void;
   branchCode?: string;
   onSwitchToInternalMove?: () => void;
+  onViewStock?: () => void;
 }) {
   const blankLine = { item_id: items[0]?.id ?? "", qty: "", uom: items[0]?.default_purchase_uom ?? "", mode: "WEIGHT" as "WEIGHT" | "PIECE", pieces: "", grams: "", gramUnit: "kg" as "g" | "kg", lots: [] as ExpiryLotDraft[], storeSlot: "BACKROOM" as "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE", split: false, splitQty: "", splitSlot: "WAREHOUSE" as "BACKROOM" | "WAREHOUSE" };
   const [lines, setLines] = useState([blankLine]);
@@ -200,6 +202,7 @@ export function ManualReceive({
   const [location, setLocation] = useState("");
   const [busy, setBusy] = useState(false);
   const [photoUrls, setPhotoUrls] = useState<string[]>([]);
+  const [savedGr, setSavedGr] = useState("");
   const [, start] = useTransition();
   const draftDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
   const skipDraftWrite = useRef(true);
@@ -235,7 +238,8 @@ export function ManualReceive({
   return (
     <form className="space-y-3 rounded-xl border bg-white p-4" onSubmit={(event) => {
       event.preventDefault();
-      const form = new FormData(event.currentTarget);
+      const formElement = event.currentTarget;
+      const form = new FormData(formElement);
       form.set("brand_lock", brandLock ?? "");
       form.set("actor_source", actorSource);
       form.set("reveal_cost", revealCost ? "true" : "false");
@@ -282,13 +286,27 @@ export function ManualReceive({
         const saved = await submitBlindGoodsReceiptAction(form);
         setBusy(false);
         if (saved.error) { toast.error(saved.error); setMessage?.(saved.error); }
-        else { clearSectionDraft(receiveBranch, draftDay, "GOODS_RECEIPT"); toast.success(`รับของ ${saved.data.gr_no} เข้าคลังแล้ว`); setMessage?.(`รับของ ${saved.data.gr_no} แล้ว`); }
+        else {
+          clearSectionDraft(receiveBranch, draftDay, "GOODS_RECEIPT");
+          setLines([{ ...blankLine, item_id: items[0]?.id ?? "", uom: items[0]?.default_purchase_uom ?? "" }]);
+          setPhotoUrls([]);
+          setSavedGr(saved.data.gr_no);
+          formElement.reset();
+          toast.success(`รับของ ${saved.data.gr_no} เข้าคลังแล้ว`);
+          setMessage?.(`รับของ ${saved.data.gr_no} แล้ว`);
+        }
       });
     }}>
       {actorSource === "liff" ? (
         <div className="space-y-2 rounded-lg bg-sky-100 px-3 py-2 text-sm text-sky-950">
           <p>🚛 หน้านี้สำหรับรับสินค้าที่มาส่งใหม่เข้าสาขา (จากรถขนส่ง / ซัพพลายเออร์) — หากต้องการเบิกย้ายของที่มีอยู่แล้วในร้าน (เช่น ชั้น 2 -&gt; หลังร้าน หรือ หลังร้าน -&gt; เติมตู้โชว์หน้าร้าน) กดปุ่มด้านล่าง</p>
           {onSwitchToInternalMove ? <button type="button" className="rounded-lg bg-sky-800 px-3 py-2 text-sm font-semibold text-white" onClick={onSwitchToInternalMove}>ไปหน้าเบิกย้ายคลังในร้าน</button> : null}
+        </div>
+      ) : null}
+      {savedGr ? (
+        <div className="space-y-2 rounded-xl bg-emerald-50 px-3 py-3 text-sm text-emerald-950 ring-1 ring-emerald-200">
+          <p className="font-semibold">✅ บันทึกรับของ {savedGr} เข้าคลังเรียบร้อยแล้ว</p>
+          {onViewStock ? <button type="button" className="rounded-md bg-emerald-800 px-3 py-2 text-sm font-semibold text-white" onClick={onViewStock}>[ 📦 กดดูยอดสต็อกในคลังตอนนี้ ]</button> : null}
         </div>
       ) : null}
       <h2 className="font-semibold">รับวัตถุดิบเข้าด่วน</h2>
@@ -345,12 +363,17 @@ export function ManualReceive({
             )}
             <div className="space-y-2">
               <div className="flex flex-wrap gap-2 text-sm">
-                <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "BACKROOM" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "BACKROOM" } : row))}>📦 2. หลังร้าน</button>
-                <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "WAREHOUSE" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "WAREHOUSE" } : row))}>🏢 3. ชั้น 2 / โกดัง</button>
-                {item?.allow_direct_front_receive === true || item?.short_code === "LEM" || item?.item_category === "ICE_CREAM" ? <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "FRONT_DISPLAY" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "FRONT_DISPLAY" } : row))}>🏪 1. หน้าบาร์ / ตู้โชว์</button> : null}
-                <button type="button" className={`rounded-full px-3 py-1 ${line.split ? "bg-amber-700 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, split: !row.split } : row))}>➗ แบ่งเก็บ 2 จุด</button>
+                <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "BACKROOM" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "BACKROOM", splitSlot: "WAREHOUSE" } : row))}>📦 2. หลังร้าน</button>
+                <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "WAREHOUSE" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "WAREHOUSE", splitSlot: "BACKROOM" } : row))}>🏢 3. ชั้น 2 / โกดัง</button>
+                {item?.allow_direct_front_receive === true || item?.short_code === "LEM" || item?.item_category === "ICE_CREAM" ? <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "FRONT_DISPLAY" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "FRONT_DISPLAY", splitSlot: "BACKROOM" } : row))}>🏪 1. หน้าบาร์ / ตู้โชว์</button> : null}
+                <button type="button" className={`rounded-full px-3 py-1 ${line.split ? "bg-amber-700 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, split: !row.split, splitSlot: row.storeSlot === "WAREHOUSE" ? "BACKROOM" : "WAREHOUSE" } : row))}>➗ แบ่งเก็บ 2 จุด</button>
               </div>
-              {line.split ? <label className="flex items-center gap-2 text-sm">เก็บ{line.storeSlot === "WAREHOUSE" ? "ชั้น 2" : "หลังร้าน"} ที่เหลือ · อีกจุด <FnbQtyInput value={line.splitQty} onChange={(value) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, splitQty: value, splitSlot: row.storeSlot === "WAREHOUSE" ? "BACKROOM" : "WAREHOUSE" } : row))} /></label> : null}
+              {line.split ? (
+                <div className="space-y-1 text-sm">
+                  <label className="flex items-center gap-2">จำนวนที่แบ่งไปอีกจุด <FnbQtyInput value={line.splitQty} onChange={(value) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, splitQty: value, splitSlot: row.storeSlot === "WAREHOUSE" ? "BACKROOM" : "WAREHOUSE" } : row))} /></label>
+                  <p className="font-semibold text-slate-800">เก็บที่ {line.storeSlot === "WAREHOUSE" ? "ชั้น 2/โกดัง" : line.storeSlot === "FRONT_DISPLAY" ? "หน้าบาร์" : "คลังหลังร้าน"} {Math.max(0, (profile.enabled && line.mode === "PIECE" ? pieceCount : Number(line.qty) || 0) - (Number(line.splitQty) || 0))} {profile.enabled && line.mode === "PIECE" ? profile.label : (line.uom || item?.count_uom || "หน่วย")} + แบ่งเก็บที่ {line.splitSlot === "WAREHOUSE" ? "ชั้น 2/โกดัง" : "คลังหลังร้าน"} {Number(line.splitQty) || 0} {profile.enabled && line.mode === "PIECE" ? profile.label : (line.uom || item?.count_uom || "หน่วย")}</p>
+                </div>
+              ) : null}
             </div>
             {item?.requires_expiry_tracking ? (
               <MfdExpiryLotEditor
