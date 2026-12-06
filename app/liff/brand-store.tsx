@@ -122,6 +122,7 @@ function LiffRecipeBook(props: { brand: FnbBrandCode; branch: string }) {
       lines={data.lines.filter((line) => ids.has(line.menu_id))}
       catalog={data.catalog}
       prepCosts={[]}
+      posCategories={data.posCategories.filter((item) => item.brandCode === props.brand)}
       branches={[]}
       brand={props.brand}
       isSuperAdmin={false}

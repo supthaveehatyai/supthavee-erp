@@ -18,7 +18,7 @@ export default async function FnbMenusPage({ searchParams }: { searchParams: Pro
   return (
     <div className={`space-y-4 ${fnbToneClass(brand)}`}>
       <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} /></Suspense>
-      <MenusWorkspace bases={bases} menus={menus} lines={listed.data.lines.filter((line) => menuIds.has(line.menu_id))} catalog={listed.data.catalog} prepCosts={listed.data.prepCosts} branches={branches.data.filter((item) => item.brand_code === brand)} brand={brand} isSuperAdmin={ctx.isSuperAdmin} canViewCost={ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price} />
+      <MenusWorkspace bases={bases} menus={menus} lines={listed.data.lines.filter((line) => menuIds.has(line.menu_id))} catalog={listed.data.catalog} prepCosts={listed.data.prepCosts} posCategories={listed.data.posCategories.filter((item) => item.brandCode === brand)} branches={branches.data.filter((item) => item.brand_code === brand)} brand={brand} isSuperAdmin={ctx.isSuperAdmin} canViewCost={ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price} />
     </div>
   );
 }

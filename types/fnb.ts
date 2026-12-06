@@ -378,6 +378,19 @@ export type FnbMenuRow = {
   is_bom_pending: boolean;
   is_auto_discovered: boolean;
   theoretical_cost_thb: number | null;
+  pos_cat_code?: string;
+  pos_cat_sort?: number;
+  pos_cat_label?: string;
+  linked_item_id?: string | null;
+};
+
+export type FnbPosCategoryOption = {
+  code: string;
+  label: string;
+  slipHeader: string;
+  sortOrder: number;
+  groupType: string;
+  brandCode: string;
 };
 
 export type FnbMenuBomLineRow = {

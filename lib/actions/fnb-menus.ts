@@ -4,24 +4,35 @@ import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
-import type { FnbActionResult, FnbBomCatalogItem, FnbBomVarianceRow, FnbMenuBomLineRow, FnbMenuRow, FnbPrepBaseCost, FnbPrepBaseRow } from "@/types/fnb";
+import type { FnbActionResult, FnbBomCatalogItem, FnbBomVarianceRow, FnbMenuBomLineRow, FnbMenuRow, FnbPosCategoryOption, FnbPrepBaseCost, FnbPrepBaseRow } from "@/types/fnb";
 
-export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: FnbPrepBaseRow[]; menus: FnbMenuRow[]; lines: FnbMenuBomLineRow[]; catalog: FnbBomCatalogItem[]; prepCosts: FnbPrepBaseCost[] }>> {
+function cupRank(size: string): number {
+  if (size === "R") return 1;
+  if (size === "L") return 2;
+  if (size === "16A") return 3;
+  if (size === "SINGLE") return 4;
+  return 9;
+}
+
+export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: FnbPrepBaseRow[]; menus: FnbMenuRow[]; lines: FnbMenuBomLineRow[]; catalog: FnbBomCatalogItem[]; prepCosts: FnbPrepBaseCost[]; posCategories: FnbPosCategoryOption[] }>> {
   try {
     const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "own_branch_menu_sales"]);
-    const canCost = ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price === true;
+    const canCost = ctx.isSuperAdmin;
     const db = schemaAdmin().schema("fnb");
-    const [bases, menus, lines, items, prepLines] = await Promise.all([
+    const [bases, menus, lines, items, prepLines, categories] = await Promise.all([
       db.from("prep_bases").select("*").order("base_code", { ascending: true }).limit(50),
       db.from("menus").select("*").order("menu_code", { ascending: true }).limit(400),
       db.from("menu_bom_lines").select("*").limit(4000),
       db.from("items").select("id,short_code,name_th,recipe_uom,count_uom,moving_avg_cost_per_recipe_unit,brand_scope,is_active,item_category,is_provisional_hidden").eq("is_active", true).limit(800),
       db.from("prep_base_lines").select("brand_code,base_code,item_id,input_recipe_qty").limit(400),
+      db.from("pos_slip_categories").select("brand_code,pos_cat_code,display_name_th,slip_header_text,sort_order,category_group_type,is_active").eq("is_active", true).order("sort_order", { ascending: true }).limit(60),
     ]);
-    const empty = { bases: [] as FnbPrepBaseRow[], menus: [] as FnbMenuRow[], lines: [] as FnbMenuBomLineRow[], catalog: [] as FnbBomCatalogItem[], prepCosts: [] as FnbPrepBaseCost[] };
+    const empty = { bases: [] as FnbPrepBaseRow[], menus: [] as FnbMenuRow[], lines: [] as FnbMenuBomLineRow[], catalog: [] as FnbBomCatalogItem[], prepCosts: [] as FnbPrepBaseCost[], posCategories: [] as FnbPosCategoryOption[] };
     if (bases.error) return fail(empty, bases.error, "อ่านเบสไม่สำเร็จ");
     if (menus.error) return fail(empty, menus.error, "อ่านเมนูไม่สำเร็จ");
     if (lines.error) return fail(empty, lines.error, "อ่านสูตรไม่สำเร็จ");
+    if (categories.error) return fail(empty, categories.error, "อ่านหมวดสลิป POS ไม่สำเร็จ");
+    const categoryByKey = new Map(asRows(categories.data).map((row) => [`${text(row.brand_code)}|${text(row.pos_cat_code)}`, row]));
     const itemCost = new Map(asRows(items.data).map((row) => [text(row.id), num(row.moving_avg_cost_per_recipe_unit)]));
     const yieldMl = new Map(asRows(bases.data).map((row) => [`${text(row.brand_code)}|${text(row.base_code)}`, num(row.yield_qty_ml) || 1]));
     const prepCost = new Map<string, number>();
@@ -55,7 +66,9 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         availability_mode: text(row.availability_mode) || "AVAILABLE",
         shortage_pause_note: text(row.shortage_pause_note),
       })),
-      menus: asRows(menus.data).filter((row) => row.is_provisional_hidden !== true).map((row) => ({
+      menus: asRows(menus.data).filter((row) => row.is_provisional_hidden !== true).map((row) => {
+        const category = categoryByKey.get(`${text(row.brand_code)}|${text(row.pos_cat_code)}`);
+        return {
         id: text(row.id),
         brand_code: text(row.brand_code),
         menu_code: text(row.menu_code),
@@ -69,6 +82,10 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         is_active: row.is_active !== false,
         is_bom_pending: row.is_bom_pending === true,
         is_auto_discovered: row.is_auto_discovered === true,
+        pos_cat_code: text(row.pos_cat_code),
+        pos_cat_sort: category ? num(category.sort_order) : 999,
+        pos_cat_label: category ? text(category.display_name_th) : (text(row.menu_category) || "ไม่ระบุหมวด"),
+        linked_item_id: row.linked_item_id == null ? null : text(row.linked_item_id),
         theoretical_cost_thb: canCost ? mappedLines.filter((line) => line.menu_id === text(row.id)).reduce((sum, line) => {
           if (line.component_type === "PREP_BASE") {
             const key = `${text(row.brand_code)}|${line.prep_base_code}`;
@@ -77,7 +94,8 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
           }
           return sum + line.usage_qty * (itemCost.get(line.item_id || "") ?? 0);
         }, 0) : null,
-      })),
+        };
+      }).sort((left, right) => (left.pos_cat_sort ?? 999) - (right.pos_cat_sort ?? 999) || left.menu_name_th.localeCompare(right.menu_name_th, "th") || cupRank(left.cup_size) - cupRank(right.cup_size)),
       lines: mappedLines,
       catalog: asRows(items.data).filter((row) => row.is_provisional_hidden !== true && ["RAW_MATERIAL", "ICE_CREAM", "CONE", "PACKAGING"].includes(text(row.item_category))).map((row) => ({
         id: text(row.id),
@@ -93,9 +111,17 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         base_code: key.split("|")[1] || "",
         cost_per_ml: batch / (yieldMl.get(key) || 1),
       })) : [],
+      posCategories: asRows(categories.data).map((row) => ({
+        code: text(row.pos_cat_code),
+        label: text(row.display_name_th),
+        slipHeader: text(row.slip_header_text) || text(row.display_name_th),
+        sortOrder: num(row.sort_order),
+        groupType: text(row.category_group_type),
+        brandCode: text(row.brand_code),
+      })),
     });
   } catch (error) {
-    return caught({ bases: [], menus: [], lines: [], catalog: [], prepCosts: [] }, error, "อ่านเมนูไม่สำเร็จ");
+    return caught({ bases: [], menus: [], lines: [], catalog: [], prepCosts: [], posCategories: [] }, error, "อ่านเมนูไม่สำเร็จ");
   }
 }
 
@@ -224,6 +250,8 @@ export async function saveMenuAction(input: {
   retail_price: number;
   lineman_price?: number | null;
   grab_price?: number | null;
+  pos_cat_code?: string;
+  menu_category?: string;
   bom: { component_type: string; item_id: string; prep_base_code: string; usage_qty: number; usage_uom: string }[];
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
@@ -238,6 +266,7 @@ export async function saveMenuAction(input: {
       cup_size: input.cup_size,
       temperature: input.temperature,
       retail_price: Number(input.retail_price) || 0,
+      ...(input.pos_cat_code ? { pos_cat_code: input.pos_cat_code, menu_category: input.menu_category || input.pos_cat_code } : {}),
       ...(input.lineman_price !== undefined ? { lineman_price: input.lineman_price } : {}),
       ...(input.grab_price !== undefined ? { grab_price: input.grab_price } : {}),
       is_active: true,
