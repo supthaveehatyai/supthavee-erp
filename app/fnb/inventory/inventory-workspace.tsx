@@ -54,7 +54,17 @@ type CountItem = {
   has_carton_uom?: boolean;
   packs_per_carton?: number;
   carton_uom_label?: string;
+  default_purchase_uom?: string;
+  recipe_per_purchase_uom?: number;
 };
+
+function loanPack(item: { has_carton_uom?: boolean; packs_per_carton?: number; carton_uom_label?: string; default_purchase_uom?: string; recipe_per_count_uom?: number; recipe_per_purchase_uom?: number }) {
+  const stored = item.has_carton_uom && (item.packs_per_carton || 0) >= 2 ? item.packs_per_carton || 0 : 0;
+  const per = item.recipe_per_count_uom || 0;
+  const purchase = item.recipe_per_purchase_uom || 0;
+  const ratio = per > 0 && purchase > per ? Math.round((purchase / per) * 100) / 100 : 0;
+  return { packsPerCarton: stored >= 2 ? stored : ratio >= 2 ? ratio : 0, cartonLabel: item.carton_uom_label || item.default_purchase_uom || "ลัง" };
+}
 
 const categoryOpen = Object.fromEntries(FNB_OVERVIEW_CATEGORIES.map((group) => [group.key, true]));
 
@@ -231,11 +241,11 @@ export function InventoryWorkspace({
         </div>
       </div>
       <PinnedLoanBanner brand={brand} branchCode={branch} actorSource="desktop" isManagerOrAdmin={canAudit} />
-      <WarehouseToBackroomButton branch={branch} brand={brand} actorSource="desktop" items={items.map((item) => ({ id: item.id, code: item.short_code, name: item.name_th, uom: item.count_uom }))} onMoved={() => setAuditTick((value) => value + 1)} />
+      <WarehouseToBackroomButton branch={branch} brand={brand} actorSource="desktop" items={items.map((item) => ({ id: item.id, code: item.short_code, name: item.name_th, uom: item.count_uom, ...loanPack(item) }))} onMoved={() => setAuditTick((value) => value + 1)} />
       {message ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{message}</p> : null}
       <FnbStockCardSheet open={sheetOpen} onOpenChange={setSheetOpen} branch={branch} itemId={cardItem} category={items.find((item) => item.id === cardItem)?.item_category || overview?.items.find((item) => item.item_id === cardItem)?.item_category || ""} zones={zones} fromDate={ledgerFrom} toDate={ledgerTo} />
       {tab === "work" && lens === "executive" ? <ExecutiveOverview overview={overview} zones={zones} zoneRows={zoneRows} showCost={showCost} canAudit={canAudit} fromDate={ledgerFrom} toDate={ledgerTo} onDates={(from, to) => { setLedgerFrom(from); setLedgerTo(to); }} onOpen={(itemId) => { setCardItem(itemId); setSheetOpen(true); }} onAudited={() => setAuditTick((value) => value + 1)} /> : null}
-      {tab === "work" && lens === "count" ? <ZoneCountDesk branch={branch} workDate={workDate} brand={brand} staffName={actorName} stage="CLOSING" admin={showCost} /> : null}
+      {tab === "work" && lens === "count" ? <ZoneCountDesk key={`count-${auditTick}`} branch={branch} workDate={workDate} brand={brand} staffName={actorName} stage="CLOSING" admin={showCost} onDataChanged={() => setAuditTick((value) => value + 1)} /> : null}
       {false ? (
         <section className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -320,7 +330,7 @@ export function InventoryWorkspace({
           }) : null}
         </section>
       ) : null}
-      {tab === "transfer" ? <BranchLoanDesk brand={brand} branchCode={branch} branches={sameBrand.map((item) => ({ code: item.branch_code, name: item.branch_name_th }))} items={items.map((item) => ({ id: item.id, code: item.short_code, name: item.name_th, uom: item.count_uom, catchWeight: item.is_catch_weight_produce === true, pieceLabel: item.piece_uom_label || "ลูก", front: item.item_category === "ICE_CREAM" || item.short_code === "LEM" }))} actorSource="desktop" isManagerOrAdmin={canAudit} /> : null}
+      {tab === "transfer" ? <BranchLoanDesk brand={brand} branchCode={branch} branches={sameBrand.map((item) => ({ code: item.branch_code, name: item.branch_name_th }))} items={items.map((item) => ({ id: item.id, code: item.short_code, name: item.name_th, uom: item.count_uom, catchWeight: item.is_catch_weight_produce === true, pieceLabel: item.piece_uom_label || "ลูก", front: item.item_category === "ICE_CREAM" || item.short_code === "LEM", ...loanPack(item) }))} actorSource="desktop" isManagerOrAdmin={canAudit} /> : null}
     </div>
   );
 }

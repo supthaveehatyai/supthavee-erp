@@ -103,17 +103,21 @@ export async function listReceiptLinesAction(grId: string): Promise<FnbActionRes
   }
 }
 
-export async function listReceiveItemsAction(brandLock?: FnbBrandCode | null): Promise<FnbActionResult<(Pick<FnbItemRow, "id" | "short_code" | "name_th" | "count_uom" | "default_purchase_uom" | "recipe_per_purchase_uom" | "shelf_life_months" | "requires_expiry_tracking" | "brand_scope" | "alias_codes" | "external_code" | "item_category" | "allow_decimal_count_qty" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit"> & { allow_direct_front_receive: boolean })[]>> {
+export async function listReceiveItemsAction(brandLock?: FnbBrandCode | null): Promise<FnbActionResult<(Pick<FnbItemRow, "id" | "short_code" | "name_th" | "count_uom" | "recipe_per_count_uom" | "default_purchase_uom" | "recipe_per_purchase_uom" | "shelf_life_months" | "requires_expiry_tracking" | "brand_scope" | "alias_codes" | "external_code" | "item_category" | "allow_decimal_count_qty" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit"> & { allow_direct_front_receive: boolean; has_carton_uom: boolean; packs_per_carton: number; carton_uom_label: string })[]>> {
   try {
-    const listed = await schemaAdmin().schema("fnb").from("items").select("id,short_code,alias_codes,external_code,name_th,count_uom,default_purchase_uom,recipe_per_purchase_uom,shelf_life_months,requires_expiry_tracking,brand_scope,item_category,allow_decimal_count_qty,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,allow_direct_front_receive").eq("is_active", true).order("short_code", { ascending: true }).limit(500);
+    const listed = await schemaAdmin().schema("fnb").from("items").select("id,short_code,alias_codes,external_code,name_th,count_uom,recipe_per_count_uom,default_purchase_uom,recipe_per_purchase_uom,shelf_life_months,requires_expiry_tracking,brand_scope,item_category,allow_decimal_count_qty,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,allow_direct_front_receive,has_carton_uom,packs_per_carton,carton_uom_label").eq("is_active", true).order("short_code", { ascending: true }).limit(500);
     if (listed.error) return fail([], listed.error, "อ่านรายการสินค้าไม่สำเร็จ");
     return result(asRows(listed.data).map((row) => ({
       id: text(row.id),
       short_code: text(row.short_code),
       name_th: text(row.name_th),
       count_uom: text(row.count_uom),
+      recipe_per_count_uom: num(row.recipe_per_count_uom) || 1,
       default_purchase_uom: text(row.default_purchase_uom),
       recipe_per_purchase_uom: num(row.recipe_per_purchase_uom) || 1,
+      has_carton_uom: row.has_carton_uom === true,
+      packs_per_carton: num(row.packs_per_carton),
+      carton_uom_label: text(row.carton_uom_label) || "ลัง",
       shelf_life_months: row.shelf_life_months == null ? null : num(row.shelf_life_months),
       requires_expiry_tracking: row.requires_expiry_tracking !== false,
       brand_scope: text(row.brand_scope),

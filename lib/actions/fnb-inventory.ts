@@ -209,7 +209,7 @@ export async function submitBlindCountAction(input: {
 export async function listBrandCountItemsAction(brand: string): Promise<FnbActionResult<ReturnType<typeof mapCountItem>[]>> {
   try {
     await requireFnbModuleAccess("branch_inventory_transfer");
-    const columns = "id,short_code,name_th,item_category,display_sub_group,count_uom,recipe_uom,allow_decimal_count_qty,recipe_per_count_uom,brand_scope,is_active,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,shelf_life_months,tare_weight_g,specific_gravity,image_urls,image_captions,external_code,spec_text,shelf_life_text,has_carton_uom,packs_per_carton,carton_uom_label";
+    const columns = "id,short_code,name_th,item_category,display_sub_group,count_uom,recipe_uom,allow_decimal_count_qty,recipe_per_count_uom,recipe_per_purchase_uom,default_purchase_uom,brand_scope,is_active,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,shelf_life_months,tare_weight_g,specific_gravity,image_urls,image_captions,external_code,spec_text,shelf_life_text,has_carton_uom,packs_per_carton,carton_uom_label";
     const fallbackColumns = "id,short_code,name_th,item_category,display_sub_group,count_uom,recipe_uom,allow_decimal_count_qty,recipe_per_count_uom,brand_scope,is_active,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,shelf_life_months,tare_weight_g,specific_gravity,image_urls,image_captions";
     let listed = await schemaAdmin().schema("fnb").from("items").select(columns).eq("is_active", true).eq("brand_scope", brand).order("short_code", { ascending: true }).limit(800);
     if (listed.error) listed = await schemaAdmin().schema("fnb").from("items").select(fallbackColumns).eq("is_active", true).eq("brand_scope", brand).order("short_code", { ascending: true }).limit(800);
@@ -248,6 +248,8 @@ function mapCountItem(row: Record<string, unknown>) {
     has_carton_uom: row.has_carton_uom === true,
     packs_per_carton: num(row.packs_per_carton),
     carton_uom_label: text(row.carton_uom_label) || "ลัง",
+    default_purchase_uom: text(row.default_purchase_uom),
+    recipe_per_purchase_uom: num(row.recipe_per_purchase_uom),
   };
 }
 
@@ -257,7 +259,7 @@ export async function listStoreCountItemsAction(branchCode: string) {
     if (!access.ok) return result([] as ReturnType<typeof mapCountItem>[], access.error);
     const branch = await schemaAdmin().schema("fnb").from("branches").select("brand_code").eq("branch_code", branchCode).maybeSingle();
     const brand = text((branch.data as { brand_code?: string } | null)?.brand_code);
-    const columns = "id,short_code,name_th,item_category,display_sub_group,count_uom,recipe_uom,allow_decimal_count_qty,recipe_per_count_uom,brand_scope,is_active,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,shelf_life_months,tare_weight_g,specific_gravity,image_urls,image_captions,external_code,spec_text,shelf_life_text,has_carton_uom,packs_per_carton,carton_uom_label";
+    const columns = "id,short_code,name_th,item_category,display_sub_group,count_uom,recipe_uom,allow_decimal_count_qty,recipe_per_count_uom,recipe_per_purchase_uom,default_purchase_uom,brand_scope,is_active,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,shelf_life_months,tare_weight_g,specific_gravity,image_urls,image_captions,external_code,spec_text,shelf_life_text,has_carton_uom,packs_per_carton,carton_uom_label";
     const fallbackColumns = "id,short_code,name_th,item_category,display_sub_group,count_uom,recipe_uom,allow_decimal_count_qty,recipe_per_count_uom,brand_scope,is_active,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,shelf_life_months,tare_weight_g,specific_gravity,image_urls,image_captions";
     let listed = await schemaAdmin().schema("fnb").from("items").select(columns).eq("is_active", true).eq("brand_scope", brand).order("short_code", { ascending: true }).limit(800);
     if (listed.error) listed = await schemaAdmin().schema("fnb").from("items").select(fallbackColumns).eq("is_active", true).eq("brand_scope", brand).order("short_code", { ascending: true }).limit(800);

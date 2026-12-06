@@ -38,7 +38,7 @@ export function BrandStore({
   title: string;
   branches: FnbBranchOption[];
   shelfItems: FnbItemRow[];
-  items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "shelf_life_months" | "requires_expiry_tracking" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean })[];
+  items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "recipe_per_count_uom" | "shelf_life_months" | "requires_expiry_tracking" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean; has_carton_uom?: boolean; packs_per_carton?: number; carton_uom_label?: string })[];
   pendingLots: FnbUnpackLine[];
   lots: FnbExpiryLotRow[];
   schemaMessage: string | null;
@@ -82,7 +82,7 @@ export function BrandStore({
             {tab === "count" ? <LiffStockCount brand={brand} branches={branches} branchCode={lock.branchCode} actorName={actorName} /> : null}
             {tab === "sales" && showMenuSales ? <BranchMenuSales branches={branches} branchCode={lock.branchCode} /> : null}
             {tab === "reimburse" ? <ReimburseBox brand={brand} brandLock={brand} branch={lock.branchCode} workDate={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date())} staffName={actorName} actorSource="liff" /> : null}
-            {tab === "loan" ? <BranchLoanDesk brand={brand} branchCode={lock.branchCode} branches={branches.map((row) => ({ code: row.branch_code, name: row.branch_name_th }))} items={items.map((row) => ({ id: row.id, code: row.short_code, name: row.name_th, uom: row.count_uom, catchWeight: row.is_catch_weight_produce === true, pieceLabel: row.piece_uom_label || "ลูก", front: row.allow_direct_front_receive === true || row.short_code === "LEM" || row.item_category === "ICE_CREAM" }))} actorSource="liff" isManagerOrAdmin={false} /> : null}
+            {tab === "loan" ? <BranchLoanDesk brand={brand} branchCode={lock.branchCode} branches={branches.map((row) => ({ code: row.branch_code, name: row.branch_name_th }))} items={items.map((row) => ({ id: row.id, code: row.short_code, name: row.name_th, uom: row.count_uom, catchWeight: row.is_catch_weight_produce === true, pieceLabel: row.piece_uom_label || "ลูก", front: row.allow_direct_front_receive === true || row.short_code === "LEM" || row.item_category === "ICE_CREAM", packsPerCarton: row.has_carton_uom && (row.packs_per_carton || 0) >= 2 ? row.packs_per_carton || 0 : (row.recipe_per_count_uom || 0) > 0 && (row.recipe_per_purchase_uom || 0) / (row.recipe_per_count_uom || 1) >= 2 ? Math.round(((row.recipe_per_purchase_uom || 0) / (row.recipe_per_count_uom || 1)) * 100) / 100 : 0, cartonLabel: row.carton_uom_label || row.default_purchase_uom || "ลัง" }))} actorSource="liff" isManagerOrAdmin={false} /> : null}
           </>
         )}
       </LiffShiftSession>

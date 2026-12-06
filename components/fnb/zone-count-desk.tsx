@@ -28,8 +28,15 @@ function lotsKey(branch: string, date: string, zone: string, itemId: string) {
   return `fnb-count-lots:${branch}:${date}:${zone}:${itemId}`;
 }
 
-export function ZoneCountDesk(props: { branch: string; workDate: string; brand: string; staffName: string; stage: string; admin?: boolean; actorSource?: "desktop" | "liff" }) {
-  const [desk, setDesk] = useState<Desk>({ zones: [], items: [], conversions: [], saved: [] });
+function clockOf(value: string) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value.slice(11, 16);
+  return new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" }).format(date);
+}
+
+export function ZoneCountDesk(props: { branch: string; workDate: string; brand: string; staffName: string; stage: string; admin?: boolean; actorSource?: "desktop" | "liff"; onDataChanged?: () => void }) {
+  const [desk, setDesk] = useState<Desk>({ zones: [], items: [], conversions: [], saved: [], todayMoves: [] });
   const [itemProposal, setItemProposal] = useState(false);
   const [zone, setZone] = useState("");
   const [query, setQuery] = useState("");
@@ -57,6 +64,7 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
     }
     if (source && detail) setPulled((current) => ({ ...current, [`${source.code}:${itemId}`]: { qty: detail.qty, zone: source.code } }));
     reload();
+    props.onDataChanged?.();
   }
   function reload() {
     void listZoneCountDeskAction(props.branch, props.workDate).then((loaded) => {
@@ -156,7 +164,13 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
       <FnbApprovalBanner brand={props.brand} />
       <button type="button" className="rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setItemProposal(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button>
       {itemProposal ? <StoreItemProposalModal brand={props.brand} branch={props.branch} onClose={() => setItemProposal(false)} /> : null}
-      <WarehouseToBackroomButton branch={props.branch} brand={props.brand} actorSource={props.actorSource || "desktop"} items={desk.items.map((item) => ({ id: item.id, code: item.code, name: item.name, uom: item.countUom }))} onMoved={releaseMoved} />
+      <WarehouseToBackroomButton branch={props.branch} brand={props.brand} actorSource={props.actorSource || "desktop"} items={desk.items.map((item) => ({ id: item.id, code: item.code, name: item.name, uom: item.countUom, packsPerCarton: item.packsPerCarton, cartonLabel: item.cartonUomLabel }))} onMoved={releaseMoved} />
+      <article className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-950">
+        <p className="font-semibold">📋 ประวัติย้ายของระหว่างคลังในร้านวันนี้ ({desk.todayMoves.length} รายการ)</p>
+        {desk.todayMoves.length === 0 ? <p className="text-xs text-sky-800">ยังไม่มียอดย้ายในวันนี้</p> : desk.todayMoves.slice(0, 12).map((move) => (
+          <p key={move.id} className="mt-1 text-xs leading-5">{clockOf(move.at)} · {move.staffName || "พนักงาน"} · {move.itemCode} {move.itemName} {move.qty} {move.uom} · {move.fromZoneName} ➡️ {move.toZoneName}</p>
+        ))}
+      </article>
       <div className="flex flex-wrap gap-2">
         {desk.zones.map((row, index) => {
           const done = desk.saved.filter((item) => item.zone === row.code).length;
@@ -206,7 +220,8 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
                   ))}
                   <button type="button" className="text-sm text-[var(--fnb-brand)]" onClick={() => setRows(item.id, [...entry, { qty: "", label: item.countUom, multiplier: 1 }])}>+ เพิ่มหน่วยย่อย</button>
                   {showOpen ? <label className="block text-xs">น้ำหนักแพ็คเปิดค้าง (g/ml)<input className="mt-1 h-10 w-28 rounded-md border px-2 text-base" type="text" inputMode="decimal" value={openOf(item.id)} onChange={(event) => { setOpenG((current) => ({ ...current, [cellKey(item.id)]: event.target.value })); window.localStorage.setItem(openKey(props.branch, props.workDate, zone, item.id), event.target.value); }} /></label> : null}
-                  <p className="rounded-md bg-sky-50 px-2 py-1 text-sm text-sky-950">รวมยอดในคลังนี้: {entry.filter((row) => Number(row.qty) > 0).map((row) => `${row.qty} ${row.label}`).join(" + ") || "0"} = {Math.max(0, total - (pulled[`${zone}:${item.id}`]?.qty || 0))} {item.countUom}{pulled[`${zone}:${item.id}`] ? ` (หักย้ายออก ${pulled[`${zone}:${item.id}`].qty})` : ""}</p>
+                  <p className="rounded-md bg-sky-50 px-2 py-1 text-sm text-sky-950">รวมยอดในคลังนี้: {entry.filter((row) => Number(row.qty) > 0).map((row) => `${row.qty} ${row.label}`).join(" + ") || "0"} = {total} {item.countUom}</p>
+                  {desk.todayMoves.some((move) => move.itemCode === item.code) || pulled[`${zone}:${item.id}`] ? <p className="rounded-md bg-emerald-50 px-2 py-1 text-sm text-emerald-900">📦 อัปเดตยอดย้ายคลังทั้งต้นทางและปลายทางแล้ว</p> : null}
                   <button type="button" className="text-xs underline" onClick={() => setLotOpen((current) => ({ ...current, [cellKey(item.id)]: !current[cellKey(item.id)] }))}>{lotOpen[cellKey(item.id)] ? "หุบวันหมดอายุ" : "📅 กางระบุวันผลิตจีน (MFD) / วันหมดอายุ (EXP)"}</button>
                   {lotOpen[cellKey(item.id)] ? <MfdExpiryLotEditor lots={lotsOf(item.id).length ? lotsOf(item.id) : [emptyExpiryLot()]} countUom={item.countUom} expectedQty={total} onChange={(next) => { setLots((current) => ({ ...current, [cellKey(item.id)]: next })); window.localStorage.setItem(lotsKey(props.branch, props.workDate, zone, item.id), JSON.stringify(next)); }} /> : null}
                   {total > 0 && lotQty < total ? <p className="text-sm font-semibold text-red-700">🔴 ข้อมูลวันหมดอายุยังไม่ครบ</p> : null}

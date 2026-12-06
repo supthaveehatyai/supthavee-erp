@@ -64,6 +64,68 @@ async function giveLots(branch: string, location: string, itemId: string, lots: 
   }
 }
 
+function zoneShort(zone: string, name: string): string {
+  if (zone === "WAREHOUSE" || /โกดัง|ชั้น 2|FLOOR2/i.test(name)) return "โกดัง";
+  if (zone === "BACKROOM" || /หลังร้าน/i.test(name)) return "หลังร้าน";
+  if (zone === "FRONT_DISPLAY" || /หน้าบาร์|หน้า/.test(name)) return "หน้าบาร์";
+  return name || "คลัง";
+}
+
+function prettyQty(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toLocaleString("th-TH", { maximumFractionDigits: 2 });
+}
+
+type StockSnap = { total: number; parts: { label: string; qty: number }[] };
+
+async function stockSnapshots(rows: { branch: string; itemId: string; factor: number; pieces: boolean }[]): Promise<Map<string, StockSnap>> {
+  const map = new Map<string, StockSnap>();
+  const wanted = new Map(rows.filter((row) => row.branch && row.itemId).map((row) => [`${row.branch}|${row.itemId}`, row]));
+  const db = schemaAdmin().schema("fnb");
+  for (const branch of new Set(rows.map((row) => row.branch).filter(Boolean))) {
+    const [ledger, places] = await Promise.all([
+      db.from("stock_ledger").select("item_id,location_code,qty_delta,piece_qty_delta").eq("branch_code", branch).limit(8000),
+      db.from("storage_locations").select("location_code,location_name_th,zone_type").eq("branch_code", branch).limit(20),
+    ]);
+    const names = new Map(asRows(places.data).map((row) => [text(row.location_code), zoneShort(text(row.zone_type), text(row.location_name_th))]));
+    const buckets = new Map<string, Map<string, number>>();
+    for (const line of asRows(ledger.data)) {
+      const key = `${branch}|${text(line.item_id)}`;
+      const info = wanted.get(key);
+      if (!info) continue;
+      const qty = info.pieces ? num(line.piece_qty_delta) : num(line.qty_delta) / (info.factor || 1);
+      const loc = names.get(text(line.location_code)) || "คลังอื่น";
+      const bag = buckets.get(key) ?? new Map<string, number>();
+      bag.set(loc, (bag.get(loc) || 0) + qty);
+      buckets.set(key, bag);
+    }
+    for (const [key, bag] of buckets) {
+      const parts = [...bag.entries()].filter(([, qty]) => Math.abs(qty) >= 0.01).map(([label, qty]) => ({ label, qty: Math.round(qty * 100) / 100 }));
+      map.set(key, { total: Math.round(parts.reduce((sum, part) => sum + part.qty, 0) * 100) / 100, parts });
+    }
+  }
+  return map;
+}
+
+export async function describeBranchItemStockAction(rows: { branch: string; itemId: string; factor: number; pieces: boolean; uom: string }[]): Promise<FnbActionResult<Record<string, string>>> {
+  try {
+    const access = await requireFnbStoreOperationAccess("");
+    if (!access.ok) return result({}, access.error);
+    const stock = await stockSnapshots(rows);
+    const phrases: Record<string, string> = {};
+    for (const row of rows) phrases[`${row.branch}|${row.itemId}`] = stockPhrase(stock.get(`${row.branch}|${row.itemId}`), row.branch, row.uom);
+    return result(phrases);
+  } catch (error) {
+    return caught({}, error, "อ่านสต็อกสาขาไม่สำเร็จ");
+  }
+}
+
+function stockPhrase(snap: StockSnap | undefined, branch: string, uom: string): string {
+  const total = snap?.total || 0;
+  const bits = (snap?.parts || []).map((part) => `${part.label} ${prettyQty(part.qty)}`).join(" · ");
+  return `📦 สต็อกคงเหลือที่ ${branch} ตอนนี้: รวม ${prettyQty(total)} ${uom}${bits ? ` (${bits})` : ""}`;
+}
+
 async function refreshQuorum(requestId: string) {
   const db = schemaAdmin().schema("fnb");
   const votes = asRows((await db.from("branch_stock_request_approvals").select("approver_role,approver_user_id").eq("request_id", requestId).limit(20)).data);
@@ -74,33 +136,49 @@ async function refreshQuorum(requestId: string) {
   return { total, managers, approved };
 }
 
-export async function listBranchLoanDeskAction(brand: string, branchCode: string, manager: boolean): Promise<FnbActionResult<{ id: string; requestNo: string; mode: string; status: string; governance: string; fromBranch: string; toBranch: string; itemCode: string; itemName: string; qty: number; uom: string; note: string; approvers: number; managers: number; remaining: number; due: string; overdue: boolean; allowFront: boolean }[]>> {
+export async function listBranchLoanDeskAction(brand: string, branchCode: string, manager: boolean): Promise<FnbActionResult<{ id: string; requestNo: string; mode: string; status: string; governance: string; fromBranch: string; toBranch: string; itemCode: string; itemName: string; qty: number; originalQty: number; approvedQty: number; inputQty: number; inputUom: string; uom: string; note: string; approvers: number; managers: number; remaining: number; due: string; overdue: boolean; allowFront: boolean; lenderName: string; lenderAt: string; lenderNote: string; rejectedBy: string; rejectReason: string; execAckBy: string; execAckAt: string; lenderStock: string }[]>> {
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result([], access.error);
     const db = schemaAdmin().schema("fnb");
     const [requests, votes] = await Promise.all([
-      db.from("branch_stock_requests").select("id,request_no,request_mode,status,governance_status,from_branch_code,to_branch_code,brand_code,item_code,item_name_th,requested_qty,count_uom,note,remaining_loan_qty,due_return_date,allow_direct_front_receive").eq("brand_code", brand).order("created_at", { ascending: false }).limit(80),
+      db.from("branch_stock_requests").select("id,request_no,request_mode,status,governance_status,from_branch_code,to_branch_code,brand_code,item_id,item_code,item_name_th,requested_qty,original_requested_qty,approved_qty,requested_input_qty,requested_input_uom,count_uom,note,remaining_loan_qty,due_return_date,allow_direct_front_receive,uom_to_recipe_factor,is_catch_weight_piece,lender_approved_by_name,lender_approved_at,lender_note,rejected_by_name,reject_reason,exec_ack_by_name,exec_ack_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(80),
       db.from("branch_stock_request_approvals").select("request_id,approver_role,approver_user_id").limit(400),
     ]);
     if (requests.error) return fail([], requests.error, "อ่านรายการยืมไม่สำเร็จ");
+    const visible = asRows(requests.data).filter((row) => {
+      const governance = text(row.governance_status);
+      return text(row.from_branch_code) === branchCode || text(row.to_branch_code) === branchCode || (manager && (governance === "PENDING_QUORUM" || governance === "PENDING_LENDER"));
+    });
+    const stock = await stockSnapshots(visible.map((row) => ({
+      branch: text(row.from_branch_code),
+      itemId: text(row.item_id),
+      factor: num(row.uom_to_recipe_factor) || 1,
+      pieces: row.is_catch_weight_piece === true,
+    })));
     const today = todayBangkok();
-    return result(asRows(requests.data).filter((row) => text(row.from_branch_code) === branchCode || text(row.to_branch_code) === branchCode || (manager && text(row.governance_status) === "PENDING_QUORUM")).map((row) => {
+    return result(visible.map((row) => {
       const id = text(row.id);
       const mine = asRows(votes.data).filter((vote) => text(vote.request_id) === id);
       const due = text(row.due_return_date);
+      const fromBranch = text(row.from_branch_code);
+      const uom = text(row.count_uom);
       return {
         id,
         requestNo: text(row.request_no),
         mode: text(row.request_mode),
         status: text(row.status),
         governance: text(row.governance_status),
-        fromBranch: text(row.from_branch_code),
+        fromBranch,
         toBranch: text(row.to_branch_code),
         itemCode: text(row.item_code),
         itemName: text(row.item_name_th),
         qty: num(row.requested_qty),
-        uom: text(row.count_uom),
+        originalQty: num(row.original_requested_qty) || num(row.requested_qty),
+        approvedQty: num(row.approved_qty),
+        inputQty: num(row.requested_input_qty),
+        inputUom: text(row.requested_input_uom),
+        uom,
         note: text(row.note),
         approvers: new Set(mine.map((vote) => text(vote.approver_user_id))).size,
         managers: mine.filter((vote) => text(vote.approver_role) === "MANAGER_OR_EXEC").length,
@@ -108,6 +186,14 @@ export async function listBranchLoanDeskAction(brand: string, branchCode: string
         due,
         overdue: Boolean(due) && due < today && num(row.remaining_loan_qty) > 0,
         allowFront: row.allow_direct_front_receive === true,
+        lenderName: text(row.lender_approved_by_name),
+        lenderAt: text(row.lender_approved_at),
+        lenderNote: text(row.lender_note),
+        rejectedBy: text(row.rejected_by_name),
+        rejectReason: text(row.reject_reason),
+        execAckBy: text(row.exec_ack_by_name),
+        execAckAt: text(row.exec_ack_at),
+        lenderStock: stockPhrase(stock.get(`${fromBranch}|${text(row.item_id)}`), fromBranch, uom),
       };
     }));
   } catch (error) {
@@ -115,7 +201,7 @@ export async function listBranchLoanDeskAction(brand: string, branchCode: string
   }
 }
 
-export async function createBranchStockRequestAction(input: { brand: string; fromBranch: string; toBranch: string; itemId: string; qty: number; note: string; mode: "LOAN" | "PERMANENT_TRANSFER" }): Promise<FnbActionResult<{ requestNo: string }>> {
+export async function createBranchStockRequestAction(input: { brand: string; fromBranch: string; toBranch: string; itemId: string; qty: number; note: string; mode: "LOAN" | "PERMANENT_TRANSFER"; requestedInputQty?: number; requestedInputUom?: string }): Promise<FnbActionResult<{ requestNo: string }>> {
   try {
     const access = await requireFnbStoreOperationAccess(input.toBranch);
     if (!access.ok) return result({ requestNo: "" }, access.error);
@@ -134,10 +220,12 @@ export async function createBranchStockRequestAction(input: { brand: string; fro
     if (text(fromRow.brand_code) !== text(toRow.brand_code) || text(fromRow.brand_code) !== input.brand) return result({ requestNo: "" }, "ยืมได้เฉพาะสาขาแบรนด์เดียวกัน");
     if (text(fromRow.legal_entity_id) !== text(toRow.legal_entity_id)) return result({ requestNo: "" }, "ยืมได้เฉพาะนิติบุคคลเดียวกัน");
     const catchWeight = itemRow.is_catch_weight_produce === true;
+    const countUom = catchWeight ? (text(itemRow.piece_uom_label) || "ลูก") : (text(itemRow.count_uom) || "ชิ้น");
     const requestNo = docNo(input.mode === "LOAN" ? "FBL" : "FBT");
     const inserted = await db.from("branch_stock_requests").insert({
       request_no: requestNo,
       request_mode: input.mode,
+      transfer_mode: input.mode,
       brand_code: input.brand,
       legal_entity_id: text(fromRow.legal_entity_id) || null,
       from_branch_code: input.fromBranch,
@@ -146,15 +234,21 @@ export async function createBranchStockRequestAction(input: { brand: string; fro
       item_code: text(itemRow.short_code),
       item_name_th: text(itemRow.name_th),
       requested_qty: input.qty,
-      count_uom: catchWeight ? (text(itemRow.piece_uom_label) || "ลูก") : (text(itemRow.count_uom) || "ชิ้น"),
+      original_requested_qty: input.qty,
+      count_uom: countUom,
+      display_uom: countUom,
+      requested_input_qty: Number(input.requestedInputQty) > 0 ? Number(input.requestedInputQty) : input.qty,
+      requested_input_uom: input.requestedInputUom || countUom,
       is_catch_weight_piece: catchWeight,
       uom_to_recipe_factor: catchWeight ? (num(itemRow.avg_gross_grams_per_piece) || 110) : (num(itemRow.recipe_per_count_uom) || 1),
       note: input.note,
+      request_note: input.note,
       status: "REQUESTED",
-      governance_status: "PENDING_QUORUM",
+      governance_status: "PENDING_LENDER",
       allow_direct_front_receive: itemRow.allow_direct_front_receive === true,
       created_by_user_id: access.userId,
       created_by_name: access.displayActorName,
+      requested_by_name: access.displayActorName,
     });
     if (inserted.error) return fail({ requestNo: "" }, inserted.error, "สร้างคำขอไม่สำเร็จ");
     return result({ requestNo });
@@ -206,21 +300,86 @@ export async function approveOrAgreeBranchRequestAction(input: { requestId: stri
   }
 }
 
+export async function lenderDecideBranchRequestAction(input: { requestId: string; branchCode: string; decision: "APPROVE" | "REJECT"; approvedQty?: number; note?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result({ ok: false }, access.error);
+    const db = schemaAdmin().schema("fnb");
+    const row = asRows((await db.from("branch_stock_requests").select("id,from_branch_code,status,governance_status,requested_qty,original_requested_qty").eq("id", input.requestId).limit(1)).data)[0];
+    if (!row) return result({ ok: false }, "ไม่พบคำขอ");
+    if (text(row.from_branch_code) !== input.branchCode && !access.ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะสาขาต้นทางตัดสินคำขอนี้");
+    if (text(row.status) !== "REQUESTED") return result({ ok: false }, "รายการนี้ดำเนินการต่อแล้ว");
+    const governance = text(row.governance_status);
+    if (governance !== "PENDING_LENDER" && governance !== "PENDING_QUORUM") return result({ ok: false }, "สาขาต้นทางตัดสินรายการนี้ไปแล้ว");
+    if (input.decision === "REJECT") {
+      const reason = (input.note || "").trim();
+      if (reason.length < 2) return result({ ok: false }, "ระบุเหตุผลสั้นๆ ที่ปฏิเสธ");
+      const updated = await db.from("branch_stock_requests").update({
+        status: "REJECTED",
+        governance_status: "REJECTED",
+        rejected_by_name: access.displayActorName,
+        reject_reason: reason,
+      }).eq("id", input.requestId);
+      if (updated.error) return fail({ ok: false }, updated.error, "ปฏิเสธคำขอไม่สำเร็จ");
+      return result({ ok: true });
+    }
+    const original = num(row.original_requested_qty) || num(row.requested_qty);
+    const approved = Number(input.approvedQty) > 0 ? Number(input.approvedQty) : original;
+    if (!Number.isFinite(approved) || approved <= 0 || approved > original) return result({ ok: false }, "จำนวนที่อนุมัติต้องมากกว่า 0 และไม่เกินยอดที่ขอ");
+    const updated = await db.from("branch_stock_requests").update({
+      original_requested_qty: original,
+      approved_qty: approved,
+      requested_qty: approved,
+      lender_approved_by_name: access.displayActorName,
+      lender_approved_at: new Date().toISOString(),
+      lender_note: (input.note || "").trim() || null,
+      governance_status: "PENDING_EXEC_ACK",
+    }).eq("id", input.requestId);
+    if (updated.error) return fail({ ok: false }, updated.error, "อนุมัติให้ยืมไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกผลสาขาต้นทางไม่สำเร็จ");
+  }
+}
+
+export async function acknowledgeBranchLoanAction(input: { requestId: string; note?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const access = await requireFnbStoreOperationAccess("");
+    if (!access.ok) return result({ ok: false }, access.error);
+    if (!access.ctx.isSuperAdmin) return result({ ok: false }, "ขั้นรับทราบเป็นของพี่มะเส็ง");
+    const updated = await schemaAdmin().schema("fnb").from("branch_stock_requests").update({
+      governance_status: "EXEC_ACKNOWLEDGED",
+      exec_ack_by_user_id: access.userId,
+      exec_ack_by_name: access.displayActorName,
+      exec_ack_at: new Date().toISOString(),
+      exec_ack_note: (input.note || "").trim() || null,
+    }).eq("id", input.requestId);
+    if (updated.error) return fail({ ok: false }, updated.error, "รับทราบรายการยืมไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "รับทราบรายการยืมไม่สำเร็จ");
+  }
+}
+
 export async function dispatchBranchRequestAction(input: { requestId: string; branchCode: string; slot: "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE"; qty: number; photoUrl: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
     const db = schemaAdmin().schema("fnb");
-    const row = asRows((await db.from("branch_stock_requests").select("id,status,from_branch_code,request_mode,item_id,count_uom,is_catch_weight_piece,uom_to_recipe_factor,allow_direct_front_receive,requested_qty").eq("id", input.requestId).limit(1)).data)[0];
+    const row = asRows((await db.from("branch_stock_requests").select("id,status,from_branch_code,request_mode,item_id,count_uom,is_catch_weight_piece,uom_to_recipe_factor,allow_direct_front_receive,requested_qty,approved_qty,governance_status,lender_approved_at").eq("id", input.requestId).limit(1)).data)[0];
     if (!row || text(row.from_branch_code) !== input.branchCode) return result({ ok: false }, "เฉพาะสาขาต้นทางแพ็กส่งได้");
     if (text(row.status) !== "REQUESTED") return result({ ok: false }, "รายการนี้ส่งของออกไปแล้ว");
+    const governance = text(row.governance_status);
+    const lenderReady = governance === "PENDING_EXEC_ACK" || governance === "EXEC_ACKNOWLEDGED" || governance === "QUORUM_APPROVED" || Boolean(text(row.lender_approved_at));
     const votes = asRows((await db.from("branch_stock_request_approvals").select("id").eq("request_id", input.requestId).limit(10)).data);
-    if (votes.length === 0) return result({ ok: false }, "ต้องมีคนกดตกลงให้ยืมหรือผู้จัดการอนุมัติก่อนส่งของ");
+    if (!lenderReady && votes.length === 0) return result({ ok: false }, "ต้องให้สาขาต้นทางอนุมัติก่อนส่งของ");
     if (input.slot === "FRONT_DISPLAY" && row.allow_direct_front_receive !== true) return result({ ok: false }, "สินค้านี้รับจากหน้าบาร์โดยตรงไม่ได้");
     const location = await place(input.branchCode, input.slot);
     if (!location) return result({ ok: false }, "ไม่พบคลังที่เลือก");
     const qty = Number(input.qty);
+    const cap = num(row.approved_qty) || num(row.requested_qty);
     if (!Number.isFinite(qty) || qty <= 0) return result({ ok: false }, "กรอกจำนวนที่ส่งจริง");
+    if (cap > 0 && qty > cap) return result({ ok: false }, "จำนวนที่ส่งต้องไม่เกินยอดที่อนุมัติ");
     const factor = num(row.uom_to_recipe_factor) || 1;
     const pieces = row.is_catch_weight_piece === true ? qty : null;
     const recipe = row.is_catch_weight_piece === true ? qty * factor : qty * factor;

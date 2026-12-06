@@ -44,6 +44,10 @@ export function FnbApprovalsWorkspace({ brand, isSuperAdmin = false }: { brand: 
   const openTotal = execTotal + managerTotal;
   const tabCount = (nextTab: Tab) => all.filter((card) => card.tab === nextTab && visibleLane(card)).length;
   async function decide(card: Card, decision: "PASS" | "REJECT" | "FINAL" | "SKIP") {
+    if (card.kind === "LOAN" && decision === "REJECT" && !(notes[card.id] || "").trim()) {
+      toast.error("ระบุเหตุผลสั้นๆ ก่อนปฏิเสธคำขอยืม");
+      return;
+    }
     setBusy(card.id + decision);
     const saved = await decideFnbApprovalAction({
       kind: card.kind,
@@ -60,7 +64,7 @@ export function FnbApprovalsWorkspace({ brand, isSuperAdmin = false }: { brand: 
     });
     setBusy("");
     if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกไม่สำเร็จ"); return; }
-    toast.success(decision === "REJECT" ? "ตีกลับแล้ว" : decision === "PASS" ? "ส่งต่อพี่มะเส็งแล้ว" : "อนุมัติขั้นสุดท้ายแล้ว");
+    toast.success(card.kind === "LOAN" && card.status === "PENDING_EXEC_ACK" && decision !== "REJECT" ? "รับทราบรายการยืม/โอนแล้ว" : decision === "REJECT" ? "ตีกลับแล้ว" : decision === "PASS" ? "ส่งต่อพี่มะเส็งแล้ว" : "อนุมัติขั้นสุดท้ายแล้ว");
     load();
   }
   async function closeSlip(card: Card) {
@@ -101,7 +105,7 @@ export function FnbApprovalsWorkspace({ brand, isSuperAdmin = false }: { brand: 
             {card.kind === "PENDING_BOM_MENU" ? <p className="text-sm font-semibold text-red-800">🆕 เมนูใหม่รอผูกสูตร BOM</p> : null}
             {card.kind === "UNMAPPED_SLIP" ? <p className="text-sm font-semibold text-amber-800">คิวสลิป POS รอจับคู่</p> : null}
             <p className="font-semibold text-slate-900">{card.menuCode ? `${card.menuCode} · ` : ""}{card.title}</p>
-            <p className="text-sm text-slate-600">{card.branch} · {card.status} · {card.detail}{card.cupSize ? ` · ไซส์ ${card.cupSize}` : ""}{card.kind === "PENDING_BOM_MENU" ? ` · ราคาขายหน้าร้าน ฿${card.retailPrice.toLocaleString("th-TH")}` : ""}</p>
+            {card.kind === "LOAN" ? <p className="whitespace-pre-line text-sm leading-6 text-slate-700">{card.detail}</p> : <p className="text-sm text-slate-600">{card.branch} · {card.status} · {card.detail}{card.cupSize ? ` · ไซส์ ${card.cupSize}` : ""}{card.kind === "PENDING_BOM_MENU" ? ` · ราคาขายหน้าร้าน ฿${card.retailPrice.toLocaleString("th-TH")}` : ""}</p>}
             {card.beforeText || card.afterText ? <p className="text-sm">ค่าเดิม → ค่าใหม่: {card.beforeText || "—"} → {card.afterText || "—"}</p> : null}
             {card.photo ? <img src={card.photo} alt="รูปฉลาก" className="h-24 w-24 rounded-lg object-cover" /> : null}
             {role === "exec" && center?.canViewCost && card.kind === "ITEM" && card.lane !== "done" ? (
@@ -124,6 +128,13 @@ export function FnbApprovalsWorkspace({ brand, isSuperAdmin = false }: { brand: 
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="rounded-md bg-red-800 px-3 py-2 text-sm text-white" onClick={() => setMenuPreset({ brand: card.brand || brand, branch: card.branch, mode: "NEW_MENU", name: card.title })}>➕ สร้างเมนูมาตรฐานจากสลิปนี้</button>
                 <button type="button" className="rounded-md border border-emerald-300 px-3 py-2 text-sm text-emerald-800" disabled={busy !== ""} onClick={() => void closeSlip(card)}>✓ ปิดรายการ (จับคู่แล้ว)</button>
+              </div>
+            ) : card.kind === "LOAN" && card.lane !== "done" ? (
+              <div className="flex flex-wrap gap-2">
+                {role === "exec" && card.status === "PENDING_EXEC_ACK" ? <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm font-semibold text-white" disabled={busy !== ""} onClick={() => void decide(card, "FINAL")}>👁️✅ รับทราบรายการยืม/โอนนี้</button> : null}
+                {(card.status === "PENDING_LENDER" || card.status === "PENDING_QUORUM") && role === "exec" ? <button type="button" className="rounded-md bg-amber-500 px-3 py-2 text-sm font-semibold text-white" disabled={busy !== ""} onClick={() => void decide(card, "SKIP")}>✅ อนุมัติแทนสาขาต้นทาง</button> : null}
+                {(card.status === "PENDING_LENDER" || card.status === "PENDING_QUORUM") && role === "manager" ? <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm text-white" disabled={busy !== ""} onClick={() => void decide(card, "PASS")}>✅ อนุมัติให้ยืม แล้วส่งให้พี่มะเส็งรับทราบ</button> : null}
+                {role !== "viewer" ? <button type="button" className="rounded-md border border-red-300 px-3 py-2 text-sm text-red-800" disabled={busy !== ""} onClick={() => void decide(card, "REJECT")}>✕ ปฏิเสธ</button> : null}
               </div>
             ) : card.lane !== "done" ? (
               <div className="flex flex-wrap gap-2">

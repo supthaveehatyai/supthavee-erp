@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { approveOrAgreeBranchRequestAction, listBranchLoanDeskAction, sendLoanReturnAction } from "@/lib/actions/fnb-branch-loans";
+import { lenderDecideBranchRequestAction, listBranchLoanDeskAction, sendLoanReturnAction } from "@/lib/actions/fnb-branch-loans";
 
 export function PinnedLoanBanner(props: { brand: string; branchCode: string; actorSource: "desktop" | "liff"; isManagerOrAdmin: boolean }) {
   const [rows, setRows] = useState<Awaited<ReturnType<typeof listBranchLoanDeskAction>>["data"]>([]);
@@ -17,13 +17,15 @@ export function PinnedLoanBanner(props: { brand: string; branchCode: string; act
       {rows.map((row) => {
         const lender = row.fromBranch === props.branchCode;
         const borrower = row.toBranch === props.branchCode;
-        const title = row.governance === "PENDING_QUORUM" && lender ? "🔔 คำขอยืม/โอนใหม่รอสาขาคุณกดตกลงให้ยืม" : row.status === "IN_TRANSIT" && borrower ? "🛵 สินค้ากำลังเดินทางมาสาขาคุณ — รอกดตรวจรับ" : row.status === "RETURN_IN_TRANSIT" && lender ? "🛵 ของส่งคืนกำลังเดินทางมาสาขาคุณ — รอกดตรวจรับ" : row.governance === "PENDING_QUORUM" ? `⏳ รายการยืม/โอนรอผู้จัดการกดอนุมัติ (อนุมัติแล้ว ${row.approvers}/3 คน · ผู้จัดการ ${row.managers}/2)` : `📌 การ์ดยืมสินค้าค้างคืน`;
+        const lenderApproved = Boolean(row.lenderAt) || row.governance === "PENDING_EXEC_ACK" || row.governance === "EXEC_ACKNOWLEDGED" || row.governance === "QUORUM_APPROVED";
+        const waiting = (row.governance === "PENDING_LENDER" || row.governance === "PENDING_QUORUM") && !row.lenderAt;
+        const title = waiting && lender ? "🔔 คำขอยืม/โอนใหม่รอสาขาคุณกดตกลงให้ยืม" : lenderApproved && row.status === "REQUESTED" ? "✅ สาขาต้นทางอนุมัติแล้ว — พร้อมแพ็กส่งของตัดสต็อก & รอผู้บริหารกดรับทราบ" : row.status === "IN_TRANSIT" && borrower ? "🛵 สินค้ากำลังเดินทางมาสาขาคุณ — รอกดตรวจรับ" : row.status === "RETURN_IN_TRANSIT" && lender ? "🛵 ของส่งคืนกำลังเดินทางมาสาขาคุณ — รอกดตรวจรับ" : waiting ? "⏳ รายการยืม/โอนรอสาขาต้นทางกดอนุมัติ" : "📌 การ์ดยืมสินค้าค้างคืน";
         return (
           <article key={row.id} className={`rounded-xl border px-3 py-2 text-sm ${row.overdue ? "border-red-500 bg-red-50" : "border-amber-200 bg-amber-50"}`}>
             <p className="font-semibold">{title}</p>
             <p>{row.fromBranch} → {row.toBranch} · {row.itemCode} {row.itemName} {row.qty} {row.uom}{row.remaining > 0 ? ` · ค้างคืน ${row.remaining} ${row.uom}` : ""}</p>
             <div className="mt-1 flex flex-wrap gap-2">
-              {props.isManagerOrAdmin && row.governance === "PENDING_QUORUM" ? <button type="button" className="rounded-md bg-slate-900 px-2 py-1 text-xs text-white" onClick={() => { void approveOrAgreeBranchRequestAction({ requestId: row.id, branchCode: props.branchCode }).then((saved) => saved.error ? toast.error(saved.error) : (toast.success("อนุมัติแล้ว"), reload())); }}>🛡️ กดอนุมัติทันที</button> : null}
+              {props.isManagerOrAdmin && waiting && lender ? <button type="button" className="rounded-md bg-slate-900 px-2 py-1 text-xs text-white" onClick={() => { void lenderDecideBranchRequestAction({ requestId: row.id, branchCode: props.branchCode, decision: "APPROVE", approvedQty: row.originalQty || row.qty }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "อนุมัติไม่สำเร็จ") : (toast.success("อนุมัติให้ยืมแล้ว"), reload())); }}>🛡️ กดอนุมัติทันที</button> : null}
               {borrower && row.status === "ACTIVE_LOAN" ? <button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={() => { void sendLoanReturnAction({ requestId: row.id, branchCode: props.branchCode, qty: row.remaining, slot: "BACKROOM", photoUrl: "", riderAmount: 0, slipUrl: "" }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "ส่งคืนไม่สำเร็จ") : (toast.success("ส่งคืนแล้ว"), reload())); }}>📤 กดส่งคืนสินค้า</button> : null}
             </div>
           </article>

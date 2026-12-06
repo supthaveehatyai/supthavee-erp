@@ -1,7 +1,7 @@
 "use server";
 
 import { reviewWfmShiftRequestAction, transitionWfmRosterStatusAction } from "@/app/actions/fnb/schedule-actions";
-import { approveOrAgreeBranchRequestAction } from "@/lib/actions/fnb-branch-loans";
+import { acknowledgeBranchLoanAction, describeBranchItemStockAction, lenderDecideBranchRequestAction } from "@/lib/actions/fnb-branch-loans";
 import { reviewStoreItemProposalAction } from "@/lib/actions/fnb-item-proposals";
 import { reviewStoreMenuProposalAction } from "@/lib/actions/fnb-menu-proposals";
 import { reviewShiftChangeAction } from "@/lib/actions/fnb-operations";
@@ -10,8 +10,8 @@ import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
 import type { FnbActionResult } from "@/types/fnb";
 
-const MANAGER_OPEN = new Set(["PENDING_MANAGER", "PENDING_APPROVAL", "PENDING", "PENDING_MANAGER_REVIEW", "PENDING_QUORUM"]);
-const EXEC_OPEN = new Set(["PENDING_EXEC", "PENDING_ADMIN_REVIEW", "PENDING_EXEC_APPROVAL", "PENDING_EXECUTIVE", "QUORUM_APPROVED"]);
+const MANAGER_OPEN = new Set(["PENDING_MANAGER", "PENDING_APPROVAL", "PENDING", "PENDING_MANAGER_REVIEW", "PENDING_QUORUM", "PENDING_LENDER"]);
+const EXEC_OPEN = new Set(["PENDING_EXEC", "PENDING_ADMIN_REVIEW", "PENDING_EXEC_APPROVAL", "PENDING_EXECUTIVE", "QUORUM_APPROVED", "PENDING_EXEC_ACK"]);
 
 function laneOf(status: string): "manager" | "exec" | "done" {
   if (MANAGER_OPEN.has(status)) return "manager";
@@ -162,12 +162,40 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
         detail: `${text(row.work_date)} · ${text(row.requested_by_name)} · ${text(row.edit_reason)}`,
         status: text(row.approval_status), lane: laneOf(text(row.approval_status) === "PENDING" ? "PENDING" : text(row.approval_status)),
       }))),
-      readDomain("ยืมสาขา", () => db.from("branch_stock_requests").select("id,request_no,brand_code,from_branch_code,to_branch_code,item_name_th,requested_qty,count_uom,governance_status,note").order("created_at", { ascending: false }).limit(80), (rows) => rows.map((row) => blankCard({
-        id: text(row.id), tab: "ops", kind: "LOAN", brand: text(row.brand_code), branch: text(row.from_branch_code),
-        title: `${text(row.request_no)} · ยืม ${text(row.item_name_th)}`,
-        detail: `${text(row.from_branch_code)} → ${text(row.to_branch_code)} · ${text(row.requested_qty)} ${text(row.count_uom)} · ${text(row.note)}`,
-        status: text(row.governance_status), lane: laneOf(text(row.governance_status)),
-      }))),
+      readDomain("ยืมสาขา", async () => {
+        const listed = await db.from("branch_stock_requests").select("id,doc_no,request_no,brand_code,transfer_mode,request_mode,status,governance_status,from_branch_code,to_branch_code,item_id,item_code,item_name_th,original_requested_qty,requested_qty,approved_qty,count_uom,display_uom,requested_input_qty,requested_input_uom,requested_by_name,created_by_name,lender_approved_by_name,lender_approved_at,lender_note,dispatched_qty,dispatched_by_name,received_good_qty,note,request_note,created_at,uom_to_recipe_factor,is_catch_weight_piece").order("created_at", { ascending: false }).limit(80);
+        if (listed.error) return listed;
+        const source = asRows(listed.data);
+        const stockRows = source.flatMap((row) => [text(row.from_branch_code), text(row.to_branch_code)].filter(Boolean).map((branch) => ({
+          branch,
+          itemId: text(row.item_id),
+          factor: num(row.uom_to_recipe_factor) || 1,
+          pieces: row.is_catch_weight_piece === true,
+          uom: text(row.display_uom) || text(row.count_uom) || "ชิ้น",
+        })));
+        const stock = await describeBranchItemStockAction(stockRows);
+        return { data: source.map((row) => ({ ...row, lender_stock_text: stock.data[`${text(row.from_branch_code)}|${text(row.item_id)}`] || "", borrower_stock_text: stock.data[`${text(row.to_branch_code)}|${text(row.item_id)}`] || "" })), error: null };
+      }, (rows) => rows.map((row) => {
+        const mode = text(row.request_mode) || text(row.transfer_mode);
+        const fromBranch = text(row.from_branch_code);
+        const toBranch = text(row.to_branch_code);
+        const uom = text(row.display_uom) || text(row.count_uom) || "ชิ้น";
+        const origQty = num(row.original_requested_qty) || num(row.requested_qty);
+        const approvedQty = num(row.approved_qty) || num(row.requested_qty);
+        const requester = text(row.requested_by_name) || text(row.created_by_name) || "พนักงาน";
+        const inputLabel = num(row.requested_input_qty) > 0 ? ` (กรอก ${num(row.requested_input_qty)} ${text(row.requested_input_uom)})` : "";
+        const lenderName = text(row.lender_approved_by_name);
+        const lenderLine = lenderName
+          ? `✅ สาขา ${fromBranch} อนุมัติแล้วโดย: ${lenderName}${approvedQty < origQty ? ` (ปรับลดจำนวนจาก ${origQty} ➡️ ให้ยืมได้จริง ${approvedQty} ${uom})` : ` (ให้ครบ ${approvedQty} ${uom})`}${text(row.lender_note) ? ` · หมายเหตุ: ${text(row.lender_note)}` : ""}`
+          : `⏳ รอสาขา ${fromBranch} กดอนุมัติ`;
+        const shipped = num(row.received_good_qty) > 0 ? "ปลายทางรับของแล้ว" : num(row.dispatched_qty) > 0 ? "ตัดสต็อกส่งออกแล้ว" : "รอแพ็กส่ง";
+        return blankCard({
+          id: text(row.id), tab: "ops", kind: "LOAN", brand: text(row.brand_code), branch: fromBranch,
+          title: `${text(row.doc_no) || text(row.request_no)} · ${mode === "LOAN" ? "ขอยืมสินค้า" : "โอนขาด"} · ${text(row.item_code)} ${text(row.item_name_th)}`,
+          detail: `ผู้ขอ: ${requester} (${toBranch}) ขอจาก ${fromBranch} · ขอ ${origQty} ${uom}${inputLabel}\n${lenderLine}\n${text(row.lender_stock_text)}\nสต็อกสาขาผู้ยืม ${toBranch}: ${text(row.borrower_stock_text).replace(/^📦 สต็อกคงเหลือที่ .*? ตอนนี้: /, "")}\nสถานะส่งของ: ${shipped}${text(row.dispatched_by_name) ? ` · ผู้ส่ง ${text(row.dispatched_by_name)}` : ""}`,
+          status: text(row.governance_status), lane: laneOf(text(row.governance_status)),
+        });
+      })),
     ]);
     const cards = domains.flatMap((domain) => domain.cards).filter((card) => !brand || brand === "ALL" || !card.brand || card.brand === brand);
     return result({
@@ -262,7 +290,23 @@ export async function decideFnbApprovalAction(input: {
       return result({ ok: saved.data.ok }, saved.error || saved.data.message || null);
     }
     if (input.kind === "LOAN") {
-      const saved = await approveOrAgreeBranchRequestAction({ requestId: input.id, branchCode: input.branch });
+      const current = asRows((await schemaAdmin().schema("fnb").from("branch_stock_requests").select("governance_status,requested_qty,original_requested_qty").eq("id", input.id).limit(1)).data)[0];
+      const governance = text(current?.governance_status);
+      if (input.decision === "REJECT") {
+        const saved = await lenderDecideBranchRequestAction({ requestId: input.id, branchCode: input.branch, decision: "REJECT", note: note });
+        return result({ ok: saved.data.ok }, saved.error);
+      }
+      if (governance === "PENDING_EXEC_ACK") {
+        const saved = await acknowledgeBranchLoanAction({ requestId: input.id, note });
+        return result({ ok: saved.data.ok }, saved.error);
+      }
+      const saved = await lenderDecideBranchRequestAction({
+        requestId: input.id,
+        branchCode: input.branch,
+        decision: "APPROVE",
+        approvedQty: num(current?.original_requested_qty) || num(current?.requested_qty),
+        note,
+      });
       return result({ ok: saved.data.ok }, saved.error);
     }
     return result({ ok: false }, "ไม่รู้จักประเภทคำขอ");

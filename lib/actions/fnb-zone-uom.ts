@@ -6,27 +6,45 @@ import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult } from "@/types/fnb";
 
+function cartonPacks(row: Record<string, unknown>): number {
+  const stored = num(row.packs_per_carton);
+  if (row.has_carton_uom === true && stored >= 2) return Math.round(stored * 100) / 100;
+  const per = num(row.recipe_per_count_uom);
+  const purchase = num(row.recipe_per_purchase_uom);
+  if (per > 0 && purchase > per) {
+    const ratio = purchase / per;
+    if (ratio >= 2) return Math.round(ratio * 100) / 100;
+  }
+  return stored >= 2 ? Math.round(stored * 100) / 100 : 0;
+}
+
 export async function listZoneCountDeskAction(branchCode: string, countDate: string): Promise<FnbActionResult<{
   zones: { code: string; name: string; allowOpen: boolean; mapped: string }[];
-  items: { id: string; code: string; name: string; category: string; image: string; countUom: string; recipeUom: string; recipePer: number; locked: boolean; walk: number; catchWeight: boolean }[];
+  items: { id: string; code: string; name: string; category: string; image: string; countUom: string; recipeUom: string; recipePer: number; locked: boolean; walk: number; catchWeight: boolean; packsPerCarton: number; cartonUomLabel: string }[];
   conversions: { id: string; itemId: string; label: string; shortName: string; multiplier: number; zones: string[]; pending: boolean }[];
   saved: { itemId: string; zone: string; summary: string; total: number; at: string; rows: { qty: number; label: string; multiplier: number }[]; openWeight: number; lots: { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]; auditStatus: string; auditedBy: string; auditedAt: string }[];
+  todayMoves: { id: string; transferNo: string; itemCode: string; itemName: string; fromZoneName: string; toZoneName: string; qty: number; uom: string; staffName: string; at: string }[];
 }>> {
-  const empty = { zones: [], items: [], conversions: [], saved: [] };
+  const empty = { zones: [], items: [], conversions: [], saved: [], todayMoves: [] };
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result(empty, access.error);
     const db = schemaAdmin().schema("fnb");
     const branch = await db.from("branches").select("brand_code").eq("branch_code", branchCode).maybeSingle();
     const brand = text((branch.data as { brand_code?: string } | null)?.brand_code);
-    const [zones, items, conversions, saved, lotRows] = await Promise.all([
+    const [zones, items, conversions, saved, lotRows, moves, places] = await Promise.all([
       db.from("branch_storage_zones").select("zone_code,zone_name_th,allow_open_pack_weight,mapped_location_code,sort_order,is_active").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
-      db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,recipe_per_count_uom,is_uom_locked,is_active,brand_scope,display_walk_order,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,display_sub_group").eq("brand_scope", brand).eq("is_active", true).order("display_walk_order", { ascending: true }).limit(800),
+      db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,recipe_per_count_uom,recipe_per_purchase_uom,default_purchase_uom,has_carton_uom,packs_per_carton,carton_uom_label,is_uom_locked,is_active,brand_scope,display_walk_order,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,display_sub_group").eq("brand_scope", brand).eq("is_active", true).order("display_walk_order", { ascending: true }).limit(800),
       db.from("item_uom_conversions").select("id,item_id,uom_label,unit_short_name,multiplier_to_count_uom,default_zone_codes,is_active,approval_status").eq("is_active", true).limit(2000),
       db.from("zone_stock_counts").select("id,item_id,zone_code,location_code,count_stage,uom_breakdown_json,open_pack_weight_g,total_full_packs_qty,breakdown_summary_text,counted_at,counted_by_name,audit_status,audited_by_name,audited_at").eq("branch_code", branchCode).eq("count_date", countDate).limit(800),
       db.from("zone_stock_count_lots").select("zone_count_id,input_mode,mfg_date,shelf_life_value,shelf_life_unit,expiry_date,lot_pack_qty").limit(2000),
+      db.from("internal_zone_transfers").select("id,transfer_no,item_id,from_location_code,to_location_code,qty_in_count_uom,staff_name,created_at,notes").eq("branch_code", branchCode).eq("work_date", countDate).order("created_at", { ascending: false }).limit(200),
+      db.from("storage_locations").select("location_code,location_name_th,zone_type").eq("branch_code", branchCode).limit(20),
     ]);
     if (items.error) return fail(empty, items.error, "อ่านสินค้าไม่สำเร็จ");
+    const moveQuery = moves.error
+      ? await db.from("internal_zone_transfers").select("id,item_id,from_location_code,to_location_code,qty_in_count_uom,staff_name,created_at,notes").eq("branch_code", branchCode).eq("work_date", countDate).order("created_at", { ascending: false }).limit(200)
+      : moves;
     const itemIds = new Set(asRows(items.data).map((row) => text(row.id)));
     const zoneRows = asRows(zones.data).map((row) => ({ code: text(row.zone_code), name: text(row.zone_name_th), allowOpen: row.allow_open_pack_weight === true, mapped: text(row.mapped_location_code) }));
     const countIds = new Set(asRows(saved.data).map((row) => text(row.id)));
@@ -60,6 +78,8 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
         locked: row.is_uom_locked === true,
         walk: num(row.display_walk_order),
         catchWeight: row.is_catch_weight_produce === true,
+        packsPerCarton: cartonPacks(row),
+        cartonUomLabel: text(row.carton_uom_label) || text(row.default_purchase_uom) || "ลัง",
       })),
       conversions: asRows(conversions.data).filter((row) => itemIds.has(text(row.item_id))).map((row) => ({
         id: text(row.id),
@@ -91,6 +111,26 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
           auditedBy: text(row.audited_by_name),
           auditedAt: text(row.audited_at),
         }];
+      }),
+      todayMoves: asRows(moveQuery.data).filter((row) => !text(row.notes).startsWith("CANCELLED|")).map((row) => {
+        const item = asRows(items.data).find((entry) => text(entry.id) === text(row.item_id));
+        const placeName = (code: string) => {
+          const place = asRows(places.data).find((entry) => text(entry.location_code) === code);
+          const zone = asRows(zones.data).find((entry) => text(entry.mapped_location_code) === code);
+          return text(place?.location_name_th) || text(zone?.zone_name_th) || code;
+        };
+        return {
+          id: text(row.id),
+          transferNo: text(row.transfer_no) || text(row.id).slice(0, 8),
+          itemCode: text(item?.short_code),
+          itemName: text(item?.name_th),
+          fromZoneName: placeName(text(row.from_location_code)),
+          toZoneName: placeName(text(row.to_location_code)),
+          qty: num(row.qty_in_count_uom),
+          uom: item?.is_catch_weight_produce === true ? (text(item?.piece_uom_label) || "ลูก") : (text(item?.count_uom) || "ชิ้น"),
+          staffName: text(row.staff_name),
+          at: text(row.created_at),
+        };
       }),
     });
   } catch (error) {

@@ -57,6 +57,16 @@ function mapItem(row: Record<string, unknown>): FnbItemRow {
   };
 }
 
+function cartonSnapshot(perCount: number, perPurchase: number, purchaseUom: string): { has_carton_uom: boolean; packs_per_carton: number; carton_uom_label: string } | Record<string, never> {
+  const ratio = perCount > 0 ? perPurchase / perCount : 0;
+  if (!(perPurchase > perCount) || ratio < 2) return {};
+  return {
+    has_carton_uom: true,
+    packs_per_carton: Math.round(ratio * 100) / 100,
+    carton_uom_label: purchaseUom.trim() || "ลัง",
+  };
+}
+
 function mapPack(row: Record<string, unknown>): FnbVendorPackRow {
   return {
     id: text(row.id),
@@ -155,6 +165,7 @@ export async function saveFnbItemAction(input: {
       recipe_per_count_uom: Number(input.recipe_per_count_uom) || 1,
       default_purchase_uom: input.default_purchase_uom.trim() || input.count_uom.trim() || "ชิ้น",
       recipe_per_purchase_uom: Number(input.recipe_per_purchase_uom) || 1,
+      ...cartonSnapshot(Number(input.recipe_per_count_uom) || 1, Number(input.recipe_per_purchase_uom) || 1, input.default_purchase_uom),
       reference_purchase_price: Number(input.reference_purchase_price) || 0,
       default_vat_mode: input.default_vat_mode,
       is_front_back_checked: Boolean(input.is_front_back_checked),
