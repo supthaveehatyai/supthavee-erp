@@ -45,18 +45,39 @@ function timelineOf(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.filter((row) => row && typeof row === "object") as Record<string, unknown>[] : [];
 }
 
-async function writeProposalActivity(row: Record<string, unknown>): Promise<string | null> {
-  const db = schemaAdmin().schema("fnb");
-  const saved = await db.from("proposal_activity_logs").insert(row);
-  if (!saved.error) return null;
-  const slim = await db.from("proposal_activity_logs").insert({
-    proposal_id: row.proposal_id,
-    event_type: row.event_type,
-    actor_name: row.actor_name,
-    note: row.note,
-    created_at: row.created_at,
-  });
-  return slim.error ? (slim.error.message || saved.error.message || "บันทึกประวัติคำขอไม่สำเร็จ") : null;
+async function writeProposalActivity(input: {
+  brandCode: string;
+  branchCode?: string | null;
+  proposalId: string;
+  menuId?: string | null;
+  eventCode: string;
+  actorUserId?: string | null;
+  actorName?: string | null;
+  targetEmployeeId?: string | null;
+  targetStaffName?: string | null;
+  note?: string | null;
+  snapshot?: Record<string, unknown> | null;
+}): Promise<void> {
+  try {
+    const saved = await schemaAdmin().schema("fnb").from("proposal_activity_logs").insert({
+      brand_code: input.brandCode,
+      branch_code: input.branchCode || null,
+      proposal_domain: "MENU_BOM",
+      proposal_id: input.proposalId,
+      target_menu_id: input.menuId || null,
+      action_code: input.eventCode,
+      event_type: input.eventCode,
+      actor_user_id: input.actorUserId || null,
+      actor_name: input.actorName || "ผู้ใช้งาน",
+      target_staff_employee_id: input.targetEmployeeId || null,
+      target_staff_name: input.targetStaffName || null,
+      note: input.note || null,
+      payload_snapshot_json: input.snapshot || {},
+    });
+    if (saved.error) console.warn("proposal_activity_logs", saved.error.message || "บันทึกประวัติคำขอไม่สำเร็จ");
+  } catch (error) {
+    console.warn("proposal_activity_logs", error instanceof Error ? error.message : "บันทึกประวัติคำขอไม่สำเร็จ");
+  }
 }
 
 async function employeeOf(userId: string): Promise<Record<string, unknown> | null> {
@@ -280,9 +301,9 @@ export async function submitStoreMenuProposalAction(input: {
     if (lines.length === 0) return result({ ok: false, menuCode: "" }, "ระบุส่วนผสมอย่างน้อย 1 รายการ");
     if (!(Number(input.price) > 0)) return result({ ok: false, menuCode: "" }, "กรอกราคาขายหน้าร้าน");
     const assignedLookup = input.proposalId
-      ? await db.from("store_menu_proposals").select("id,status,requested_by_name,return_to_exec_directly,activity_timeline_json,menu_code,change_reason").eq("id", input.proposalId).limit(1)
+      ? await db.from("store_menu_proposals").select("id,status,requested_by_name,return_to_exec_directly,activity_timeline_json,menu_code,change_reason,target_menu_id,brand_code,branch_code").eq("id", input.proposalId).limit(1)
       : input.sourceMenuId
-        ? await db.from("store_menu_proposals").select("id,status,requested_by_name,return_to_exec_directly,activity_timeline_json,menu_code,change_reason").eq("target_menu_id", input.sourceMenuId).eq("status", "ASSIGNED_TO_STAFF").limit(1)
+        ? await db.from("store_menu_proposals").select("id,status,requested_by_name,return_to_exec_directly,activity_timeline_json,menu_code,change_reason,target_menu_id,brand_code,branch_code").eq("target_menu_id", input.sourceMenuId).eq("status", "ASSIGNED_TO_STAFF").limit(1)
         : null;
     if (assignedLookup?.error) return fail({ ok: false, menuCode: "" }, assignedLookup.error, "อ่านใบงานที่ได้รับมอบหมายไม่สำเร็จ");
     const assigned = assignedLookup ? asRows(assignedLookup.data).find((row) => text(row.status) === "ASSIGNED_TO_STAFF") : undefined;
@@ -300,19 +321,17 @@ export async function submitStoreMenuProposalAction(input: {
         activity_timeline_json: timeline,
       }).eq("id", text(assigned.id));
       if (updated.error) return fail({ ok: false, menuCode: text(assigned.menu_code) }, updated.error, "ส่งงานที่ได้รับมอบหมายไม่สำเร็จ");
-      const logged = await writeProposalActivity({
-        proposal_id: text(assigned.id),
-        brand_code: input.brand,
-        branch_code: input.branchCode,
-        event_type: "RESUBMITTED",
-        actor_user_id: access.userId,
-        actor_name: requesterName,
+      await writeProposalActivity({
+        brandCode: text(assigned.brand_code) || input.brand,
+        branchCode: text(assigned.branch_code) || input.branchCode,
+        proposalId: text(assigned.id),
+        menuId: text(assigned.target_menu_id),
+        eventCode: "RESUBMITTED",
+        actorUserId: access.userId,
+        actorName: requesterName,
         note: input.reason.trim(),
-        from_status: "ASSIGNED_TO_STAFF",
-        to_status: nextStatus,
-        created_at: new Date().toISOString(),
+        snapshot: { from_status: "ASSIGNED_TO_STAFF", to_status: nextStatus },
       });
-      if (logged) return result({ ok: false, menuCode: text(assigned.menu_code) }, logged);
       return result({ ok: true, menuCode: text(assigned.menu_code) });
     }
     let menuId = input.sourceMenuId || "";
@@ -551,7 +570,7 @@ export async function reviewStoreMenuProposalAction(input: {
   }
   try {
     const db = schemaAdmin().schema("fnb");
-    const proposal = asRows((await db.from("store_menu_proposals").select("id,status,proposal_type,target_menu_id,target_linked_item_id,branch_code").eq("id", input.proposalId).limit(1)).data)[0];
+    const proposal = asRows((await db.from("store_menu_proposals").select("id,status,proposal_type,target_menu_id,target_linked_item_id,branch_code,brand_code,activity_timeline_json").eq("id", input.proposalId).limit(1)).data)[0];
     const branchCode = text(input.branchCode) || text(proposal?.branch_code);
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
@@ -567,11 +586,27 @@ export async function reviewStoreMenuProposalAction(input: {
       const restored = await restoreMenuVisibility(text(proposal.target_menu_id), text(proposal.target_linked_item_id));
       if (restored) return result({ ok: false }, restored);
     }
-    const marked = await db.from("store_menu_proposals").update({ status: "REJECTED", change_reason: input.note?.trim() || undefined }).eq("id", input.proposalId);
+    const actor = await employeeOf(access.userId);
+    const actorName = text(actor?.nickname) || text(actor?.full_name_th) || access.displayActorName || "ผู้ใช้งาน";
+    const stamp = new Date().toISOString();
+    const note = input.note?.trim() || "";
+    const timeline = [...timelineOf(proposal.activity_timeline_json), { at: stamp, actor: actorName, action: "ปฏิเสธคำขอ", note, to: "REJECTED" }];
+    const marked = await db.from("store_menu_proposals").update({ status: "REJECTED", change_reason: note || undefined, activity_timeline_json: timeline }).eq("id", input.proposalId);
     if (marked.error) {
-      const fallback = await db.from("store_menu_proposals").update({ status: "REJECTED" }).eq("id", input.proposalId);
+      const fallback = await db.from("store_menu_proposals").update({ status: "REJECTED", activity_timeline_json: timeline }).eq("id", input.proposalId);
       if (fallback.error) return fail({ ok: false }, fallback.error, "ปฏิเสธคำขอไม่สำเร็จ");
     }
+    await writeProposalActivity({
+      brandCode: text(proposal.brand_code),
+      branchCode,
+      proposalId: input.proposalId,
+      menuId: text(proposal.target_menu_id),
+      eventCode: "REJECTED",
+      actorUserId: access.userId,
+      actorName,
+      note,
+      snapshot: { from_status: status, to_status: "REJECTED" },
+    });
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "ปฏิเสธคำขอไม่สำเร็จ");
@@ -619,21 +654,34 @@ export async function approveMenuProposalAction(input: {
       if (approverEmployeeId && approverEmployeeId === text(proposal.requested_by_employee_id)) return result({ ok: false }, "ผู้ขอสร้างคำขออนุมัติสูตรของตัวเองไม่ได้");
       if (status === "PENDING_EXEC") return result({ ok: false }, "รอพี่มะเส็งอนุมัติขั้นสุดท้ายที่ศูนย์อนุมัติร้านน้ำ");
       const reviewedAt = new Date().toISOString();
+      const timeline = [...timelineOf(proposal.activity_timeline_json), { at: reviewedAt, actor: approverName, action: "ผู้จัดการส่งต่อผู้บริหาร", to: "PENDING_EXEC" }];
       const forwarded = await db.from("store_menu_proposals").update({
         status: "PENDING_EXEC",
         manager_reviewed_by_user_id: approverUserId || null,
         manager_reviewed_by_name: approverName,
         manager_reviewed_at: reviewedAt,
+        activity_timeline_json: timeline,
       }).eq("id", input.proposalId);
       if (forwarded.error) {
-        const fallback = await db.from("store_menu_proposals").update({ status: "PENDING_EXEC" }).eq("id", input.proposalId);
+        const fallback = await db.from("store_menu_proposals").update({ status: "PENDING_EXEC", activity_timeline_json: timeline }).eq("id", input.proposalId);
         if (fallback.error) return fail({ ok: false }, fallback.error, "ส่งต่อพี่มะเส็งไม่สำเร็จ");
       }
+      await writeProposalActivity({
+        brandCode: text(proposal.brand_code),
+        branchCode,
+        proposalId: input.proposalId,
+        menuId: text(proposal.target_menu_id),
+        eventCode: "FORWARDED_TO_EXEC",
+        actorUserId: approverUserId,
+        actorName: approverName,
+        snapshot: { from_status: status, to_status: "PENDING_EXEC" },
+      });
       return result({ ok: true, mode: "FORWARDED_TO_EXEC" });
     }
     const problem = await applyApprovedMenu(db, proposal, approverName, approverEmployeeId);
     if (problem) return result({ ok: false }, problem);
     const approvedAt = new Date().toISOString();
+    const timeline = [...timelineOf(proposal.activity_timeline_json), { at: approvedAt, actor: approverName, action: "อนุมัติสูตร", to: "APPROVED" }];
     const marked = await db.from("store_menu_proposals").update({
       status: "APPROVED",
       approved_by_user_id: approverUserId || null,
@@ -641,8 +689,19 @@ export async function approveMenuProposalAction(input: {
       approved_by_name: approverName,
       approval_method: method,
       approved_at: approvedAt,
+      activity_timeline_json: timeline,
     }).eq("id", input.proposalId);
     if (marked.error) return fail({ ok: false }, marked.error, "ปิดคำขอไม่สำเร็จ");
+    await writeProposalActivity({
+      brandCode: text(proposal.brand_code),
+      branchCode,
+      proposalId: input.proposalId,
+      menuId: text(proposal.target_menu_id),
+      eventCode: "APPROVED",
+      actorUserId: approverUserId,
+      actorName: approverName,
+      snapshot: { from_status: status, to_status: "APPROVED", approval_method: method },
+    });
     return result({ ok: true, mode: "FINAL_APPROVED" });
   } catch (error) {
     return caught({ ok: false }, error, "อนุมัติสูตรไม่สำเร็จ");
@@ -728,13 +787,24 @@ export async function assignOrReturnMenuProposalAction(input: { brand: string; p
       return_to_exec_directly: true,
     };
     if (input.proposalId) {
-      const current = await db.from("store_menu_proposals").select("id,activity_timeline_json,brand_code").eq("id", input.proposalId).limit(1);
+      const current = await db.from("store_menu_proposals").select("id,activity_timeline_json,brand_code,branch_code,target_menu_id").eq("id", input.proposalId).limit(1);
       const row = asRows(current.data)[0];
       if (!row) return result({ ok: false }, "ไม่พบใบคำขอ");
       const updated = await db.from("store_menu_proposals").update({ ...assignment, activity_timeline_json: [...timelineOf(row.activity_timeline_json), event] }).eq("id", input.proposalId);
       if (updated.error) return fail({ ok: false }, updated.error, "มอบหมายใบคำขอไม่สำเร็จ");
-      const logged = await writeProposalActivity({ proposal_id: input.proposalId, brand_code: text(row.brand_code) || input.brand, event_type: "ASSIGNED", actor_user_id: ctx.userId, actor_name: actorName, target_employee_id: text(staff.id), target_name: assignment.assigned_staff_name, note, to_status: "ASSIGNED_TO_STAFF", created_at: stamp });
-      if (logged) return result({ ok: false }, logged);
+      await writeProposalActivity({
+        brandCode: text(row.brand_code) || input.brand,
+        branchCode: text(row.branch_code),
+        proposalId: input.proposalId,
+        menuId: text(row.target_menu_id),
+        eventCode: "ASSIGNED",
+        actorUserId: ctx.userId,
+        actorName,
+        targetEmployeeId: text(staff.id),
+        targetStaffName: assignment.assigned_staff_name,
+        note,
+        snapshot: { to_status: "ASSIGNED_TO_STAFF" },
+      });
       return result({ ok: true });
     }
     if (!input.menuId) return result({ ok: false }, "ไม่พบเมนูที่จะมอบหมาย");
@@ -761,8 +831,19 @@ export async function assignOrReturnMenuProposalAction(input: { brand: string; p
       ...assignment,
     });
     if (inserted.error) return fail({ ok: false }, inserted.error, "สร้างใบมอบหมายไม่สำเร็จ");
-    const logged = await writeProposalActivity({ proposal_id: proposalId, brand_code: text(source.brand_code) || input.brand, branch_code: branch, event_type: "ASSIGNED", actor_user_id: ctx.userId, actor_name: actorName, target_employee_id: text(staff.id), target_name: assignment.assigned_staff_name, note, to_status: "ASSIGNED_TO_STAFF", created_at: stamp });
-    if (logged) return result({ ok: false }, logged);
+    await writeProposalActivity({
+      brandCode: text(source.brand_code) || input.brand,
+      branchCode: branch,
+      proposalId,
+      menuId: text(source.id),
+      eventCode: "ASSIGNED",
+      actorUserId: ctx.userId,
+      actorName,
+      targetEmployeeId: text(staff.id),
+      targetStaffName: assignment.assigned_staff_name,
+      note,
+      snapshot: { to_status: "ASSIGNED_TO_STAFF" },
+    });
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "มอบหมายงานไม่สำเร็จ");

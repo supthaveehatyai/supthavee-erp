@@ -5,7 +5,6 @@ import { acknowledgeBranchLoanAction, describeBranchItemStockAction, lenderDecid
 import { reviewStoreItemProposalAction } from "@/lib/actions/fnb-item-proposals";
 import { reviewStoreMenuProposalAction } from "@/lib/actions/fnb-menu-proposals";
 import { reviewShiftChangeAction } from "@/lib/actions/fnb-operations";
-import { utilityDisplay } from "@/lib/fnb/bom-picker";
 import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
@@ -31,25 +30,71 @@ function homeBranch(brand: string): string {
   return brand === "CHATORN" ? "CT-KLN" : "LC-HDY";
 }
 
-function bomStory(value: unknown): string {
+async function listAll(run: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message?: string } | null }>): Promise<{ rows: Record<string, unknown>[]; error: string }> {
+  const rows: Record<string, unknown>[] = [];
+  let from = 0;
+  while (from < 5000) {
+    const page = await run(from, from + 999);
+    if (page.error) return { rows, error: page.error.message || "อ่านไม่สำเร็จ" };
+    const chunk = asRows(page.data);
+    rows.push(...chunk);
+    if (chunk.length < 1000) return { rows, error: "" };
+    from += 1000;
+  }
+  return { rows, error: "" };
+}
+
+function thaiStamp(value: unknown): string {
+  const raw = text(value);
+  const date = new Date(raw || Date.now());
+  if (Number.isNaN(date.getTime())) return raw.slice(0, 16).replace("T", " ");
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
+  const pick = (kind: string) => parts.find((part) => part.type === kind)?.value || "00";
+  return `${pick("day")}/${pick("month")} ${pick("hour")}:${pick("minute")} น.`;
+}
+
+function bomLineLabel(row: Record<string, unknown>, itemsById: Map<string, string>, itemsByCode: Map<string, string>, bases: Map<string, string>): string {
+  const componentType = text(row.componentType) || text(row.component_type);
+  const utilityCode = text(row.utilityCode) || text(row.utility_code);
+  const shortCode = text(row.shortCode) || text(row.short_code);
+  const qty = num(row.usageQty ?? row.usage_qty);
+  const waterCode = utilityCode || (shortCode === "WATER" || shortCode === "HOT_WATER" ? shortCode : "");
+  if (componentType === "UTILITY" || waterCode === "WATER" || waterCode === "HOT_WATER") {
+    return waterCode === "HOT_WATER" ? `♨️ น้ำร้อน ${qty} ml` : `💧 น้ำเปล่า (กรอง) ${qty} ml`;
+  }
+  const uom = text(row.usageUom) || text(row.usage_uom) || "ml";
+  if (componentType === "PREP_BASE") {
+    const baseCode = text(row.prepBaseCode) || text(row.prep_base_code) || shortCode;
+    return `🫖 ${bases.get(baseCode) || baseCode || "น้ำเบส"} ${qty} ${uom}`;
+  }
+  const itemId = text(row.itemId) || text(row.item_id);
+  const named = itemsById.get(itemId) || itemsByCode.get(shortCode) || shortCode;
+  return `${named || "วัตถุดิบ"} ${qty} ${uom}`.trim();
+}
+
+function bomStory(value: unknown, itemsById: Map<string, string>, itemsByCode: Map<string, string>, bases: Map<string, string>): string {
   const rows = Array.isArray(value) ? value.filter((row) => row && typeof row === "object") as Record<string, unknown>[] : [];
   const isBase = (row: Record<string, unknown>) => text(row.componentType) === "PREP_BASE" || text(row.component_type) === "PREP_BASE";
   const isPack = (row: Record<string, unknown>) => row.isPackaging === true || row.is_packaging === true;
   const base = rows.filter(isBase);
   const pack = rows.filter((row) => !isBase(row) && isPack(row));
   const drink = rows.filter((row) => !isBase(row) && !isPack(row));
-  const fmt = (row: Record<string, unknown>) => {
-    const utilityCode = text(row.utilityCode) || text(row.utility_code);
-    if (text(row.componentType) === "UTILITY" || text(row.component_type) === "UTILITY" || utilityCode) return `${utilityDisplay(utilityCode || text(row.shortCode) || "WATER")} ${num(row.usageQty ?? row.usage_qty)} ml`;
-    return `${text(row.shortCode) || text(row.short_code) || text(row.prepBaseCode) || text(row.prep_base_code) || "รายการ"} ${num(row.usageQty ?? row.usage_qty)} ${text(row.usageUom) || text(row.usage_uom)}`;
-  };
+  const fmt = (row: Record<string, unknown>) => bomLineLabel(row, itemsById, itemsByCode, bases);
   return [`🫖 น้ำเบสเตรียมขาย: ${base.map(fmt).join(", ") || "—"}`, `🥛 วัตถุดิบชง · นม · ไซรัป · ไอศกรีม: ${drink.map(fmt).join(", ") || "—"}`, `🥤 บรรจุภัณฑ์: ${pack.map(fmt).join(", ") || "—"}`].join("\n");
 }
 
-function custodyStory(value: unknown): string {
+function custodyLine(row: Record<string, unknown>): string {
+  const actor = text(row.actor) || text(row.actor_name) || "ผู้ใช้งาน";
+  const action = text(row.action) || text(row.action_code) || "ดำเนินการ";
+  const to = text(row.to);
+  const note = text(row.note);
+  return `${thaiStamp(row.at || row.created_at)} · ${actor} · ${action}${to ? ` → ${to}` : ""}${note ? ` · ${note}` : ""}`;
+}
+
+function custodyStory(value: unknown, requestedBy: string, createdAt: unknown): string {
   const rows = Array.isArray(value) ? value.filter((row) => row && typeof row === "object") as Record<string, unknown>[] : [];
-  if (rows.length === 0) return "ยังไม่มีทอดเพิ่มเติม";
-  return rows.map((row) => `${text(row.at).replace("T", " ").slice(0, 19)} · ${text(row.actor)} · ${text(row.action)}${text(row.to) ? ` → ${text(row.to)}` : ""}${text(row.note) ? ` · ${text(row.note)}` : ""}`).join("\n");
+  if (rows.length === 0) return `${thaiStamp(createdAt)} · ${requestedBy || "ผู้ขอ"} · เปิดใบคำขอ`;
+  return rows.map(custodyLine).join("\n");
 }
 
 function payloadOf(value: unknown): Record<string, unknown> {
@@ -120,12 +165,25 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
     const manager = exec || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits || ctx.fnbModulePermissions.master_items_bom;
     if (!manager) return result(empty, "ไม่มีสิทธิ์ศูนย์อนุมัติร้านน้ำ");
     const db = schemaAdmin().schema("fnb");
+    const [itemPages, basePages] = await Promise.all([
+      listAll((from, to) => db.from("items").select("id,short_code,name_th").order("id", { ascending: true }).range(from, to)),
+      listAll((from, to) => db.from("prep_bases").select("base_code,base_name_th").order("base_code", { ascending: true }).range(from, to)),
+    ]);
+    const itemsById = new Map<string, string>();
+    const itemsByCode = new Map<string, string>();
+    for (const row of itemPages.rows) {
+      const label = `${text(row.short_code)} ${text(row.name_th)}`.trim();
+      if (text(row.id)) itemsById.set(text(row.id), label);
+      if (text(row.short_code)) itemsByCode.set(text(row.short_code), label);
+    }
+    const bases = new Map(basePages.rows.map((row) => [text(row.base_code), `${text(row.base_code)} ${text(row.base_name_th)}`.trim()]));
+    const nameWarning = [itemPages.error ? `วัตถุดิบ: ${itemPages.error}` : "", basePages.error ? `น้ำเบส: ${basePages.error}` : ""].filter(Boolean).join(" · ");
     const openMenu = new Set([...MANAGER_OPEN, ...EXEC_OPEN]);
     const domains = await Promise.all([
-      readDomain("คำขอเมนู", () => db.from("store_menu_proposals").select("id,brand_code,branch_code,proposal_type,menu_name_th,menu_code,change_reason,status,requested_by_name,last_submitted_by_name,target_linked_item_id,target_menu_id,proposed_bom_json,activity_timeline_json,assigned_staff_name").limit(160), (rows) => rows.map((row) => blankCard({
+      readDomain("คำขอเมนู", () => db.from("store_menu_proposals").select("id,brand_code,branch_code,proposal_type,menu_name_th,menu_code,change_reason,status,requested_by_name,last_submitted_by_name,target_linked_item_id,target_menu_id,proposed_bom_json,activity_timeline_json,assigned_staff_name,created_at").limit(160), (rows) => rows.map((row) => blankCard({
         id: text(row.id), tab: "menu", kind: "MENU", brand: text(row.brand_code), branch: text(row.branch_code) || homeBranch(text(row.brand_code)),
         title: `${text(row.proposal_type)} · ${text(row.menu_name_th) || text(row.menu_code)}`,
-        detail: [`ผู้ขอตั้งต้น: ${text(row.requested_by_name) || "—"}`, `ผู้ส่งสูตรล่าสุด: ${text(row.last_submitted_by_name) || text(row.requested_by_name) || "—"}`, text(row.assigned_staff_name) ? `มอบหมายให้: ${text(row.assigned_staff_name)}` : "", text(row.change_reason), bomStory(row.proposed_bom_json), "📜 ประวัติผู้ดำเนินการทั้งหมด (Chain of Custody)", custodyStory(row.activity_timeline_json)].filter(Boolean).join("\n"),
+        detail: [`ผู้ขอตั้งต้น: ${text(row.requested_by_name) || "—"}`, `ผู้ส่งสูตรล่าสุด: ${text(row.last_submitted_by_name) || text(row.requested_by_name) || "—"}`, text(row.assigned_staff_name) ? `มอบหมายให้: ${text(row.assigned_staff_name)}` : "", text(row.change_reason), bomStory(row.proposed_bom_json, itemsById, itemsByCode, bases), "📜 ประวัติผู้ดำเนินการทั้งหมด (Chain of Custody)", custodyStory(row.activity_timeline_json, text(row.requested_by_name), row.created_at)].filter(Boolean).join("\n"),
         status: text(row.status), lane: laneOf(text(row.status)), itemId: text(row.target_linked_item_id), menuCode: text(row.menu_code), targetMenuId: text(row.target_menu_id),
       }))),
       readDomain("เมนูรอสูตร", async () => {
@@ -224,7 +282,7 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
     return result({
       role: exec ? "exec" : ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits ? "manager" : "viewer",
       canViewCost: ctx.fnbGuardrailPermissions.can_view_cost_price === true,
-      warning: domains.map((domain) => domain.warning).filter(Boolean).join(" · "),
+      warning: [nameWarning, ...domains.map((domain) => domain.warning)].filter(Boolean).join(" · "),
       cards,
     });
   } catch (error) {
