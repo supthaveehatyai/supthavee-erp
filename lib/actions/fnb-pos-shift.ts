@@ -2,6 +2,7 @@
 
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { verifyShiftWriteAccess } from "@/lib/fnb/shift-guard";
+import { syncClosingPosSoldQtyAction } from "@/lib/actions/fnb-closing-showcase";
 import { signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -189,6 +190,9 @@ export async function submitPosShiftAction(input: {
   footerQty: number;
   lines: ShiftLine[];
   photos: { pos: string[]; menu: string[]; lineman: string[]; grab: string[]; seven: string[] };
+  fullDayPosPhotos?: string[];
+  fullDayMenuPhotos?: string[];
+  ocrLines?: { rawMenuName: string; cupSize: string; qtySold: number; salesAmount: number; posCategoryName: string; menuId: string | null; itemId?: string | null; linkedItemId?: string | null; isToppingAddon?: boolean; matchedCategoryCode?: string }[];
   mode: "PENDING_CO_WORKER" | "PENDING_MANAGER_SOLO";
   makerEmployeeId: string;
   brandCode?: string;
@@ -342,8 +346,10 @@ export async function submitPosShiftAction(input: {
         seven_eleven_deposit_amount: mappedDepositChannel === "SEVEN_ELEVEN_EOD" ? eodDepositCash : 0,
         seven_eleven_fee_thb: rpcSevenFee,
       } : {}),
+      full_day_pos_slip_urls: input.fullDayPosPhotos || [],
+      full_day_menu_slip_urls: input.fullDayMenuPhotos || [],
       pos_slip_footer_total_qty: input.footerQty,
-      keyed_menu_total_qty: keyed,
+      keyed_menu_total_qty: (input.ocrLines || []).some((line) => line.qtySold > 0) ? (input.ocrLines || []).reduce((sum, line) => sum + line.qtySold, 0) : keyed,
       full_day_raw_snapshot_json: { raw: input, lines },
       maker_employee_id: input.makerEmployeeId || null,
       maker_name: resolvedStaffName,
@@ -356,9 +362,29 @@ export async function submitPosShiftAction(input: {
     }).eq("id", id);
     if (updated.error) return fail({ ok: false }, updated.error, "บันทึกสถานะตรวจทานไม่สำเร็จ");
     await db.from("shift_menu_sales").delete().eq("branch_code", input.branchCode).eq("work_date", workDate).eq("shift_type", input.shiftType);
-    const priceRows = await db.from("menus").select("id,retail_price").eq("brand_code", input.brandCode || "").eq("is_active", true).limit(800);
+    const priceRows = await db.from("menus").select("id,retail_price,linked_item_id").eq("brand_code", input.brandCode || "").eq("is_active", true).limit(800);
     const priceOf = new Map(asRows(priceRows.data).map((row) => [text(row.id), num(row.retail_price)]));
-    const menuRows = lines.flatMap((line) => {
+    const linkedOf = new Map(asRows(priceRows.data).map((row) => [text(row.id), text(row.linked_item_id)]));
+    const scanned = (input.ocrLines || []).filter((line) => line.qtySold > 0);
+    const menuRows = scanned.length > 0 ? scanned.map((line) => {
+      const linked = line.linkedItemId || linkedOf.get(line.menuId || "") || line.itemId || null;
+      return {
+        shift_closing_id: id,
+        branch_code: input.branchCode,
+        work_date: workDate,
+        shift_type: input.shiftType,
+        brand_code: input.brandCode || "",
+        menu_id: line.menuId,
+        item_id: line.itemId || linked,
+        linked_item_id: linked,
+        raw_menu_name: line.rawMenuName,
+        cup_size: line.cupSize || (line.isToppingAddon ? "SINGLE" : "R"),
+        qty_sold: line.qtySold,
+        sales_amount: line.salesAmount,
+        pos_category_code: line.matchedCategoryCode || "",
+        pos_category_name: line.posCategoryName,
+      };
+    }) : lines.flatMap((line) => {
       const sizes = [
         line.qtyR > 0 ? { size: "R", qty: line.qtyR, menuId: line.menuIdR } : null,
         line.qtyL > 0 ? { size: "L", qty: line.qtyL, menuId: line.menuIdL } : null,
@@ -384,6 +410,8 @@ export async function submitPosShiftAction(input: {
       const inserted = await db.from("shift_menu_sales").insert(menuRows);
       if (inserted.error) return fail({ ok: false }, inserted.error, "บันทึกรายการเมนูขายไม่สำเร็จ");
     }
+    const synced = await syncClosingPosSoldQtyAction(input.branchCode, workDate);
+    if (synced) return result({ ok: false }, synced);
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกปิดกะไม่สำเร็จ");
@@ -426,11 +454,11 @@ async function signedShots(value: unknown): Promise<{ url: string; previewUrl: s
   return Promise.all(list.map(async (url) => ({ url, previewUrl: await signFnbOperationsPhoto(url) })));
 }
 
-export async function loadCurrentShiftDeskAction(branchCode: string, workDate: string, shiftType: string): Promise<FnbActionResult<{ id: string; status: string; makerName: string; makerEmployeeId: string; checkerName: string; checkerMethod: string; net: number; keyed: number; footer: number; photos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[]; lineman: { url: string; previewUrl: string }[]; grab: { url: string; previewUrl: string }[]; seven: { url: string; previewUrl: string }[] }; supplemental: { slot: string; url: string; previewUrl: string; reason: string; addedBy: string; addedAt: string }[]; draft: { periodScope: "SHIFT_ONLY" | "FULL_DAY"; orders: string; gross: string; free: string; instant: string; online: string; gap: string; net: string; cash: string; qr: string; lineman: string; grab: string; webapp: string; reason: string; footer: string; actualDrawer: string; depositChannel: string; lines: { key: string; qtyR: number; qtyL: number }[] } | null; submittedSummary: ShiftDeskSummary | null } | null>> {
+export async function loadCurrentShiftDeskAction(branchCode: string, workDate: string, shiftType: string): Promise<FnbActionResult<{ id: string; status: string; makerName: string; makerEmployeeId: string; checkerName: string; checkerMethod: string; net: number; keyed: number; footer: number; photos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[]; lineman: { url: string; previewUrl: string }[]; grab: { url: string; previewUrl: string }[]; seven: { url: string; previewUrl: string }[] }; fullDayPhotos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[] }; supplemental: { slot: string; url: string; previewUrl: string; reason: string; addedBy: string; addedAt: string }[]; draft: { periodScope: "SHIFT_ONLY" | "FULL_DAY"; orders: string; gross: string; free: string; instant: string; online: string; gap: string; net: string; cash: string; qr: string; lineman: string; grab: string; webapp: string; reason: string; footer: string; actualDrawer: string; depositChannel: string; lines: { key: string; qtyR: number; qtyL: number }[] } | null; submittedSummary: ShiftDeskSummary | null } | null>> {
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result(null, access.error);
-    const listed = await schemaAdmin().schema("fnb").from("shift_closings").select("id,verification_status,maker_name,maker_employee_id,checker_name,checker_method,checker_note,net_sales_inc_vat,keyed_menu_total_qty,pos_slip_footer_total_qty,slip_image_urls,pos_menu_slip_urls,lineman_report_urls,grab_report_urls,seven_eleven_slip_url,report_attachments_json,full_day_raw_snapshot_json,slip_period_scope,order_count,gross_sales,free_bill_discount,instant_pos_discount,online_discount_amount,delivery_price_diff_discount,discount_total,cash_pos_amount,qr_amount,lineman_gross_amount,grab_gross_amount,webapp_amount,opening_float_amount,drawer_baseline_from_morning,actual_drawer_total_cash,expected_drawer_cash,cash_counted_amount,cash_variance_reason,deposit_channel,total_cash_for_eod_deposit,seven_eleven_deposit_amount,seven_eleven_fee_thb,maker_submitted_at,checker_verified_at").eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", shiftType).limit(1);
+    const listed = await schemaAdmin().schema("fnb").from("shift_closings").select("id,verification_status,maker_name,maker_employee_id,checker_name,checker_method,checker_note,net_sales_inc_vat,keyed_menu_total_qty,pos_slip_footer_total_qty,slip_image_urls,pos_menu_slip_urls,lineman_report_urls,grab_report_urls,seven_eleven_slip_url,full_day_pos_slip_urls,full_day_menu_slip_urls,report_attachments_json,full_day_raw_snapshot_json,slip_period_scope,order_count,gross_sales,free_bill_discount,instant_pos_discount,online_discount_amount,delivery_price_diff_discount,discount_total,cash_pos_amount,qr_amount,lineman_gross_amount,grab_gross_amount,webapp_amount,opening_float_amount,drawer_baseline_from_morning,actual_drawer_total_cash,expected_drawer_cash,cash_counted_amount,cash_variance_reason,deposit_channel,total_cash_for_eod_deposit,seven_eleven_deposit_amount,seven_eleven_fee_thb,maker_submitted_at,checker_verified_at").eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", shiftType).limit(1);
     const row = asRows(listed.data)[0];
     if (!row) return result(null);
     const status = text(row.verification_status);
@@ -534,6 +562,10 @@ export async function loadCurrentShiftDeskAction(branchCode: string, workDate: s
         lineman: await signedShots(row.lineman_report_urls || attachments.lineman),
         grab: await signedShots(row.grab_report_urls || attachments.grab),
         seven: await signedShots(row.seven_eleven_slip_url),
+      },
+      fullDayPhotos: {
+        pos: await signedShots(row.full_day_pos_slip_urls),
+        menu: await signedShots(row.full_day_menu_slip_urls),
       },
       supplemental: await Promise.all(extras.map(async (item) => {
         const rec = item && typeof item === "object" ? item as Record<string, unknown> : {};

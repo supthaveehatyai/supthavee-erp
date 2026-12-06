@@ -20,6 +20,7 @@ import type {
   FnbAuditProfile,
   FnbBrandCode,
   FnbEodWasteBreakdown,
+  FnbFullDaySlipAudit,
   FnbInspectorDetail,
   FnbInspectorMatrixRow,
   FnbInspectorOpeningCard,
@@ -32,6 +33,29 @@ const QA_KEYS = new Set<string>(FNB_QA_SECTIONS.map((row) => row.key));
 
 function brandOf(value: string): FnbBrandCode {
   return value === "CHATORN" ? "CHATORN" : "LUCKY_CUP";
+}
+
+function fullDayAuditOf(value: unknown): FnbFullDaySlipAudit | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const status = text(row.status);
+  if (status !== "PASSED_EXACT" && status !== "MISMATCH_FOUND") return null;
+  const channels = row.channelDiffs && typeof row.channelDiffs === "object" ? row.channelDiffs as Record<string, unknown> : {};
+  const lines = Array.isArray(row.menuDiscrepancies) ? row.menuDiscrepancies : [];
+  return {
+    status,
+    netSalesDiff: num(row.netSalesDiff),
+    channelDiffs: { cash: num(channels.cash), qr: num(channels.qr), lineman: num(channels.lineman), grab: num(channels.grab), webapp: num(channels.webapp) },
+    productQtyDiff: num(row.productQtyDiff),
+    menuDiscrepancies: lines.flatMap((item) => {
+      const line = item && typeof item === "object" ? item as Record<string, unknown> : {};
+      if (!text(line.name)) return [];
+      return [{ name: text(line.name), size: text(line.size), fullDaySlipQty: num(line.fullDaySlipQty), morningPlusAfternoonQty: num(line.morningPlusAfternoonQty), diff: num(line.diff) }];
+    }),
+    auditedByName: text(row.auditedByName),
+    auditedAt: text(row.auditedAt),
+    note: text(row.note),
+  };
 }
 
 function crewNames(value: unknown): string[] {
@@ -138,7 +162,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       db.from("daily_stage_section_confirmations").select("id,branch_code,stage_code,section_key,section_title_th,status_flag,numeric_amount,expected_amount,confirmed_by_name,confirmed_at,photo_urls,payload_json").eq("work_date", workDate).limit(2000),
       db.from("bar_wip_batches").select("id,branch_code,batch_kind,prep_base_code,item_id,brew_portion_mode,packs_deducted,pack_uom,opened_at,opened_by_name,expires_at,sticker_label_text,open_photo_urls,batch_status,notes,is_voided_duplicate,sliced_piece_count,actual_usable_qty,is_estimated_net_weight,source_ref_type,voided_at,voided_by_name,void_reason,stock_reversed_summary").eq("work_date", workDate).limit(1000),
       db.from("internal_zone_transfers").select("id,branch_code,item_id,qty_in_count_uom,created_at,staff_name,photo_url,from_location_code,to_location_code,notes").eq("work_date", workDate).limit(1000),
-      db.from("shift_closings").select("branch_code,shift_type,staff_name,closed_by_name,status,cash_variance,created_at,order_count,gross_sales,net_sales_inc_vat,cash_pos_amount,qr_amount,kshop_app_amount,lineman_gross_amount,lineman_app_amount,grab_gross_amount,grab_gp_amount,grab_net_payout_amount,webapp_amount,opening_float_amount,drawer_total_cash_counted,cash_handover_to_next_shift,handover_status,handover_accepted_by_name,handover_accepted_at,handover_counted_drawer_cash,handover_ack_note,deposit_channel,seven_eleven_deposit_amount,seven_eleven_fee_thb,seven_eleven_slip_url,total_cash_for_eod_deposit,slip_image_urls,menu_slip_image_urls,app_screen_image_urls,handover_ack_photo_url,report_attachments_json,pos_promo_coupon_discount,delivery_price_diff_discount,pos_store_manual_discount,maker_name,checker_name,checker_method").eq("work_date", workDate).limit(200),
+      db.from("shift_closings").select("branch_code,shift_type,staff_name,closed_by_name,status,cash_variance,created_at,order_count,gross_sales,net_sales_inc_vat,cash_pos_amount,qr_amount,kshop_app_amount,lineman_gross_amount,lineman_app_amount,grab_gross_amount,grab_gp_amount,grab_net_payout_amount,webapp_amount,opening_float_amount,drawer_total_cash_counted,cash_handover_to_next_shift,handover_status,handover_accepted_by_name,handover_accepted_at,handover_counted_drawer_cash,handover_ack_note,deposit_channel,seven_eleven_deposit_amount,seven_eleven_fee_thb,seven_eleven_slip_url,total_cash_for_eod_deposit,slip_image_urls,menu_slip_image_urls,app_screen_image_urls,handover_ack_photo_url,report_attachments_json,pos_promo_coupon_discount,delivery_price_diff_discount,pos_store_manual_discount,maker_name,checker_name,checker_method,full_day_pos_slip_urls,full_day_menu_slip_urls,full_day_audit_status,full_day_audit_result_json,full_day_audited_by_name,full_day_audited_at").eq("work_date", workDate).limit(200),
       db.from("daily_menu_sales_headers").select("branch_code,created_at").eq("work_date", workDate).limit(50),
       db.from("daily_equipment_calibrations").select("branch_code,grinder_dose_g,calibration_shots,espresso_time_sec,espresso_yield_g,syrup_random_target_g,syrup_measured_actual_g,photo_urls,notes").eq("work_date", workDate).limit(20),
       db.from("item_write_offs").select("id,branch_code,item_id,write_off_reason,qty_in_count_uom,photo_urls,reported_by_name,created_at,shift_type,total_loss_cost_thb").eq("work_date", workDate).limit(500),
@@ -493,12 +517,20 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
         sevenSlipUrl: text(row.seven_eleven_slip_url),
         eodDeposit: num(row.total_cash_for_eod_deposit),
         photos,
+        fullDayPosUrls: shift === "AFTERNOON" ? urls(row.full_day_pos_slip_urls) : [],
+        fullDayMenuUrls: shift === "AFTERNOON" ? urls(row.full_day_menu_slip_urls) : [],
+        fullDayAuditStatus: text(row.full_day_audit_status),
+        fullDayAuditResult: fullDayAuditOf(row.full_day_audit_result_json),
+        fullDayAuditedByName: text(row.full_day_audited_by_name),
+        fullDayAuditedAt: text(row.full_day_audited_at),
       }];
     });
     const shiftCards = await Promise.all(rawShiftCards.map(async (card) => ({
       ...card,
       photos: await Promise.all(card.photos.map(async (photo) => ({ ...photo, url: await signFnbOperationsPhoto(photo.url) }))),
       sevenSlipUrl: card.sevenSlipUrl ? await signFnbOperationsPhoto(card.sevenSlipUrl) : "",
+      fullDayPosUrls: await Promise.all((card.fullDayPosUrls || []).map((url) => signFnbOperationsPhoto(url))),
+      fullDayMenuUrls: await Promise.all((card.fullDayMenuUrls || []).map((url) => signFnbOperationsPhoto(url))),
     })));
     const focusWriteOffs = asRows(writeOffs.data).filter((row) => text(row.branch_code) === focus).map((row) => ({
       id: text(row.id),

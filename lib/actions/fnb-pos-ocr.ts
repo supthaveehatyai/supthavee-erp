@@ -2,30 +2,36 @@
 
 import { generateWithGeminiFallback, resolveGeminiApiKey } from "@/lib/ai/gemini-client";
 import { OCR_MODEL_CASCADE } from "@/lib/ai/ocr-quota";
+import { fnbOperationsStoragePath } from "@/lib/fnb/sign-operations-photo";
 import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
-import { requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
-import type { FnbActionResult, FnbPosFinancialSlip, FnbPosMenuSlipLine, FnbPosSlipExtract } from "@/types/fnb";
+import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
+import { createClient } from "@/lib/supabase/server-admin";
+import type { FnbActionResult, FnbFullDaySlipAudit, FnbPosFinancialSlip, FnbPosMenuSlipLine, FnbPosSlipExtract } from "@/types/fnb";
 
 const FINANCIAL_PROMPT = [
   "อ่านสลิปความร้อน Lucky Cup รายงานยอดขายตามช่วงเวลา หรือรายงานยอดขาย แล้วตอบ JSON เท่านั้น",
-  "คีย์: windowStart, windowEnd, isFullDayCumulative, orderCount, grossSales, discountTotal, promoCouponDiscount, deliveryPriceDiffDiscount, storeManualDiscount, cashAmount, thaiQrAmount, linemanAmount, grabfoodAmount, webAppAmount",
+  "คีย์: windowDateText, windowStart, windowEnd, isFullDayCumulative, orderCount, grossSales, discountTotal, promoCouponDiscount, deliveryPriceDiffDiscount, storeManualDiscount, cashAmount, thaiQrAmount, linemanAmount, grabfoodAmount, webAppAmount",
   "จับคู่ป้าย: 1. Cash=cashAmount, 2. THAI QR=thaiQrAmount, 3. LINEMAN=linemanAmount, 4. GRABFOOD=grabfoodAmount, 5. Web & App=webAppAmount",
   "จำนวนออเดอร์รวม=orderCount, ยอดขายรวม(หักบิลยกเลิก)=grossSales, ยอดรวมส่วนลดทั้งหมด=discountTotal",
   "ส่วนลดคูปองหรือโปรโมชั่นสมาชิก=promoCouponDiscount, ส่วนต่างราคาเดลิเวอรี=deliveryPriceDiffDiscount, ส่วนลดหน้าร้านอื่นๆ=storeManualDiscount",
-  "เวลาเริ่มต้น=windowStart, เวลาสิ้นสุด=windowEnd",
+  "เวลาเริ่มต้น=windowStart, เวลาสิ้นสุด=windowEnd, ข้อความช่วงเวลาบนหัวสลิป=windowDateText",
   "ตั้ง isFullDayCumulative=true เมื่อเวลาเริ่มต้นขึ้นต้นด้วย 00:00:00 หรือหัวสลิปคือรายงานยอดขายแบบสะสมทั้งวัน",
   "ไม่พบตัวเลขให้ใส่ 0 และข้อความว่าง",
 ].join("\n");
 
 const MENU_PROMPT = [
-  "อ่านสลิป Lucky Cup รายงานยอดขายสินค้าที่จัดกลุ่มตามสินค้าและหมวดหมู่ แล้วตอบ JSON เท่านั้น",
-  "รูปแบบ: { lines: [{ raw_menu_name, cup_size, qty_sold, sales_amount, pos_category_name }], totalQtyReported, totalAmountReported, isCategoryOnlyWarning }",
-  "cup_size เป็น R หรือ L หรือ SINGLE เท่านั้น ถ้าไม่มีไซส์ให้ใส่ SINGLE",
-  "ตัดเลขลำดับนำหน้าออก: 1.LUCKY สมูทตี้มัทฉะ -> LUCKY สมูทตี้มัทฉะ และ 28.0.5CF -> 0.5CF",
-  "ห้ามใส่แถวยอดรวมหมวด: ยอดรวม(LUCKY สมูทตี้), ยอดรวม(กาแฟนมเข้มข้น), ยอดรวม(ชาผลไม้รสสดชื่น), ยอดรวม(กาแฟคลาสสิก), ยอดรวม(无分类), ยอดรวม(ขนม Lucky), ยอดรวม(กาแฟผลไม้), ยอดรวม(ไม่มีส่วนผสมของกาแฟ), ยอดรวม(อื่นๆ), จำนวนสินค้ารวม, จำนวนท็อปปิ้งรวม, ยอดรวมสินค้า",
-  "เก็บเมนูที่อยู่ในหมวด 无分类 เช่น LUCKY พัฟครีมชีส และ LUCKY พัฟถั่วแดง เป็นรายการปกติ",
-  "ถ้าภาพเป็นรายงานจัดกลุ่มตามสินค้าแบบสรุปหมวดอย่างเดียว ไม่มีชื่อเครื่องดื่มรายตัว ให้ตั้ง isCategoryOnlyWarning=true และ lines เป็น []",
+  "อ่านสลิป Lucky Cup รายงานยอดขายสินค้า แล้วตอบ JSON เท่านั้น",
+  "หากถ่ายสลิปยาวต่อเนื่องหลายรูป ให้ดูเลขลำดับหน้าชื่อเมนู เช่น 1., 2., ... 36. ห้ามนับบรรทัดเลขลำดับเดียวกันซ้ำเด็ดขาด และให้ต่อชื่อที่ถูกตัดขึ้นบรรทัดใหม่เป็นชื่อเดียว",
+  "รูปแบบ: { windowDateText, isFullDaySlip, lines: [{ lineNo, rawMenuName, cupSize, qtySold, salesAmount, posCategoryName, isToppingAddon }], categorySubtotals: [{ categoryName, reportedQty, reportedAmount }], productQtyReported, toppingQtyReported, totalAmountReported, isCategoryOnlyWarning }",
+  "เรียง lines ตามเลขลำดับบนกระดาษ 1, 2, 3... rawMenuName คือชื่อเมนูที่ต่อบรรทัดแล้ว เช่น ชามิ้นต์กรีนแอปเปิ้ล หรือ มัทฉะสตรอเบอร์รี่มะพร้าว โดยตัดเลขลำดับนำหน้าออก",
+  "cupSize เป็น R, L, 16A หรือ SINGLE ตามคอลัมน์ขนาดแก้ว หากคอลัมน์ว่างและชื่อมี (L) หรือ ใหญ่พิเศษ ให้ใส่ L หากมี (ร้อน) ให้ใส่ 16A หากว่างทั่วไปให้ใส่ \"\"",
+  "posCategoryName อ่านจากบรรทัด ยอดรวม(...) ที่ปิดท้ายกลุ่มนั้น เช่น LUCKY สมูทตี้, ชาผลไม้รสสดชื่น, กาแฟคลาสสิก, ของสะสม Lucky, 无分类, ขนม Lucky, กาแฟรสผลไม้, ไม่มีส่วนผสมของกาแฟ, กาแฟนมเข้มข้น, อื่นๆ",
+  "รายการที่อยู่ใต้บรรทัด ยอดรวม(...) สุดท้ายก่อนเส้นประท้ายสลิป เช่น 36.CJ ให้ตั้ง isToppingAddon=true และ posCategoryName เป็น ท็อปปิ้งท้ายสลิป",
+  "categorySubtotals มาจากบรรทัด ยอดรวม(...) ทุกหมวด ห้ามใส่บรรทัดยอดรวมลงใน lines",
+  "ท้ายสลิปแยก 3 ค่า: productQtyReported คือจำนวนสินค้ารวม, toppingQtyReported คือจำนวนท็อปปิ้งรวม, totalAmountReported คือยอดรวมสินค้า",
+  "ตั้ง isFullDaySlip=true เมื่อหัวสลิปเริ่มตั้งแต่ 00:00",
+  "ถ้าภาพเป็นรายงานสรุปหมวดอย่างเดียวไม่มีชื่อเครื่องดื่มรายตัว ให้ตั้ง isCategoryOnlyWarning=true และ lines เป็น []",
 ].join("\n");
 
 function emptyExtract(slipKind: "FINANCIAL_SUMMARY" | "MENU_SALES"): FnbPosSlipExtract {
@@ -35,6 +41,11 @@ function emptyExtract(slipKind: "FINANCIAL_SUMMARY" | "MENU_SALES"): FnbPosSlipE
     lines: [],
     totalQtyReported: 0,
     totalAmountReported: 0,
+    productQtyReported: 0,
+    toppingQtyReported: 0,
+    categorySubtotals: [],
+    windowDateText: "",
+    isFullDaySlip: false,
     isCategoryOnlyWarning: false,
   };
 }
@@ -65,14 +76,72 @@ function isSubtotalRow(name: string): boolean {
 
 function cupSizeOf(value: string, name: string): string {
   const size = value.trim().toUpperCase();
-  if (size === "R" || size === "L" || size === "SINGLE" || size === "16A" || size === "-") return size === "-" ? "SINGLE" : size;
-  if (name.includes("(L)") || name.includes(" ใหญ่")) return "L";
+  if (size === "R" || size === "L" || size === "16A" || size === "SINGLE") return size;
+  if (name.includes("(L)") || name.includes("ใหญ่พิเศษ")) return "L";
+  if (name.includes("(ร้อน)")) return "16A";
   if (name.includes("(R)")) return "R";
-  return "SINGLE";
+  return "";
 }
 
-function normalizeName(value: string): string {
-  return value.toLowerCase().replace(/\s+/g, "");
+function foldName(value: string, dropLucky: boolean): string {
+  let name = value.normalize("NFKC").toLowerCase();
+  const swaps: [string, string][] = [
+    ["ทิรามิสุ", "ทีรามิสุ"],
+    ["ช็อคโกแลต", "ช็อกโกแลต"],
+    ["ช๊อกโกแลต", "ช็อกโกแลต"],
+    ["สตรอว์เบอร์รี่", "สตรอเบอร์รี่"],
+    ["สตรอว์เบอรี่", "สตรอเบอร์รี่"],
+    ["สตรอเบอรี่", "สตรอเบอร์รี่"],
+    ["แอปเปิ้ล", "แอปเปิล"],
+  ];
+  for (const [from, to] of swaps) name = name.split(from).join(to);
+  if (dropLucky) name = name.replace(/lucky/g, "");
+  return name.replace(/[\s()（）[\].,·・\-_/'"]/g, "");
+}
+
+function pieceCategory(name: string, topping: boolean): boolean {
+  return topping || /ขนม|ไอศกรีม|ของสะสม|ท็อปปิ้ง|无分类/.test(name);
+}
+
+function wantedSize(line: FnbPosMenuSlipLine): string {
+  if (line.cupSize === "R" || line.cupSize === "L" || line.cupSize === "16A" || line.cupSize === "SINGLE") return line.cupSize;
+  return pieceCategory(line.posCategoryName, line.isToppingAddon === true) ? "SINGLE" : "R";
+}
+
+function dice(left: string, right: string): number {
+  if (!left || !right) return 0;
+  if (left === right) return 1;
+  const grams = (value: string) => {
+    const chars = [...value];
+    if (chars.length < 2) return chars;
+    return chars.slice(0, -1).map((char, index) => char + chars[index + 1]);
+  };
+  const a = grams(left);
+  const b = grams(right);
+  const bag = new Map<string, number>();
+  for (const gram of b) bag.set(gram, (bag.get(gram) || 0) + 1);
+  let overlap = 0;
+  for (const gram of a) {
+    const count = bag.get(gram) || 0;
+    if (count <= 0) continue;
+    overlap += 1;
+    bag.set(gram, count - 1);
+  }
+  return (2 * overlap) / (a.length + b.length);
+}
+
+async function geminiApiKey(): Promise<string> {
+  const fromEnv = (resolveGeminiApiKey() || process.env.GOOGLE_GENERATIVE_AI_API_KEY || "").trim();
+  if (fromEnv) return fromEnv;
+  const admin = createClient();
+  const { data } = await admin.from("system_settings").select("*").eq("id", 1).maybeSingle();
+  const record = data as unknown as Record<string, unknown> | null;
+  if (!record) return "";
+  for (const [key, value] of Object.entries(record)) {
+    if (!/gemini|generative/i.test(key)) continue;
+    if (typeof value === "string" && value.trim().length > 20) return value.trim();
+  }
+  return "";
 }
 
 async function imagePart(url: string): Promise<{ inlineData: { mimeType: string; data: string } } | null> {
@@ -80,6 +149,14 @@ async function imagePart(url: string): Promise<{ inlineData: { mimeType: string;
     const match = url.match(/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i);
     if (!match?.[1] || !match[2]) return null;
     return { inlineData: { mimeType: match[1], data: match[2].replace(/\s/g, "") } };
+  }
+  const path = fnbOperationsStoragePath(url);
+  if (path) {
+    const downloaded = await createClient().storage.from("fnb_operations").download(path);
+    if (!downloaded.error && downloaded.data) {
+      const mime = downloaded.data.type || "image/jpeg";
+      return { inlineData: { mimeType: mime.split(";")[0] || "image/jpeg", data: Buffer.from(await downloaded.data.arrayBuffer()).toString("base64") } };
+    }
   }
   let parsed: URL;
   try {
@@ -94,23 +171,188 @@ async function imagePart(url: string): Promise<{ inlineData: { mimeType: string;
   return { inlineData: { mimeType: mime, data: Buffer.from(await response.arrayBuffer()).toString("base64") } };
 }
 
+function lineView(line: FnbPosMenuSlipLine, hit: { menuId: string | null; itemId: string | null; code: string; name: string; size: string; category: string }, tier: "EXACT" | "ALIAS" | "FUZZY" | "UNMAPPED"): FnbPosMenuSlipLine {
+  return {
+    ...line,
+    menuId: hit.menuId,
+    itemId: hit.itemId,
+    linkedItemId: hit.itemId,
+    matchedCode: hit.code,
+    matchedName: hit.name,
+    matchedSize: hit.size,
+    matchedCategoryCode: hit.category,
+    matchTier: tier,
+    isNewMenu: tier === "UNMAPPED",
+  };
+}
+
 async function matchMenus(branchCode: string, lines: FnbPosMenuSlipLine[]): Promise<FnbPosMenuSlipLine[]> {
   if (!branchCode || lines.length === 0) return lines;
-  const branch = await schemaAdmin().schema("fnb").from("branches").select("brand_code").eq("branch_code", branchCode).limit(1);
+  const db = schemaAdmin().schema("fnb");
+  const branch = await db.from("branches").select("brand_code").eq("branch_code", branchCode).limit(1);
   const brand = text(asRows(branch.data)[0]?.brand_code);
   if (!brand) return lines;
-  const listed = await schemaAdmin().schema("fnb").from("menus").select("id,menu_name_th,pos_menu_name,pos_aliases,cup_size,is_active").eq("brand_code", brand).eq("is_active", true).limit(800);
-  const catalog = asRows(listed.data);
+  const [aliases, menus, items] = await Promise.all([
+    db.from("pos_menu_aliases").select("normalized_key,cup_size,menu_id,item_id,pos_cat_code").eq("brand_code", brand).limit(2000),
+    db.from("menus").select("id,menu_code,menu_name_th,pos_menu_name,cup_size,pos_cat_code,retail_price,linked_item_id,is_active,is_provisional_hidden").eq("brand_code", brand).eq("is_active", true).limit(800),
+    db.from("items").select("id,short_code,name_th,item_category").eq("brand_scope", brand).eq("is_active", true).limit(800),
+  ]);
+  const catalog = asRows(menus.data).filter((row) => row.is_provisional_hidden !== true);
+  const goods = asRows(items.data);
+  const remembered = asRows(aliases.data);
   return lines.map((line) => {
-    const key = normalizeName(line.rawMenuName);
-    const hit = catalog.find((row) => {
-      const aliases = Array.isArray(row.pos_aliases) ? row.pos_aliases.map((alias) => text(alias)) : [];
-      const sameName = normalizeName(text(row.menu_name_th)) === key || normalizeName(text(row.pos_menu_name)) === key || aliases.includes(line.rawMenuName);
-      return sameName && (!text(row.cup_size) || text(row.cup_size) === line.cupSize || text(row.cup_size) === "SINGLE");
-    }) ?? catalog.find((row) => normalizeName(text(row.menu_name_th)) === key || normalizeName(text(row.pos_menu_name)) === key);
-    if (!hit) return { ...line, menuId: null, matchedName: "", isNewMenu: true };
-    return { ...line, menuId: text(hit.id), matchedName: text(hit.menu_name_th), isNewMenu: false };
+    const key = foldName(line.rawMenuName, false);
+    const loose = foldName(line.rawMenuName, true);
+    const size = wantedSize(line);
+    const alias = remembered.find((row) => {
+      const saved = foldName(text(row.normalized_key), false);
+      const savedLoose = foldName(text(row.normalized_key), true);
+      const same = saved === key || savedLoose === loose;
+      const savedSize = text(row.cup_size).toUpperCase();
+      return same && (!savedSize || savedSize === size || savedSize === line.cupSize);
+    });
+    const byId = (id: string) => catalog.find((row) => text(row.id) === id);
+    if (alias) {
+      const menu = byId(text(alias.menu_id));
+      const item = goods.find((row) => text(row.id) === text(alias.item_id));
+      return lineView(line, {
+        menuId: text(menu?.id) || null,
+        itemId: text(menu?.linked_item_id) || text(item?.id) || null,
+        code: text(menu?.menu_code) || text(item?.short_code),
+        name: text(menu?.menu_name_th) || text(item?.name_th) || line.rawMenuName,
+        size: text(menu?.cup_size) || size,
+        category: text(menu?.pos_cat_code) || text(alias.pos_cat_code),
+      }, "ALIAS");
+    }
+    const exact = catalog.find((row) => {
+      const names = [foldName(text(row.menu_name_th), false), foldName(text(row.pos_menu_name), false)];
+      const looseNames = [foldName(text(row.menu_name_th), true), foldName(text(row.pos_menu_name), true)];
+      const same = names.includes(key) || looseNames.includes(loose);
+      return same && text(row.cup_size).toUpperCase() === size;
+    });
+    if (exact) {
+      return lineView(line, {
+        menuId: text(exact.id),
+        itemId: text(exact.linked_item_id) || null,
+        code: text(exact.menu_code),
+        name: text(exact.menu_name_th),
+        size: text(exact.cup_size),
+        category: text(exact.pos_cat_code),
+      }, "EXACT");
+    }
+    const itemExact = goods.find((row) => foldName(text(row.name_th), false) === key || foldName(text(row.short_code), false) === key);
+    if (itemExact && size === "SINGLE") {
+      return lineView(line, { menuId: null, itemId: text(itemExact.id), code: text(itemExact.short_code), name: text(itemExact.name_th), size: "SINGLE", category: text(itemExact.item_category) }, "EXACT");
+    }
+    let best: { row: Record<string, unknown>; score: number } | null = null;
+    for (const row of catalog) {
+      const names = [foldName(text(row.menu_name_th), true), foldName(text(row.pos_menu_name), true)].filter(Boolean);
+      const base = Math.max(...names.map((name) => dice(loose, name)), 0);
+      const sizeBonus = text(row.cup_size).toUpperCase() === size ? 0.05 : 0;
+      const categoryBonus = line.posCategoryName && foldName(text(row.pos_cat_code), true).includes(foldName(line.posCategoryName, true).slice(0, 4)) ? 0.04 : 0;
+      const score = Math.min(1, base + sizeBonus + categoryBonus);
+      if (!best || score > best.score) best = { row, score };
+    }
+    if (best && best.score >= 0.72) {
+      return lineView(line, {
+        menuId: text(best.row.id),
+        itemId: text(best.row.linked_item_id) || null,
+        code: text(best.row.menu_code),
+        name: text(best.row.menu_name_th),
+        size: text(best.row.cup_size),
+        category: text(best.row.pos_cat_code),
+      }, "FUZZY");
+    }
+    return lineView(line, { menuId: null, itemId: null, code: "", name: "", size: "", category: "" }, "UNMAPPED");
   });
+}
+
+async function readSlip(input: { imageUrls: string[]; slipKind: "FINANCIAL_SUMMARY" | "MENU_SALES"; branchCode?: string }): Promise<FnbPosSlipExtract> {
+  const blank = emptyExtract(input.slipKind);
+  const apiKey = await geminiApiKey();
+  if (!apiKey) throw new Error("ยังไม่ได้ตั้งค่า Gemini");
+  const images = (await Promise.all(input.imageUrls.filter(Boolean).slice(0, 6).map((url) => imagePart(url)))).filter((part) => part !== null);
+  if (images.length === 0) throw new Error("ไม่พบรูปสลิปที่อ่านได้");
+  const generated = await generateWithGeminiFallback({
+    apiKey,
+    preferredModel: "gemini-3.7-flash",
+    modelCascade: [...OCR_MODEL_CASCADE],
+    parts: [{ text: input.slipKind === "MENU_SALES" ? MENU_PROMPT : FINANCIAL_PROMPT }, ...images],
+  });
+  const body = jsonObject(generated.text);
+  const windowDateText = text(body.windowDateText) || text(body.windowStart);
+  const fullDay = body.isFullDaySlip === true || body.isFullDayCumulative === true || windowDateText.includes("00:00");
+  if (input.slipKind === "FINANCIAL_SUMMARY") {
+    const windowStart = text(body.windowStart);
+    const financial: FnbPosFinancialSlip = {
+      windowStart,
+      windowEnd: text(body.windowEnd),
+      isFullDayCumulative: fullDay || windowStart.startsWith("00:00"),
+      orderCount: num(body.orderCount),
+      grossSales: num(body.grossSales),
+      discountTotal: num(body.discountTotal),
+      promoCouponDiscount: num(body.promoCouponDiscount),
+      deliveryPriceDiffDiscount: num(body.deliveryPriceDiffDiscount),
+      storeManualDiscount: num(body.storeManualDiscount),
+      cashAmount: num(body.cashAmount),
+      thaiQrAmount: num(body.thaiQrAmount),
+      linemanAmount: num(body.linemanAmount),
+      grabfoodAmount: num(body.grabfoodAmount),
+      webAppAmount: num(body.webAppAmount),
+    };
+    return { ...blank, financial, windowDateText, isFullDaySlip: financial.isFullDayCumulative };
+  }
+  const warning = body.isCategoryOnlyWarning === true;
+  const seen = new Set<number>();
+  const rawLines = Array.isArray(body.lines) ? body.lines : [];
+  const lines: FnbPosMenuSlipLine[] = warning ? [] : rawLines.flatMap((item, index) => {
+    const row = item && typeof item === "object" ? item as Record<string, unknown> : {};
+    const lineNo = Math.round(num(row.lineNo)) || index + 1;
+    if (seen.has(lineNo)) return [];
+    seen.add(lineNo);
+    const name = stripLineNo(text(row.rawMenuName) || text(row.raw_menu_name));
+    if (!name || isSubtotalRow(name)) return [];
+    const qty = Math.max(0, Math.round(num(row.qtySold ?? row.qty_sold)));
+    if (qty <= 0) return [];
+    return [{
+      lineNo,
+      rawMenuName: name,
+      cupSize: cupSizeOf(text(row.cupSize) || text(row.cup_size), name),
+      qtySold: qty,
+      salesAmount: num(row.salesAmount ?? row.sales_amount),
+      posCategoryName: text(row.posCategoryName) || text(row.pos_category_name),
+      menuId: null,
+      itemId: null,
+      linkedItemId: null,
+      matchedCode: "",
+      matchedName: "",
+      matchedSize: "",
+      matchedCategoryCode: "",
+      matchTier: "UNMAPPED" as const,
+      isToppingAddon: row.isToppingAddon === true,
+      isNewMenu: true,
+    }];
+  }).sort((left, right) => (left.lineNo || 0) - (right.lineNo || 0));
+  const subtotals = Array.isArray(body.categorySubtotals) ? body.categorySubtotals.flatMap((item) => {
+    const row = item && typeof item === "object" ? item as Record<string, unknown> : {};
+    const categoryName = text(row.categoryName);
+    if (!categoryName) return [];
+    return [{ categoryName, reportedQty: num(row.reportedQty), reportedAmount: num(row.reportedAmount) }];
+  }) : [];
+  const matched = await matchMenus(input.branchCode || "", lines);
+  const productQty = num(body.productQtyReported) || num(body.totalQtyReported);
+  return {
+    ...blank,
+    lines: matched,
+    totalQtyReported: productQty,
+    totalAmountReported: num(body.totalAmountReported),
+    productQtyReported: productQty,
+    toppingQtyReported: num(body.toppingQtyReported),
+    categorySubtotals: subtotals,
+    windowDateText,
+    isFullDaySlip: fullDay,
+    isCategoryOnlyWarning: warning,
+  };
 }
 
 export async function uploadFnbPosSlipAction(formData: FormData): Promise<FnbActionResult<{ url: string }>> {
@@ -142,61 +384,7 @@ export async function extractFnbPosSlipOcrAction(input: {
   try {
     const gate = await requireFnbStoreOperationAccess(input.branchCode);
     if (!gate.ok) return result(blank, gate.error);
-    const apiKey = resolveGeminiApiKey();
-    if (!apiKey) return result(blank, "ยังไม่ได้ตั้งค่า Gemini");
-    const images = (await Promise.all(input.imageUrls.filter(Boolean).slice(0, 4).map((url) => imagePart(url)))).filter((part) => part !== null);
-    if (images.length === 0) return result(blank, "ไม่พบรูปสลิปที่อ่านได้");
-    const generated = await generateWithGeminiFallback({
-      apiKey,
-      preferredModel: "gemini-3.7-flash",
-      modelCascade: [...OCR_MODEL_CASCADE],
-      parts: [{ text: input.slipKind === "MENU_SALES" ? MENU_PROMPT : FINANCIAL_PROMPT }, ...images],
-    });
-    const body = jsonObject(generated.text);
-    if (input.slipKind === "FINANCIAL_SUMMARY") {
-      const windowStart = text(body.windowStart);
-      const financial: FnbPosFinancialSlip = {
-        windowStart,
-        windowEnd: text(body.windowEnd),
-        isFullDayCumulative: body.isFullDayCumulative === true || windowStart.startsWith("00:00:00"),
-        orderCount: num(body.orderCount),
-        grossSales: num(body.grossSales),
-        discountTotal: num(body.discountTotal),
-        promoCouponDiscount: num(body.promoCouponDiscount),
-        deliveryPriceDiffDiscount: num(body.deliveryPriceDiffDiscount),
-        storeManualDiscount: num(body.storeManualDiscount),
-        cashAmount: num(body.cashAmount),
-        thaiQrAmount: num(body.thaiQrAmount),
-        linemanAmount: num(body.linemanAmount),
-        grabfoodAmount: num(body.grabfoodAmount),
-        webAppAmount: num(body.webAppAmount),
-      };
-      return result({ ...blank, financial });
-    }
-    const warning = body.isCategoryOnlyWarning === true;
-    const rawLines = Array.isArray(body.lines) ? body.lines : [];
-    const lines: FnbPosMenuSlipLine[] = warning ? [] : rawLines.map((item) => {
-      const row = item && typeof item === "object" ? item as Record<string, unknown> : {};
-      const name = stripLineNo(text(row.raw_menu_name));
-      return {
-        rawMenuName: name,
-        cupSize: cupSizeOf(text(row.cup_size), name),
-        qtySold: Math.max(0, Math.round(num(row.qty_sold))),
-        salesAmount: num(row.sales_amount),
-        posCategoryName: text(row.pos_category_name),
-        menuId: null,
-        matchedName: "",
-        isNewMenu: true,
-      };
-    }).filter((line) => line.rawMenuName && line.qtySold > 0 && !isSubtotalRow(line.rawMenuName));
-    const matched = await matchMenus(input.branchCode || "", lines);
-    return result({
-      ...blank,
-      lines: matched,
-      totalQtyReported: num(body.totalQtyReported),
-      totalAmountReported: num(body.totalAmountReported),
-      isCategoryOnlyWarning: warning,
-    });
+    return result(await readSlip(input));
   } catch (error) {
     return caught(blank, error, "อ่านสลิป POS ไม่สำเร็จ");
   }
@@ -219,5 +407,202 @@ export async function listBranchMenusForSalesAction(branchCode: string): Promise
     })));
   } catch (error) {
     return caught([], error, "อ่านเมนูไม่สำเร็จ");
+  }
+}
+
+export async function rememberPosSlipAliasAction(input: { brand: string; branchCode: string; slipRawText: string; cupSize: string; posCatCode: string; menuId?: string; itemId?: string; unitPrice?: number }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result({ ok: false }, access.error);
+    const slip = input.slipRawText.trim();
+    if (slip.length < 2) return result({ ok: false }, "ชื่อบนสลิปสั้นเกินไป");
+    const db = schemaAdmin().schema("fnb");
+    const key = foldName(slip, false);
+    const size = input.cupSize || "";
+    const payload = {
+      brand_code: input.brand,
+      branch_code: input.branchCode,
+      slip_raw_text: slip,
+      normalized_key: key,
+      cup_size: size,
+      pos_cat_code: input.posCatCode || "",
+      target_type: input.itemId && !input.menuId ? "ITEM" : "MENU",
+      menu_id: input.menuId || null,
+      item_id: input.itemId || null,
+      unit_price: input.unitPrice ?? null,
+      created_by: access.userId,
+      updated_at: new Date().toISOString(),
+    };
+    const existing = await db.from("pos_menu_aliases").select("id").eq("brand_code", input.brand).eq("normalized_key", key).eq("cup_size", size).limit(1);
+    if (existing.error) return result({ ok: false }, existing.error.message || "จำชื่อสลิปไม่สำเร็จ");
+    const current = asRows(existing.data)[0];
+    const saved = current
+      ? await db.from("pos_menu_aliases").update(payload).eq("id", text(current.id))
+      : await db.from("pos_menu_aliases").insert(payload);
+    if (saved.error) return result({ ok: false }, saved.error.message || "จำชื่อสลิปไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "จำชื่อสลิปไม่สำเร็จ");
+  }
+}
+
+export async function quickCreateMenuFromSlipLineAction(input: { brand: string; branchCode: string; rawMenuName: string; cupSize: string; posCategoryName: string; qtySold: number; salesAmount: number }): Promise<FnbActionResult<{ menuId: string; menuCode: string; menuName: string }>> {
+  const blank = { menuId: "", menuCode: "", menuName: "" };
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result(blank, access.error);
+    const name = stripLineNo(input.rawMenuName).trim();
+    if (name.length < 2) return result(blank, "ชื่อเมนูบนสลิปสั้นเกินไป");
+    const db = schemaAdmin().schema("fnb");
+    const categories = await db.from("pos_slip_categories").select("pos_cat_code,display_name_th,slip_header_text").eq("brand_code", input.brand).eq("is_active", true).limit(40);
+    const category = asRows(categories.data).find((row) => {
+      const blob = `${text(row.display_name_th)} ${text(row.slip_header_text)}`;
+      return blob.includes(input.posCategoryName) || input.posCategoryName.includes(text(row.display_name_th));
+    });
+    const size = input.cupSize === "L" || input.cupSize === "16A" || input.cupSize === "SINGLE" || input.cupSize === "R" ? input.cupSize : (pieceCategory(input.posCategoryName, false) ? "SINGLE" : "R");
+    const price = input.qtySold > 0 ? Math.round((input.salesAmount / input.qtySold) * 100) / 100 : 0;
+    const slug = foldName(name, true).replace(/[^a-z0-9]/g, "").slice(0, 10).toUpperCase() || "SLIP";
+    const menuCode = `${input.brand === "CHATORN" ? "CT" : "LC"}-${slug}-${size}-${Date.now().toString().slice(-4)}`.slice(0, 40);
+    const menuId = crypto.randomUUID();
+    const created = await db.from("menus").insert({
+      id: menuId,
+      brand_code: input.brand,
+      menu_code: menuCode,
+      menu_name_th: name,
+      pos_menu_name: name,
+      cup_size: size,
+      temperature: size === "16A" ? "HOT" : "ICED",
+      retail_price: price,
+      pos_cat_code: text(category?.pos_cat_code) || null,
+      menu_category: text(category?.display_name_th) || input.posCategoryName || null,
+      is_active: true,
+      is_bom_pending: true,
+      is_auto_discovered: true,
+      created_by_name: access.displayActorName,
+    });
+    if (created.error) return result(blank, created.error.message || "สร้างเมนูจากสลิปไม่สำเร็จ");
+    const proposalId = crypto.randomUUID();
+    await db.from("store_menu_proposals").insert({
+      id: proposalId,
+      brand_code: input.brand,
+      branch_code: input.branchCode,
+      proposal_type: "NEW_MENU",
+      target_menu_id: menuId,
+      menu_code: menuCode,
+      menu_name_th: name,
+      pos_cat_code: text(category?.pos_cat_code) || null,
+      menu_category: text(category?.display_name_th) || input.posCategoryName || null,
+      cup_size: size,
+      temperature: size === "16A" ? "HOT" : "ICED",
+      retail_price: price,
+      proposed_bom_json: [],
+      change_reason: "สร้างจากบรรทัดสลิป POS ที่ยังไม่มีในสมุดเมนู",
+      requested_by_user_id: access.userId,
+      requested_by_name: access.displayActorName,
+      status: access.ctx.isSuperAdmin ? "PENDING_EXEC" : "PENDING_MANAGER",
+    });
+    await rememberPosSlipAliasAction({
+      brand: input.brand,
+      branchCode: input.branchCode,
+      slipRawText: name,
+      cupSize: size,
+      posCatCode: text(category?.pos_cat_code),
+      menuId,
+      unitPrice: price,
+    });
+    return result({ menuId, menuCode, menuName: name });
+  } catch (error) {
+    return caught(blank, error, "สร้างเมนูจากสลิปไม่สำเร็จ");
+  }
+}
+
+function moneyDiff(left: number, right: number): number {
+  return Math.round((left - right) * 100) / 100;
+}
+
+function blankAudit(name: string): FnbFullDaySlipAudit {
+  return { status: "MISMATCH_FOUND", netSalesDiff: 0, channelDiffs: { cash: 0, qr: 0, lineman: 0, grab: 0, webapp: 0 }, productQtyDiff: 0, menuDiscrepancies: [], auditedByName: name, auditedAt: new Date().toISOString(), note: "" };
+}
+
+export async function runFullDaySlipAuditSpotCheckAction(input: { branchCode: string; workDate: string }): Promise<FnbActionResult<FnbFullDaySlipAudit>> {
+  const blank = blankAudit("");
+  try {
+    const ctx = await requireAnyFnbModule(["all_branch_analytics", "tax_accounting_reports", "store_portal"]);
+    const allowed = ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbModulePermissions.all_branch_analytics || ctx.fnbModulePermissions.tax_accounting_reports;
+    if (!allowed) return result(blank, "เฉพาะผู้บริหารหรือทีมตรวจสอบสุ่มตรวจสลิปรวมทั้งวันได้");
+    const db = schemaAdmin().schema("fnb");
+    const closings = await db.from("shift_closings").select("id,shift_type,net_sales_inc_vat,cash_pos_amount,qr_amount,lineman_gross_amount,grab_gross_amount,webapp_amount,full_day_pos_slip_urls,full_day_menu_slip_urls").eq("branch_code", input.branchCode).eq("work_date", input.workDate).limit(4);
+    const rows = asRows(closings.data);
+    const morning = rows.find((row) => text(row.shift_type) === "MORNING");
+    const afternoon = rows.find((row) => text(row.shift_type) === "AFTERNOON");
+    if (!afternoon) return result(blank, "ยังไม่พบยอดปิดกะบ่ายของวันนี้");
+    const posUrls = Array.isArray(afternoon.full_day_pos_slip_urls) ? afternoon.full_day_pos_slip_urls.map((item) => text(item)).filter(Boolean) : [];
+    const menuUrls = Array.isArray(afternoon.full_day_menu_slip_urls) ? afternoon.full_day_menu_slip_urls.map((item) => text(item)).filter(Boolean) : [];
+    if (posUrls.length === 0 && menuUrls.length === 0) return result(blank, "สาขายังไม่ได้แนบสลิปรวมทั้งวัน");
+    const actorName = ctx.displayActorName || "ผู้ตรวจสอบ";
+    const sales = await db.from("shift_menu_sales").select("shift_type,raw_menu_name,cup_size,qty_sold,pos_category_name").eq("branch_code", input.branchCode).eq("work_date", input.workDate).limit(2000);
+    const posted = asRows(sales.data).filter((row) => text(row.shift_type) === "MORNING" || text(row.shift_type) === "AFTERNOON");
+    const financial = posUrls.length > 0 ? await readSlip({ imageUrls: posUrls, slipKind: "FINANCIAL_SUMMARY", branchCode: input.branchCode }) : null;
+    const menus = menuUrls.length > 0 ? await readSlip({ imageUrls: menuUrls, slipKind: "MENU_SALES", branchCode: input.branchCode }) : null;
+    const slipNet = financial ? num(financial.financial?.cashAmount) + num(financial.financial?.thaiQrAmount) + num(financial.financial?.linemanAmount) + num(financial.financial?.grabfoodAmount) + num(financial.financial?.webAppAmount) : 0;
+    const postedNet = num(morning?.net_sales_inc_vat) + num(afternoon.net_sales_inc_vat);
+    const channelDiffs = {
+      cash: moneyDiff(num(financial?.financial?.cashAmount), num(morning?.cash_pos_amount) + num(afternoon.cash_pos_amount)),
+      qr: moneyDiff(num(financial?.financial?.thaiQrAmount), num(morning?.qr_amount) + num(afternoon.qr_amount)),
+      lineman: moneyDiff(num(financial?.financial?.linemanAmount), num(morning?.lineman_gross_amount) + num(afternoon.lineman_gross_amount)),
+      grab: moneyDiff(num(financial?.financial?.grabfoodAmount), num(morning?.grab_gross_amount) + num(afternoon.grab_gross_amount)),
+      webapp: moneyDiff(num(financial?.financial?.webAppAmount), num(morning?.webapp_amount) + num(afternoon.webapp_amount)),
+    };
+    const postedQty = posted.reduce((sum, row) => sum + num(row.qty_sold), 0);
+    const productQtyDiff = menus ? Math.round(num(menus.productQtyReported) - postedQty) : 0;
+    const postedByKey = new Map<string, { name: string; size: string; qty: number }>();
+    for (const row of posted) {
+      const size = text(row.cup_size) || "R";
+      const key = `${foldName(text(row.raw_menu_name), true)}|${size}`;
+      const current = postedByKey.get(key) || { name: text(row.raw_menu_name), size, qty: 0 };
+      current.qty += num(row.qty_sold);
+      postedByKey.set(key, current);
+    }
+    const slipByKey = new Map<string, { name: string; size: string; qty: number }>();
+    for (const line of menus?.lines || []) {
+      if (line.isToppingAddon) continue;
+      const size = line.cupSize || wantedSize(line);
+      const key = `${foldName(line.rawMenuName, true)}|${size}`;
+      const current = slipByKey.get(key) || { name: line.matchedName || line.rawMenuName, size, qty: 0 };
+      current.qty += line.qtySold;
+      slipByKey.set(key, current);
+    }
+    const keys = new Set([...postedByKey.keys(), ...slipByKey.keys()]);
+    const menuDiscrepancies = [...keys].flatMap((key) => {
+      const slip = slipByKey.get(key);
+      const postedLine = postedByKey.get(key);
+      const diff = (slip?.qty || 0) - (postedLine?.qty || 0);
+      if (diff === 0) return [];
+      return [{ name: slip?.name || postedLine?.name || key, size: slip?.size || postedLine?.size || "", fullDaySlipQty: slip?.qty || 0, morningPlusAfternoonQty: postedLine?.qty || 0, diff }];
+    });
+    const netSalesDiff = financial ? moneyDiff(slipNet || num(financial.financial?.grossSales) - num(financial.financial?.discountTotal), postedNet) : 0;
+    const channelsClean = !financial || Object.values(channelDiffs).every((value) => Math.abs(value) < 0.5);
+    const status = Math.abs(netSalesDiff) < 0.5 && channelsClean && productQtyDiff === 0 && menuDiscrepancies.length === 0 ? "PASSED_EXACT" as const : "MISMATCH_FOUND" as const;
+    const audit: FnbFullDaySlipAudit = {
+      status,
+      netSalesDiff,
+      channelDiffs: financial ? channelDiffs : { cash: 0, qr: 0, lineman: 0, grab: 0, webapp: 0 },
+      productQtyDiff,
+      menuDiscrepancies,
+      auditedByName: actorName,
+      auditedAt: new Date().toISOString(),
+      note: [posUrls.length === 0 ? "ยังไม่มีรูปสลิปสรุปยอดเงินทั้งวัน" : "", menuUrls.length === 0 ? "ยังไม่มีรูปสลิปรายเมนูทั้งวัน" : ""].filter(Boolean).join(" · "),
+    };
+    const marked = await db.from("shift_closings").update({
+      full_day_audit_status: status,
+      full_day_audit_result_json: audit,
+      full_day_audited_by_user_id: ctx.userId,
+      full_day_audited_by_name: actorName,
+      full_day_audited_at: audit.auditedAt,
+    }).eq("id", text(afternoon.id));
+    if (marked.error) return result(audit, marked.error.message || "บันทึกผลสุ่มตรวจไม่สำเร็จ");
+    return result(audit);
+  } catch (error) {
+    return caught(blank, error, "สุ่มตรวจสลิปรวมทั้งวันไม่สำเร็จ");
   }
 }

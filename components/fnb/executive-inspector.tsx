@@ -10,10 +10,11 @@ import { VoidBarBatchButton } from "@/components/fnb/void-bar-batch-modal";
 import { mistakeLabel } from "@/components/fnb/shift-incident-block";
 import { EodWasteBreakdown } from "@/components/fnb/eod-waste-breakdown";
 import { getExecutiveInspectorAction } from "@/lib/actions/fnb-audit";
+import { runFullDaySlipAuditSpotCheckAction } from "@/lib/actions/fnb-pos-ocr";
 import { drawerCustody } from "@/lib/utils/fnb-cash";
 import { swapShiftCrewSeatAction } from "@/lib/actions/fnb-live-sync";
 import { bangkokHour } from "@/lib/fnb/stage-progress";
-import type { FnbBrandCode, FnbInspectorDetail, FnbInspectorMatrixRow, FnbInspectorShiftCard, FnbSopStageInstance } from "@/types/fnb";
+import type { FnbBrandCode, FnbFullDaySlipAudit, FnbInspectorDetail, FnbInspectorMatrixRow, FnbInspectorShiftCard, FnbSopStageInstance } from "@/types/fnb";
 
 function hm(iso: string | null): string {
   if (!iso) return "";
@@ -70,6 +71,55 @@ function ZoomThumbs({ photos }: { photos: { url: string; caption: string; staff?
         </div>
       ) : null}
     </>
+  );
+}
+
+function FullDayAuditDesk(props: { branch: string; workDate: string; afternoon: FnbInspectorShiftCard | null; menus: { shift: string; name: string; size: string; qty: number }[]; onSaved: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [audit, setAudit] = useState<FnbFullDaySlipAudit | null>(props.afternoon?.fullDayAuditResult || null);
+  const saved = audit || props.afternoon?.fullDayAuditResult || null;
+  const combined = new Map<string, { name: string; size: string; qty: number }>();
+  for (const row of props.menus) {
+    const key = `${row.name}|${row.size}`;
+    const current = combined.get(key) || { name: row.name, size: row.size, qty: 0 };
+    current.qty += row.qty;
+    combined.set(key, current);
+  }
+  const pos = props.afternoon?.fullDayPosUrls || [];
+  const menuPhotos = props.afternoon?.fullDayMenuUrls || [];
+  return (
+    <section className="space-y-2 rounded-xl border-2 border-indigo-300 bg-indigo-50 p-3 text-sm">
+      <h3 className="font-semibold text-indigo-950">🛡️ ชุดหลักฐานสลิปยอดขายรวมทั้งวัน (สำหรับผู้บริหาร & ทีม Audit สุ่มตรวจสอบ)</h3>
+      {pos.length === 0 && menuPhotos.length === 0 ? <p className="rounded-md bg-orange-100 px-2 py-1 font-semibold text-orange-950">สาขายังไม่ได้แนบสลิปรวมทั้งวัน</p> : (
+        <ZoomThumbs photos={[...pos.map((url) => ({ url, caption: "สลิปสรุปยอดเงินทั้งวัน" })), ...menuPhotos.map((url) => ({ url, caption: "สลิปรายเมนูทั้งวัน" }))]} />
+      )}
+      <div className="overflow-auto rounded-lg bg-white">
+        <table className="min-w-full text-left text-xs">
+          <thead><tr className="border-b"><th className="px-2 py-1">เมนูในระบบ (เช้า+บ่าย)</th><th>ไซส์</th><th>จำนวน</th></tr></thead>
+          <tbody>{[...combined.values()].sort((left, right) => left.name.localeCompare(right.name, "th")).map((row) => <tr key={`${row.name}-${row.size}`} className="border-t"><td className="px-2 py-1">{row.name}</td><td>{row.size}</td><td>{row.qty}</td></tr>)}</tbody>
+        </table>
+      </div>
+      <button type="button" className="w-full rounded-md bg-slate-900 px-3 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={busy || !props.afternoon} onClick={() => {
+        setBusy(true);
+        void runFullDaySlipAuditSpotCheckAction({ branchCode: props.branch, workDate: props.workDate }).then((loaded) => {
+          setBusy(false);
+          if (loaded.error && !loaded.data.auditedAt) { toast.error(loaded.error); return; }
+          setAudit(loaded.data);
+          if (loaded.error) toast.error(loaded.error);
+          else toast.success(loaded.data.status === "PASSED_EXACT" ? "สุ่มตรวจตรงเป๊ะ" : "พบส่วนต่างจากสลิปรวมทั้งวัน");
+          props.onSaved();
+        });
+      }}>{busy ? "กำลังสุ่มตรวจ..." : "[ 🕵️ สุ่มตรวจเทียบสลิปทั้งวันด้วย AI (เช็กยอด เช้า+บ่าย vs สลิปทั้งวัน) ]"}</button>
+      {saved ? (
+        <div className={`rounded-md px-2 py-2 ${saved.status === "PASSED_EXACT" ? "bg-emerald-100 text-emerald-950" : "bg-red-50 text-red-900"}`}>
+          <p className="font-semibold">{saved.status === "PASSED_EXACT" ? "🟢 ผ่านการสุ่มตรวจตรงเป๊ะ" : "🔴 พบส่วนต่าง"}</p>
+          <p>ส่วนต่างยอดสุทธิ {saved.netSalesDiff.toLocaleString("th-TH")} ฿ · จำนวนสินค้า {saved.productQtyDiff} · เงินสด {saved.channelDiffs.cash} · QR {saved.channelDiffs.qr} · LINE MAN {saved.channelDiffs.lineman} · Grab {saved.channelDiffs.grab} · Web {saved.channelDiffs.webapp}</p>
+          {saved.menuDiscrepancies.map((row) => <p key={`${row.name}-${row.size}`}>{row.name} {row.size}: สลิปทั้งวัน {row.fullDaySlipQty} / เช้า+บ่าย {row.morningPlusAfternoonQty} / ส่วนต่าง {row.diff}</p>)}
+          <p>ผู้ตรวจ {saved.auditedByName || props.afternoon?.fullDayAuditedByName || "—"} · {hm(saved.auditedAt || props.afternoon?.fullDayAuditedAt || "")} น.</p>
+          {saved.note ? <p>{saved.note}</p> : null}
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -203,7 +253,7 @@ export function ExecutiveInspector(props: {
             <button key={item.id} type="button" className={`rounded-full px-3 py-1.5 text-sm ${props.stage === item.id ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => props.onStage(item.id)}>{item.label}</button>
           ))}
         </div>
-        <InspectorStage stage={props.stage} detail={detail} showCost={showCost} actorName={props.actorName} onTick={() => setTick((value) => value + 1)} />
+        <InspectorStage stage={props.stage} detail={detail} showCost={showCost} actorName={props.actorName} branch={props.branch} workDate={props.workDate} onTick={() => setTick((value) => value + 1)} />
       </article>
     </section>
   );
@@ -307,7 +357,7 @@ function IncidentCard(props: { detail: FnbInspectorDetail | null; shift: "MORNIN
   );
 }
 
-function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: FnbInspectorDetail | null; showCost: boolean; actorName: string; onTick: () => void }) {
+function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: FnbInspectorDetail | null; showCost: boolean; actorName: string; branch: string; workDate: string; onTick: () => void }) {
   const live = useLiveBranch();
   const shift1 = (live.snapshot?.rosters ?? []).find((row) => row.shiftSlot === "SHIFT_1")?.members.map((member) => member.staffName).filter(Boolean).join(", ") || "";
   const shift2 = (live.snapshot?.rosters ?? []).find((row) => row.shiftSlot === "SHIFT_2")?.members.map((member) => member.staffName).filter(Boolean).join(", ") || "";
@@ -427,6 +477,7 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
         <IncidentCard detail={detail} shift="AFTERNOON" />
         {afternoon ? <ChannelGrid card={afternoon} title="📊 สรุปยอดขายกะบ่ายครบ 5 ช่องทาง" /> : <p className="rounded-xl border p-3 text-sm">⏳ กะบ่ายยังไม่ได้ปิดยอด</p>}
         {combined ? <ChannelGrid card={combined} title="ยอดรวมทั้งวัน เช้า+บ่าย" /> : null}
+        <FullDayAuditDesk branch={props.branch} workDate={props.workDate} afternoon={afternoon} menus={detail?.menus ?? []} onSaved={props.onTick} />
         <section className="rounded-xl border p-3 text-sm">
           <h3 className="font-semibold">🏪 สรุปรวบเงินสดฝาก 7-Eleven ครั้งเดียวหลังปิดร้าน</h3>
           <p>ขายสดกะเช้า {baht(morning?.cash ?? 0)} + ขายสดกะบ่าย {baht(afternoon?.cash ?? 0)} = ยอดเงินสดขายรวมทั้งวันที่ต้องนำฝาก {baht(afternoon?.eodDeposit || ((morning?.cash ?? 0) + (afternoon?.cash ?? 0)))}</p>

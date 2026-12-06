@@ -1091,6 +1091,12 @@ export type FnbInspectorShiftCard = {
   sevenSlipUrl: string;
   eodDeposit: number;
   photos: FnbInspectorReportPhoto[];
+  fullDayPosUrls?: string[];
+  fullDayMenuUrls?: string[];
+  fullDayAuditStatus?: string;
+  fullDayAuditResult?: FnbFullDaySlipAudit | null;
+  fullDayAuditedByName?: string;
+  fullDayAuditedAt?: string;
 };
 
 export type FnbInspectorMenuLine = { shift: string; name: string; size: string; qty: number; amount: number };
@@ -1427,14 +1433,28 @@ export type FnbPosFinancialSlip = {
 };
 
 export type FnbPosMenuSlipLine = {
+  lineNo?: number;
   rawMenuName: string;
   cupSize: string;
   qtySold: number;
   salesAmount: number;
   posCategoryName: string;
   menuId: string | null;
+  itemId?: string | null;
+  linkedItemId?: string | null;
+  matchedCode?: string;
   matchedName: string;
+  matchedSize?: string;
+  matchedCategoryCode?: string;
+  matchTier?: "EXACT" | "ALIAS" | "FUZZY" | "UNMAPPED";
+  isToppingAddon?: boolean;
   isNewMenu: boolean;
+};
+
+export type FnbPosCategorySubtotal = {
+  categoryName: string;
+  reportedQty: number;
+  reportedAmount: number;
 };
 
 export type FnbPosSlipExtract = {
@@ -1443,7 +1463,23 @@ export type FnbPosSlipExtract = {
   lines: FnbPosMenuSlipLine[];
   totalQtyReported: number;
   totalAmountReported: number;
+  productQtyReported: number;
+  toppingQtyReported: number;
+  categorySubtotals: FnbPosCategorySubtotal[];
+  windowDateText: string;
+  isFullDaySlip: boolean;
   isCategoryOnlyWarning: boolean;
+};
+
+export type FnbFullDaySlipAudit = {
+  status: "PASSED_EXACT" | "MISMATCH_FOUND";
+  netSalesDiff: number;
+  channelDiffs: { cash: number; qr: number; lineman: number; grab: number; webapp: number };
+  productQtyDiff: number;
+  menuDiscrepancies: { name: string; size: string; fullDaySlipQty: number; morningPlusAfternoonQty: number; diff: number }[];
+  auditedByName: string;
+  auditedAt: string;
+  note: string;
 };
 
 export type FnbShiftHandoverInput = {

@@ -301,6 +301,31 @@ async function writeCheck(input: {
   return written.error;
 }
 
+export async function syncClosingPosSoldQtyAction(branchCode: string, workDate: string): Promise<string | null> {
+  const sold = await posSoldQtyByItem(branchCode, workDate);
+  const db = schemaAdmin().schema("fnb");
+  const checks = await db.from("daily_shelf_checks").select("id,item_id,opening_front_qty,midday_restock_qty,waste_discard_qty").eq("branch_code", branchCode).eq("check_date", workDate).limit(500);
+  if (checks.error) return checks.error.message || "อ่านตารางเช็คของหายไม่สำเร็จ";
+  for (const row of asRows(checks.data)) {
+    const qty = sold.get(text(row.item_id)) || 0;
+    const expected = Math.max(0, num(row.opening_front_qty) + num(row.midday_restock_qty) - num(row.waste_discard_qty) - qty);
+    const updated = await db.from("daily_shelf_checks").update({ pos_sold_qty: qty, sold_qty: qty, expected_closing_qty: expected }).eq("id", text(row.id));
+    if (updated.error) return updated.error.message || "อัปเดตยอดขายตามสลิปไม่สำเร็จ";
+  }
+  const zones = await db.from("zone_stock_counts").select("id,item_id,opening_qty_ref,replenished_in_qty,waste_qty").eq("branch_code", branchCode).eq("count_date", workDate).eq("count_stage", "CLOSING").limit(500);
+  if (zones.error) return zones.error.message || "อ่านจุดนับปิดร้านไม่สำเร็จ";
+  for (const row of asRows(zones.data)) {
+    const qty = sold.get(text(row.item_id)) || 0;
+    const expected = Math.max(0, num(row.opening_qty_ref) + num(row.replenished_in_qty) - num(row.waste_qty) - qty);
+    const updated = await db.from("zone_stock_counts").update({ pos_sold_qty: qty, sold_qty: qty, expected_closing_qty: expected, expected_qty: expected }).eq("id", text(row.id));
+    if (updated.error) {
+      const fallback = await db.from("zone_stock_counts").update({ pos_sold_qty: qty, expected_qty: expected }).eq("id", text(row.id));
+      if (fallback.error) return fallback.error.message || "อัปเดตยอดขายตามสลิปของจุดนับไม่สำเร็จ";
+    }
+  }
+  return null;
+}
+
 export async function listOvernightCarryAction(branchCode: string, workDate: string, actorSource: string, brandLock: string): Promise<FnbActionResult<{ itemId: string; nightQty: number }[]>> {
   try {
     const actor = await resolveFnbActor({ actorSource, brandLock, branchCode });
