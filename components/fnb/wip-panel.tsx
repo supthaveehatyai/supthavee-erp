@@ -3,6 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { LiveWatermarkCamera } from "@/components/fnb/live-watermark-camera";
+import { PhotoLightbox } from "@/components/fnb/photo-attachment-slot";
 import { issueCatchWeightProduceSliceAction } from "@/lib/actions/fnb-produce";
 import { closeWipBatchAction, issueWipBatchAction, listWipBoardAction } from "@/lib/actions/fnb-wip";
 import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
@@ -18,6 +19,20 @@ import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { SectionAuthorPicker } from "@/components/fnb/section-author-picker";
 import type { FnbBrandCode, FnbWipBatchRow, FnbWipBoard } from "@/types/fnb";
+
+function WipHistoryCard(props: { title: string; lines: string[]; photos: string[] }) {
+  const [zoom, setZoom] = useState("");
+  return (
+    <article className="space-y-1 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-sm">
+      <p className="font-semibold">{props.title}</p>
+      {props.lines.filter(Boolean).map((line) => <p key={line}>{line}</p>)}
+      <div className="flex flex-wrap gap-2">
+        {props.photos.map((url) => <button key={url} type="button" onClick={() => setZoom(url)}><img src={url} alt="" className="h-16 w-16 rounded object-cover" /></button>)}
+      </div>
+      {zoom ? <PhotoLightbox src={zoom} label={props.title} onClose={() => setZoom("")} /> : null}
+    </article>
+  );
+}
 
 function clock(iso: string): string {
   return new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
@@ -75,13 +90,19 @@ export function WipPanel({
       <section className="space-y-2 rounded-xl border bg-white p-4">
         <h3 className="font-semibold">🫖 ต้มเบสชา / มัทฉะเพิ่มระหว่างวัน</h3>
         {(board?.brews ?? []).length === 0 ? <p className="text-sm text-slate-500">ยังไม่มีรอบต้มของวันนี้</p> : board?.brews.map((row, index) => (
-          <p key={row.id} className="text-sm">รอบที่ {index + 1} ({clock(row.opened_at)} น.): {row.item_label} {row.actual_usable_qty.toFixed(0)} {row.recipe_uom} · {row.brew_portion_mode === "HALF_LIQUID_FULL_PACK" ? "ครึ่งหม้อ" : "เต็มหม้อ"} · {row.opened_by_name}</p>
+          <WipHistoryCard key={row.id} title={`รอบที่ ${index + 1} · ${clock(row.opened_at)} น.`} lines={[`${row.item_label} · ${row.actual_usable_qty.toFixed(0)} ${row.recipe_uom} · ${row.brew_portion_mode === "HALF_LIQUID_FULL_PACK" ? "ครึ่งหม้อ" : "เต็มหม้อ"}`, row.sticker_label_text || "", `ผู้ต้ม ${row.opened_by_name}`]} photos={row.photo_urls ?? []} />
         ))}
         <BrewForm brand={brand} actorSource={actorSource} branch={branch} workDate={workDate} actorName={actorName} enableShift3={enableShift3} bases={board?.bases ?? []} busy={busy} onDone={(label) => { setSticker(label); toast.success(`🏷️ เขียนป้ายติดภาชนะ: ${label}`); reload(); }} onError={(note) => { toast.error(note); setMessage(note); }} />
       </section>
       <section className="space-y-2 rounded-xl border bg-white p-4">
         <h3 className="font-semibold">🥫 เบิกเปิดซอส · นม · เมล็ดกาแฟ · หั่นเลมอนขึ้นบาร์ (เฉพาะวัตถุดิบชงเครื่องดื่ม)</h3>
         <p className="text-sm text-slate-500">สำหรับยกไอศกรีม โคน เบเกอรี่ หรือของพรีเมียมมาเติมตู้หน้าร้าน ให้ใช้หมวดที่ 3 ด้านล่าง</p>
+        <div className="space-y-2 rounded-lg bg-emerald-50 p-3">
+          <p className="font-semibold text-emerald-950">✅ รายการเบิกเปิดขึ้นบาร์และหั่นผลไม้ที่บันทึกแล้ววันนี้ ({(board?.todayOpenedItems ?? []).length} รายการ)</p>
+          {(board?.todayOpenedItems ?? []).length === 0 ? <p className="text-sm text-emerald-900">ยังไม่มีรายการเบิกเปิดของวันนี้</p> : (board?.todayOpenedItems ?? []).map((row) => (
+            <WipHistoryCard key={row.id} title={`${row.item_label} · ${row.actual_usable_qty.toLocaleString()} ${row.recipe_uom || row.packs_deducted}`} lines={[`ป้าย ${row.sticker_label_text || formatFnbDateYYMMDD(row.expires_at)}`, `ผู้บันทึก ${row.opened_by_name} · ${clock(row.opened_at)} น.`]} photos={row.photo_urls ?? []} />
+          ))}
+        </div>
         <OpenItemForm brand={brand} actorSource={actorSource} branch={branch} workDate={workDate} actorName={actorName} enableShift3={enableShift3} items={board?.items ?? []} busy={busy} onDone={(label) => { setSticker(label); toast.success(`🏷️ ป้ายวันหมดอายุหลังเปิด: ${label}`); reload(); }} onError={(note) => { toast.error(note); setMessage(note); }} />
       </section>
       <section className="space-y-3 rounded-xl border bg-white p-4">
@@ -282,7 +303,7 @@ function ContainerCard(props: {
         else {
           setUrls([]);
           setDump(false);
-          if (mode === "EXPIRED_DUMPED") props.onDone(`เคลียร์ทิ้งแล้ว ทุนของเสีย ${saved.data.waste_cost_thb.toFixed(2)} บาท (${saved.data.loss_pct.toFixed(1)}% สูญเสียต่อกระป๋อง)`);
+          if (mode === "EXPIRED_DUMPED") props.onDone(props.actorSource === "liff" ? `เคลียร์ทิ้งเรียบร้อยแล้ว (สูญเสีย ${saved.data.loss_pct.toFixed(1)}% ของภาชนะ)` : `เคลียร์ทิ้งแล้ว ทุนของเสีย ${saved.data.waste_cost_thb.toFixed(2)} บาท (${saved.data.loss_pct.toFixed(1)}% สูญเสียต่อกระป๋อง)`);
           else props.onDone("ใช้หมดเกลี้ยงแล้ว ไม่มีของเสีย");
         }
       }).finally(() => setSubmitting(false));

@@ -6,6 +6,7 @@ import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { requireAnyFnbModule, requireFnbModuleAccess } from "@/lib/holding/workspace-access";
+import { signFnbOperationsPhotos } from "@/lib/fnb/sign-operations-photo";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import type {
   FnbActionResult,
@@ -32,7 +33,15 @@ function keepsBrand(_label: string, scope: string, brand: FnbBrandCode | null): 
   return !brand || scope === brand;
 }
 
-function mapBatch(row: Record<string, unknown>, label: string): FnbWipBatchRow {
+function aliveBatch(row: Record<string, unknown>): boolean {
+  if (row.is_voided_duplicate === true) return false;
+  if (text(row.voided_at)) return false;
+  const status = text(row.batch_status).toUpperCase();
+  return status !== "VOID" && status !== "VOIDED";
+}
+
+function mapBatch(row: Record<string, unknown>, label: string, hideCost: boolean): FnbWipBatchRow {
+  const photos = Array.isArray(row.open_photo_urls) ? row.open_photo_urls.map((url) => text(url)).filter(Boolean) : [];
   return {
     id: text(row.id),
     batch_no: text(row.batch_no),
@@ -44,8 +53,8 @@ function mapBatch(row: Record<string, unknown>, label: string): FnbWipBatchRow {
     packs_deducted: num(row.packs_deducted),
     actual_usable_qty: num(row.actual_usable_qty),
     recipe_uom: text(row.recipe_uom),
-    total_issued_cost_thb: num(row.total_issued_cost_thb),
-    unbrewed_rule_cost_thb: num(row.unbrewed_rule_cost_thb),
+    total_issued_cost_thb: hideCost ? 0 : num(row.total_issued_cost_thb),
+    unbrewed_rule_cost_thb: hideCost ? 0 : num(row.unbrewed_rule_cost_thb),
     shelf_life_mode: text(row.shelf_life_mode),
     opened_at: text(row.opened_at),
     expires_at: text(row.expires_at),
@@ -54,8 +63,13 @@ function mapBatch(row: Record<string, unknown>, label: string): FnbWipBatchRow {
     batch_status: text(row.batch_status),
     theoretical_full_qty: num(row.theoretical_full_qty),
     waste_qty: num(row.waste_qty),
-    waste_cost_thb: num(row.waste_cost_thb),
+    waste_cost_thb: hideCost ? 0 : num(row.waste_cost_thb),
+    photo_urls: photos,
   };
+}
+
+async function signedBatch(batch: FnbWipBatchRow): Promise<FnbWipBatchRow> {
+  return { ...batch, photo_urls: await signFnbOperationsPhotos(batch.photo_urls ?? []) };
 }
 
 async function actorFrom(input: { actorSource: string | null; brandLock: string | null; branchCode: string | null }) {
@@ -186,7 +200,7 @@ export async function listWipBoardAction(input: {
   brand_lock?: FnbBrandCode | null;
   actor_source: string;
 }): Promise<FnbActionResult<FnbWipBoard>> {
-  const empty: FnbWipBoard = { bases: [], items: [], brews: [], containers: [] };
+  const empty: FnbWipBoard = { bases: [], items: [], brews: [], containers: [], todayOpenedItems: [] };
   try {
     const actor = await actorFrom({ actorSource: input.actor_source, brandLock: input.brand_lock ?? null, branchCode: input.branch_code });
     if (!actor.ok) return result(empty, actor.error);
@@ -202,10 +216,11 @@ export async function listWipBoardAction(input: {
     const names = new Map(asRows(items.data).map((row) => [text(row.id), `${text(row.short_code)} ${text(row.name_th)}`]));
     const brandBases = asRows(bases.data).filter((row) => keepsBrand(text(row.base_name_th), text(row.brand_code), brand));
     const baseNames = new Map(brandBases.map((row) => [text(row.base_code), text(row.base_name_th)]));
-    const rows = asRows(batches.data).map((row) => ({
+    const hideCost = input.actor_source === "liff";
+    const rows = await Promise.all(asRows(batches.data).filter(aliveBatch).map(async (row) => ({
       work_date: text(row.work_date),
-      batch: mapBatch(row, text(row.prep_base_code) ? baseNames.get(text(row.prep_base_code)) || text(row.prep_base_code) : names.get(text(row.item_id)) || "วัตถุดิบ"),
-    }));
+      batch: await signedBatch(mapBatch(row, text(row.prep_base_code) ? baseNames.get(text(row.prep_base_code)) || text(row.prep_base_code) : names.get(text(row.item_id)) || "วัตถุดิบ", hideCost)),
+    })));
     const ruled = new Set(asRows(rules.data).map((row) => text(row.item_id)));
     const [sauceLots, sauceConfigs] = await Promise.all([
       db.from("bar_active_sauce_lots").select("item_id,opened_date,bar_expires_date").eq("branch_code", input.branch_code).eq("lot_status", "ACTIVE").limit(40),
@@ -243,6 +258,7 @@ export async function listWipBoardAction(input: {
           display_shelf_life_days: row.display_shelf_life_days == null ? null : num(row.display_shelf_life_days),
         })),
       brews: rows.filter((row) => row.batch.batch_kind === "PREP_BASE" && row.work_date === input.work_date).map((row) => row.batch),
+      todayOpenedItems: rows.filter((row) => row.batch.batch_kind === "OPEN_ITEM" && row.work_date === input.work_date).map((row) => row.batch),
       containers: rows.filter((row) => {
         const category = text(asRows(items.data).find((item) => text(item.id) === text(row.batch.item_id))?.item_category);
         if (category === "ICE_CREAM" || category === "CONE") return false;
@@ -403,7 +419,8 @@ export async function closeWipBatchAction(formData: FormData): Promise<FnbAction
     if (saved.error) return fail(blank, saved.error, "ปิดภาชนะไม่สำเร็จ");
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
     if (body.ok === false) return result({ ...blank, message: text(body.error) }, text(body.error) || "ปิดภาชนะไม่สำเร็จ");
-    return result({ ok: true, waste_cost_thb: num(body.waste_cost_thb), loss_pct: num(body.loss_pct), message: null });
+    const hideCost = text(formData.get("actor_source")) === "liff";
+    return result({ ok: true, waste_cost_thb: hideCost ? 0 : num(body.waste_cost_thb), loss_pct: num(body.loss_pct), message: null });
   } catch (error) {
     return caught(blank, error, "ปิดภาชนะไม่สำเร็จ");
   }
@@ -414,7 +431,7 @@ export async function getClosingWipContextAction(branchCode: string, workDate: s
   try {
     const listed = await schemaAdmin().schema("fnb").from("bar_wip_batches").select("*").eq("branch_code", branchCode).limit(500);
     if (listed.error) return fail(empty, listed.error, "อ่านยอดต้มไม่สำเร็จ");
-    const rows = asRows(listed.data).map((row) => ({ work_date: text(row.work_date), batch: mapBatch(row, text(row.prep_base_code) || "วัตถุดิบ") }));
+    const rows = asRows(listed.data).filter(aliveBatch).map((row) => ({ work_date: text(row.work_date), batch: mapBatch(row, text(row.prep_base_code) || "วัตถุดิบ", false) }));
     const grouped = new Map<string, FnbClosingWipContext["brews"][number]>();
     for (const entry of rows) {
       const row = entry.batch;

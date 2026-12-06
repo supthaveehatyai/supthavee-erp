@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { blockWindowFileDrop } from "@/lib/fnb/client-webp";
-import { PhotoAttachmentSlot, type FnbPhotoShot } from "@/components/fnb/photo-attachment-slot";
+import { PhotoAttachmentSlot, PhotoLightbox, type FnbPhotoShot } from "@/components/fnb/photo-attachment-slot";
 import { ShiftIncidentBlock } from "@/components/fnb/shift-incident-block";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { useCrossShiftLocked } from "@/components/fnb/shift-write-lock";
@@ -223,6 +223,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
     setDesk(loaded.data);
   }
   const pending = desk?.status === "PENDING_CO_WORKER";
+  const readBack = desk?.status === "PENDING_CO_WORKER" || desk?.status === "PENDING_MANAGER_SOLO" || desk?.status === "VERIFIED_BY_CO_WORKER";
   const photoEditable = !crossLocked && (!desk || desk.status === "DRAFT" || desk.status === "RETURNED_FOR_EDIT" || desk.status === "REJECTED_NEEDS_FIX" || desk.status === "");
   const photoPending = desk?.status === "PENDING_CO_WORKER" || desk?.status === "PENDING_MANAGER_SOLO";
   const photoVerified = desk?.status === "VERIFIED_BY_CO_WORKER";
@@ -230,8 +231,8 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const receiverName = morningClose?.handoverAcceptedByName || "";
   return (
     <fieldset disabled={crossLocked} className={crossLocked ? "min-w-0 space-y-3 border-0 p-0 [&_button:not([data-nav])]:hidden" : "min-w-0 space-y-3 border-0 p-0"}>
-      {desk?.status === "VERIFIED_BY_CO_WORKER" ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">บันทึกโดย: {desk.makerName} • ตรวจอนุมัติโดย: {desk.checkerName} ({desk.checkerMethod === "SAME_DEVICE_PIN" ? "PIN" : "เครื่องตัวเอง"})</p> : null}
-      {pending ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">⏳ รอคุณตรวจทานยืนยันยอดร่วมกับ {desk?.makerName}</p> : null}
+      {!readBack && desk?.status === "VERIFIED_BY_CO_WORKER" ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">บันทึกโดย: {desk.makerName} • ตรวจอนุมัติโดย: {desk.checkerName} ({desk.checkerMethod === "SAME_DEVICE_PIN" ? "PIN" : "เครื่องตัวเอง"})</p> : null}
+      {!readBack && pending ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">⏳ รอคุณตรวจทานยืนยันยอดร่วมกับ {desk?.makerName}</p> : null}
       <MenuProposalBanner brand={props.brand} branch={props.branch} onChanged={() => { void listPosSlipCatalogAction(props.brand).then((loaded) => setCatalog(loaded.data)); }} />
       <button type="button" data-nav="1" className="rounded-md border px-3 py-2 text-sm" onClick={() => { setProposalPreset(null); setProposalOpen(true); }}>➕ ขอเพิ่มไซส์ / เมนูใหม่ / ปรับสูตร</button>
       {proposalOpen ? <StoreMenuProposalModal brand={props.brand} branch={props.branch} preset={proposalPreset} onClose={() => setProposalOpen(false)} onSaved={() => { void listPosSlipCatalogAction(props.brand).then((loaded) => setCatalog(loaded.data)); }} /> : null}
@@ -257,8 +258,9 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         </article>
       ) : null}
       {props.shiftType === "AFTERNOON" && morning?.hasMorning && morning.verified === false ? <p className="rounded-md bg-orange-100 px-2 py-1 text-sm font-semibold text-orange-950">กะเช้ามียอดแล้วแต่ยังไม่ถูกยืนยัน — กรุณากดยืนยันกะเช้าให้เรียบร้อยก่อนส่งกะบ่าย</p> : null}
-      <MakerSelect branch={props.branch} shift={props.shiftType === "MORNING" ? "SHIFT_1" : "SHIFT_2"} value={makerId} onChange={setMakerId} />
-      <div className="grid gap-2">
+      {readBack && desk ? <ShiftReadCard desk={desk} shiftType={props.shiftType} /> : null}
+      {readBack ? null : <MakerSelect branch={props.branch} shift={props.shiftType === "MORNING" ? "SHIFT_1" : "SHIFT_2"} value={makerId} onChange={setMakerId} />}
+      {readBack ? null : <div className="grid gap-2">
         {photoSlots.filter(([slot]) => props.shiftType === "AFTERNOON" || slot !== "seven").map(([slot, label]) => (
           <PhotoAttachmentSlot key={slot} label={label} branchCode={props.branch} multiple editable={photoEditable} shots={photos[slot]} onChange={(shots) => setPhotos((current) => ({ ...current, [slot]: shots }))} />
         ))}
@@ -281,7 +283,8 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
             ) : null}
           </div>
         ) : null}
-      </div>
+      </div>}
+      {readBack ? null : <>
       <section className="space-y-2 rounded-xl border bg-white p-3">
         <h3 className="font-semibold">🧾 ส่วนที่ 1: ยอดเงินตามใบสลิปสรุปยอดขาย (หน่วย: บาท)</h3>
         {props.shiftType === "AFTERNOON" ? (
@@ -384,7 +387,24 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       <ShiftIncidentBlock branch={props.branch} workDate={props.workDate} brand={brandCode} actorSource={props.actorSource === "liff" ? "liff" : "desktop"} staffName={props.staffName} shiftType={props.shiftType} confirmed={noWaste} onConfirmed={setNoWaste} />
       <button type="button" className="w-full rounded-md bg-[#DC2626] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy} onClick={() => void submit("PENDING_CO_WORKER")}>{busy ? "กำลังบันทึก..." : returned ? "📨 ส่งยอดที่แก้ไขแล้วให้กะบ่ายยืนยันรับอีกครั้ง" : "📨 บันทึกข้อมูล & ส่งให้คู่กะตรวจทาน"}</button>
       <button type="button" className="w-full rounded-md border px-3 py-2 text-sm" disabled={busy} onClick={() => void submit("PENDING_MANAGER_SOLO")}>ยืนยันส่งกะกรณีปฏิบัติงานคนเดียว (ส่งให้หัวหน้าสาขา/ฝ่ายบัญชีตรวจรูปอนุมัติ)</button>
-      {pending ? (
+      </>}
+      {readBack && photoPending ? <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => { void withdrawShiftToDraftAction({ branchCode: props.branch, workDate: props.workDate, shiftType: props.shiftType }).then(async (saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "ดึงกลับไม่สำเร็จ"); else { toast.success("ดึงกลับมาแก้ไขแล้ว"); takeDesk((await loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType)).data); } }); }}>↩️ ดึงกลับมาแก้ไขรูปสลิป / ตัวเลข (ก่อนคู่กะอนุมัติ)</button> : null}
+      {readBack && photoVerified ? (
+        <div className="space-y-2">
+          <button type="button" className="text-sm underline" onClick={() => setExtraOpen((current) => !current)}>➕ แนบรูปสลิปที่ตกหล่นเพิ่มเติม (พร้อมระบุเหตุผล)</button>
+          {extraOpen ? (
+            <div className="space-y-2 rounded-lg border p-3">
+              <select className="h-10 w-full rounded-md border px-2" value={extraSlot} onChange={(event) => setExtraSlot(event.target.value)}>
+                {photoSlots.filter(([slot]) => props.shiftType === "AFTERNOON" || slot !== "seven").map(([slot, label]) => <option key={slot} value={slot}>{label}</option>)}
+              </select>
+              <PhotoAttachmentSlot label="รูปที่ตกหล่น" branchCode={props.branch} editable shots={extraShot} onChange={setExtraShot} />
+              <input className="h-10 w-full rounded-md border px-2 text-base" placeholder="เหตุผลอย่างน้อย 4 ตัวอักษร" value={extraReason} onChange={(event) => setExtraReason(event.target.value)} />
+              <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" onClick={() => { void appendVerifiedShiftPhotoAction({ branchCode: props.branch, workDate: props.workDate, shiftType: props.shiftType, slot: extraSlot, url: extraShot[0]?.url || "", reason: extraReason }).then(async (saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "แนบเพิ่มไม่สำเร็จ"); else { toast.success("แนบรูปเพิ่มหลังอนุมัติแล้ว"); setExtraShot([]); setExtraReason(""); setDesk((await loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType)).data); } }); }}>บันทึกรูปเพิ่ม</button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {photoPending ? (
         <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
           <button type="button" className="w-full rounded-md bg-emerald-700 px-3 py-2 text-sm text-white" onClick={() => { void verifyShiftBySessionAction({ branchCode: props.branch, workDate: props.workDate, shiftType: props.shiftType }).then(async (saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "ยืนยันไม่สำเร็จ"); else { toast.success("ตรวจทานอนุมัติแล้ว"); setDesk((await loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType)).data); } }); }}>✅ ตรวจทานตรงตามสลิป — ยืนยันอนุมัติ</button>
           <button type="button" className="w-full rounded-md border px-3 py-2 text-sm" onClick={() => { void returnShiftForEditAction({ branchCode: props.branch, workDate: props.workDate, shiftType: props.shiftType, note: "ส่งกลับให้แก้" }).then((saved) => saved.error ? toast.error(saved.error) : toast.success("ส่งกลับให้แก้แล้ว")); }}>✏️ แก้ไข / ส่งกลับให้แก้</button>
@@ -402,6 +422,79 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         </div>
       ) : null}
     </fieldset>
+  );
+}
+
+function ShiftReadCard(props: { desk: NonNullable<Awaited<ReturnType<typeof loadCurrentShiftDeskAction>>["data"]>; shiftType: "MORNING" | "AFTERNOON" }) {
+  const [zoom, setZoom] = useState("");
+  const summary = props.desk.submittedSummary;
+  const money = (value: number) => `${value.toLocaleString()} ฿`;
+  const shots = [
+    ...props.desk.photos.pos.map((shot) => ({ ...shot, label: "สลิป POS" })),
+    ...props.desk.photos.menu.map((shot) => ({ ...shot, label: "สลิปเมนู" })),
+    ...props.desk.photos.lineman.map((shot) => ({ ...shot, label: "LINE MAN" })),
+    ...props.desk.photos.grab.map((shot) => ({ ...shot, label: "GrabFood" })),
+    ...props.desk.photos.seven.map((shot) => ({ ...shot, label: "สลิป 7-Eleven" })),
+  ];
+  const groups = new Map<string, { rawMenuName: string; cupSize: string; qtySold: number }[]>();
+  for (const row of summary?.menus ?? []) groups.set(row.posCategoryName, [...(groups.get(row.posCategoryName) ?? []), row]);
+  const verified = props.desk.status === "VERIFIED_BY_CO_WORKER";
+  const variance = summary ? summary.actualDrawer - summary.expectedDrawer : 0;
+  function channel(label: string, net: number, raw: number | undefined) {
+    const fullDay = summary?.periodScope === "FULL_DAY" && props.shiftType === "AFTERNOON" && raw != null;
+    return (
+      <div className="flex items-start justify-between gap-2 border-b border-emerald-100 py-1">
+        <span>{label}</span>
+        <span className="text-right">
+          <strong>{money(net)}</strong>
+          {fullDay ? <span className="block text-xs text-sky-800">สลิปทั้งวัน {money(raw)} − กะเช้า {money(Math.max(0, raw - net))}</span> : null}
+        </span>
+      </div>
+    );
+  }
+  return (
+    <article className="space-y-3 rounded-xl border border-emerald-200 bg-white p-3 text-sm">
+      <h3 className="text-base font-bold">🧾 ใบสรุปข้อมูลปิดกะที่บันทึกเข้าระบบแล้ว (สำหรับตรวจสอบความถูกต้องร่วมกัน)</h3>
+      <p className={`rounded-md px-2 py-2 font-semibold ${verified ? "bg-emerald-100 text-emerald-950" : "bg-amber-100 text-amber-950"}`}>{verified ? "✅ คู่กะตรวจอนุมัติเรียบร้อยแล้ว" : "⏳ รอคู่กะตรวจทานยืนยันยอด"}</p>
+      <p>ผู้บันทึก {props.desk.makerName}{summary?.makerSubmittedAt ? ` · ${new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" }).format(new Date(summary.makerSubmittedAt))} น.` : ""}{verified ? ` · ผู้ตรวจ ${props.desk.checkerName}` : ""}</p>
+      {summary ? (
+        <>
+          <div>
+            <p className="font-semibold">ยอดขายและ 5 ช่องทางรับเงิน{summary.periodScope === "FULL_DAY" ? " · สลิปรวมทั้งวัน" : ""}</p>
+            <p>ออเดอร์ {summary.orderCount.toLocaleString()} · ขายรวม {money(summary.grossSales)} · ส่วนลด {money(summary.discountTotal)} · สุทธิ {money(summary.netSales)}</p>
+            {channel("1. เงินสด POS", summary.cashPos, summary.raw?.cashPos)}
+            {channel("2. เงินโอน QR", summary.qr, summary.raw?.qr)}
+            {channel("3. LINEMAN", summary.lineman, summary.raw?.lineman)}
+            {channel("4. GRABFOOD", summary.grab, summary.raw?.grab)}
+            {channel("5. Web & App", summary.webapp, summary.raw?.webapp)}
+          </div>
+          <div className="space-y-1 rounded-lg bg-amber-50 p-3">
+            <p className="font-semibold">เงินสดจริงในเก๊ะ</p>
+            <p>ฐานในเก๊ะ {money(summary.drawerBaseline)} · ควรมี {money(summary.expectedDrawer)} · นับจริง {money(summary.actualDrawer)}</p>
+            <p>{Math.abs(variance) < 0.5 ? "ส่วนต่าง 0.00 ฿" : `ส่วนต่าง ${money(variance)}`}{summary.cashVarianceReason ? ` · สาเหตุ ${summary.cashVarianceReason}` : ""}</p>
+            {props.shiftType === "AFTERNOON" ? <p>ยอดเงินสดรวบฝาก 7-Eleven {money(summary.eodDeposit)} · ค่าธรรมเนียม {money(summary.sevenFee)}</p> : null}
+          </div>
+        </>
+      ) : <p>ยอดขายสุทธิ {money(props.desk.net)}</p>}
+      <div className="flex flex-wrap gap-2">
+        {shots.map((shot) => (
+          <button key={`${shot.label}-${shot.url}`} type="button" className="text-left" onClick={() => setZoom(shot.previewUrl || shot.url)}>
+            <img src={shot.previewUrl || shot.url} alt={shot.label} className="h-20 w-20 rounded-lg object-cover" />
+            <span className="block text-[10px]">{shot.label}</span>
+          </button>
+        ))}
+      </div>
+      <div className="rounded-lg border p-2">
+        <p className="font-semibold">🍹 รายการเมนูและสินค้าที่บันทึกขายในกะนี้ (รวม {props.desk.keyed} ชิ้น / ท้ายสลิป {props.desk.footer} ชิ้น)</p>
+        {[...groups.entries()].map(([name, rows]) => (
+          <div key={name} className="mt-2">
+            <p className="font-medium">{name}</p>
+            {rows.map((row) => <p key={`${name}-${row.rawMenuName}-${row.cupSize}`}>{row.rawMenuName} {row.cupSize} · {row.qtySold}</p>)}
+          </div>
+        ))}
+      </div>
+      {zoom ? <PhotoLightbox src={zoom} label="รูปสลิป" onClose={() => setZoom("")} /> : null}
+    </article>
   );
 }
 

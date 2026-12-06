@@ -1,6 +1,7 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { PhotoLightbox } from "@/components/fnb/photo-attachment-slot";
 import type { FnbStageConfirmation } from "@/types/fnb";
 
 export function findSection(rows: FnbStageConfirmation[], keys: string[]): FnbStageConfirmation | null {
@@ -22,25 +23,27 @@ export function UnsavedDraftBar({ sectionNo }: { sectionNo: number }) {
 }
 
 export function LockedSectionCard({ row, summary, onRevise, hideTitle }: { row: FnbStageConfirmation; summary: ReactNode; onRevise?: () => void; hideTitle?: boolean }) {
+  const [zoom, setZoom] = useState("");
   const overrideName = typeof row.payload.override_by_name === "string" ? row.payload.override_by_name : "";
   const overrideReason = typeof row.payload.override_reason === "string" ? row.payload.override_reason : row.lastEditReason || "";
   return (
-    <div className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-950">
+    <div className="space-y-2 rounded-xl bg-emerald-50 p-3 text-sm leading-6 text-emerald-950">
       {hideTitle ? null : <p className="font-semibold">{row.sectionTitle}</p>}
-      <div className="mt-1 whitespace-pre-line">{summary}</div>
+      <div className="whitespace-pre-line">{summary}</div>
       {row.photoUrls.length > 0 ? (
-        <div className="mt-2 flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
           {row.photoUrls.map((url) => (
-            <a key={url} href={url} target="_blank" rel="noreferrer">
+            <button key={url} type="button" className="overflow-hidden rounded-lg" onClick={() => setZoom(url)}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={url} alt="" className="h-16 w-16 rounded object-cover" />
-            </a>
+              <img src={url} alt="" className="h-20 w-20 rounded-lg object-cover" />
+            </button>
           ))}
         </div>
       ) : null}
-      <p className="mt-2">ผู้นำเข้าข้อมูล: {row.confirmedByName} · {hhmm(row.confirmedAt)}</p>
+      <p>ผู้นำเข้าข้อมูล: {row.confirmedByName} · {hhmm(row.confirmedAt)}</p>
       {overrideName ? <p>🛠️ ช่วยเหลือ/แก้ไขโดย: {overrideName} (เหตุผล: {overrideReason})</p> : null}
-      {onRevise ? <button type="button" className="mt-2 font-semibold underline" onClick={onRevise}>✏️ แก้ไขข้อมูลหมวดนี้ (ระบุเหตุผล)</button> : null}
+      {onRevise ? <button type="button" className="font-semibold underline" onClick={onRevise}>✏️ แก้ไขข้อมูลหมวดนี้ (ระบุเหตุผล)</button> : null}
+      {zoom ? <PhotoLightbox src={zoom} label={row.sectionTitle || "รูปที่บันทึก"} onClose={() => setZoom("")} /> : null}
     </div>
   );
 }

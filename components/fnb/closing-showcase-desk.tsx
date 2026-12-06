@@ -7,6 +7,7 @@ import { UnifiedCountRow } from "@/components/fnb/unified-count-row";
 import { listClosingShowcaseAction, saveClosingShowcaseItemAction } from "@/lib/actions/fnb-closing-showcase";
 import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
+import { hhmm } from "@/components/fnb/section-confirm-card";
 import { useSectionAuthor } from "@/components/fnb/section-author-picker";
 import type { FnbClosingSaveStatus, FnbClosingShowcaseBoard, FnbClosingShowcaseGroup, FnbClosingShowcaseItem } from "@/types/fnb";
 
@@ -44,7 +45,9 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [pickedReasons, setPickedReasons] = useState<Record<string, string>>({});
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
+  const [revising, setRevising] = useState(false);
   const timers = useRef<Record<string, number>>({});
+  const editingIds = useRef<Set<string>>(new Set());
 
   function load() {
     void listClosingShowcaseAction(props.branch, props.workDate, props.actorSource, props.brandLock).then((listed) => {
@@ -54,6 +57,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
         const next = { ...current };
         for (const group of listed.data.groups) {
           for (const item of group.items) {
+            if (editingIds.current.has(item.itemId)) continue;
             if (next[item.itemId] != null && next[item.itemId] !== "") continue;
             const draft = window.localStorage.getItem(draftKey(props.branch, props.workDate, item.itemId));
             if (item.actual != null) next[item.itemId] = String(item.actual);
@@ -75,7 +79,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
     });
   }
 
-  useEffect(() => { load(); }, [props.branch, props.workDate, props.actorSource, props.brandLock]);
+  useEffect(() => { load(); }, [props.branch, props.workDate, props.actorSource, props.brandLock, live.snapshot]);
 
   const groups = board?.groups ?? [];
 
@@ -113,12 +117,18 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
   }
 
   function remember(item: FnbClosingShowcaseItem, value: string) {
+    editingIds.current.add(item.itemId);
     setQty((current) => ({ ...current, [item.itemId]: value }));
     window.localStorage.setItem(draftKey(props.branch, props.workDate, item.itemId), value);
     setMarks((current) => ({ ...current, [item.itemId]: "" }));
     window.clearTimeout(timers.current[item.itemId]);
     if (reasonFor === item.itemId || marks[item.itemId] === "NEED_REASON") return;
-    timers.current[item.itemId] = window.setTimeout(() => { void saveOne(item, value); }, 700);
+    timers.current[item.itemId] = window.setTimeout(() => {
+      delete timers.current[item.itemId];
+      void saveOne(item, value).finally(() => {
+        if (timers.current[item.itemId] == null) editingIds.current.delete(item.itemId);
+      });
+    }, 700);
   }
 
   async function confirmCabinet(group: FnbClosingShowcaseGroup) {
@@ -209,10 +219,34 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
     );
   }
 
+  const savedRow = (live.snapshot?.confirmations ?? []).find((row) => row.stageCode === "CLOSING" && row.sectionKey === "CLOSE_3_SHOWCASE");
+  const cabinetsDone = groups.length > 0 && groups.every((group) => confirmed[group.code]);
+  const showSummary = (Boolean(savedRow) || cabinetsDone) && !revising;
+  function summaryLabel(code: string): string {
+    if (code === "BAKERY_SHOWCASE") return "🥐 เบเกอรี่";
+    if (code === "ICE_CREAM_FREEZER") return "🍦 ไอศกรีม & โคน";
+    return "🎁 ของพรีเมียม";
+  }
   return (
     <section className="space-y-3">
       <h3 className="font-semibold">หมวดที่ 3 ปิดร้าน: ตรวจนับสินค้าตู้หน้าร้านประจำวัน</h3>
-      {groups.map((group) => {
+      {showSummary ? (
+        <article className="space-y-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-950">
+          <p className="font-semibold">📋 สรุปยอดนับตู้หน้าร้านปิดร้านที่บันทึกแล้ว (ยืนยันโดย {savedRow?.confirmedByName || author.name || "พนักงานกะ"}{savedRow?.confirmedAt ? ` · ${hhmm(savedRow.confirmedAt)}` : ""})</p>
+          {groups.map((group) => (
+            <div key={group.code}>
+              <p className="font-semibold">{summaryLabel(group.code)}</p>
+              <ul className="space-y-1">
+                {group.items.filter((item) => item.actual != null || (qty[item.itemId] != null && qty[item.itemId] !== "")).map((item) => (
+                  <li key={item.itemId} className="flex justify-between gap-2"><span>{item.code} {item.name}</span><span>{qty[item.itemId] || item.actual} {item.unitLabel}</span></li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          <button type="button" className="w-full rounded-md border border-emerald-700 px-3 py-2 font-semibold" onClick={() => setRevising(true)}>[ ✏️ แก้ไขยอดนับตู้หน้าร้าน ]</button>
+        </article>
+      ) : null}
+      {showSummary ? null : groups.map((group) => {
         const saved = group.items.filter((item) => (qty[item.itemId] != null && qty[item.itemId] !== "") || item.actual != null).length;
         const shown = open[group.code] !== false;
         return (

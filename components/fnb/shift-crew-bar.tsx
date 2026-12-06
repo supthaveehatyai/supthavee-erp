@@ -10,6 +10,7 @@ import type { FnbLiveSnapshot } from "@/types/fnb";
 type LiveValue = {
   snapshot: FnbLiveSnapshot | null;
   refresh: () => Promise<void>;
+  lastSyncedAt: Date | null;
   shiftSlot: "SHIFT_1" | "SHIFT_2";
   assistReason: string;
   assistArmed: boolean;
@@ -42,6 +43,7 @@ export function useLiveBranch(): LiveValue {
   return useContext(LiveBranchContext) ?? {
     snapshot: null,
     refresh: async () => undefined,
+    lastSyncedAt: null,
     shiftSlot: "SHIFT_1",
     assistReason: "",
     assistArmed: false,
@@ -61,6 +63,7 @@ export function LiveBranchProvider(props: {
   children: React.ReactNode;
 }) {
   const [snapshot, setSnapshot] = useState<FnbLiveSnapshot | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [assistReason, setAssistReason] = useState("");
   const [assistArmed, setAssistArmed] = useState(false);
   const [askAssist, setAskAssist] = useState(false);
@@ -68,7 +71,10 @@ export function LiveBranchProvider(props: {
   const refresh = useCallback(async () => {
     if (!props.branch) return;
     const loaded = await getLiveBranchShiftSnapshotAction({ branchCode: props.branch, workDate: props.workDate });
-    if (loaded.data.branchCode === props.branch) setSnapshot(loaded.data);
+    if (loaded.data.branchCode === props.branch) {
+      setSnapshot(loaded.data);
+      setLastSyncedAt(new Date());
+    }
     if (loaded.error) toast.error(loaded.error);
   }, [props.branch, props.workDate]);
   useEffect(() => { void refresh(); }, [refresh]);
@@ -92,6 +98,7 @@ export function LiveBranchProvider(props: {
   const value = useMemo<LiveValue>(() => ({
     snapshot,
     refresh,
+    lastSyncedAt,
     shiftSlot: seatSlot,
     assistReason,
     assistArmed,
@@ -104,7 +111,7 @@ export function LiveBranchProvider(props: {
     },
     inputsLocked,
     lockMessage,
-  }), [assistArmed, assistReason, inputsLocked, lockMessage, refresh, seatSlot, snapshot]);
+  }), [assistArmed, assistReason, inputsLocked, lastSyncedAt, lockMessage, refresh, seatSlot, snapshot]);
   return (
     <LiveBranchContext.Provider value={value}>
       <CrewChromeGate show={props.showCrewChrome !== false} viewSlot={props.pinSlot || viewSlot} setViewSlot={setViewSlot} askAssist={askAssist} setAskAssist={setAskAssist} pinned={Boolean(props.pinSlot)} />
@@ -143,11 +150,15 @@ function ShiftCrewChrome(props: {
   const [nextId, setNextId] = useState("");
   const [swapReason, setSwapReason] = useState("");
   const [swapOpen, setSwapOpen] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   return (
     <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">👥 ผู้ปฏิบัติงานประจำกะ — ล็อกสูงสุด {max} คน/กะ</h2>
-        <button type="button" className="rounded-md bg-slate-900 px-3 py-1 text-sm text-white" onClick={() => { void live.refresh(); }}>🔄 ซิงก์ข้อมูลเพื่อนร่วมกะ</button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="rounded-md bg-slate-900 px-3 py-1 text-sm text-white disabled:opacity-70" disabled={syncing} onClick={() => { setSyncing(true); void live.refresh().finally(() => setSyncing(false)); }}>{syncing ? "⏳ กำลังซิงก์..." : "🔄 ซิงก์ข้อมูลเพื่อนร่วมกะ"}</button>
+          {live.lastSyncedAt ? <span className="text-xs font-medium text-emerald-800">🟢 ซิงก์ล่าสุด {new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(live.lastSyncedAt)} น.</span> : null}
+        </div>
       </div>
       {viewer && !viewer.isSuperAdmin && !inCrew && members.length < max ? (
         <RosterCheckInButton branchCode={live.snapshot?.branchCode || ""} workDate={live.snapshot?.workDate || ""} shiftSlot={props.viewSlot} className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm font-semibold text-white" label="👋 กดลงชื่อเข้าปฏิบัติงานกะนี้" onSuccess={() => { void live.refresh(); }} />

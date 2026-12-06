@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { LiveWatermarkCamera } from "@/components/fnb/live-watermark-camera";
+import { PhotoLightbox } from "@/components/fnb/photo-attachment-slot";
 import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
 import { clearSectionDraft, readSectionDraft, writeSectionDraft } from "@/lib/fnb/instant-client";
 import { crewAssist, useLiveBranch } from "@/components/fnb/shift-crew-bar";
@@ -36,16 +37,19 @@ export function CashFloatConfirm(props: {
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [zoom, setZoom] = useState("");
   const locked = Boolean(props.saved) && !editing;
   const amount = Number(counted);
   const mismatch = Number.isFinite(amount) && Math.abs(amount - props.expected) > 0.009;
   if (locked && props.saved) {
     const shot = props.saved.photoUrls[0];
     return (
-      <div className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
-        {shot ? <a href={shot} target="_blank" rel="noreferrer"><img src={shot} alt="" className="mb-2 h-16 w-16 rounded object-cover" /></a> : null}
-        <p>✅ ยืนยันเงินสดในเก๊ะ {money(props.saved.numericAmount ?? props.expected)} บาท โดย: {props.saved.confirmedByName} · เวลา {bangkokClock(props.saved.confirmedAt)}</p>
-        <button type="button" className="mt-2 rounded-md border border-emerald-700 px-3 py-1" onClick={() => setEditing(true)}>✏️ แก้ไขพร้อมระบุสาเหตุ</button>
+      <div className="space-y-2 rounded-lg bg-emerald-50 p-3 text-sm leading-6 text-emerald-900">
+        {shot ? <button type="button" onClick={() => setZoom(shot)}><img src={shot} alt="" className="h-24 w-24 rounded-lg object-cover" /></button> : null}
+        <p>✅ ยืนยันเงินสดในเก๊ะ {money(props.saved.numericAmount ?? props.expected)} บาท</p>
+        <p>โดย: {props.saved.confirmedByName} · เวลา {bangkokClock(props.saved.confirmedAt)}</p>
+        <button type="button" className="rounded-md border border-emerald-700 px-3 py-1" onClick={() => setEditing(true)}>✏️ แก้ไขพร้อมระบุสาเหตุ</button>
+        {zoom ? <PhotoLightbox src={zoom} label="รูปเงินสดในเก๊ะ" onClose={() => setZoom("")} /> : null}
       </div>
     );
   }

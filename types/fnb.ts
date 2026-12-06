@@ -740,6 +740,7 @@ export type FnbWipBatchRow = {
   theoretical_full_qty: number;
   waste_qty: number;
   waste_cost_thb: number;
+  photo_urls?: string[];
 };
 
 export type FnbWipBoard = {
@@ -747,6 +748,7 @@ export type FnbWipBoard = {
   items: { id: string; short_code: string; name_th: string; count_uom: string; alias_codes: string[]; external_code: string | null; allow_decimal_count_qty: boolean; item_category: string; has_open_shelf_rule: boolean; is_catch_weight_produce?: boolean; piece_uom_label?: string; avg_gross_grams_per_piece?: number; prep_yield_pct?: number; display_sub_group?: string; display_walk_order?: number; display_shelf_life_days?: number | null }[];
   brews: FnbWipBatchRow[];
   containers: FnbWipBatchRow[];
+  todayOpenedItems: FnbWipBatchRow[];
 };
 
 export type FnbClosingWipContext = {
