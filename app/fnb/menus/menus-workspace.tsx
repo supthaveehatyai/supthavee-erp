@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { archivePrepBaseAction, copyBrandStarterAction, copyMenuToChatornAction, getBomUsageForecastAction, restorePrepBaseAction, saveMenuAction, saveMenuBomAction, savePrepBaseAction, updateMenuChannelPricesAction } from "@/lib/actions/fnb-menus";
@@ -125,7 +125,7 @@ export function MenusWorkspace({
         </div>
       ) : null}
       {tab === "forecast" && isSuperAdmin ? <ForecastPanel branches={branches} canViewCost={showCost} /> : (
-        <MenuDirectory bases={bases} menus={menus} lines={lines} catalog={catalog} posCategories={posCategories} brand={brand} branchCode={branchCode} isSuperAdmin={isSuperAdmin} showCost={showCost} />
+        <MenuDirectory bases={bases} menus={menus} lines={lines} catalog={catalog} posCategories={posCategories} brand={brand} branchCode={branchCode} isSuperAdmin={isSuperAdmin} showCost={showCost} actorSource={actorSource} />
       )}
     </div>
   );
@@ -148,6 +148,7 @@ function MenuDirectory(props: {
   branchCode: string;
   isSuperAdmin: boolean;
   showCost: boolean;
+  actorSource: "desktop" | "liff";
 }) {
   const [query, setQuery] = useState("");
   const [cat, setCat] = useState("ALL");
@@ -167,7 +168,19 @@ function MenuDirectory(props: {
   const [pauseNote, setPauseNote] = useState("");
   const [bomOpen, setBomOpen] = useState(false);
   const [channelPrices, setChannelPrices] = useState<Record<string, { retail: string; lineman: string; grab: string }>>({});
+  const [isMobileView, setIsMobileView] = useState(props.actorSource === "liff");
   useEffect(() => { setBomOpen(false); }, [selectedId]);
+  useLayoutEffect(() => {
+    if (props.actorSource === "liff") {
+      setIsMobileView(true);
+      return;
+    }
+    const media = window.matchMedia("(max-width: 767px)");
+    const apply = () => setIsMobileView(media.matches);
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [props.actorSource]);
   useEffect(() => {
     if (!props.branchCode) return;
     void listPendingMenuProposalsAction(props.brand, props.branchCode).then((loaded) => {
@@ -238,29 +251,34 @@ function MenuDirectory(props: {
             const cost = props.showCost ? menu.theoretical_cost_thb : null;
             const profit = cost == null ? null : menu.retail_price - cost;
             const pct = cost != null && menu.retail_price > 0 && profit != null ? (profit / menu.retail_price) * 100 : 0;
+            const expanded = isMobileView && selectedId === menu.id;
+            const cue = expanded ? "พับเก็บ ⌃" : isMobileView ? (menu.is_bom_pending ? "ผูกสูตร ⌄" : "ดูสูตร ⌄") : (menu.is_bom_pending ? "ผูกสูตร ›" : "ดูสูตร ›");
             return (
-              <button key={menu.id} type="button" className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t px-4 py-3 text-left hover:bg-slate-50 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_auto]" onClick={() => setSelectedId(menu.id)}>
-                <span className="min-w-0">
-                  <span className="block font-semibold text-slate-900">{menu.menu_name_th}</span>
-                  <span className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono text-xs text-slate-400">{menu.menu_code}</span>
-                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${badge.className}`}>{badge.label}</span>
-                    {menu.is_bom_pending ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">🆕 รอผูกสูตร</span> : null}
-                    {requested.has(menu.id) ? <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs text-sky-900">⏳ รอตรวจสูตร</span> : null}
+              <div key={menu.id}>
+                <button type="button" className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t px-4 py-3 text-left hover:bg-slate-50 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_auto]" onClick={() => setSelectedId(expanded ? null : menu.id)}>
+                  <span className="min-w-0">
+                    <span className="block font-semibold text-slate-900">{menu.menu_name_th}</span>
+                    <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-xs text-slate-400">{menu.menu_code}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${badge.className}`}>{badge.label}</span>
+                      {menu.is_bom_pending ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">🆕 รอผูกสูตร</span> : null}
+                      {requested.has(menu.id) ? <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs text-sky-900">⏳ รอตรวจสูตร</span> : null}
+                    </span>
                   </span>
-                </span>
-                <span className="hidden truncate text-sm text-slate-500 md:block">{recipeBlurb(menu, props.lines, props.catalog)}</span>
-                <span className="text-right tabular-nums">
-                  <span className="block font-semibold text-slate-900">{baht(menu.retail_price)}</span>
-                  {props.showCost && cost != null && profit != null ? <span className={`block text-xs ${marginClass(pct)}`}>ทุน {cost.toFixed(2)} · กำไร {pct.toFixed(0)}%</span> : null}
-                  <span className={`block text-sm ${menu.is_bom_pending ? "text-orange-700" : "text-slate-500"}`}>{menu.is_bom_pending ? "ผูกสูตร ›" : "ดูสูตร ›"}</span>
-                </span>
-              </button>
+                  <span className="hidden truncate text-sm text-slate-500 md:block">{recipeBlurb(menu, props.lines, props.catalog)}</span>
+                  <span className="text-right tabular-nums">
+                    <span className="block font-semibold text-slate-900">{baht(menu.retail_price)}</span>
+                    {props.showCost && cost != null && profit != null ? <span className={`block text-xs ${marginClass(pct)}`}>ทุน {cost.toFixed(2)} · กำไร {pct.toFixed(0)}%</span> : null}
+                    <span className={`block text-sm ${expanded ? "font-semibold text-slate-900" : menu.is_bom_pending ? "text-orange-700" : "text-slate-500"}`}>{cue}</span>
+                  </span>
+                </button>
+                {expanded && selected ? <MobileRecipeCard menu={selected} siblings={siblings} lines={props.lines} catalog={props.catalog} bases={props.bases} categories={categories} brand={props.brand} isSuperAdmin={props.isSuperAdmin} showCost={props.showCost} requested={requested.has(selected.id)} bomOpen={bomOpen} setBomOpen={setBomOpen} channelPrices={channelPrices} setChannelPrices={setChannelPrices} pending={pending} start={start} onPick={setSelectedId} onPropose={setProposal} onCopied={setMessage} onCollapse={() => setSelectedId(null)} /> : null}
+              </div>
             );
           })}
         </section>
       ))}
-      <Sheet open={Boolean(selected)} onOpenChange={(open) => { if (!open) setSelectedId(null); }}>
+      <Sheet open={Boolean(selected && !isMobileView)} onOpenChange={(open) => { if (!open) setSelectedId(null); }}>
         <SheetContent className={drawerClass}>
           {selected ? <MenuDrawer menu={selected} siblings={siblings} lines={props.lines} catalog={props.catalog} bases={props.bases} categories={categories} brand={props.brand} branchCode={props.branchCode} isSuperAdmin={props.isSuperAdmin} showCost={props.showCost} requested={requested.has(selected.id)} bomOpen={bomOpen} setBomOpen={setBomOpen} channelPrices={channelPrices} setChannelPrices={setChannelPrices} pending={pending} start={start} onPick={setSelectedId} onPropose={setProposal} onCopied={setMessage} /> : null}
         </SheetContent>
@@ -359,6 +377,109 @@ function MenuDirectory(props: {
       </Sheet>
       {proposal && props.branchCode ? <StoreMenuProposalModal brand={props.brand} branch={props.branchCode} preset={proposal} onClose={() => setProposal(null)} onSaved={() => setProposal(null)} /> : null}
     </div>
+  );
+}
+
+function MobileRecipeCard(props: {
+  menu: FnbMenuRow;
+  siblings: FnbMenuRow[];
+  lines: FnbMenuBomLineRow[];
+  catalog: FnbBomCatalogItem[];
+  bases: FnbPrepBaseRow[];
+  categories: FnbPosCategoryOption[];
+  brand: "LUCKY_CUP" | "CHATORN";
+  isSuperAdmin: boolean;
+  showCost: boolean;
+  requested: boolean;
+  bomOpen: boolean;
+  setBomOpen: (value: boolean) => void;
+  channelPrices: Record<string, { retail: string; lineman: string; grab: string }>;
+  setChannelPrices: (value: Record<string, { retail: string; lineman: string; grab: string }> | ((current: Record<string, { retail: string; lineman: string; grab: string }>) => Record<string, { retail: string; lineman: string; grab: string }>)) => void;
+  pending: boolean;
+  start: (callback: () => Promise<void>) => void;
+  onPick: (id: string) => void;
+  onPropose: (preset: { mode: "EDIT_BOM" | "REMOVE_NONEXISTENT" | "ADD_SIZE"; sourceMenuId: string; name?: string }) => void;
+  onCopied: (message: string) => void;
+  onCollapse: () => void;
+}) {
+  const menu = props.menu;
+  const recipe = props.lines.filter((line) => line.menu_id === menu.id);
+  const groupType = props.categories.find((item) => item.code === menu.pos_cat_code)?.groupType || "";
+  const finished = Boolean(menu.linked_item_id) && recipe.length === 0 && /ขนม|ของสะสม/.test(`${menu.pos_cat_label || ""} ${menu.menu_category} ${groupType}`);
+  const buckets = {
+    base: recipe.filter((line) => lineBucket(line, props.catalog) === "base"),
+    drink: recipe.filter((line) => lineBucket(line, props.catalog) === "drink"),
+    pack: recipe.filter((line) => lineBucket(line, props.catalog) === "pack"),
+  };
+  const draft = props.channelPrices[menu.id] || { retail: String(menu.retail_price || ""), lineman: menu.lineman_price == null ? "" : String(menu.lineman_price), grab: menu.grab_price == null ? "" : String(menu.grab_price) };
+  const retail = Number(draft.retail) || 0;
+  const lineman = draft.lineman.trim() === "" ? null : Number(draft.lineman);
+  const grab = draft.grab.trim() === "" ? null : Number(draft.grab);
+  const cost = props.showCost ? menu.theoretical_cost_thb : null;
+  function channelNote(price: number | null): string {
+    if (cost == null || price == null || !(price > 0)) return "";
+    const profit = price - cost;
+    const pct = (profit / price) * 100;
+    return `ทุน ${cost.toFixed(2)} · กำไร ${pct.toFixed(0)}%`;
+  }
+  return (
+    <article className="mx-3 mb-3 space-y-3 rounded-2xl border border-red-100 bg-white p-3 shadow-sm ring-1 ring-slate-200">
+      {props.siblings.length > 1 ? (
+        <div className="flex flex-wrap gap-2">
+          {props.siblings.map((item) => {
+            const itemBadge = tempBadge(item);
+            return <button key={item.id} type="button" className={`rounded-full px-3 py-2 text-sm ${item.id === menu.id ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => props.onPick(item.id)}>{itemBadge.label}</button>;
+          })}
+        </div>
+      ) : null}
+      {props.showCost && cost != null ? (
+        <form className="space-y-2 rounded-xl bg-slate-50 p-3" onSubmit={(event) => {
+          event.preventDefault();
+          props.start(async () => {
+            const saved = await updateMenuChannelPricesAction(menu.id, retail, lineman != null && Number.isFinite(lineman) ? lineman : null, grab != null && Number.isFinite(grab) ? grab : null);
+            if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกราคาไม่สำเร็จ"); return; }
+            props.setChannelPrices((current) => ({ ...current, [menu.id]: draft }));
+            toast.success("บันทึกราคา 3 ช่องทางแล้ว");
+          });
+        }}>
+          <div className="grid grid-cols-3 gap-2">
+            <label className="text-xs text-slate-600">หน้าร้าน<div className="mt-1 flex items-center gap-1"><input className={priceField} inputMode="decimal" value={draft.retail} onChange={(event) => props.setChannelPrices((current) => ({ ...current, [menu.id]: { ...draft, retail: event.target.value } }))} /><span>฿</span></div><p className="mt-1 leading-4">{channelNote(retail)}</p></label>
+            <label className="text-xs text-slate-600">LineMan<div className="mt-1 flex items-center gap-1"><input className={priceField} inputMode="decimal" value={draft.lineman} onChange={(event) => props.setChannelPrices((current) => ({ ...current, [menu.id]: { ...draft, lineman: event.target.value } }))} /><span>฿</span></div><p className="mt-1 leading-4">{channelNote(lineman)}</p></label>
+            <label className="text-xs text-slate-600">GrabFood<div className="mt-1 flex items-center gap-1"><input className={priceField} inputMode="decimal" value={draft.grab} onChange={(event) => props.setChannelPrices((current) => ({ ...current, [menu.id]: { ...draft, grab: event.target.value } }))} /><span>฿</span></div><p className="mt-1 leading-4">{channelNote(grab)}</p></label>
+          </div>
+          <button className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" disabled={props.pending}>[ 💾 บันทึกราคา ]</button>
+        </form>
+      ) : <p className="rounded-xl bg-slate-50 px-3 py-3 text-sm font-semibold">ราคาขายหน้าร้านตามสลิป POS: {menu.retail_price.toLocaleString("th-TH")} บาท</p>}
+      {props.requested ? <p className="text-sm font-semibold text-sky-800">⏳ ส่งคำขอสูตรแล้ว · รอตรวจอนุมัติ</p> : null}
+      {finished ? <p className="rounded-xl bg-emerald-50 px-3 py-3 text-sm text-emerald-900">📦 สินค้าสำเร็จรูปพร้อมขาย — ตัดสต็อกรายชิ้นอัตโนมัติ</p> : (
+        <div className="space-y-2">
+          <RecipeBox title="🫖 น้ำเบสเตรียมขาย" rows={buckets.base} catalog={props.catalog} bases={props.bases} brand={props.brand} admin={props.isSuperAdmin} />
+          <RecipeBox title="🥛 วัตถุดิบชง & ท็อปปิ้ง" rows={buckets.drink} catalog={props.catalog} bases={props.bases} brand={props.brand} admin={props.isSuperAdmin} />
+          <RecipeBox title="🥤 บรรจุภัณฑ์" rows={buckets.pack} catalog={props.catalog} bases={props.bases} brand={props.brand} admin={false} />
+        </div>
+      )}
+      {props.isSuperAdmin && props.bomOpen ? <BomEditor key={menu.id} menuId={menu.id} lines={recipe} catalog={props.catalog.filter((item) => item.brand_scope === menu.brand_code)} bases={props.bases.filter((base) => base.brand_code === props.brand && base.is_active)} pending={props.pending} onSave={(next) => props.start(async () => {
+        const saved = await saveMenuBomAction({ menu_id: menu.id, lines: next });
+        if (saved.error) toast.error(saved.error);
+        else { toast.success("บันทึกสูตรแล้ว"); props.setBomOpen(false); }
+      })} /> : null}
+      <div className="flex flex-wrap gap-2 pb-2">
+        {props.isSuperAdmin ? (
+          <>
+            <button type="button" className="rounded-md bg-slate-900 px-3 py-3 text-sm text-white" onClick={() => props.setBomOpen(!props.bomOpen)}>[ ✏️ แก้ไขสูตรชง (BOM) ]</button>
+            <button type="button" className="rounded-md border px-3 py-3 text-sm" onClick={() => props.onPropose({ mode: "EDIT_BOM", sourceMenuId: menu.id, name: menu.menu_name_th })}>[ 🎯 ขอปรับสูตร / ยกเลิกหรือลบเมนู ]</button>
+            {menu.brand_code === "LUCKY_CUP" ? <button type="button" className="rounded-md border px-3 py-3 text-sm" disabled={props.pending} onClick={() => props.start(async () => { const copied = await copyMenuToChatornAction(menu.id); props.onCopied(copied.error ?? `คัดลอกเป็น ${copied.data.menu_code}`); })}>คัดลอกไปชาทรตะโหมด</button> : null}
+          </>
+        ) : (
+          <>
+            <button type="button" className="rounded-md bg-emerald-700 px-3 py-3 text-sm text-white" onClick={() => props.onPropose({ mode: "EDIT_BOM", sourceMenuId: menu.id, name: menu.menu_name_th })}>[ 📝 ผูกสูตร / ขอปรับสูตร ]</button>
+            <button type="button" className="rounded-md border px-3 py-3 text-sm" onClick={() => props.onPropose({ mode: "ADD_SIZE", sourceMenuId: menu.id, name: menu.menu_name_th })}>[ ➕ เพิ่มไซส์ ]</button>
+            <button type="button" className="rounded-md border border-red-300 px-3 py-3 text-sm text-red-800" onClick={() => props.onPropose({ mode: "REMOVE_NONEXISTENT", sourceMenuId: menu.id, name: menu.menu_name_th })}>[ 🗑️ แจ้งยกเลิก ]</button>
+          </>
+        )}
+        <button type="button" className="rounded-md border px-3 py-3 text-sm" onClick={props.onCollapse}>[ 🔼 พับเก็บ ]</button>
+      </div>
+    </article>
   );
 }
 

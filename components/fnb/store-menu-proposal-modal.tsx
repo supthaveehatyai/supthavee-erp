@@ -242,8 +242,8 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
     onClose();
   }
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center">
-      <div className="max-h-[92vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-t-2xl bg-white p-4 sm:rounded-2xl">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 sm:items-center">
+      <div className="max-h-[92vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-t-2xl bg-white p-4 pb-8 sm:rounded-2xl">
         <div className="flex items-center justify-between">
           <h2 className="font-semibold">ขอเพิ่มเมนู / ไซส์ / ปรับสูตร</h2>
           <button type="button" onClick={onClose}>ปิด</button>
