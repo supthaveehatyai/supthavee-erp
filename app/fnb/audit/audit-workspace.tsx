@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { EodWasteBreakdown } from "@/components/fnb/eod-waste-breakdown";
+import { FnbTracingAuditPanel } from "@/components/fnb/fnb-tracing-audit-panel";
 import { PhotoLightbox } from "@/components/fnb/photo-lightbox";
 import {
   getAuditProfileAction,
@@ -35,7 +36,7 @@ function downloadBlob(blob: Blob, name: string) {
 }
 
 export function AuditWorkspace({ brand, branches }: { brand: FnbBrandCode; branches: { branch_code: string; branch_name_th: string }[] }) {
-  const [tab, setTab] = useState<"summary" | "forensic" | "qa" | "lock">("summary");
+  const [tab, setTab] = useState<"tracing" | "summary" | "forensic" | "qa" | "lock">("tracing");
   const [branch, setBranch] = useState(branches[0]?.branch_code ?? "");
   const [workDate, setWorkDate] = useState(today());
   const [startDate, setStartDate] = useState(today().slice(0, 8) + "01");
@@ -76,11 +77,12 @@ export function AuditWorkspace({ brand, branches }: { brand: FnbBrandCode; branc
         </div>
       </div>
       <div className="flex flex-wrap gap-2">
-        {([["summary", "📅 สรุปข้อมูล"], ["forensic", "🔍 สืบค้นย้อนรอย"], ["qa", "📋 รายงานส่งตรวจแฟรนไชส์"], ["lock", "🔒 ล็อกงวดและสำรองเดือน"]] as const).map(([key, label]) => (
+        {([["tracing", "🕵️ ประวัติการเปลี่ยนแปลงทั้งระบบ — Tracing Audit Log"], ["summary", "📅 สรุปข้อมูล"], ["forensic", "🔍 สืบค้นย้อนรอย"], ["qa", "📋 รายงานส่งตรวจแฟรนไชส์"], ["lock", "🔒 ล็อกงวดและสำรองเดือน"]] as const).map(([key, label]) => (
           <button key={key} type="button" className={`rounded-full px-3 py-1 text-sm ${tab === key ? `${accent} text-white` : "bg-white"}`} onClick={() => setTab(key)}>{label}</button>
         ))}
       </div>
 
+      {tab === "tracing" ? <FnbTracingAuditPanel brand={brand} branches={branches} /> : null}
       {tab === "summary" ? (
         <section className="space-y-3 rounded-xl border bg-white p-4">
           <h2 className="font-semibold">📅 สรุปข้อมูล รายวัน / รายสัปดาห์ / รายเดือน / รายปี</h2>

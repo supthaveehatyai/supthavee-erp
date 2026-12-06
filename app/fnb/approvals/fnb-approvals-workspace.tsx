@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { toast } from "sonner";
 import { StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
+import { assignOrReturnMenuProposalAction, listAssignableBrandStaffAction } from "@/lib/actions/fnb-menu-proposals";
 import { decideFnbApprovalAction, listFnbApprovalCenterAction, resolvePosUnmappedQueueAction } from "@/lib/actions/fnb-approvals";
 
 type Center = Awaited<ReturnType<typeof listFnbApprovalCenterAction>>["data"];
@@ -78,7 +80,10 @@ export function FnbApprovalsWorkspace({ brand, isSuperAdmin = false }: { brand: 
   const role = center?.role || "viewer";
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold text-[#7F1D1D]">🔴 ศูนย์อนุมัติธุรกิจเครื่องดื่ม (FnB Approval Center — แยกอิสระจากทรัพย์ทวี)</h1>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h1 className="text-2xl font-bold text-[#7F1D1D]">🔴 ศูนย์อนุมัติธุรกิจเครื่องดื่ม (FnB Approval Center — แยกอิสระจากทรัพย์ทวี)</h1>
+        <Link href="/fnb/audit" className="rounded-full bg-slate-900 px-3 py-2 text-sm font-semibold text-white">🕵️ ประวัติแก้ไขทั้งระบบ</Link>
+      </div>
       <div className="flex flex-wrap gap-2">
         {([["ALL", "ทั้งหมด"], ["LUCKY_CUP", "🔴 Lucky Cup"], ["CHATORN", "🍷 ชาทรตะโหมด"]] as const).map(([id, label]) => (
           <button key={id} type="button" className={`rounded-full px-3 py-1.5 text-sm ${brandFilter === id ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setBrandFilter(id)}>{label}</button>
@@ -105,7 +110,7 @@ export function FnbApprovalsWorkspace({ brand, isSuperAdmin = false }: { brand: 
             {card.kind === "PENDING_BOM_MENU" ? <p className="text-sm font-semibold text-red-800">🆕 เมนูใหม่รอผูกสูตร BOM</p> : null}
             {card.kind === "UNMAPPED_SLIP" ? <p className="text-sm font-semibold text-amber-800">คิวสลิป POS รอจับคู่</p> : null}
             <p className="font-semibold text-slate-900">{card.menuCode ? `${card.menuCode} · ` : ""}{card.title}</p>
-            {card.kind === "LOAN" ? <p className="whitespace-pre-line text-sm leading-6 text-slate-700">{card.detail}</p> : <p className="text-sm text-slate-600">{card.branch} · {card.status} · {card.detail}{card.cupSize ? ` · ไซส์ ${card.cupSize}` : ""}{card.kind === "PENDING_BOM_MENU" ? ` · ราคาขายหน้าร้าน ฿${card.retailPrice.toLocaleString("th-TH")}` : ""}</p>}
+            {card.kind === "LOAN" || card.kind === "MENU" || card.kind === "PENDING_BOM_MENU" ? <p className="whitespace-pre-line text-sm leading-6 text-slate-700">{card.detail}</p> : <p className="text-sm text-slate-600">{card.branch} · {card.status} · {card.detail}{card.cupSize ? ` · ไซส์ ${card.cupSize}` : ""}</p>}
             {card.beforeText || card.afterText ? <p className="text-sm">ค่าเดิม → ค่าใหม่: {card.beforeText || "—"} → {card.afterText || "—"}</p> : null}
             {card.photo ? <img src={card.photo} alt="รูปฉลาก" className="h-24 w-24 rounded-lg object-cover" /> : null}
             {role === "exec" && center?.canViewCost && card.kind === "ITEM" && card.lane !== "done" ? (
@@ -119,6 +124,7 @@ export function FnbApprovalsWorkspace({ brand, isSuperAdmin = false }: { brand: 
                 <input className="mt-1 h-10 w-full rounded-md border px-2 text-sm" value={notes[card.id] || ""} onChange={(event) => setNotes((current) => ({ ...current, [card.id]: event.target.value }))} />
               </label>
             ) : null}
+            {card.kind === "MENU" || card.kind === "PENDING_BOM_MENU" ? <AssignBox brand={card.brand || brand} proposalId={card.kind === "MENU" ? card.id : undefined} menuId={card.targetMenuId || card.id} onDone={load} /> : null}
             {card.kind === "PENDING_BOM_MENU" ? (
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm text-white" onClick={() => setMenuPreset({ brand: card.brand || brand, branch: card.branch, mode: "EDIT_BOM", sourceMenuId: card.id })}>📝 กดผูกสูตร BOM & อนุมัติเมนูนี้</button>
@@ -148,6 +154,46 @@ export function FnbApprovalsWorkspace({ brand, isSuperAdmin = false }: { brand: 
         ))}
       </div>
       {menuPreset ? <StoreMenuProposalModal brand={menuPreset.brand} branch={menuPreset.branch} preset={menuPreset} onClose={() => setMenuPreset(null)} onSaved={() => { setMenuPreset(null); load(); }} /> : null}
+    </div>
+  );
+}
+
+function AssignBox({ brand, proposalId, menuId, onDone }: { brand: string; proposalId?: string; menuId?: string; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [staff, setStaff] = useState<{ id: string; name: string; branchCode: string }[]>([]);
+  const [employeeId, setEmployeeId] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    void listAssignableBrandStaffAction(brand).then((loaded) => {
+      if (loaded.error) toast.error(loaded.error);
+      setStaff(loaded.data || []);
+    });
+  }, [open, brand]);
+  async function send() {
+    setBusy(true);
+    const saved = await assignOrReturnMenuProposalAction({ brand, proposalId, menuId, targetEmployeeId: employeeId, note });
+    setBusy(false);
+    if (saved.error || !saved.data.ok) { toast.error(saved.error || "มอบหมายไม่สำเร็จ"); return; }
+    toast.success("มอบหมายงานให้พนักงานแล้ว และจะส่งกลับเข้าช่องรอผู้บริหารเมื่อส่งสูตรคืน");
+    setOpen(false);
+    setNote("");
+    onDone();
+  }
+  return (
+    <div className="space-y-2 rounded-lg border border-orange-200 bg-orange-50 p-3">
+      <button type="button" className="rounded-md bg-orange-600 px-3 py-2 text-sm font-semibold text-white" onClick={() => setOpen((value) => !value)}>🎯 ตีกลับ / มอบหมายเจาะจงให้พนักงาน</button>
+      {open ? (
+        <div className="grid gap-2">
+          <select className="h-10 rounded-md border px-2 text-sm" value={employeeId} onChange={(event) => setEmployeeId(event.target.value)}>
+            <option value="">เลือกพนักงานของแบรนด์นี้</option>
+            {staff.map((person) => <option key={person.id} value={person.id}>{person.branchCode} · {person.name}</option>)}
+          </select>
+          <input className="h-10 rounded-md border px-2 text-sm" value={note} placeholder="คำสั่งหรือเหตุผลอย่างน้อย 3 ตัวอักษร" onChange={(event) => setNote(event.target.value)} />
+          <button type="button" className="rounded-md bg-orange-800 px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy} onClick={() => void send()}>{busy ? "กำลังส่ง..." : "ส่งมอบหมาย"}</button>
+        </div>
+      ) : null}
     </div>
   );
 }

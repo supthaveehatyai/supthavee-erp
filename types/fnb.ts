@@ -401,6 +401,8 @@ export type FnbBomCatalogItem = {
   recipe_uom: string;
   count_uom: string;
   unit_cost: number;
+  item_category: string;
+  brand_scope: string;
 };
 
 export type FnbPrepBaseCost = {

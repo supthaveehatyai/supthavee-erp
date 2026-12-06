@@ -11,7 +11,7 @@ import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
 import type { FnbActionResult } from "@/types/fnb";
 
 const MANAGER_OPEN = new Set(["PENDING_MANAGER", "PENDING_APPROVAL", "PENDING", "PENDING_MANAGER_REVIEW", "PENDING_QUORUM", "PENDING_LENDER"]);
-const EXEC_OPEN = new Set(["PENDING_EXEC", "PENDING_ADMIN_REVIEW", "PENDING_EXEC_APPROVAL", "PENDING_EXECUTIVE", "QUORUM_APPROVED", "PENDING_EXEC_ACK"]);
+const EXEC_OPEN = new Set(["PENDING_EXEC", "PENDING_ADMIN_REVIEW", "PENDING_EXEC_APPROVAL", "PENDING_EXECUTIVE", "QUORUM_APPROVED", "PENDING_EXEC_ACK", "ASSIGNED_TO_STAFF"]);
 
 function laneOf(status: string): "manager" | "exec" | "done" {
   if (MANAGER_OPEN.has(status)) return "manager";
@@ -28,6 +28,23 @@ function photoOf(value: unknown): string {
 
 function homeBranch(brand: string): string {
   return brand === "CHATORN" ? "CT-KLN" : "LC-HDY";
+}
+
+function bomStory(value: unknown): string {
+  const rows = Array.isArray(value) ? value.filter((row) => row && typeof row === "object") as Record<string, unknown>[] : [];
+  const isBase = (row: Record<string, unknown>) => text(row.componentType) === "PREP_BASE" || text(row.component_type) === "PREP_BASE";
+  const isPack = (row: Record<string, unknown>) => row.isPackaging === true || row.is_packaging === true;
+  const base = rows.filter(isBase);
+  const pack = rows.filter((row) => !isBase(row) && isPack(row));
+  const drink = rows.filter((row) => !isBase(row) && !isPack(row));
+  const fmt = (row: Record<string, unknown>) => `${text(row.shortCode) || text(row.short_code) || text(row.prepBaseCode) || text(row.prep_base_code) || "รายการ"} ${num(row.usageQty ?? row.usage_qty)} ${text(row.usageUom) || text(row.usage_uom)}`;
+  return [`🫖 น้ำเบสเตรียมขาย: ${base.map(fmt).join(", ") || "—"}`, `🥛 วัตถุดิบชง · นม · ไซรัป · ไอศกรีม: ${drink.map(fmt).join(", ") || "—"}`, `🥤 บรรจุภัณฑ์: ${pack.map(fmt).join(", ") || "—"}`].join("\n");
+}
+
+function custodyStory(value: unknown): string {
+  const rows = Array.isArray(value) ? value.filter((row) => row && typeof row === "object") as Record<string, unknown>[] : [];
+  if (rows.length === 0) return "ยังไม่มีทอดเพิ่มเติม";
+  return rows.map((row) => `${text(row.at).replace("T", " ").slice(0, 19)} · ${text(row.actor)} · ${text(row.action)}${text(row.to) ? ` → ${text(row.to)}` : ""}${text(row.note) ? ` · ${text(row.note)}` : ""}`).join("\n");
 }
 
 function payloadOf(value: unknown): Record<string, unknown> {
@@ -53,10 +70,11 @@ type ApprovalCard = {
   menuCode: string;
   cupSize: string;
   retailPrice: number;
+  targetMenuId: string;
 };
 
 function blankCard(partial: Pick<ApprovalCard, "id" | "tab" | "kind" | "brand" | "branch" | "title" | "detail" | "status" | "lane"> & Partial<ApprovalCard>): ApprovalCard {
-  return { photo: "", beforeText: "", afterText: "", year: 0, month: 0, itemId: "", menuCode: "", cupSize: "", retailPrice: 0, ...partial };
+  return { photo: "", beforeText: "", afterText: "", year: 0, month: 0, itemId: "", menuCode: "", cupSize: "", retailPrice: 0, targetMenuId: "", ...partial };
 }
 
 async function readDomain(label: string, run: () => Promise<{ data: unknown; error: { message?: string } | null }>, map: (rows: Record<string, unknown>[]) => ApprovalCard[]): Promise<{ cards: ApprovalCard[]; warning: string }> {
@@ -99,15 +117,15 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
     const db = schemaAdmin().schema("fnb");
     const openMenu = new Set([...MANAGER_OPEN, ...EXEC_OPEN]);
     const domains = await Promise.all([
-      readDomain("คำขอเมนู", () => db.from("store_menu_proposals").select("id,brand_code,branch_code,proposal_type,menu_name_th,menu_code,change_reason,status,requested_by_name,target_linked_item_id,target_menu_id").limit(160), (rows) => rows.map((row) => blankCard({
+      readDomain("คำขอเมนู", () => db.from("store_menu_proposals").select("id,brand_code,branch_code,proposal_type,menu_name_th,menu_code,change_reason,status,requested_by_name,last_submitted_by_name,target_linked_item_id,target_menu_id,proposed_bom_json,activity_timeline_json,assigned_staff_name").limit(160), (rows) => rows.map((row) => blankCard({
         id: text(row.id), tab: "menu", kind: "MENU", brand: text(row.brand_code), branch: text(row.branch_code) || homeBranch(text(row.brand_code)),
         title: `${text(row.proposal_type)} · ${text(row.menu_name_th) || text(row.menu_code)}`,
-        detail: `${text(row.requested_by_name)} · ${text(row.change_reason)}`,
-        status: text(row.status), lane: laneOf(text(row.status)), afterText: text(row.menu_code), itemId: text(row.target_linked_item_id), menuCode: text(row.menu_code),
+        detail: [`ผู้ขอตั้งต้น: ${text(row.requested_by_name) || "—"}`, `ผู้ส่งสูตรล่าสุด: ${text(row.last_submitted_by_name) || text(row.requested_by_name) || "—"}`, text(row.assigned_staff_name) ? `มอบหมายให้: ${text(row.assigned_staff_name)}` : "", text(row.change_reason), bomStory(row.proposed_bom_json), "📜 ประวัติผู้ดำเนินการทั้งหมด (Chain of Custody)", custodyStory(row.activity_timeline_json)].filter(Boolean).join("\n"),
+        status: text(row.status), lane: laneOf(text(row.status)), itemId: text(row.target_linked_item_id), menuCode: text(row.menu_code), targetMenuId: text(row.target_menu_id),
       }))),
       readDomain("เมนูรอสูตร", async () => {
         const [menuRows, proposalRows] = await Promise.all([
-          db.from("menus").select("id,brand_code,menu_code,menu_name_th,cup_size,retail_price,is_active,is_bom_pending,is_provisional_hidden").eq("is_active", true).eq("is_bom_pending", true).limit(200),
+          db.from("menus").select("id,brand_code,menu_code,menu_name_th,cup_size,retail_price,is_active,is_bom_pending,is_provisional_hidden,created_by_name").eq("is_active", true).eq("is_bom_pending", true).limit(200),
           db.from("store_menu_proposals").select("target_menu_id,status").limit(300),
         ]);
         if (menuRows.error) return menuRows;
@@ -116,8 +134,8 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
       }, (rows) => rows.map((row) => blankCard({
         id: text(row.id), tab: "menu", kind: "PENDING_BOM_MENU", brand: text(row.brand_code), branch: homeBranch(text(row.brand_code)),
         title: text(row.menu_name_th),
-        detail: `${text(row.menu_code)} · ไซส์ ${text(row.cup_size) || "—"} · ราคาขาย ฿${num(row.retail_price).toLocaleString("th-TH")}`,
-        status: "PENDING_BOM", lane: "manager", menuCode: text(row.menu_code), cupSize: text(row.cup_size), retailPrice: num(row.retail_price),
+        detail: `ผู้ตั้งเรื่อง: ${text(row.created_by_name) || "รายการเมนูตั้งต้น POS"} · ไซส์ ${text(row.cup_size) || "—"} · ราคาขาย ฿${num(row.retail_price).toLocaleString("th-TH")}`,
+        status: "PENDING_BOM", lane: "manager", menuCode: text(row.menu_code), targetMenuId: text(row.id),
       }))),
       readDomain("สลิปยังจับคู่", () => db.from("pos_unmapped_menu_queue").select("id,brand_code,branch_code,slip_item_label,qty_sold,status,pos_cat_code").limit(80), (rows) => rows.filter((row) => text(row.status) !== "RESOLVED").map((row) => blankCard({
         id: text(row.id), tab: "menu", kind: "UNMAPPED_SLIP", brand: text(row.brand_code), branch: text(row.branch_code) || homeBranch(text(row.brand_code)),

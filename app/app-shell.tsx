@@ -48,7 +48,7 @@ const WORKSPACE_NAV: Record<Exclude<WorkspaceKey, "supthavee">, NavigationItem[]
     { label: "ตารางกะ & ปฏิทินโปรโมชั่น", href: "/fnb/schedule" },
     { label: "ตั้งค่าระเบียบหน้าร้าน & กะสาขา", href: "/fnb/sop-settings" },
     { label: "วิเคราะห์เมนูขายดี & จัดโปรรายสาขา", href: "/fnb/analytics" },
-    { label: "🛡️ ตรวจสอบย้อนหลัง & ปิดงวดเดือน", href: "/fnb/audit" },
+    { label: "🕵️ ประวัติแก้ไขทั้งระบบ (Tracing Audit) & ปิดงวด", href: "/fnb/audit" },
     { label: "รับของเข้า & ชนบิลภาษี (คุณจวง)", href: "/fnb/procurement" },
     { label: "วัตถุดิบ หลายแหล่งซื้อ & นำเข้าราคา", href: "/fnb/items" },
     { label: "เมนู สูตรชง & เบสเตรียมขาย (BOM)", href: "/fnb/menus" },

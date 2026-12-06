@@ -12,6 +12,7 @@ import { ExpiryPanel, ManualReceive } from "@/app/fnb/procurement/procurement-wo
 import { StoreItemProposalModal } from "@/components/fnb/store-item-proposal-modal";
 import { ZoneCountDesk } from "@/components/fnb/zone-count-desk";
 import { BranchLoanDesk } from "@/components/fnb/branch-loan-desk";
+import { AssignedMenuCard } from "@/components/fnb/store-menu-proposal-modal";
 import { PinnedLoanBanner } from "@/components/fnb/pinned-loan-banner";
 import { MySchedulePanel } from "@/components/fnb/schedule/my-schedule-panel";
 import { StaffScheduleStrip } from "@/components/fnb/schedule/staff-schedule-strip";
@@ -59,6 +60,7 @@ export function BrandStore({
       <LiffShiftSession userId={userId} actorName={actorName} branches={branches} brand={brand} preferredBranch={initialBranch}>
         {(lock) => (
           <>
+            <AssignedMenuCard brand={brand} branch={lock.branchCode} />
             <StaffScheduleStrip brand={brand} branchCode={lock.branchCode} onOpenSchedule={() => setTab("schedule")} />
             <PinnedLoanBanner brand={brand} branchCode={lock.branchCode} actorSource="liff" isManagerOrAdmin={false} />
             <FnbApprovalBanner brand={brand} />

@@ -8,6 +8,7 @@ import { setPrepBaseAvailabilityAction } from "@/lib/actions/fnb-shortage";
 import { PosAliasPanel } from "@/components/fnb/pos-shift-desk";
 import { MenuProposalBanner, StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
 import { listPendingMenuProposalsAction } from "@/lib/actions/fnb-menu-proposals";
+import { bomItemBucket } from "@/lib/fnb/bom-picker";
 import { FNB_SCOOP_HINTS, type FnbBomCatalogItem, type FnbBomVarianceRow, type FnbBranchOption, type FnbMenuBomLineRow, type FnbMenuRow, type FnbPrepBaseCost, type FnbPrepBaseRow } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
@@ -255,7 +256,7 @@ export function MenusWorkspace({
                       <li key={line.id}>{line.is_packaging ? "บรรจุภัณฑ์" : line.component_type} {line.prep_base_code ?? catalog.find((item) => item.id === line.item_id)?.short_code ?? line.item_id} {line.usage_qty} {line.usage_uom} · ±{line.line_tolerance_pct}%</li>
                     ))}
                   </ul>
-                  {editing === menu.id ? <BomEditor menuId={menu.id} lines={lines.filter((line) => line.menu_id === menu.id)} catalog={catalog} bases={visibleBases} pending={pending} onSave={(next) => start(async () => {
+                  {editing === menu.id ? <BomEditor menuId={menu.id} lines={lines.filter((line) => line.menu_id === menu.id)} catalog={catalog.filter((item) => item.brand_scope === menu.brand_code)} bases={[...visibleBases].sort((left, right) => left.base_code.localeCompare(right.base_code, "en"))} pending={pending} onSave={(next) => start(async () => {
                     const saved = await saveMenuBomAction({ menu_id: menu.id, lines: next });
                     if (saved.error) toast.error(saved.error);
                     else toast.success("บันทึกสูตรแล้ว");
@@ -394,26 +395,68 @@ function BomEditor(props: {
     line_tolerance_pct: String(line.line_tolerance_pct || 5),
     is_packaging: line.is_packaging,
   })));
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const drink = props.catalog.filter((item) => bomItemBucket(item.item_category, item.short_code) === "drink" && (!needle || `${item.short_code} ${item.name_th}`.toLowerCase().includes(needle)));
+  const ice = props.catalog.filter((item) => bomItemBucket(item.item_category, item.short_code) === "ice" && (!needle || `${item.short_code} ${item.name_th}`.toLowerCase().includes(needle)));
+  const leaf = props.catalog.filter((item) => bomItemBucket(item.item_category, item.short_code) === "leaf" && (!needle || `${item.short_code} ${item.name_th}`.toLowerCase().includes(needle)));
+  const packs = props.catalog.filter((item) => bomItemBucket(item.item_category, item.short_code) === "pack");
+  function kindOf(row: (typeof rows)[number]): "base" | "drink" | "pack" {
+    if (row.component_type === "PREP_BASE") return "base";
+    const item = props.catalog.find((entry) => entry.id === row.item_id);
+    if (row.is_packaging || bomItemBucket(item?.item_category || "", item?.short_code || "") === "pack") return "pack";
+    return "drink";
+  }
+  function patch(index: number, next: Partial<(typeof rows)[number]>) {
+    setRows((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, ...next } : item));
+  }
+  const blank = { component_type: "RAW_ITEM", item_id: "", prep_base_code: "", usage_qty: "", usage_uom: "g", line_tolerance_pct: "5", is_packaging: false };
   return (
-    <div className="mt-3 space-y-2 rounded-lg bg-slate-50 p-3">
-      {rows.map((row, index) => (
-        <div key={`${props.menuId}-${index}`} className="grid gap-2 md:grid-cols-6">
-          <select className={field} value={row.component_type} onChange={(event) => setRows((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, component_type: event.target.value } : item))}>
-            <option value="RAW_ITEM">วัตถุดิบ</option>
-            <option value="PREP_BASE">เบส</option>
-          </select>
-          {row.component_type === "PREP_BASE" ? (
-            <select className={field} value={row.prep_base_code} onChange={(event) => setRows((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, prep_base_code: event.target.value } : item))}>{props.bases.map((base) => <option key={base.base_code} value={base.base_code}>{base.base_code}</option>)}</select>
-          ) : (
-            <select className={field} value={row.item_id} onChange={(event) => setRows((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, item_id: event.target.value } : item))}>{props.catalog.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}</select>
-          )}
-          <input className={field} type="number" step="0.01" value={row.usage_qty} onChange={(event) => setRows((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, usage_qty: event.target.value } : item))} />
-          <input className={field} value={row.usage_uom} onChange={(event) => setRows((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, usage_uom: event.target.value } : item))} />
-          <input className={field} type="number" step="0.1" value={row.line_tolerance_pct} onChange={(event) => setRows((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, line_tolerance_pct: event.target.value } : item))} />
-          <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={row.is_packaging} onChange={(event) => setRows((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, is_packaging: event.target.checked } : item))} />บรรจุภัณฑ์</label>
-        </div>
-      ))}
-      <button type="button" className="text-sm text-[var(--fnb-brand)]" onClick={() => setRows((current) => [...current, { component_type: "RAW_ITEM", item_id: props.catalog[0]?.id ?? "", prep_base_code: props.bases[0]?.base_code ?? "", usage_qty: "", usage_uom: "g", line_tolerance_pct: "5", is_packaging: false }])}>เพิ่มบรรทัดสูตร</button>
+    <div className="mt-3 space-y-3 rounded-lg bg-slate-50 p-3">
+      <section className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+        <div className="flex items-center justify-between"><p className="font-semibold">🫖 น้ำเบสเตรียมขาย (Prep Base)</p><button type="button" className="rounded-md border bg-white px-2 py-1 text-sm" onClick={() => setRows((current) => [...current, { ...blank, component_type: "PREP_BASE", usage_uom: "ml" }])}>+ เพิ่มน้ำเบส</button></div>
+        {rows.map((row, index) => kindOf(row) === "base" ? (
+          <div key={`${props.menuId}-base-${index}`} className="grid grid-cols-[1fr_6rem_2.5rem] gap-2">
+            <select className={field} value={row.prep_base_code} onChange={(event) => patch(index, { prep_base_code: event.target.value, usage_uom: "ml" })}><option value="">เลือกเบส</option>{props.bases.map((base) => <option key={base.base_code} value={base.base_code}>{base.base_code} {base.base_name_th}</option>)}</select>
+            <input className={field} type="number" step="0.01" value={row.usage_qty} onChange={(event) => patch(index, { usage_qty: event.target.value, usage_uom: "ml" })} />
+            <button type="button" className="rounded-md border text-red-700" onClick={() => setRows((current) => current.filter((_, itemIndex) => itemIndex !== index))}>[×]</button>
+          </div>
+        ) : null)}
+      </section>
+      <section className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3">
+        <p className="font-semibold">🥛 วัตถุดิบชง · นม · ไซรัป · ท็อปปิ้ง & ไอศกรีม</p>
+        <input className={field} value={query} placeholder="🔍 พิมพ์รหัสย่อหรือชื่อวัตถุดิบ..." onChange={(event) => setQuery(event.target.value)} />
+        <button type="button" className="rounded-md border bg-white px-2 py-1 text-sm" onClick={() => setRows((current) => [...current, blank])}>+ เพิ่มวัตถุดิบชง</button>
+        {rows.map((row, index) => kindOf(row) === "drink" ? (
+          <div key={`${props.menuId}-drink-${index}`} className="grid grid-cols-[1fr_6rem_5rem_2.5rem] gap-2">
+            <select className={field} value={row.item_id} onChange={(event) => {
+              const item = props.catalog.find((entry) => entry.id === event.target.value);
+              patch(index, { item_id: event.target.value, usage_uom: item?.recipe_uom || "g", is_packaging: false, component_type: "RAW_ITEM" });
+            }}>
+              <option value="">เลือกวัตถุดิบชง</option>
+              <optgroup label="🥛 วัตถุดิบชง · นม · ไซรัป · ผลไม้ (A–Z)">{drink.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}</optgroup>
+              <optgroup label="🍦 เนื้อไอศกรีม & โคน (A–Z)">{ice.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}</optgroup>
+              <optgroup label="🍃 ใบชาแห้ง (เฉพาะกรณีชงตรงไม่ผ่านเบส)">{leaf.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}</optgroup>
+            </select>
+            <input className={field} type="number" step="0.01" value={row.usage_qty} onChange={(event) => patch(index, { usage_qty: event.target.value })} />
+            <select className={field} value={row.usage_uom} onChange={(event) => patch(index, { usage_uom: event.target.value })}>{["ml", "g", "pcs"].map((unit) => <option key={unit}>{unit}</option>)}</select>
+            <button type="button" className="rounded-md border text-red-700" onClick={() => setRows((current) => current.filter((_, itemIndex) => itemIndex !== index))}>[×]</button>
+          </div>
+        ) : null)}
+      </section>
+      <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold">🥤 บรรจุภัณฑ์ (แก้ว · ฝา · หลอด · ช้อน · ถุง)</p><button type="button" className="rounded-md border px-2 py-1 text-sm" onClick={() => setRows((current) => [...current, { ...blank, usage_uom: "pcs", is_packaging: true }])}>+ เพิ่มบรรจุภัณฑ์</button></div>
+        {rows.map((row, index) => kindOf(row) === "pack" ? (
+          <div key={`${props.menuId}-pack-${index}`} className="grid grid-cols-[1fr_6rem_2.5rem] gap-2">
+            <select className={field} value={row.item_id} onChange={(event) => patch(index, { item_id: event.target.value, usage_uom: "pcs", is_packaging: true, component_type: "RAW_ITEM" })}>
+              <option value="">เลือกบรรจุภัณฑ์</option>
+              {packs.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}
+            </select>
+            <input className={field} type="number" step="0.01" value={row.usage_qty} onChange={(event) => patch(index, { usage_qty: event.target.value, usage_uom: "pcs", is_packaging: true })} />
+            <button type="button" className="rounded-md border text-red-700" onClick={() => setRows((current) => current.filter((_, itemIndex) => itemIndex !== index))}>[×]</button>
+          </div>
+        ) : null)}
+      </section>
       <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" disabled={props.pending} onClick={() => props.onSave(rows.map((row) => ({ ...row, usage_qty: Number(row.usage_qty) || 0, line_tolerance_pct: Number(row.line_tolerance_pct) || 0 })))}>บันทึกสูตรนี้</button>
     </div>
   );
