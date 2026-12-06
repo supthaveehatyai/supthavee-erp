@@ -99,6 +99,47 @@ function foldName(value: string, dropLucky: boolean): string {
   return name.replace(/[\s()（）[\].,·・\-_/'"]/g, "");
 }
 
+function phoneticFold(value: string, dropLucky: boolean): string {
+  let name = value.normalize("NFKC").toLowerCase();
+  if (dropLucky) name = name.replace(/lucky/g, "");
+  name = name.replace(/[\u0E47-\u0E4C]/g, "");
+  const swaps: [string, string][] = [
+    ["สตรอวเบอรรี", "สตรอเบอรี"],
+    ["สตรอเบอรรี", "สตรอเบอรี"],
+    ["สตรอวเบอรี", "สตรอเบอรี"],
+    ["มอคคา", "มอคา"],
+    ["ชอค", "ชอก"],
+    ["ทิรา", "ทีรา"],
+    ["มินต", "มิน"],
+  ];
+  for (const [from, to] of swaps) name = name.split(from).join(to);
+  return name.replace(/[\s()（）[\].,·・\-_/'"]/g, "");
+}
+
+function slipCodeTokens(rawName: string): string[] {
+  const raw = stripLineNo(rawName).trim().toUpperCase().replace(/\s/g, "");
+  const compact = raw.replace(/[().]/g, "");
+  const tokens: string[] = [];
+  const add = (token: string) => {
+    if (token && !tokens.includes(token)) tokens.push(token);
+  };
+  if (/^(?:\d+[A-Z]{1,6}|[A-Z]{2,8}\d*)$/.test(compact)) add(compact);
+  if (raw === "0.5CF" || compact === "05CF") add("1CF");
+  return tokens;
+}
+
+function recordCodeTokens(code: string, name: string): string[] {
+  const tokens: string[] = [];
+  const add = (token: string) => {
+    const compact = token.toUpperCase().replace(/[\s.]/g, "");
+    if (/^(?:\d+[A-Z]{1,6}|[A-Z]{2,8}\d*)$/.test(compact) && !tokens.includes(compact)) tokens.push(compact);
+  };
+  const parts = code.toUpperCase().split("-").filter(Boolean);
+  if (parts.length) add(parts[parts.length - 1] || "");
+  for (const match of name.toUpperCase().matchAll(/\(([^)]+)\)/g)) add(match[1] || "");
+  return tokens;
+}
+
 function pieceCategory(name: string, topping: boolean): boolean {
   return topping || /ขนม|ไอศกรีม|ของสะสม|ท็อปปิ้ง|无分类/.test(name);
 }
@@ -203,11 +244,16 @@ async function matchMenus(branchCode: string, lines: FnbPosMenuSlipLine[]): Prom
   return lines.map((line) => {
     const key = foldName(line.rawMenuName, false);
     const loose = foldName(line.rawMenuName, true);
+    const phone = phoneticFold(line.rawMenuName, false);
+    const phoneLoose = phoneticFold(line.rawMenuName, true);
     const size = wantedSize(line);
+    const codes = slipCodeTokens(line.rawMenuName);
     const alias = remembered.find((row) => {
       const saved = foldName(text(row.normalized_key), false);
       const savedLoose = foldName(text(row.normalized_key), true);
-      const same = saved === key || savedLoose === loose;
+      const savedPhone = phoneticFold(text(row.normalized_key), false);
+      const savedPhoneLoose = phoneticFold(text(row.normalized_key), true);
+      const same = saved === key || savedLoose === loose || savedPhone === phone || savedPhoneLoose === phoneLoose;
       const savedSize = text(row.cup_size).toUpperCase();
       return same && (!savedSize || savedSize === size || savedSize === line.cupSize);
     });
@@ -224,12 +270,45 @@ async function matchMenus(branchCode: string, lines: FnbPosMenuSlipLine[]): Prom
         category: text(menu?.pos_cat_code) || text(alias.pos_cat_code),
       }, "ALIAS");
     }
-    const exact = catalog.find((row) => {
-      const names = [foldName(text(row.menu_name_th), false), foldName(text(row.pos_menu_name), false)];
-      const looseNames = [foldName(text(row.menu_name_th), true), foldName(text(row.pos_menu_name), true)];
-      const same = names.includes(key) || looseNames.includes(loose);
-      return same && text(row.cup_size).toUpperCase() === size;
-    });
+    const named = (row: Record<string, unknown>) => {
+      const sources = [text(row.menu_name_th), text(row.pos_menu_name)].filter(Boolean);
+      return sources.some((name) => foldName(name, false) === key || foldName(name, true) === loose || phoneticFold(name, false) === phone || phoneticFold(name, true) === phoneLoose);
+    };
+    const onlySingle = (row: Record<string, unknown>) => {
+      const nameKey = phoneticFold(text(row.menu_name_th), true);
+      const sizes = catalog.filter((item) => phoneticFold(text(item.menu_name_th), true) === nameKey).map((item) => text(item.cup_size).toUpperCase()).filter(Boolean);
+      return sizes.length > 0 && sizes.every((item) => item === "SINGLE");
+    };
+    const sizeOk = (row: Record<string, unknown>) => {
+      const cup = text(row.cup_size).toUpperCase();
+      if (cup === size) return true;
+      return line.cupSize === "" && cup === "SINGLE" && onlySingle(row);
+    };
+    const codeRank = (code: string, name: string) => {
+      const tokens = recordCodeTokens(code, name);
+      const primary = codes.findIndex((token) => tokens.includes(token));
+      return primary;
+    };
+    if (codes.length > 0) {
+      const codeMenus = catalog.filter((row) => codeRank(text(row.menu_code), text(row.menu_name_th)) >= 0).sort((left, right) => codeRank(text(left.menu_code), text(left.menu_name_th)) - codeRank(text(right.menu_code), text(right.menu_name_th)));
+      const codeMenu = codeMenus[0];
+      if (codeMenu) {
+        return lineView(line, {
+          menuId: text(codeMenu.id),
+          itemId: text(codeMenu.linked_item_id) || null,
+          code: text(codeMenu.menu_code),
+          name: text(codeMenu.menu_name_th),
+          size: text(codeMenu.cup_size),
+          category: text(codeMenu.pos_cat_code),
+        }, "EXACT");
+      }
+      const codeItems = goods.filter((row) => codeRank(text(row.short_code), text(row.name_th)) >= 0).sort((left, right) => codeRank(text(left.short_code), text(left.name_th)) - codeRank(text(right.short_code), text(right.name_th)));
+      const codeItem = codeItems[0];
+      if (codeItem) {
+        return lineView(line, { menuId: null, itemId: text(codeItem.id), code: text(codeItem.short_code), name: text(codeItem.name_th), size: "SINGLE", category: text(codeItem.item_category) }, "EXACT");
+      }
+    }
+    const exact = catalog.find((row) => named(row) && sizeOk(row));
     if (exact) {
       return lineView(line, {
         menuId: text(exact.id),
@@ -240,14 +319,17 @@ async function matchMenus(branchCode: string, lines: FnbPosMenuSlipLine[]): Prom
         category: text(exact.pos_cat_code),
       }, "EXACT");
     }
-    const itemExact = goods.find((row) => foldName(text(row.name_th), false) === key || foldName(text(row.short_code), false) === key);
-    if (itemExact && size === "SINGLE") {
+    const itemExact = goods.find((row) => {
+      const sources = [text(row.name_th), text(row.short_code)].filter(Boolean);
+      return sources.some((name) => foldName(name, false) === key || foldName(name, true) === loose || phoneticFold(name, false) === phone || phoneticFold(name, true) === phoneLoose);
+    });
+    if (itemExact && (size === "SINGLE" || line.cupSize === "")) {
       return lineView(line, { menuId: null, itemId: text(itemExact.id), code: text(itemExact.short_code), name: text(itemExact.name_th), size: "SINGLE", category: text(itemExact.item_category) }, "EXACT");
     }
     let best: { row: Record<string, unknown>; score: number } | null = null;
     for (const row of catalog) {
-      const names = [foldName(text(row.menu_name_th), true), foldName(text(row.pos_menu_name), true)].filter(Boolean);
-      const base = Math.max(...names.map((name) => dice(loose, name)), 0);
+      const names = [foldName(text(row.menu_name_th), true), foldName(text(row.pos_menu_name), true), phoneticFold(text(row.menu_name_th), true), phoneticFold(text(row.pos_menu_name), true)].filter(Boolean);
+      const base = Math.max(...names.map((name) => Math.max(dice(loose, name), dice(phoneLoose, name))), 0);
       const sizeBonus = text(row.cup_size).toUpperCase() === size ? 0.05 : 0;
       const categoryBonus = line.posCategoryName && foldName(text(row.pos_cat_code), true).includes(foldName(line.posCategoryName, true).slice(0, 4)) ? 0.04 : 0;
       const score = Math.min(1, base + sizeBonus + categoryBonus);
@@ -421,7 +503,7 @@ export async function rememberPosSlipAliasAction(input: { brand: string; branchC
     const size = input.cupSize || "";
     const payload = {
       brand_code: input.brand,
-      branch_code: input.branchCode,
+      learned_from_branch: input.branchCode || null,
       slip_raw_text: slip,
       normalized_key: key,
       cup_size: size,
@@ -429,7 +511,7 @@ export async function rememberPosSlipAliasAction(input: { brand: string; branchC
       target_type: input.itemId && !input.menuId ? "ITEM" : "MENU",
       menu_id: input.menuId || null,
       item_id: input.itemId || null,
-      unit_price: input.unitPrice ?? null,
+      default_unit_price: input.unitPrice ?? null,
       created_by: access.userId,
       updated_at: new Date().toISOString(),
     };
@@ -460,6 +542,7 @@ export async function quickCreateMenuFromSlipLineAction(input: { brand: string; 
       return blob.includes(input.posCategoryName) || input.posCategoryName.includes(text(row.display_name_th));
     });
     const size = input.cupSize === "L" || input.cupSize === "16A" || input.cupSize === "SINGLE" || input.cupSize === "R" ? input.cupSize : (pieceCategory(input.posCategoryName, false) ? "SINGLE" : "R");
+    const temp = size === "16A" ? "HOT" : (/สมูทตี้|ปั่น|สโนว์บอล/.test(name) ? "FRAPPE" : size === "SINGLE" ? "READY" : "ICE");
     const price = input.qtySold > 0 ? Math.round((input.salesAmount / input.qtySold) * 100) / 100 : 0;
     const slug = foldName(name, true).replace(/[^a-z0-9]/g, "").slice(0, 10).toUpperCase() || "SLIP";
     const menuCode = `${input.brand === "CHATORN" ? "CT" : "LC"}-${slug}-${size}-${Date.now().toString().slice(-4)}`.slice(0, 40);
@@ -471,7 +554,7 @@ export async function quickCreateMenuFromSlipLineAction(input: { brand: string; 
       menu_name_th: name,
       pos_menu_name: name,
       cup_size: size,
-      temperature: size === "16A" ? "HOT" : "ICED",
+      temperature: temp,
       retail_price: price,
       pos_cat_code: text(category?.pos_cat_code) || null,
       menu_category: text(category?.display_name_th) || input.posCategoryName || null,
@@ -493,7 +576,7 @@ export async function quickCreateMenuFromSlipLineAction(input: { brand: string; 
       pos_cat_code: text(category?.pos_cat_code) || null,
       menu_category: text(category?.display_name_th) || input.posCategoryName || null,
       cup_size: size,
-      temperature: size === "16A" ? "HOT" : "ICED",
+      temperature: temp,
       retail_price: price,
       proposed_bom_json: [],
       change_reason: "สร้างจากบรรทัดสลิป POS ที่ยังไม่มีในสมุดเมนู",

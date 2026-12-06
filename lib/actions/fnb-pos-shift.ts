@@ -7,7 +7,7 @@ import { signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
-import type { FnbActionResult } from "@/types/fnb";
+import type { FnbActionResult, FnbPosMenuSlipLine } from "@/types/fnb";
 
 const FALLBACK_CATEGORIES = [
   ["UNCATEGORIZED", "无分类 (พัฟครีมชีส / พัฟถั่วแดง)", "พัฟ"],
@@ -454,7 +454,37 @@ async function signedShots(value: unknown): Promise<{ url: string; previewUrl: s
   return Promise.all(list.map(async (url) => ({ url, previewUrl: await signFnbOperationsPhoto(url) })));
 }
 
-export async function loadCurrentShiftDeskAction(branchCode: string, workDate: string, shiftType: string): Promise<FnbActionResult<{ id: string; status: string; makerName: string; makerEmployeeId: string; checkerName: string; checkerMethod: string; net: number; keyed: number; footer: number; photos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[]; lineman: { url: string; previewUrl: string }[]; grab: { url: string; previewUrl: string }[]; seven: { url: string; previewUrl: string }[] }; fullDayPhotos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[] }; supplemental: { slot: string; url: string; previewUrl: string; reason: string; addedBy: string; addedAt: string }[]; draft: { periodScope: "SHIFT_ONLY" | "FULL_DAY"; orders: string; gross: string; free: string; instant: string; online: string; gap: string; net: string; cash: string; qr: string; lineman: string; grab: string; webapp: string; reason: string; footer: string; actualDrawer: string; depositChannel: string; lines: { key: string; qtyR: number; qtyL: number }[] } | null; submittedSummary: ShiftDeskSummary | null } | null>> {
+function savedSlipLines(value: unknown): FnbPosMenuSlipLine[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const rec = item as Record<string, unknown>;
+    const rawMenuName = text(rec.rawMenuName);
+    if (!rawMenuName) return [];
+    const tier = text(rec.matchTier);
+    const matchTier = tier === "EXACT" || tier === "ALIAS" || tier === "FUZZY" || tier === "UNMAPPED" ? tier : "UNMAPPED";
+    return [{
+      lineNo: rec.lineNo == null || rec.lineNo === "" ? undefined : num(rec.lineNo),
+      rawMenuName,
+      cupSize: text(rec.cupSize),
+      qtySold: num(rec.qtySold),
+      salesAmount: num(rec.salesAmount),
+      posCategoryName: text(rec.posCategoryName),
+      menuId: text(rec.menuId) || null,
+      itemId: text(rec.itemId) || null,
+      linkedItemId: text(rec.linkedItemId) || null,
+      matchedCode: text(rec.matchedCode),
+      matchedName: text(rec.matchedName),
+      matchedSize: text(rec.matchedSize),
+      matchedCategoryCode: text(rec.matchedCategoryCode),
+      matchTier,
+      isToppingAddon: rec.isToppingAddon === true,
+      isNewMenu: rec.isNewMenu === true,
+    }];
+  });
+}
+
+export async function loadCurrentShiftDeskAction(branchCode: string, workDate: string, shiftType: string): Promise<FnbActionResult<{ id: string; status: string; makerName: string; makerEmployeeId: string; checkerName: string; checkerMethod: string; net: number; keyed: number; footer: number; photos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[]; lineman: { url: string; previewUrl: string }[]; grab: { url: string; previewUrl: string }[]; seven: { url: string; previewUrl: string }[] }; fullDayPhotos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[] }; supplemental: { slot: string; url: string; previewUrl: string; reason: string; addedBy: string; addedAt: string }[]; draft: { periodScope: "SHIFT_ONLY" | "FULL_DAY"; orders: string; gross: string; free: string; instant: string; online: string; gap: string; net: string; cash: string; qr: string; lineman: string; grab: string; webapp: string; reason: string; footer: string; actualDrawer: string; depositChannel: string; lines: { key: string; qtyR: number; qtyL: number }[]; ocrLines: FnbPosMenuSlipLine[] } | null; submittedSummary: ShiftDeskSummary | null } | null>> {
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result(null, access.error);
@@ -493,6 +523,7 @@ export async function loadCurrentShiftDeskAction(branchCode: string, workDate: s
         const rec = line && typeof line === "object" ? line as Record<string, unknown> : {};
         return { key: text(rec.key), qtyR: num(rec.qtyR), qtyL: num(rec.qtyL) };
       }).filter((line) => line.key),
+      ocrLines: savedSlipLines(raw.ocrLines),
     } : null;
     const rawMoney = raw ? {
       orderCount: num(raw.orderCount),

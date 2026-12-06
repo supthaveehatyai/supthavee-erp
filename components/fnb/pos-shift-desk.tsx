@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { blockWindowFileDrop } from "@/lib/fnb/client-webp";
 import { PhotoAttachmentSlot, PhotoLightbox, type FnbPhotoShot } from "@/components/fnb/photo-attachment-slot";
@@ -90,6 +90,10 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
     const nextQty: Record<string, Qty> = {};
     for (const line of draft.lines) nextQty[line.key] = { r: line.qtyR ? String(line.qtyR) : "", l: line.qtyL ? String(line.qtyL) : "" };
     setQty(nextQty);
+    if (draft.ocrLines.length > 0) {
+      setOcrLines(draft.ocrLines);
+      setReviewMode("slip");
+    }
   }
   useEffect(() => blockWindowFileDrop(), []);
   useEffect(() => {
@@ -212,6 +216,14 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       toast.error("ยอดเงินในเก๊ะสูงกว่ายอดที่ควรมีเกิน 900 บาท กรุณากดยืนยันว่าไม่ได้บวกเงินทอนซ้ำ");
       setConfirmHigh(true);
       return;
+    }
+    if (reviewMode === "slip") {
+      const unmapped = ocrLines.find((line) => line.matchTier === "UNMAPPED");
+      if (unmapped) {
+        toast.error("ยังมีบรรทัดสีแดงที่ยังไม่ได้เลือกเมนูอ้างอิง");
+        document.querySelector("[data-slip-unmapped='1']")?.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
     }
     if (returned) {
       setBusy(true);
@@ -409,7 +421,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         </div>
         <Money label="จำนวนสินค้ารวม (แก้ว/ชิ้น)" value={money.footer} onChange={(value) => setMoney({ ...money, footer: value })} />
         <p className="text-sm text-slate-700">จำนวนท็อปปิ้งรวมท้ายสลิป {toppingQty || ocrLines.filter((line) => line.isToppingAddon).reduce((sum, line) => sum + line.qtySold, 0)} ชิ้น</p>
-        {reviewMode === "slip" ? <SlipReview brand={props.brand} branch={props.branch} lines={ocrLines} subtotals={subtotals} catalog={catalog} onChange={setOcrLines} /> : null}
+        {reviewMode === "slip" ? <SlipReview brand={props.brand} branch={props.branch} lines={ocrLines} subtotals={subtotals} catalog={catalog} footerQty={number(money.footer)} onChange={setOcrLines} /> : null}
         {reviewMode === "catalog" ? <>
       <div className="flex flex-wrap items-center gap-2">
         <input className="h-10 min-w-0 flex-1 rounded-md border px-3 text-base" placeholder="🔍 ค้นหาด่วน (พิมพ์ชื่อเมนูหรือรหัสย่อ)" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -566,22 +578,30 @@ function ShiftReadCard(props: { desk: NonNullable<Awaited<ReturnType<typeof load
   );
 }
 
-function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSlipLine[]; subtotals: FnbPosCategorySubtotal[]; catalog: Catalog; onChange: (lines: FnbPosMenuSlipLine[]) => void }) {
+function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSlipLine[]; subtotals: FnbPosCategorySubtotal[]; catalog: Catalog; footerQty: number; onChange: Dispatch<SetStateAction<FnbPosMenuSlipLine[]>> }) {
   const groups = new Map<string, FnbPosMenuSlipLine[]>();
   for (const line of [...props.lines].sort((left, right) => (left.lineNo || 0) - (right.lineNo || 0))) {
     const name = line.posCategoryName || "ไม่ระบุหมวด";
     groups.set(name, [...(groups.get(name) || []), line]);
   }
   function patch(lineNo: number | undefined, name: string, next: Partial<FnbPosMenuSlipLine>) {
-    props.onChange(props.lines.map((line) => line.lineNo === lineNo && line.rawMenuName === name ? { ...line, ...next } : line));
+    props.onChange((current) => current.map((line) => line.lineNo === lineNo && line.rawMenuName === name ? { ...line, ...next } : line));
   }
-  async function choose(line: FnbPosMenuSlipLine, value: string) {
-    const row = props.catalog.rows.find((item) => item.key === value);
-    if (!row) return;
-    const menuId = line.cupSize === "L" && row.menuIdL ? row.menuIdL : (row.menuIdR || row.bindMenuId || null);
-    const saved = await rememberPosSlipAliasAction({ brand: props.brand, branchCode: props.branch, slipRawText: line.rawMenuName, cupSize: line.cupSize || "", posCatCode: row.categoryCode, menuId: menuId || undefined, itemId: row.itemId || undefined, unitPrice: line.qtySold > 0 ? line.salesAmount / line.qtySold : undefined });
-    if (saved.error || !saved.data.ok) toast.error(saved.error || "จำชื่อสลิปไม่สำเร็จ");
-    patch(line.lineNo, line.rawMenuName, { menuId, itemId: row.itemId, linkedItemId: row.itemId, matchedCode: row.shortCode, matchedName: row.label, matchedSize: line.cupSize, matchedCategoryCode: row.categoryCode, matchTier: "ALIAS", isNewMenu: false });
+  function choose(line: FnbPosMenuSlipLine, rawValue: string) {
+    const [rowKey, pickedSize] = rawValue.split("|");
+    const row = props.catalog.rows.find((item) => item.key === rowKey);
+    if (!row || !pickedSize) return;
+    const menuId = pickedSize === "L" ? (row.menuIdL || row.menuIdR || row.bindMenuId || null) : (row.menuIdR || row.menuIdL || row.bindMenuId || null);
+    const next = { menuId, itemId: row.itemId, linkedItemId: row.itemId, matchedCode: row.shortCode, matchedName: row.label, matchedSize: pickedSize, matchedCategoryCode: row.categoryCode, matchTier: "ALIAS" as const, isNewMenu: false };
+    props.onChange((current) => current.map((item) => {
+      const sameLine = item.lineNo === line.lineNo && item.rawMenuName === line.rawMenuName && item.cupSize === line.cupSize;
+      const sameOpen = item.rawMenuName === line.rawMenuName && item.cupSize === line.cupSize && (item.matchTier === "UNMAPPED" || item.matchTier === "FUZZY");
+      return sameLine || sameOpen ? { ...item, ...next } : item;
+    }));
+    void rememberPosSlipAliasAction({ brand: props.brand, branchCode: props.branch, slipRawText: line.rawMenuName, cupSize: pickedSize, posCatCode: row.categoryCode, menuId: menuId || undefined, itemId: row.itemId || undefined, unitPrice: line.qtySold > 0 ? line.salesAmount / line.qtySold : undefined }).then((saved) => {
+      if (saved.error || !saved.data.ok) toast.error(saved.error || "จำชื่อสลิปไม่สำเร็จ");
+      else toast.success("จำชื่อสลิปแล้ว");
+    });
   }
   async function create(line: FnbPosMenuSlipLine) {
     const created = await quickCreateMenuFromSlipLineAction({ brand: props.brand, branchCode: props.branch, rawMenuName: line.rawMenuName, cupSize: line.cupSize, posCategoryName: line.posCategoryName, qtySold: line.qtySold, salesAmount: line.salesAmount });
@@ -590,6 +610,8 @@ function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSli
     toast.success("สร้างเมนูใหม่และจำชื่อสลิปแล้ว");
   }
   if (props.lines.length === 0) return <p className="text-sm text-slate-600">ยังไม่มีรายการจากสลิป กดปุ่มสแกนรายการขายเมนูด้านบน</p>;
+  const matchedCount = props.lines.filter((line) => line.matchTier === "EXACT" || line.matchTier === "ALIAS").length;
+  const sumProductQty = props.lines.filter((line) => !line.isToppingAddon).reduce((sum, line) => sum + line.qtySold, 0);
   return (
     <div className="space-y-3">
       {[...groups.entries()].map(([name, rows]) => {
@@ -605,18 +627,27 @@ function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSli
                 return Number(hit(right)) - Number(hit(left));
               });
               return (
-                <div key={`${line.lineNo}-${line.rawMenuName}`} className={`space-y-1 border-t px-3 py-2 text-sm ${sure ? "bg-emerald-50" : line.matchTier === "FUZZY" ? "bg-amber-50" : "bg-red-50"}`}>
-                  <p>{line.lineNo}. {line.rawMenuName} · {line.qtySold} {line.cupSize || "ชิ้น"} · {line.salesAmount.toLocaleString()} ฿</p>
+                <div key={`${line.lineNo}-${line.rawMenuName}-${line.cupSize}`} data-slip-unmapped={line.matchTier === "UNMAPPED" ? "1" : undefined} className={`space-y-1 border-t px-3 py-2 text-sm ${sure ? "bg-emerald-50" : line.matchTier === "FUZZY" ? "bg-amber-50" : "bg-red-50"}`}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="min-w-0 flex-1">{line.lineNo}. {line.rawMenuName} · {line.cupSize || "ชิ้น"} · {line.salesAmount.toLocaleString()} ฿</p>
+                    <input className="h-10 w-16 rounded-md border px-1 text-base" type="number" min={0} value={line.qtySold} onChange={(event) => patch(line.lineNo, line.rawMenuName, { qtySold: Math.max(0, Number(event.target.value) || 0) })} />
+                    <button type="button" className="h-10 rounded-md border px-2" onClick={() => props.onChange((current) => current.filter((item) => !(item.lineNo === line.lineNo && item.rawMenuName === line.rawMenuName && item.cupSize === line.cupSize && item.salesAmount === line.salesAmount)))}>[×]</button>
+                  </div>
                   {sure ? (
                     <p>🟢 {line.matchedCode} · {line.matchedName} ({line.matchedSize || line.cupSize || "—"}) <button type="button" className="ml-2 underline" onClick={() => patch(line.lineNo, line.rawMenuName, { matchTier: "UNMAPPED" })}>[เปลี่ยน]</button></p>
                   ) : (
                     <div className="flex flex-wrap gap-2">
-                      <select className="h-10 min-w-0 flex-1 rounded-md border bg-white px-2" value="" onChange={(event) => { if (event.target.value) void choose(line, event.target.value); }}>
+                      <select className="h-10 min-w-0 flex-1 rounded-md border bg-white px-2" value="" onChange={(event) => { if (event.target.value) choose(line, event.target.value); }}>
                         <option value="">{line.matchTier === "FUZZY" ? `🟡 ใกล้เคียง: ${line.matchedName || "เลือกเมนู"}` : "🔴 เลือกเมนูอ้างอิง"}</option>
                         {ordered.map((category) => (
                           <optgroup key={category.code} label={category.header || category.name}>
                             {props.catalog.rows.filter((row) => row.categoryCode === category.code).sort((left, right) => left.label.localeCompare(right.label, "th")).map((row) => (
-                              <option key={row.key} value={row.key}>{row.shortCode} · {row.label}</option>
+                              row.menuIdR && row.menuIdL ? (
+                                [
+                                  <option key={`${row.key}|R`} value={`${row.key}|R`}>{row.shortCode} · {row.label} (ไซส์ R)</option>,
+                                  <option key={`${row.key}|L`} value={`${row.key}|L`}>{row.shortCode} · {row.label} (ไซส์ L)</option>,
+                                ]
+                              ) : <option key={`${row.key}|${row.isSizedDrink ? (row.sizeLabel || "R") : "SINGLE"}`} value={`${row.key}|${row.isSizedDrink ? (row.sizeLabel || "R") : "SINGLE"}`}>{row.shortCode} · {row.label} ({row.isSizedDrink ? (row.sizeLabel || "R") : "ชิ้น"})</option>
                             ))}
                           </optgroup>
                         ))}
@@ -630,6 +661,7 @@ function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSli
           </section>
         );
       })}
+      <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm font-semibold">รวมสินค้าที่จับคู่แล้ว {matchedCount}/{props.lines.length} รายการ · จำนวนสินค้ารวม {sumProductQty} / ท้ายสลิป {props.footerQty} ชิ้น</p>
     </div>
   );
 }
