@@ -5,6 +5,7 @@ import { acknowledgeBranchLoanAction, describeBranchItemStockAction, lenderDecid
 import { reviewStoreItemProposalAction } from "@/lib/actions/fnb-item-proposals";
 import { reviewStoreMenuProposalAction } from "@/lib/actions/fnb-menu-proposals";
 import { reviewShiftChangeAction } from "@/lib/actions/fnb-operations";
+import { utilityDisplay } from "@/lib/fnb/bom-picker";
 import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
@@ -37,7 +38,11 @@ function bomStory(value: unknown): string {
   const base = rows.filter(isBase);
   const pack = rows.filter((row) => !isBase(row) && isPack(row));
   const drink = rows.filter((row) => !isBase(row) && !isPack(row));
-  const fmt = (row: Record<string, unknown>) => `${text(row.shortCode) || text(row.short_code) || text(row.prepBaseCode) || text(row.prep_base_code) || "รายการ"} ${num(row.usageQty ?? row.usage_qty)} ${text(row.usageUom) || text(row.usage_uom)}`;
+  const fmt = (row: Record<string, unknown>) => {
+    const utilityCode = text(row.utilityCode) || text(row.utility_code);
+    if (text(row.componentType) === "UTILITY" || text(row.component_type) === "UTILITY" || utilityCode) return `${utilityDisplay(utilityCode || text(row.shortCode) || "WATER")} ${num(row.usageQty ?? row.usage_qty)} ml`;
+    return `${text(row.shortCode) || text(row.short_code) || text(row.prepBaseCode) || text(row.prep_base_code) || "รายการ"} ${num(row.usageQty ?? row.usage_qty)} ${text(row.usageUom) || text(row.usage_uom)}`;
+  };
   return [`🫖 น้ำเบสเตรียมขาย: ${base.map(fmt).join(", ") || "—"}`, `🥛 วัตถุดิบชง · นม · ไซรัป · ไอศกรีม: ${drink.map(fmt).join(", ") || "—"}`, `🥤 บรรจุภัณฑ์: ${pack.map(fmt).join(", ") || "—"}`].join("\n");
 }
 

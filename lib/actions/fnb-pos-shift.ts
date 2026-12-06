@@ -622,13 +622,13 @@ async function deductApprovedShift(closingId: string, actorName: string): Promis
   const menus = menuIds.length > 0 ? await db.from("menus").select("id,is_bom_pending").limit(800) : null;
   const pending = new Set(asRows(menus?.data).filter((item) => menuIds.includes(text(item.id)) && item.is_bom_pending === true).map((item) => text(item.id)));
   const ready = openSales.filter((item) => !pending.has(text(item.menu_id)));
-  const bom = menuIds.length > 0 ? await db.from("menu_bom_lines").select("menu_id,item_id,usage_qty").limit(2000) : null;
+  const bom = menuIds.length > 0 ? await db.from("menu_bom_lines").select("menu_id,component_type,item_id,usage_qty").limit(2000) : null;
   const bomRows = asRows(bom?.data).filter((item) => menuIds.includes(text(item.menu_id)) && !pending.has(text(item.menu_id)));
   const movements: { branch_code: string; item_id: string; tx_date: string; tx_type: string; qty_delta: number; ref_table: string; ref_id: string; notes: string; actor_name: string }[] = [];
   for (const sale of ready) {
     const qty = num(sale.qty_sold);
     if (text(sale.menu_id)) {
-      for (const part of bomRows.filter((item) => text(item.menu_id) === text(sale.menu_id) && text(item.item_id))) {
+      for (const part of bomRows.filter((item) => text(item.menu_id) === text(sale.menu_id) && text(item.component_type) !== "UTILITY" && text(item.item_id))) {
         movements.push({ branch_code: text(row?.branch_code), item_id: text(part.item_id), tx_date: text(row?.work_date), tx_type: "POS_SALE_OUT", qty_delta: -num(part.usage_qty) * qty, ref_table: "shift_closings", ref_id: closingId, notes: text(sale.menu_id), actor_name: actorName });
       }
     } else if (text(sale.item_id) && qty > 0) {

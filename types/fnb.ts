@@ -405,6 +405,7 @@ export type FnbMenuBomLineRow = {
   line_tolerance_pct: number;
   is_user_customized: boolean;
   is_packaging: boolean;
+  utility_code?: string | null;
 };
 
 export type FnbBomCatalogItem = {

@@ -10,7 +10,7 @@ import { MenuProposalBanner, StoreMenuProposalModal } from "@/components/fnb/sto
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { listPendingMenuProposalsAction } from "@/lib/actions/fnb-menu-proposals";
 import { listPosAliasDeskAction } from "@/lib/actions/fnb-pos-shift";
-import { bomItemBucket } from "@/lib/fnb/bom-picker";
+import { bomItemBucket, utilityDisplay } from "@/lib/fnb/bom-picker";
 import { FNB_SCOOP_HINTS, type FnbBomCatalogItem, type FnbBomVarianceRow, type FnbBranchOption, type FnbMenuBomLineRow, type FnbMenuRow, type FnbPosCategoryOption, type FnbPrepBaseCost, type FnbPrepBaseRow } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
@@ -47,6 +47,7 @@ function tempBadge(menu: FnbMenuRow): { label: string; className: string } {
 }
 
 function lineBucket(line: FnbMenuBomLineRow, catalog: FnbBomCatalogItem[]): "base" | "drink" | "pack" {
+  if (line.component_type === "UTILITY") return "drink";
   if (line.component_type === "PREP_BASE") return "base";
   const item = catalog.find((entry) => entry.id === line.item_id);
   if (line.is_packaging || bomItemBucket(item?.item_category || "", item?.short_code || "") === "pack") return "pack";
@@ -54,6 +55,7 @@ function lineBucket(line: FnbMenuBomLineRow, catalog: FnbBomCatalogItem[]): "bas
 }
 
 function partTitle(line: FnbMenuBomLineRow, catalog: FnbBomCatalogItem[], bases: FnbPrepBaseRow[], brand: string): string {
+  if (line.component_type === "UTILITY") return utilityDisplay(line.utility_code || "");
   if (line.component_type === "PREP_BASE") {
     const base = bases.find((row) => row.base_code === line.prep_base_code && row.brand_code === brand);
     return `${line.prep_base_code || "เบส"} · ${base?.base_name_th || "น้ำเบส"}`;
@@ -73,8 +75,11 @@ function recipeBlurb(menu: FnbMenuRow, lines: FnbMenuBomLineRow[], catalog: FnbB
   const bits: string[] = [];
   if (base) bits.push(`🫖 ${base.prep_base_code} ${base.usage_qty}${base.usage_uom}`);
   if (drink) {
-    const item = catalog.find((row) => row.id === drink.item_id);
-    bits.push(`🥛 ${item?.name_th || item?.short_code || "วัตถุดิบ"} ${drink.usage_qty}${drink.usage_uom}`);
+    if (drink.component_type === "UTILITY") bits.push(`${utilityDisplay(drink.utility_code || "")} ${drink.usage_qty}${drink.usage_uom}`);
+    else {
+      const item = catalog.find((row) => row.id === drink.item_id);
+      bits.push(`🥛 ${item?.name_th || item?.short_code || "วัตถุดิบ"} ${drink.usage_qty}${drink.usage_uom}`);
+    }
   }
   const head = bits.join(" · ");
   return pack ? `${head}${head ? " + " : ""}ชุดแก้ว ${menu.cup_size || ""}`.trim() : head;
@@ -445,9 +450,9 @@ function MenuDrawer(props: {
         {props.requested ? <p className="text-sm font-semibold text-sky-800">⏳ ส่งคำขอสูตรแล้ว · รอตรวจอนุมัติ</p> : null}
         {finished ? <p className="rounded-xl bg-emerald-50 px-3 py-3 text-sm text-emerald-900">📦 รายการสินค้าสำเร็จรูปพร้อมขาย — ระบบตัดสต็อกอัตโนมัติตามจำนวนชิ้นที่ขายจากคลังตู้โชว์หน้าร้าน</p> : (
           <div className="space-y-3">
-            <RecipeBox title="🫖 น้ำเบสเตรียมขาย (Prep Base)" rows={buckets.base} catalog={props.catalog} bases={props.bases} brand={props.brand} />
-            <RecipeBox title="🥛 วัตถุดิบชง · นม · ไซรัป & ท็อปปิ้ง" rows={buckets.drink} catalog={props.catalog} bases={props.bases} brand={props.brand} />
-            <RecipeBox title="🥤 บรรจุภัณฑ์ (แก้ว · ฝา · หลอด · ถุง)" rows={buckets.pack} catalog={props.catalog} bases={props.bases} brand={props.brand} />
+            <RecipeBox title="🫖 น้ำเบสเตรียมขาย (Prep Base)" rows={buckets.base} catalog={props.catalog} bases={props.bases} brand={props.brand} admin={props.isSuperAdmin} />
+            <RecipeBox title="🥛 วัตถุดิบชง · นม · ไซรัป · น้ำเปล่า & ไอศกรีม" rows={buckets.drink} catalog={props.catalog} bases={props.bases} brand={props.brand} admin={props.isSuperAdmin} />
+            <RecipeBox title="🥤 บรรจุภัณฑ์ (แก้ว · ฝา · หลอด · ถุง)" rows={buckets.pack} catalog={props.catalog} bases={props.bases} brand={props.brand} admin={false} />
           </div>
         )}
         {props.isSuperAdmin && props.bomOpen ? <BomEditor key={menu.id} menuId={menu.id} lines={recipe} catalog={props.catalog.filter((item) => item.brand_scope === menu.brand_code)} bases={props.bases.filter((base) => base.brand_code === props.brand && base.is_active)} pending={props.pending} onSave={(next) => props.start(async () => {
@@ -475,14 +480,14 @@ function MenuDrawer(props: {
   );
 }
 
-function RecipeBox(props: { title: string; rows: FnbMenuBomLineRow[]; catalog: FnbBomCatalogItem[]; bases: FnbPrepBaseRow[]; brand: string }) {
+function RecipeBox(props: { title: string; rows: FnbMenuBomLineRow[]; catalog: FnbBomCatalogItem[]; bases: FnbPrepBaseRow[]; brand: string; admin?: boolean }) {
   return (
     <section className="rounded-xl border p-3">
       <p className="mb-2 font-semibold">{props.title}</p>
       {props.rows.length === 0 ? <p className="text-sm text-slate-400">—</p> : props.rows.map((line) => (
         <p key={line.id} className="flex items-center justify-between gap-3 py-1 text-sm">
-          <span>{partTitle(line, props.catalog, props.bases, props.brand)}</span>
-          <span className="font-semibold tabular-nums">{line.usage_qty} {line.usage_uom}</span>
+          <span>{partTitle(line, props.catalog, props.bases, props.brand)}{props.admin && line.component_type === "UTILITY" ? <span className="ml-2 text-xs text-slate-400">ไม่ตัดสต็อก</span> : null}</span>
+          <span className="font-semibold tabular-nums">{line.usage_qty} {line.component_type === "UTILITY" ? "ml" : line.usage_uom}</span>
         </p>
       ))}
     </section>
@@ -506,6 +511,7 @@ function BomEditor(props: {
     usage_uom: line.usage_uom || "g",
     line_tolerance_pct: String(line.line_tolerance_pct || 5),
     is_packaging: line.is_packaging,
+    utility_code: line.utility_code || "",
   })));
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
@@ -514,6 +520,7 @@ function BomEditor(props: {
   const leaf = props.catalog.filter((item) => bomItemBucket(item.item_category, item.short_code) === "leaf" && (!needle || `${item.short_code} ${item.name_th}`.toLowerCase().includes(needle)));
   const packs = props.catalog.filter((item) => bomItemBucket(item.item_category, item.short_code) === "pack");
   function kindOf(row: (typeof rows)[number]): "base" | "drink" | "pack" {
+    if (row.component_type === "UTILITY") return "drink";
     if (row.component_type === "PREP_BASE") return "base";
     const item = props.catalog.find((entry) => entry.id === row.item_id);
     if (row.is_packaging || bomItemBucket(item?.item_category || "", item?.short_code || "") === "pack") return "pack";
@@ -522,7 +529,10 @@ function BomEditor(props: {
   function patch(index: number, next: Partial<(typeof rows)[number]>) {
     setRows((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, ...next } : item));
   }
-  const blank = { component_type: "RAW_ITEM", item_id: "", prep_base_code: "", usage_qty: "", usage_uom: "g", line_tolerance_pct: "5", is_packaging: false };
+  const blank = { component_type: "RAW_ITEM", item_id: "", prep_base_code: "", usage_qty: "", usage_uom: "g", line_tolerance_pct: "5", is_packaging: false, utility_code: "" };
+  function addUtility(code: "WATER" | "HOT_WATER") {
+    setRows((current) => [...current, { ...blank, component_type: "UTILITY", utility_code: code, usage_uom: "ml", is_packaging: false }]);
+  }
   return (
     <div className="mt-3 space-y-3 rounded-lg bg-slate-50 p-3">
       <section className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
@@ -536,22 +546,35 @@ function BomEditor(props: {
         ) : null)}
       </section>
       <section className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3">
-        <p className="font-semibold">🥛 วัตถุดิบชง · นม · ไซรัป · ท็อปปิ้ง & ไอศกรีม</p>
+        <p className="font-semibold">🥛 วัตถุดิบชง · นม · ไซรัป · น้ำเปล่า & ไอศกรีม</p>
         <input className={field} value={query} placeholder="🔍 พิมพ์รหัสย่อหรือชื่อวัตถุดิบ..." onChange={(event) => setQuery(event.target.value)} />
-        <button type="button" className="rounded-md border bg-white px-2 py-1 text-sm" onClick={() => setRows((current) => [...current, blank])}>+ เพิ่มวัตถุดิบชง</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="rounded-md border bg-white px-2 py-1 text-sm" onClick={() => setRows((current) => [...current, blank])}>+ เพิ่มวัตถุดิบชง</button>
+          <button type="button" className="rounded-md border bg-white px-2 py-1 text-sm" onClick={() => addUtility("WATER")}>[ 💧 + น้ำเปล่า (ml) ]</button>
+          <button type="button" className="rounded-md border bg-white px-2 py-1 text-sm" onClick={() => addUtility("HOT_WATER")}>[ ♨️ + น้ำร้อน (ml) ]</button>
+        </div>
         {rows.map((row, index) => kindOf(row) === "drink" ? (
           <div key={`${props.menuId}-drink-${index}`} className="grid grid-cols-[1fr_6rem_5rem_2.5rem] gap-2">
-            <select className={field} value={row.item_id} onChange={(event) => {
+            <select className={field} value={row.component_type === "UTILITY" ? `utility:${row.utility_code || "WATER"}` : row.item_id} onChange={(event) => {
+              if (event.target.value.startsWith("utility:")) {
+                const code = event.target.value.slice(8);
+                patch(index, { component_type: "UTILITY", utility_code: code, item_id: "", prep_base_code: "", usage_uom: "ml", is_packaging: false });
+                return;
+              }
               const item = props.catalog.find((entry) => entry.id === event.target.value);
-              patch(index, { item_id: event.target.value, usage_uom: item?.recipe_uom || "g", is_packaging: false, component_type: "RAW_ITEM" });
+              patch(index, { item_id: event.target.value, utility_code: "", usage_uom: item?.recipe_uom || "g", is_packaging: false, component_type: "RAW_ITEM" });
             }}>
               <option value="">เลือกวัตถุดิบชง</option>
+              <optgroup label="💧 น้ำเปล่า / น้ำร้อน (ไม่คิดต้นทุน · ไม่ตัดสต็อก)">
+                <option value="utility:WATER">💧 WATER · น้ำเปล่า (กรอง)</option>
+                <option value="utility:HOT_WATER">♨️ HOT_WATER · น้ำร้อน</option>
+              </optgroup>
               <optgroup label="🥛 วัตถุดิบชง · นม · ไซรัป · ผลไม้ (A–Z)">{drink.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}</optgroup>
               <optgroup label="🍦 เนื้อไอศกรีม & โคน (A–Z)">{ice.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}</optgroup>
               <optgroup label="🍃 ใบชาแห้ง (เฉพาะกรณีชงตรงไม่ผ่านเบส)">{leaf.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}</optgroup>
             </select>
-            <input className={field} type="number" step="0.01" value={row.usage_qty} onChange={(event) => patch(index, { usage_qty: event.target.value })} />
-            <select className={field} value={row.usage_uom} onChange={(event) => patch(index, { usage_uom: event.target.value })}>{["ml", "g", "pcs"].map((unit) => <option key={unit}>{unit}</option>)}</select>
+            <input className={field} type="number" step="0.01" value={row.usage_qty} onChange={(event) => patch(index, row.component_type === "UTILITY" ? { usage_qty: event.target.value, usage_uom: "ml" } : { usage_qty: event.target.value })} />
+            {row.component_type === "UTILITY" ? <span className="flex h-10 items-center text-sm">ml</span> : <select className={field} value={row.usage_uom} onChange={(event) => patch(index, { usage_uom: event.target.value })}>{["ml", "g", "pcs"].map((unit) => <option key={unit}>{unit}</option>)}</select>}
             <button type="button" className="rounded-md border text-red-700" onClick={() => setRows((current) => current.filter((_, itemIndex) => itemIndex !== index))}>[×]</button>
           </div>
         ) : null)}

@@ -1,5 +1,19 @@
 export const BOM_ITEM_CATEGORIES = ["RAW_MATERIAL", "ICE_CREAM", "CONE", "PACKAGING"] as const;
 
+export const FNB_UTILITY_INGREDIENTS = [
+  { utilityCode: "WATER", code: "WATER", nameTh: "น้ำเปล่า (กรอง)", uom: "ml", mark: "💧" },
+  { utilityCode: "HOT_WATER", code: "HOT_WATER", nameTh: "น้ำร้อน", uom: "ml", mark: "♨️" },
+] as const;
+
+export function utilityIngredient(code: string): (typeof FNB_UTILITY_INGREDIENTS)[number] | null {
+  return FNB_UTILITY_INGREDIENTS.find((row) => row.utilityCode === code || row.code === code) || null;
+}
+
+export function utilityDisplay(code: string): string {
+  const row = utilityIngredient(code);
+  return row ? `${row.mark} ${row.nameTh}` : "💧 น้ำเปล่า (กรอง)";
+}
+
 export function isLeafCode(code: string): boolean {
   return code === "BT-LEAF" || code === "JT-LEAF";
 }

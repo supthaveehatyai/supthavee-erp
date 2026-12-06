@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { approveMenuProposalAction, listPendingMenuProposalsAction, listStoreMenuProposalContextAction, packagingPresetAction, reviewStoreMenuProposalAction, submitStoreMenuProposalAction } from "@/lib/actions/fnb-menu-proposals";
-import { bomItemBucket, packRole, standardPackCodes } from "@/lib/fnb/bom-picker";
+import { bomItemBucket, packRole, standardPackCodes, utilityDisplay } from "@/lib/fnb/bom-picker";
 
-type Line = { componentType: "RAW_ITEM" | "PREP_BASE"; itemId: string; prepBaseCode: string; shortCode: string; usageQty: number; usageUom: string; isPackaging: boolean };
+type Line = { componentType: "RAW_ITEM" | "PREP_BASE" | "UTILITY"; itemId: string; prepBaseCode: string; shortCode: string; usageQty: number; usageUom: string; isPackaging: boolean; utilityCode?: string };
 type Context = Awaited<ReturnType<typeof listStoreMenuProposalContextAction>>["data"];
 type PendingBook = Awaited<ReturnType<typeof listPendingMenuProposalsAction>>["data"];
 type Proposal = PendingBook["proposals"][number];
@@ -79,7 +79,7 @@ export function MenuProposalBanner({ brand, branch, onChanged }: { brand: string
               <article key={row.id} className="space-y-2 rounded-lg bg-white p-3">
                 <p className="font-semibold">{row.code} · {row.name}</p>
                 <p>สาขา {row.branchCode || "—"} · ผู้ขอ {row.requesterName} · ผู้อนุมัติที่ระบุ {row.approverName}{row.reason ? ` · ${row.reason}` : ""}</p>
-                <ul className="text-xs text-slate-600">{row.lines.map((line, index) => <li key={`${row.id}-${index}`}>{line.shortCode || line.prepBaseCode} {line.usageQty} {line.usageUom}</li>)}</ul>
+                <ul className="text-xs text-slate-600">{row.lines.map((line, index) => <li key={`${row.id}-${index}`}>{line.componentType === "UTILITY" ? `${utilityDisplay(line.utilityCode || line.shortCode)} ${line.usageQty} ml` : `${line.shortCode || line.prepBaseCode} ${line.usageQty} ${line.usageUom}`}</li>)}</ul>
                 {row.status === "PENDING_EXEC" ? <p className="rounded-md bg-sky-100 px-2 py-1 font-semibold text-sky-900">⏳ ผู้จัดการกะตรวจผ่านแล้ว · รอพี่มะเส็งอนุมัติขั้นสุดท้ายที่ศูนย์อนุมัติร้านน้ำ</p> : null}
                 {tier1 ? (
                   <>
@@ -197,7 +197,11 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
     const copied = ctx.lines.filter((line) => line.menuId === id).map((line) => ({ ...line }));
     setLines(copied.map((line) => swapPack(line, menu.size, size, temp || menu.temp)));
   }
-  function addLine(kind: "base" | "drink" | "pack") {
+  function addLine(kind: "base" | "drink" | "pack" | "WATER" | "HOT_WATER") {
+    if (kind === "WATER" || kind === "HOT_WATER") {
+      setLines((current) => [...current, { componentType: "UTILITY", itemId: "", prepBaseCode: "", shortCode: kind, utilityCode: kind, usageQty: 0, usageUom: "ml", isPackaging: false }]);
+      return;
+    }
     setLines((current) => [...current, {
       componentType: kind === "base" ? "PREP_BASE" : "RAW_ITEM",
       itemId: "",
@@ -324,7 +328,7 @@ export function StoreMenuProposalModal({ brand, branch, onClose, onSaved, preset
   );
 }
 
-function FormulaBoxes({ ctx, lines, setLines, onAdd, onFill }: { ctx: Context | null; lines: Line[]; setLines: (value: Line[] | ((current: Line[]) => Line[])) => void; onAdd: (kind: "base" | "drink" | "pack") => void; onFill: () => void }) {
+function FormulaBoxes({ ctx, lines, setLines, onAdd, onFill }: { ctx: Context | null; lines: Line[]; setLines: (value: Line[] | ((current: Line[]) => Line[])) => void; onAdd: (kind: "base" | "drink" | "pack" | "WATER" | "HOT_WATER") => void; onFill: () => void }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
   const items = ctx?.items || [];
@@ -334,6 +338,7 @@ function FormulaBoxes({ ctx, lines, setLines, onAdd, onFill }: { ctx: Context | 
   const leaf = items.filter((item) => bomItemBucket(item.category, item.code) === "leaf" && matches(item));
   const packs = items.filter((item) => bomItemBucket(item.category, item.code) === "pack");
   function kindOf(line: Line): "base" | "drink" | "pack" {
+    if (line.componentType === "UTILITY") return "drink";
     if (line.componentType === "PREP_BASE") return "base";
     const item = items.find((row) => row.id === line.itemId);
     if (line.isPackaging || bomItemBucket(item?.category || "", line.shortCode) === "pack") return "pack";
@@ -365,23 +370,36 @@ function FormulaBoxes({ ctx, lines, setLines, onAdd, onFill }: { ctx: Context | 
         ))}
       </section>
       <section className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3">
-        <p className="font-semibold">🥛 วัตถุดิบชง · นม · ไซรัป · ท็อปปิ้ง & ไอศกรีม</p>
+        <p className="font-semibold">🥛 วัตถุดิบชง · นม · ไซรัป · น้ำเปล่า & ไอศกรีม</p>
         <input className={field} value={query} placeholder="🔍 พิมพ์รหัสย่อหรือชื่อวัตถุดิบ..." onChange={(event) => setQuery(event.target.value)} />
-        <button type="button" className="rounded-md border bg-white px-2 py-1 text-sm" onClick={() => onAdd("drink")}>+ เพิ่มวัตถุดิบชง</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="rounded-md border bg-white px-2 py-1 text-sm" onClick={() => onAdd("drink")}>+ เพิ่มวัตถุดิบชง</button>
+          <button type="button" className="rounded-md border bg-white px-2 py-1 text-sm" onClick={() => onAdd("WATER")}>[ 💧 + น้ำเปล่า (ml) ]</button>
+          <button type="button" className="rounded-md border bg-white px-2 py-1 text-sm" onClick={() => onAdd("HOT_WATER")}>[ ♨️ + น้ำร้อน (ml) ]</button>
+        </div>
         {indexed.filter((row) => kindOf(row.line) === "drink").map(({ line, index }) => (
           <div key={`drink-${index}`} className="grid grid-cols-[1fr_5rem_4rem_2.5rem] gap-2">
-            <select className={field} value={line.itemId} onChange={(event) => {
+            <select className={field} value={line.componentType === "UTILITY" ? `utility:${line.utilityCode || "WATER"}` : line.itemId} onChange={(event) => {
+              if (event.target.value.startsWith("utility:")) {
+                const code = event.target.value.slice(8);
+                patch(index, { componentType: "UTILITY", utilityCode: code, shortCode: code, itemId: "", prepBaseCode: "", usageUom: "ml", isPackaging: false });
+                return;
+              }
               const item = items.find((row) => row.id === event.target.value);
               const bucket = bomItemBucket(item?.category || "", item?.code || "");
-              patch(index, { itemId: event.target.value, shortCode: item?.code || "", usageUom: item?.uom || "g", isPackaging: bucket === "pack" });
+              patch(index, { componentType: "RAW_ITEM", utilityCode: "", itemId: event.target.value, shortCode: item?.code || "", usageUom: item?.uom || "g", isPackaging: bucket === "pack" });
             }}>
-              <option value="">{line.shortCode || "เลือกวัตถุดิบชง"}</option>
+              <option value="">{line.componentType === "UTILITY" ? utilityDisplay(line.utilityCode || line.shortCode) : (line.shortCode || "เลือกวัตถุดิบชง")}</option>
+              <optgroup label="💧 น้ำเปล่า / น้ำร้อน (ไม่คิดต้นทุน · ไม่ตัดสต็อก)">
+                <option value="utility:WATER">💧 WATER · น้ำเปล่า (กรอง)</option>
+                <option value="utility:HOT_WATER">♨️ HOT_WATER · น้ำร้อน</option>
+              </optgroup>
               <optgroup label="🥛 วัตถุดิบชง · นม · ไซรัป · ผลไม้ (A–Z)">{drink.map((item) => <option key={item.id} value={item.id}>{item.code} {item.name}</option>)}</optgroup>
               <optgroup label="🍦 เนื้อไอศกรีม & โคน (A–Z)">{ice.map((item) => <option key={item.id} value={item.id}>{item.code} {item.name}</option>)}</optgroup>
               <optgroup label="🍃 ใบชาแห้ง (เฉพาะกรณีชงตรงไม่ผ่านเบส)">{leaf.map((item) => <option key={item.id} value={item.id}>{item.code} {item.name}</option>)}</optgroup>
             </select>
-            <input className={field} inputMode="decimal" value={line.usageQty || ""} onChange={(event) => patch(index, { usageQty: Number(event.target.value) || 0 })} />
-            <select className={field} value={line.usageUom} onChange={(event) => patch(index, { usageUom: event.target.value })}>{["ml", "g", "pcs"].map((unit) => <option key={unit}>{unit}</option>)}</select>
+            <input className={field} inputMode="decimal" value={line.usageQty || ""} onChange={(event) => patch(index, line.componentType === "UTILITY" ? { usageQty: Number(event.target.value) || 0, usageUom: "ml" } : { usageQty: Number(event.target.value) || 0 })} />
+            {line.componentType === "UTILITY" ? <span className="flex h-10 items-center text-sm">ml</span> : <select className={field} value={line.usageUom} onChange={(event) => patch(index, { usageUom: event.target.value })}>{["ml", "g", "pcs"].map((unit) => <option key={unit}>{unit}</option>)}</select>}
             <button type="button" className="rounded-md border text-red-700" onClick={() => remove(index)}>[×]</button>
           </div>
         ))}

@@ -48,7 +48,8 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
       item_id: row.item_id == null ? null : text(row.item_id),
       prep_base_code: row.prep_base_code == null ? null : text(row.prep_base_code),
       usage_qty: num(row.usage_qty),
-      usage_uom: text(row.usage_uom),
+      usage_uom: text(row.component_type) === "UTILITY" ? "ml" : text(row.usage_uom),
+      utility_code: row.utility_code == null ? null : text(row.utility_code),
       note: row.note == null ? null : text(row.note),
       line_tolerance_pct: num(row.line_tolerance_pct) || 5,
       is_user_customized: row.is_user_customized === true,
@@ -87,6 +88,7 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         pos_cat_label: category ? text(category.display_name_th) : (text(row.menu_category) || "ไม่ระบุหมวด"),
         linked_item_id: row.linked_item_id == null ? null : text(row.linked_item_id),
         theoretical_cost_thb: canCost ? mappedLines.filter((line) => line.menu_id === text(row.id)).reduce((sum, line) => {
+          if (line.component_type === "UTILITY") return sum;
           if (line.component_type === "PREP_BASE") {
             const key = `${text(row.brand_code)}|${line.prep_base_code}`;
             const perMl = (prepCost.get(key) ?? 0) / (yieldMl.get(key) || 1);
@@ -252,7 +254,7 @@ export async function saveMenuAction(input: {
   grab_price?: number | null;
   pos_cat_code?: string;
   menu_category?: string;
-  bom: { component_type: string; item_id: string; prep_base_code: string; usage_qty: number; usage_uom: string }[];
+  bom: { component_type: string; item_id: string; prep_base_code: string; usage_qty: number; usage_uom: string; utility_code?: string }[];
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
@@ -282,13 +284,16 @@ export async function saveMenuAction(input: {
     }
     for (const line of input.bom) {
       if (!line.usage_qty) continue;
+      const utility = line.component_type === "UTILITY";
       const inserted = await db.from("menu_bom_lines").insert({
         menu_id: input.id || menuId,
         component_type: line.component_type,
-        item_id: line.component_type === "RAW_ITEM" ? line.item_id || null : null,
+        item_id: utility || line.component_type !== "RAW_ITEM" ? null : (line.item_id || null),
         prep_base_code: line.component_type === "PREP_BASE" ? line.prep_base_code || null : null,
+        utility_code: utility ? (line.utility_code || "WATER") : null,
         usage_qty: Number(line.usage_qty) || 0,
-        usage_uom: line.usage_uom || "g",
+        usage_uom: utility ? "ml" : (line.usage_uom || "g"),
+        ...(utility ? { is_packaging: false } : {}),
       });
       if (inserted.error) return fail({ ok: false }, inserted.error, "บันทึกสูตรไม่สำเร็จ");
     }
@@ -339,14 +344,17 @@ export async function copyMenuToChatornAction(menuId: string): Promise<FnbAction
     const lines = await db.from("menu_bom_lines").select("*").eq("menu_id", menuId).limit(100);
     if (lines.error) return fail({ menu_code: code }, lines.error, "อ่านสูตรต้นทางไม่สำเร็จ");
     for (const line of asRows(lines.data)) {
+      const utility = text(line.component_type) === "UTILITY";
       const inserted = await db.from("menu_bom_lines").insert({
         menu_id: id,
         component_type: text(line.component_type),
-        item_id: line.item_id,
-        prep_base_code: line.prep_base_code,
+        item_id: utility ? null : line.item_id,
+        prep_base_code: utility ? null : line.prep_base_code,
+        utility_code: utility ? (text(line.utility_code) || "WATER") : null,
         usage_qty: num(line.usage_qty),
-        usage_uom: text(line.usage_uom),
+        usage_uom: utility ? "ml" : text(line.usage_uom),
         note: line.note,
+        is_packaging: utility ? false : line.is_packaging === true,
       });
       if (inserted.error) return fail({ menu_code: code }, inserted.error, "คัดลอกสูตรไม่สำเร็จ");
     }
@@ -399,15 +407,17 @@ export async function copyBrandStarterAction(fromBrand: string, toBrand: string)
         is_active: true,
       });
       if (inserted.error) continue;
-      const lines = await db.from("menu_bom_lines").select("component_type,item_id,prep_base_code,usage_qty,usage_uom,note").eq("menu_id", text(row.id)).limit(40);
+      const lines = await db.from("menu_bom_lines").select("component_type,item_id,prep_base_code,utility_code,usage_qty,usage_uom,note").eq("menu_id", text(row.id)).limit(40);
       for (const line of asRows(lines.data)) {
+        const utility = text(line.component_type) === "UTILITY";
         await db.from("menu_bom_lines").insert({
           menu_id: id,
           component_type: text(line.component_type),
-          item_id: line.item_id,
-          prep_base_code: line.prep_base_code,
+          item_id: utility ? null : line.item_id,
+          prep_base_code: utility ? null : line.prep_base_code,
+          utility_code: utility ? (text(line.utility_code) || "WATER") : null,
           usage_qty: num(line.usage_qty),
-          usage_uom: text(line.usage_uom) || "g",
+          usage_uom: utility ? "ml" : (text(line.usage_uom) || "g"),
           note: line.note,
         });
       }
@@ -421,7 +431,7 @@ export async function copyBrandStarterAction(fromBrand: string, toBrand: string)
 
 export async function saveMenuBomAction(input: {
   menu_id: string;
-  lines: { component_type: string; item_id: string; prep_base_code: string; usage_qty: number; usage_uom: string; line_tolerance_pct: number; is_packaging: boolean }[];
+  lines: { component_type: string; item_id: string; prep_base_code: string; usage_qty: number; usage_uom: string; line_tolerance_pct: number; is_packaging: boolean; utility_code?: string }[];
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
@@ -435,16 +445,18 @@ export async function saveMenuBomAction(input: {
     let order = 1;
     for (const line of input.lines) {
       if (!line.usage_qty) continue;
+      const utility = line.component_type === "UTILITY";
       const inserted = await db.from("menu_bom_lines").insert({
         menu_id: input.menu_id,
         brand_code: brand,
         component_type: line.component_type,
-        item_id: line.component_type === "RAW_ITEM" ? line.item_id || null : null,
+        item_id: utility || line.component_type !== "RAW_ITEM" ? null : (line.item_id || null),
         prep_base_code: line.component_type === "PREP_BASE" ? line.prep_base_code || null : null,
+        utility_code: utility ? (line.utility_code || "WATER") : null,
         usage_qty: Number(line.usage_qty) || 0,
-        usage_uom: line.usage_uom || "g",
+        usage_uom: utility ? "ml" : (line.usage_uom || "g"),
         line_tolerance_pct: Number(line.line_tolerance_pct) || 0,
-        is_packaging: line.is_packaging === true,
+        is_packaging: utility ? false : line.is_packaging === true,
         is_user_customized: true,
         sort_order: order,
       });
