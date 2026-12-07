@@ -38,12 +38,13 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
   useEffect(() => { load(brandFilter); }, [brandFilter]);
   const all = center?.cards || [];
   const visibleLane = (card: Card) => lane === "all_open" ? card.lane !== "done" : card.lane === lane;
-  const cards = all.filter((card) => card.tab === tab && visibleLane(card) && (scopeBranch === "ALL" || !card.branch || card.branch === scopeBranch));
+  const inBranch = (card: Card) => scopeBranch === "ALL" || !scopeBranch || (card.kind === "LOAN" ? card.branch === scopeBranch || card.counterBranch === scopeBranch : !card.branch || card.branch === scopeBranch);
+  const cards = all.filter((card) => card.tab === tab && visibleLane(card) && inBranch(card));
   const execTotal = all.filter((card) => card.lane === "exec").length;
   const managerTotal = all.filter((card) => card.lane === "manager").length;
   const doneTotal = all.filter((card) => card.lane === "done").length;
   const openTotal = execTotal + managerTotal;
-  const tabCount = (nextTab: Tab) => all.filter((card) => card.tab === nextTab && visibleLane(card)).length;
+  const tabCount = (nextTab: Tab) => all.filter((card) => card.tab === nextTab && visibleLane(card) && inBranch(card)).length;
   async function decide(card: Card, decision: "PASS" | "REJECT" | "FINAL" | "SKIP") {
     if (card.kind === "LOAN" && decision === "REJECT" && !(notes[card.id] || "").trim()) {
       toast.error("ระบุเหตุผลสั้นๆ ก่อนปฏิเสธคำขอยืม");

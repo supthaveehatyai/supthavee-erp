@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
 import { cancelBranchStockRequestAction, confirmLoanReturnReceiptAction, convertLoanToPermanentTransferAction, createBranchStockRequestAction, dispatchBranchRequestAction, lenderDecideBranchRequestAction, listBranchLoanDeskAction, receiveBranchRequestAction, sendLoanReturnAction } from "@/lib/actions/fnb-branch-loans";
 import { listZoneCountDeskAction } from "@/lib/actions/fnb-zone-uom";
+import { formatFnbDateTH } from "@/lib/utils/fnb-format";
 
 type Card = Awaited<ReturnType<typeof listBranchLoanDeskAction>>["data"][number];
 type Slot = "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE";
@@ -133,9 +134,10 @@ function LoanCard(props: { row: Card; branch: string; manager: boolean; onDone: 
       <p className="font-semibold">{row.requestNo} · {row.mode === "LOAN" ? "ยืม" : "โอนขาด"} · {row.status}</p>
       <p>{row.toBranch} ขอ {row.itemCode} {row.itemName} {row.originalQty || row.qty} {row.uom} จาก {row.fromBranch}{row.inputQty > 0 ? ` · กรอก ${row.inputQty} ${row.inputUom}` : ""}{row.note ? ` · ${row.note}` : ""}</p>
       {row.lenderName ? <p className="text-emerald-800">✅ สาขาต้นทางอนุมัติแล้วโดย {row.lenderName}{row.approvedQty > 0 && row.approvedQty < (row.originalQty || row.qty) ? ` (ปรับลดจาก ${row.originalQty || row.qty} ➡️ ให้ยืมได้จริง ${row.approvedQty} ${row.uom})` : ` (ให้ครบ ${row.approvedQty || row.qty} ${row.uom})`}{row.lenderNote ? ` · ${row.lenderNote}` : ""}</p> : null}
+      {row.execAckBy || row.governance === "EXEC_ACKNOWLEDGED" ? <p className="font-semibold text-emerald-900">👁️✅ ผู้บริหารรับทราบแล้ว{row.execAckBy ? ` โดย ${row.execAckBy}` : ""}</p> : null}
       {row.rejectReason ? <p className="text-red-800">✕ ปฏิเสธโดย {row.rejectedBy}: {row.rejectReason}</p> : null}
       {(lender || props.manager) ? <p>{row.lenderStock}</p> : null}
-      {row.status === "ACTIVE_LOAN" ? <p>ค้างคืน {row.remaining} {row.uom}{row.due ? ` ครบกำหนด ${row.due}` : ""}</p> : null}
+      {row.status === "ACTIVE_LOAN" ? <p>ค้างคืน {row.remaining} {row.uom}{row.due ? ` ครบกำหนด ${formatFnbDateTH(row.due)}` : ""}</p> : null}
       {row.status === "COMPLETED" ? <p className="font-semibold text-emerald-800">🟢 คืนครบปิดรายการเรียบร้อย</p> : null}
       {showLogistics ? (
         <>

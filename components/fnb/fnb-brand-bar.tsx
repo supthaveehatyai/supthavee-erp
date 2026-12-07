@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { BranchPills, readStoredFnbBranch, writeStoredFnbBranch } from "@/components/fnb/branch-pills";
+import { BranchPills, fnbPageRemembersBranch, readStoredFnbBranch, writeStoredFnbBranch } from "@/components/fnb/branch-pills";
 import { FNB_BRAND_THEME, type FnbBrandCode } from "@/types/fnb";
 
 type ScopeBranch = { branch_code: string; branch_name_th: string; brand_code?: string };
@@ -37,7 +37,7 @@ export function FnbBrandBar({
   const branchCodes = visibleBranches.map((item) => item.branch_code).join("|");
 
   useEffect(() => {
-    if (masterScope || !branchCodes || branchParam) return;
+    if (masterScope || !branchCodes || branchParam || !fnbPageRemembersBranch(pathname)) return;
     const saved = readStoredFnbBranch(brand);
     const known = visibleBranches.some((item) => item.branch_code === saved);
     const next = known ? saved : (allowAll ? "ALL" : visibleBranches[0]?.branch_code || "");

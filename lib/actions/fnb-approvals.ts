@@ -107,6 +107,7 @@ type ApprovalCard = {
   kind: string;
   brand: string;
   branch: string;
+  counterBranch: string;
   title: string;
   detail: string;
   status: string;
@@ -124,7 +125,7 @@ type ApprovalCard = {
 };
 
 function blankCard(partial: Pick<ApprovalCard, "id" | "tab" | "kind" | "brand" | "branch" | "title" | "detail" | "status" | "lane"> & Partial<ApprovalCard>): ApprovalCard {
-  return { photo: "", beforeText: "", afterText: "", year: 0, month: 0, itemId: "", menuCode: "", cupSize: "", retailPrice: 0, targetMenuId: "", ...partial };
+  return { photo: "", beforeText: "", afterText: "", year: 0, month: 0, itemId: "", menuCode: "", cupSize: "", retailPrice: 0, targetMenuId: "", counterBranch: "", ...partial };
 }
 
 async function readDomain(label: string, run: () => Promise<{ data: unknown; error: { message?: string } | null }>, map: (rows: Record<string, unknown>[]) => ApprovalCard[]): Promise<{ cards: ApprovalCard[]; warning: string }> {
@@ -270,11 +271,18 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
           ? `✅ สาขา ${fromBranch} อนุมัติแล้วโดย: ${lenderName}${approvedQty < origQty ? ` (ปรับลดจำนวนจาก ${origQty} ➡️ ให้ยืมได้จริง ${approvedQty} ${uom})` : ` (ให้ครบ ${approvedQty} ${uom})`}${text(row.lender_note) ? ` · หมายเหตุ: ${text(row.lender_note)}` : ""}`
           : `⏳ รอสาขา ${fromBranch} กดอนุมัติ`;
         const shipped = num(row.received_good_qty) > 0 ? "ปลายทางรับของแล้ว" : num(row.dispatched_qty) > 0 ? "ตัดสต็อกส่งออกแล้ว" : "รอแพ็กส่ง";
+        const requestStatus = text(row.status);
+        const governance = text(row.governance_status);
+        const lane = requestStatus === "CANCELLED" || requestStatus === "REJECTED" || requestStatus === "COMPLETED" || governance === "CANCELLED" || governance === "REJECTED" || governance === "EXEC_ACKNOWLEDGED"
+          ? "done"
+          : governance === "PENDING_EXEC_ACK"
+            ? "exec"
+            : laneOf(governance);
         return blankCard({
-          id: text(row.id), tab: "ops", kind: "LOAN", brand: text(row.brand_code), branch: fromBranch,
+          id: text(row.id), tab: "ops", kind: "LOAN", brand: text(row.brand_code), branch: fromBranch, counterBranch: toBranch,
           title: `${text(row.doc_no) || text(row.request_no)} · ${mode === "LOAN" ? "ขอยืมสินค้า" : "โอนขาด"} · ${text(row.item_code)} ${text(row.item_name_th)}`,
           detail: `ผู้ขอ: ${requester} (${toBranch}) ขอจาก ${fromBranch} · ขอ ${origQty} ${uom}${inputLabel}\n${lenderLine}\n${text(row.lender_stock_text)}\nสต็อกสาขาผู้ยืม ${toBranch}: ${text(row.borrower_stock_text).replace(/^📦 สต็อกคงเหลือที่ .*? ตอนนี้: /, "")}\nสถานะส่งของ: ${shipped}${text(row.dispatched_by_name) ? ` · ผู้ส่ง ${text(row.dispatched_by_name)}` : ""}`,
-          status: text(row.governance_status), lane: text(row.status) === "CANCELLED" || text(row.governance_status) === "CANCELLED" ? "done" : laneOf(text(row.governance_status)),
+          status: governance, lane,
         });
       })),
     ]);

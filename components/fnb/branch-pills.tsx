@@ -3,7 +3,12 @@
 import { useEffect, useRef } from "react";
 import type { FnbBranchOption } from "@/types/fnb";
 
-const SCOPED_PAGES = ["/fnb/operations", "/fnb/schedule", "/fnb/sop-settings", "/fnb/inventory"];
+const BRANCH_MEMORY_PAGES = ["/fnb/operations", "/fnb/schedule", "/fnb/sop-settings", "/fnb/inventory"];
+const OVERVIEW_PAGES = ["/fnb/approvals", "/fnb/audit", "/fnb/analytics", "/fnb/procurement", "/fnb/people"];
+
+export function fnbPageRemembersBranch(pathname: string) {
+  return BRANCH_MEMORY_PAGES.includes(pathname);
+}
 
 export function fnbBranchStorageKey(brand: string, _actor?: string) {
   return `fnb-active-branch:${brand}`;
@@ -24,7 +29,8 @@ export function fnbDesktopHref(href: string, brand: string, storedBranch: string
   if (!path.startsWith("/fnb")) return href;
   const params = new URLSearchParams(existing);
   params.set("brand", brand);
-  if (storedBranch && SCOPED_PAGES.includes(path)) params.set("branch", storedBranch);
+  if (OVERVIEW_PAGES.includes(path)) params.delete("branch");
+  else if (storedBranch && BRANCH_MEMORY_PAGES.includes(path)) params.set("branch", storedBranch);
   return `${path}?${params.toString()}`;
 }
 
