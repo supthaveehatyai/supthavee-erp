@@ -8,7 +8,7 @@ export function PinnedLoanBanner(props: { brand: string; branchCode: string; act
   const [rows, setRows] = useState<Awaited<ReturnType<typeof listBranchLoanDeskAction>>["data"]>([]);
   function reload() {
     if (!props.branchCode) return;
-    void listBranchLoanDeskAction(props.brand, props.branchCode, props.isManagerOrAdmin).then((loaded) => setRows(loaded.data.filter((row) => row.status !== "COMPLETED")));
+    void listBranchLoanDeskAction(props.brand, props.branchCode, props.isManagerOrAdmin).then((loaded) => setRows(loaded.data.filter((row) => !["COMPLETED", "REJECTED", "CANCELLED"].includes(row.status) && !["REJECTED", "CANCELLED"].includes(row.governance))));
   }
   useEffect(() => { reload(); }, [props.brand, props.branchCode, props.isManagerOrAdmin]);
   if (rows.length === 0) return null;

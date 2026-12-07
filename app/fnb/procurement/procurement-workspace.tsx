@@ -218,6 +218,17 @@ export function ManualReceive({
   const draftDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
   const skipDraftWrite = useRef(true);
   const visible = items.filter((item) => itemMatches(query, item));
+  const visibleKey = visible.map((item) => item.id).join("|");
+  useEffect(() => {
+    if (!query.trim() || visible.length === 0) return;
+    const next = visible[0];
+    setLines((current) => {
+      if (current.length !== 1) return current;
+      const line = current[0];
+      if (line.qty || visible.some((item) => item.id === line.item_id)) return current;
+      return [{ ...line, item_id: next.id, uom: next.default_purchase_uom || line.uom }];
+    });
+  }, [query, visibleKey]);
   useEffect(() => {
     if (!receiveBranch) return;
     const draft = readSectionDraft(receiveBranch, draftDay, "GOODS_RECEIPT");

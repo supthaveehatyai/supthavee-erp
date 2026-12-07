@@ -257,6 +257,30 @@ export async function createBranchStockRequestAction(input: { brand: string; fro
   }
 }
 
+export async function cancelBranchStockRequestAction(input: { requestId: string; branchCode: string; reason?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result({ ok: false }, access.error);
+    const db = schemaAdmin().schema("fnb");
+    const row = asRows((await db.from("branch_stock_requests").select("id,status,to_branch_code").eq("id", input.requestId).limit(1)).data)[0];
+    if (!row) return result({ ok: false }, "ไม่พบคำขอ");
+    if (text(row.status) !== "REQUESTED") return result({ ok: false }, "ยกเลิกได้เฉพาะคำขอที่ยังไม่ได้ส่งของ");
+    const manager = access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER";
+    if (text(row.to_branch_code) !== input.branchCode && !manager) return result({ ok: false }, "เฉพาะสาขาผู้ขอยืมหรือผู้จัดการยกเลิกคำขอนี้ได้");
+    const updated = await db.from("branch_stock_requests").update({
+      status: "CANCELLED",
+      governance_status: "CANCELLED",
+      rejected_by_name: access.displayActorName,
+      rejected_at: new Date().toISOString(),
+      reject_reason: (input.reason || "").trim() || "ผู้ขอยกเลิกคำขอก่อนส่งของ",
+    }).eq("id", input.requestId);
+    if (updated.error) return fail({ ok: false }, updated.error, "ยกเลิกคำขอไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "ยกเลิกคำขอไม่สำเร็จ");
+  }
+}
+
 export async function approveOrAgreeBranchRequestAction(input: { requestId: string; branchCode: string; pinUserId?: string; pin?: string }): Promise<FnbActionResult<{ ok: boolean; approvers: number; managers: number }>> {
   const blank = { ok: false, approvers: 0, managers: 0 };
   try {

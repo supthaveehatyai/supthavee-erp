@@ -274,7 +274,7 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
           id: text(row.id), tab: "ops", kind: "LOAN", brand: text(row.brand_code), branch: fromBranch,
           title: `${text(row.doc_no) || text(row.request_no)} · ${mode === "LOAN" ? "ขอยืมสินค้า" : "โอนขาด"} · ${text(row.item_code)} ${text(row.item_name_th)}`,
           detail: `ผู้ขอ: ${requester} (${toBranch}) ขอจาก ${fromBranch} · ขอ ${origQty} ${uom}${inputLabel}\n${lenderLine}\n${text(row.lender_stock_text)}\nสต็อกสาขาผู้ยืม ${toBranch}: ${text(row.borrower_stock_text).replace(/^📦 สต็อกคงเหลือที่ .*? ตอนนี้: /, "")}\nสถานะส่งของ: ${shipped}${text(row.dispatched_by_name) ? ` · ผู้ส่ง ${text(row.dispatched_by_name)}` : ""}`,
-          status: text(row.governance_status), lane: laneOf(text(row.governance_status)),
+          status: text(row.governance_status), lane: text(row.status) === "CANCELLED" || text(row.governance_status) === "CANCELLED" ? "done" : laneOf(text(row.governance_status)),
         });
       })),
     ]);
