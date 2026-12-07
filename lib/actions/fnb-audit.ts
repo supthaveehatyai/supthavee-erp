@@ -29,6 +29,12 @@ import type {
 } from "@/types/fnb";
 import { FNB_QA_SECTIONS } from "@/types/fnb";
 
+function writeOffReasonLabel(code: string): string {
+  if (code === "CALIBRATION_EXCESS_SHOTS") return "ช็อตเทสต์กาแฟเกินเกณฑ์มาตรฐาน";
+  if (code === "SYRUP_CALIBRATION_DISCARD") return "เททิ้งน้ำเชื่อมจากการจูนเครื่องเปิดร้าน";
+  return code;
+}
+
 const QA_KEYS = new Set<string>(FNB_QA_SECTIONS.map((row) => row.key));
 
 function brandOf(value: string): FnbBrandCode {
@@ -219,7 +225,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       anomalies.push({ branchCode: text(row.branch_code), kind: "ของหาย", detail: `${itemName.get(text(row.item_id)) || "สินค้าโชว์"} หาย ${num(row.shrinkage_diff_qty)}` });
     }
     for (const row of asRows(writeOffs.data).filter((item) => codes.has(text(item.branch_code)))) {
-      anomalies.push({ branchCode: text(row.branch_code), kind: "ตัดเสีย", detail: `${itemName.get(text(row.item_id)) || "รายการ"} · ${text(row.write_off_reason)} ${num(row.qty_in_count_uom)}` });
+      anomalies.push({ branchCode: text(row.branch_code), kind: "ตัดเสีย", detail: `${itemName.get(text(row.item_id)) || "รายการ"} · ${writeOffReasonLabel(text(row.write_off_reason))} ${num(row.qty_in_count_uom)}` });
     }
     const matrix: FnbInspectorMatrixRow[] = branchRows.map((branch) => {
       const code = text(branch.branch_code);
@@ -336,7 +342,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       };
     });
     for (const row of asRows(writeOffs.data).filter((item) => text(item.branch_code) === focus)) {
-      urls(row.photo_urls).forEach((url) => pushPhoto({ url, staff: text(row.reported_by_name), at: text(row.created_at), caption: text(row.write_off_reason), confirmationId: null, submissionId: null }));
+      urls(row.photo_urls).forEach((url) => pushPhoto({ url, staff: text(row.reported_by_name), at: text(row.created_at), caption: writeOffReasonLabel(text(row.write_off_reason)), confirmationId: null, submissionId: null }));
     }
     const focusOpening = asRows(confirms.data).filter((row) => text(row.branch_code) === focus && text(row.stage_code) === "OPENING");
     const sectionRow = (key: string) => focusOpening.find((row) => text(row.section_key) === key);
@@ -535,7 +541,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     const focusWriteOffs = asRows(writeOffs.data).filter((row) => text(row.branch_code) === focus).map((row) => ({
       id: text(row.id),
       item: itemName.get(text(row.item_id)) || "รายการ",
-      reason: text(row.write_off_reason),
+      reason: writeOffReasonLabel(text(row.write_off_reason)),
       qty: num(row.qty_in_count_uom),
       shift: text(row.shift_type),
       cost: num(row.total_loss_cost_thb),
@@ -1012,7 +1018,7 @@ export async function getFranchiseQaPackAction(input: { brand: string; branchCod
       cleaning: on("cleaning_spot_photos") ? asRows(confirms.data).filter((row) => text(row.section_key).includes("SPOT") && (spots.size === 0 || [...spots].some((id) => text(row.section_key).includes(id)))).map((row) => ({ branchCode: text(row.branch_code), spot: text(row.section_title_th), staff: text(row.confirmed_by_name), at: text(row.confirmed_at), status: text(row.status_flag), photos: urls(row.photo_urls) })) : [],
       wip: on("prep_base_wip_logs") ? asRows(batches.data).filter((row) => text(row.batch_kind) === "PREP_BASE").map((row) => ({ branchCode: text(row.branch_code), label: text(row.prep_base_code), portion: text(row.brew_portion_mode), staff: text(row.opened_by_name), at: text(row.opened_at), photos: urls(row.open_photo_urls) })) : [],
       displayLots: on("bakery_display_waves") ? asRows(display.data).map((row) => ({ branchCode: input.branchCode, item: names.get(text(row.item_id)) || "เบเกอรี่", qty: num(row.remaining_qty), expiry: text(row.display_expiry_date) })) : [],
-      destructions: on("expired_destruction_photos") ? asRows(writeOffs.data).map((row) => ({ branchCode: input.branchCode, item: names.get(text(row.item_id)) || "รายการ", reason: text(row.write_off_reason), qty: num(row.qty_in_count_uom), destroyed: row.is_destroyed_verified === true, photos: urls(row.photo_urls) })) : [],
+      destructions: on("expired_destruction_photos") ? asRows(writeOffs.data).map((row) => ({ branchCode: input.branchCode, item: names.get(text(row.item_id)) || "รายการ", reason: writeOffReasonLabel(text(row.write_off_reason)), qty: num(row.qty_in_count_uom), destroyed: row.is_destroyed_verified === true, photos: urls(row.photo_urls) })) : [],
     };
     return result(pack);
   } catch (error) {

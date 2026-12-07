@@ -44,11 +44,17 @@ function mapHead(row: Record<string, unknown>): FnbEquipmentHead {
 export async function listEquipmentHeadsAction(brandCode: string, branchCode: string): Promise<FnbActionResult<FnbEquipmentHead[]>> {
   try {
     await requireAnyFnbModule(["sop_shift_settings", "store_portal", "master_items_bom"]);
-    const listed = await schemaAdmin().schema("fnb").from("equipment_head_configs").select("*").eq("brand_code", brandCode).limit(80);
+    const listed = await schemaAdmin().schema("fnb").from("equipment_head_configs").select("*").eq("brand_code", brandCode).limit(200);
     if (listed.error) return fail([], listed.error, "อ่านหัวอุปกรณ์ไม่สำเร็จ");
-    const scoped = asRows(listed.data)
-      .filter((row) => !text(row.branch_code) || text(row.branch_code) === branchCode)
-      .map(mapHead);
+    const visible = asRows(listed.data).filter((row) => !text(row.branch_code) || text(row.branch_code) === branchCode);
+    const byCode = new Map<string, Record<string, unknown>>();
+    for (const row of [...visible].sort((left, right) => num(left.sort_order) - num(right.sort_order))) {
+      const code = text(row.head_code);
+      const current = byCode.get(code);
+      const mine = text(row.branch_code) === branchCode;
+      if (!current || (mine && text(current.branch_code) !== branchCode)) byCode.set(code, row);
+    }
+    const scoped = [...byCode.values()].sort((left, right) => num(left.sort_order) - num(right.sort_order)).map(mapHead);
     return result(scoped.length ? scoped : standardEquipmentHeads(brandCode));
   } catch (error) {
     return caught([], error, "อ่านหัวอุปกรณ์ไม่สำเร็จ");
@@ -73,14 +79,16 @@ export async function saveEquipmentHeadAction(input: {
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     await requireAnyFnbModule(["sop_shift_settings", "master_items_bom"]);
+    if (!input.branchCode) return result({ ok: false }, "ระบุสาขาก่อนบันทึกหัวอุปกรณ์");
     const db = schemaAdmin().schema("fnb");
+    const headCode = input.headCode.trim().toUpperCase();
     const item = input.linkedItemCode
       ? await db.from("items").select("id").eq("short_code", input.linkedItemCode).limit(1)
       : null;
     const payload = {
       brand_code: input.brandCode,
-      branch_code: input.branchCode || null,
-      head_code: input.headCode.trim().toUpperCase(),
+      branch_code: input.branchCode,
+      head_code: headCode,
       head_type: dbHeadType(input.headType),
       head_label_th: input.label.trim(),
       linked_item_code: input.linkedItemCode.trim(),
@@ -95,8 +103,8 @@ export async function saveEquipmentHeadAction(input: {
       is_active: true,
       updated_at: new Date().toISOString(),
     };
-    const found = input.id ? null : await db.from("equipment_head_configs").select("id").eq("brand_code", input.brandCode).eq("head_code", payload.head_code).limit(1);
-    const existingId = input.id || text(asRows(found?.data)[0]?.id);
+    const found = await db.from("equipment_head_configs").select("id").eq("brand_code", input.brandCode).eq("branch_code", input.branchCode).eq("head_code", headCode).limit(1);
+    const existingId = text(asRows(found.data)[0]?.id);
     const saved = existingId
       ? await db.from("equipment_head_configs").update(payload).eq("id", existingId)
       : await db.from("equipment_head_configs").insert(payload);
@@ -107,27 +115,64 @@ export async function saveEquipmentHeadAction(input: {
   }
 }
 
-export async function archiveEquipmentHeadAction(input: { id: string; reason: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+export async function archiveEquipmentHeadAction(input: { id: string; reason: string; branchCode?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireAnyFnbModule(["sop_shift_settings", "master_items_bom"]);
     const reason = input.reason.trim();
     if (reason.length < 3) return result({ ok: false }, "กรอกสาเหตุการระงับหัวอุปกรณ์");
     const db = schemaAdmin().schema("fnb");
-    const saved = await db.from("equipment_head_configs").update({
+    const current = await db.from("equipment_head_configs").select("*").eq("id", input.id).limit(1);
+    const source = asRows(current.data)[0];
+    if (!source) return result({ ok: false }, "ไม่พบหัวอุปกรณ์");
+    const stamp = {
       is_active: false,
       archived_at: new Date().toISOString(),
       archived_by: ctx.userId,
       archive_reason: reason,
-    }).eq("id", input.id);
-    if (saved.error) return fail({ ok: false }, saved.error, "ระงับหัวอุปกรณ์ไม่สำเร็จ");
-    const row = await db.from("equipment_head_configs").select("brand_code,head_code,head_label_th").eq("id", input.id).maybeSingle();
-    const head = row.data as { brand_code?: string; head_code?: string; head_label_th?: string } | null;
+      updated_at: new Date().toISOString(),
+    };
+    let targetId = input.id;
+    if (!text(source.branch_code)) {
+      if (!input.branchCode) return result({ ok: false }, "ระบุสาขาก่อนระงับหัวอุปกรณ์");
+      const owned = await db.from("equipment_head_configs").select("id").eq("brand_code", text(source.brand_code)).eq("branch_code", input.branchCode).eq("head_code", text(source.head_code)).limit(1);
+      const ownedId = text(asRows(owned.data)[0]?.id);
+      if (ownedId) {
+        const saved = await db.from("equipment_head_configs").update(stamp).eq("id", ownedId);
+        if (saved.error) return fail({ ok: false }, saved.error, "ระงับหัวอุปกรณ์ไม่สำเร็จ");
+        targetId = ownedId;
+      } else {
+        const inserted = await db.from("equipment_head_configs").insert({
+          brand_code: text(source.brand_code),
+          branch_code: input.branchCode,
+          head_code: text(source.head_code),
+          head_type: text(source.head_type),
+          head_label_th: text(source.head_label_th),
+          linked_item_code: text(source.linked_item_code),
+          linked_item_id: source.linked_item_id ?? null,
+          target_dose_g: source.target_dose_g ?? null,
+          min_extract_sec: source.min_extract_sec ?? null,
+          max_extract_sec: source.max_extract_sec ?? null,
+          min_yield_g: source.min_yield_g ?? null,
+          max_yield_g: source.max_yield_g ?? null,
+          syrup_tolerance_g: source.syrup_tolerance_g ?? null,
+          max_photos_per_head: num(source.max_photos_per_head) || 4,
+          sort_order: num(source.sort_order),
+          ...stamp,
+        });
+        if (inserted.error) return fail({ ok: false }, inserted.error, "ระงับหัวอุปกรณ์ไม่สำเร็จ");
+        const created = await db.from("equipment_head_configs").select("id").eq("brand_code", text(source.brand_code)).eq("branch_code", input.branchCode).eq("head_code", text(source.head_code)).limit(1);
+        targetId = text(asRows(created.data)[0]?.id) || input.id;
+      }
+    } else {
+      const saved = await db.from("equipment_head_configs").update(stamp).eq("id", input.id);
+      if (saved.error) return fail({ ok: false }, saved.error, "ระงับหัวอุปกรณ์ไม่สำเร็จ");
+    }
     await db.from("master_archive_logs").insert({
-      brand_code: text(head?.brand_code),
+      brand_code: text(source.brand_code),
       target_domain: "EQUIPMENT_HEAD",
-      target_id: input.id,
-      target_code: text(head?.head_code),
-      target_name: text(head?.head_label_th),
+      target_id: targetId,
+      target_code: text(source.head_code),
+      target_name: text(source.head_label_th),
       action_type: "SOFT_ARCHIVED",
       reason,
       referenced_count: 1,
@@ -140,11 +185,144 @@ export async function archiveEquipmentHeadAction(input: { id: string; reason: st
   }
 }
 
+function headConfigPayload(row: Record<string, unknown>, branchCode: string) {
+  return {
+    brand_code: text(row.brand_code),
+    branch_code: branchCode,
+    head_code: text(row.head_code),
+    head_type: text(row.head_type),
+    head_label_th: text(row.head_label_th),
+    linked_item_code: text(row.linked_item_code),
+    linked_item_id: row.linked_item_id ?? null,
+    target_dose_g: row.target_dose_g ?? null,
+    min_extract_sec: row.min_extract_sec ?? null,
+    max_extract_sec: row.max_extract_sec ?? null,
+    min_yield_g: row.min_yield_g ?? null,
+    max_yield_g: row.max_yield_g ?? null,
+    syrup_tolerance_g: row.syrup_tolerance_g ?? null,
+    max_photos_per_head: num(row.max_photos_per_head) || 4,
+    sort_order: num(row.sort_order),
+    is_active: true,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+export async function syncEquipmentHeadsToBrandBranchesAction(input: { brandCode: string; sourceBranchCode: string }): Promise<FnbActionResult<{ ok: boolean; branchCount: number }>> {
+  const blank = { ok: false, branchCount: 0 };
+  try {
+    const ctx = await requireAnyFnbModule(["sop_shift_settings", "master_items_bom"]);
+    if (!ctx.isSuperAdmin) return result(blank, "เฉพาะผู้บริหารคัดลอกมาตรฐานไปทุกสาขาได้");
+    if (!input.sourceBranchCode) return result(blank, "ระบุสาขาต้นทาง");
+    const db = schemaAdmin().schema("fnb");
+    const sourceHeads = await db.from("equipment_head_configs").select("*").eq("brand_code", input.brandCode).eq("branch_code", input.sourceBranchCode).limit(80);
+    if (sourceHeads.error) return fail(blank, sourceHeads.error, "อ่านหัวอุปกรณ์ต้นทางไม่สำเร็จ");
+    const heads = asRows(sourceHeads.data).filter((row) => row.is_active !== false);
+    const sourceBranch = await db.from("branches").select("coffee_dose_min_g,coffee_dose_max_g,espresso_time_min_s,espresso_time_max_s,espresso_yield_min_g,espresso_yield_max_g").eq("branch_code", input.sourceBranchCode).limit(1);
+    if (sourceBranch.error) return fail(blank, sourceBranch.error, "อ่านเกณฑ์สาขาต้นทางไม่สำเร็จ");
+    const standards = asRows(sourceBranch.data)[0];
+    if (!standards) return result(blank, "ไม่พบสาขาต้นทาง");
+    const standardPatch = {
+      coffee_dose_min_g: standards.coffee_dose_min_g ?? null,
+      coffee_dose_max_g: standards.coffee_dose_max_g ?? null,
+      espresso_time_min_s: standards.espresso_time_min_s ?? null,
+      espresso_time_max_s: standards.espresso_time_max_s ?? null,
+      espresso_yield_min_g: standards.espresso_yield_min_g ?? null,
+      espresso_yield_max_g: standards.espresso_yield_max_g ?? null,
+    };
+    const activeBranches = await db.from("branches").select("branch_code").eq("brand_code", input.brandCode).eq("is_active", true).limit(20);
+    let targets = !activeBranches.error ? asRows(activeBranches.data).map((row) => text(row.branch_code)).filter(Boolean) : [];
+    if (!targets.length) {
+      const statusBranches = await db.from("branches").select("branch_code").eq("brand_code", input.brandCode).neq("branch_status", "INACTIVE").limit(20);
+      if (statusBranches.error) return fail(blank, statusBranches.error, "อ่านสาขาในแบรนด์ไม่สำเร็จ");
+      targets = asRows(statusBranches.data).map((row) => text(row.branch_code)).filter(Boolean);
+    }
+    for (const branchCode of targets) {
+      const stamped = await db.from("branches").update(standardPatch).eq("branch_code", branchCode);
+      if (stamped.error) return fail(blank, stamped.error, `คัดลอกเกณฑ์ไปสาขา ${branchCode} ไม่สำเร็จ`);
+      for (const head of heads) {
+        const headCode = text(head.head_code);
+        if (!headCode) continue;
+        const existing = await db.from("equipment_head_configs").select("id").eq("brand_code", input.brandCode).eq("branch_code", branchCode).eq("head_code", headCode).limit(1);
+        const existingId = text(asRows(existing.data)[0]?.id);
+        const payload = headConfigPayload({ ...head, brand_code: input.brandCode }, branchCode);
+        const saved = existingId
+          ? await db.from("equipment_head_configs").update(payload).eq("id", existingId)
+          : await db.from("equipment_head_configs").insert(payload);
+        if (saved.error) return fail(blank, saved.error, `คัดลอกหัว ${headCode} ไปสาขา ${branchCode} ไม่สำเร็จ`);
+      }
+    }
+    return result({ ok: true, branchCount: targets.length });
+  } catch (error) {
+    return caught(blank, error, "คัดลอกมาตรฐานหัวอุปกรณ์ไม่สำเร็จ");
+  }
+}
+
 async function stockLocation(branchCode: string): Promise<string> {
   const listed = await schemaAdmin().schema("fnb").from("storage_locations").select("location_code,zone_type").eq("branch_code", branchCode).eq("is_active", true).limit(20);
   const rows = asRows(listed.data);
-  const back = rows.find((row) => text(row.zone_type) === "BACKROOM") || rows[0];
-  return text(back?.location_code);
+  const front = rows.find((row) => text(row.zone_type) === "FRONT_DISPLAY");
+  const back = rows.find((row) => text(row.zone_type) === "BACKROOM");
+  return text(front?.location_code) || text(back?.location_code);
+}
+
+async function noteCalibrationWriteOff(input: {
+  branchCode: string;
+  brandCode: string;
+  workDate: string;
+  itemId: string;
+  qty: number;
+  reason: string;
+  photos: string[];
+  staffName: string;
+  userId: string | null;
+  notes: string;
+  observedExpiryDate?: string | null;
+  destroyedVerified?: boolean;
+}): Promise<boolean> {
+  const qty = Number(input.qty) || 0;
+  const reason = input.reason.trim();
+  if (!(qty > 0) || !input.itemId || !reason) return false;
+  const location = await stockLocation(input.branchCode);
+  if (!location) {
+    console.warn("ข้ามบันทึกตัดของ เพราะไม่พบจุดเก็บ FRONT_DISPLAY หรือ BACKROOM");
+    return false;
+  }
+  const brand = input.brandCode === "CHATORN" ? "CHATORN" : "LUCKY_CUP";
+  try {
+    const cut = await callFnbRpc("record_item_write_off", {
+      p_branch_code: input.branchCode,
+      p_location_code: location,
+      p_work_date: input.workDate,
+      p_item_id: input.itemId,
+      p_write_off_reason: reason,
+      p_qty_in_count_uom: qty,
+      p_display_lot_id: null,
+      p_observed_expiry_date: input.observedExpiryDate || null,
+      p_is_destroyed_verified: input.destroyedVerified === true,
+      p_is_vendor_claimable: false,
+      p_photo_urls: input.photos,
+      p_staff_name: input.staffName,
+      p_user_id: input.userId || null,
+      p_notes: input.notes,
+    });
+    const body = cut.data && typeof cut.data === "object" ? cut.data as Record<string, unknown> : {};
+    if (cut.error || body.ok === false) {
+      console.warn(cut.error?.message || text(body.error) || "บันทึกตัดของเสริมไม่สำเร็จ");
+      return false;
+    }
+    const writeOffNo = text(body.write_off_no);
+    if (!writeOffNo) return true;
+    const stamped = await schemaAdmin().schema("fnb").from("item_write_offs").update({
+      shift_type: "MORNING",
+      brand_code: brand,
+      write_off_reason: reason,
+    }).eq("write_off_no", writeOffNo);
+    if (stamped.error) console.warn(stamped.error.message);
+    return true;
+  } catch (error) {
+    console.warn(error instanceof Error ? error.message : "บันทึกตัดของเสริมไม่สำเร็จ");
+    return false;
+  }
 }
 
 async function itemByCode(code: string): Promise<string> {
@@ -194,53 +372,45 @@ export async function savePrecisionCalibrationAction(input: {
     const nextCoffee = coffee.reduce((sum, row) => sum + row.shots * row.doseG, 0);
     const coffeeDelta = Math.round((nextCoffee - previous.coffeeDeductedG) * 100) / 100;
     const discarded = { ...previous.discarded };
-    const location = await stockLocation(input.branchCode);
-    if (coffeeDelta > 0.05 && location) {
+    if (coffeeDelta > 0) {
       const itemId = await itemByCode("CF");
       if (itemId) {
-        const cut = await callFnbRpc("record_item_write_off", {
-          p_branch_code: input.branchCode,
-          p_location_code: location,
-          p_work_date: input.workDate,
-          p_item_id: itemId,
-          p_write_off_reason: "CALIBRATION_TEST",
-          p_qty_in_count_uom: coffeeDelta,
-          p_display_lot_id: null,
-          p_observed_expiry_date: null,
-          p_is_destroyed_verified: true,
-          p_is_vendor_claimable: false,
-          p_photo_urls: coffee.flatMap((row) => row.photoUrls?.length ? row.photoUrls : row.photoUrl ? [row.photoUrl] : []),
-          p_staff_name: actor.actor.name,
-          p_user_id: actor.actor.userId,
-          p_notes: "ทดสอบหัวชงกาแฟ",
+        await noteCalibrationWriteOff({
+          branchCode: input.branchCode,
+          brandCode: input.brandCode,
+          workDate: input.workDate,
+          itemId,
+          qty: coffeeDelta,
+          reason: "CALIBRATION_EXCESS_SHOTS",
+          photos: coffee.flatMap((row) => row.photoUrls?.length ? row.photoUrls : row.photoUrl ? [row.photoUrl] : []),
+          staffName: actor.actor.name,
+          userId: actor.actor.userId,
+          notes: "ทดสอบหัวชงกาแฟ",
+          destroyedVerified: true,
         });
-        if (cut.error) return fail({ ok: false, warnings }, cut.error, "ตัดสต็อกเมล็ดกาแฟไม่สำเร็จ");
       }
     }
     for (const reading of input.readings.filter((row) => isSyrupHead(row) && row.disposition === "DISCARD")) {
       const head = heads.find((row) => row.headCode === reading.headCode);
       const already = Number(discarded[reading.headCode] || 0);
       const delta = Math.round((reading.actualG - already) * 100) / 100;
-      if (delta > 0.05 && location && head) {
+      if (delta > 0 && head) {
         const itemId = head.linkedItemId || await itemByCode(head.linkedItemCode);
         if (itemId) {
-          await callFnbRpc("record_item_write_off", {
-            p_branch_code: input.branchCode,
-            p_location_code: location,
-            p_work_date: input.workDate,
-            p_item_id: itemId,
-            p_write_off_reason: "CONTAMINATED",
-            p_qty_in_count_uom: delta,
-            p_display_lot_id: null,
-            p_observed_expiry_date: null,
-            p_is_destroyed_verified: true,
-            p_is_vendor_claimable: false,
-            p_photo_urls: reading.photoUrls?.length ? reading.photoUrls : [reading.photoUrl].filter(Boolean),
-            p_staff_name: actor.actor.name,
-            p_user_id: actor.actor.userId,
-            p_notes: reading.discardNote || "พบเศษสกปรกตกใส่",
+          const noted = await noteCalibrationWriteOff({
+            branchCode: input.branchCode,
+            brandCode: input.brandCode,
+            workDate: input.workDate,
+            itemId,
+            qty: delta,
+            reason: "SYRUP_CALIBRATION_DISCARD",
+            photos: reading.photoUrls?.length ? reading.photoUrls : [reading.photoUrl].filter(Boolean),
+            staffName: actor.actor.name,
+            userId: actor.actor.userId,
+            notes: reading.discardNote || "เททิ้งน้ำเชื่อมจากการจูนเครื่องเปิดร้าน",
+            destroyedVerified: true,
           });
-          discarded[reading.headCode] = already + delta;
+          if (noted) discarded[reading.headCode] = already + delta;
         }
       }
     }
@@ -328,56 +498,48 @@ export async function saveSingleEquipmentHeadAction(input: {
       ...previous.heads.filter((row) => row.headCode !== head.headCode),
       { ...reading, warning: warning || "", savedAt },
     ];
-    const location = await stockLocation(input.branchCode);
     const priorCoffee = previous.heads.filter((row) => row.headCode === head.headCode && !isSyrupHead(row)).reduce((sum, row) => sum + row.shots * row.doseG, 0);
     const nextCoffee = isSyrupHead(head) ? 0 : reading.shots * reading.doseG;
     const coffeeDelta = Math.round((nextCoffee - priorCoffee) * 100) / 100;
-    if (coffeeDelta > 0.05 && location) {
+    if (coffeeDelta > 0) {
       const itemId = await itemByCode("CF");
       if (itemId) {
-        const cut = await callFnbRpc("record_item_write_off", {
-          p_branch_code: input.branchCode,
-          p_location_code: location,
-          p_work_date: input.workDate,
-          p_item_id: itemId,
-          p_write_off_reason: "CALIBRATION_TEST",
-          p_qty_in_count_uom: coffeeDelta,
-          p_display_lot_id: null,
-          p_observed_expiry_date: null,
-          p_is_destroyed_verified: true,
-          p_is_vendor_claimable: false,
-          p_photo_urls: photos,
-          p_staff_name: actor.actor.name,
-          p_user_id: actor.actor.userId,
-          p_notes: "ทดสอบหัวชงกาแฟ",
+        await noteCalibrationWriteOff({
+          branchCode: input.branchCode,
+          brandCode: input.brandCode,
+          workDate: input.workDate,
+          itemId,
+          qty: coffeeDelta,
+          reason: "CALIBRATION_EXCESS_SHOTS",
+          photos,
+          staffName: actor.actor.name,
+          userId: actor.actor.userId,
+          notes: "ทดสอบหัวชงกาแฟ",
+          destroyedVerified: true,
         });
-        if (cut.error) return fail(blank, cut.error, "ตัดสต็อกเมล็ดกาแฟไม่สำเร็จ");
       }
     }
     const discarded = { ...previous.discarded };
     if (isSyrupHead(head) && reading.disposition === "DISCARD") {
       const already = Number(discarded[head.headCode] || 0);
       const delta = Math.round((reading.actualG - already) * 100) / 100;
-      if (delta > 0.05 && location) {
+      if (delta > 0) {
         const itemId = head.linkedItemId || await itemByCode(head.linkedItemCode);
         if (itemId) {
-          await callFnbRpc("record_item_write_off", {
-            p_branch_code: input.branchCode,
-            p_location_code: location,
-            p_work_date: input.workDate,
-            p_item_id: itemId,
-            p_write_off_reason: "CONTAMINATED",
-            p_qty_in_count_uom: delta,
-            p_display_lot_id: null,
-            p_observed_expiry_date: null,
-            p_is_destroyed_verified: true,
-            p_is_vendor_claimable: false,
-            p_photo_urls: photos,
-            p_staff_name: actor.actor.name,
-            p_user_id: actor.actor.userId,
-            p_notes: reading.discardNote || "พบเศษสกปรกตกใส่",
+          const noted = await noteCalibrationWriteOff({
+            branchCode: input.branchCode,
+            brandCode: input.brandCode,
+            workDate: input.workDate,
+            itemId,
+            qty: delta,
+            reason: "SYRUP_CALIBRATION_DISCARD",
+            photos,
+            staffName: actor.actor.name,
+            userId: actor.actor.userId,
+            notes: reading.discardNote || "เททิ้งน้ำเชื่อมจากการจูนเครื่องเปิดร้าน",
+            destroyedVerified: true,
           });
-          discarded[head.headCode] = already + delta;
+          if (noted) discarded[head.headCode] = already + delta;
         }
       }
     }
@@ -577,25 +739,20 @@ export async function confirmSauceLotAction(input: {
       if (!lot) return result(blank, "ไม่พบขวดที่ต้องเททิ้ง");
       const qty = Number(input.wasteQty) || 0;
       if (qty <= 0) return result(blank, "ระบุปริมาณที่เหลือทิ้งโดยประมาณ");
-      const location = await stockLocation(input.branchCode);
-      if (location) {
-        await callFnbRpc("record_item_write_off", {
-          p_branch_code: input.branchCode,
-          p_location_code: location,
-          p_work_date: today,
-          p_item_id: input.itemId,
-          p_write_off_reason: "EXPIRED",
-          p_qty_in_count_uom: qty,
-          p_display_lot_id: null,
-          p_observed_expiry_date: text(lot.bar_expires_date) || null,
-          p_is_destroyed_verified: true,
-          p_is_vendor_claimable: false,
-          p_photo_urls: [],
-          p_staff_name: actor.actor.name,
-          p_user_id: actor.actor.userId,
-          p_notes: "เททิ้งซอสหมดอายุหน้าบาร์",
-        });
-      }
+      await noteCalibrationWriteOff({
+        branchCode: input.branchCode,
+        brandCode: input.brandCode,
+        workDate: today,
+        itemId: input.itemId,
+        qty,
+        reason: "EXPIRED",
+        photos: [],
+        staffName: actor.actor.name,
+        userId: actor.actor.userId,
+        notes: "เททิ้งซอสหมดอายุหน้าบาร์",
+        observedExpiryDate: text(lot.bar_expires_date) || null,
+        destroyedVerified: true,
+      });
       await db.from("bar_active_sauce_lots").update({
         lot_status: "EXPIRED_DUMPED",
         waste_discarded_base_qty: qty,

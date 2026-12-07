@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
-import { archiveBarSauceConfigAction, archiveEquipmentHeadAction, listBarSauceConfigsAction, listEquipmentHeadsAction, saveBarSauceConfigAction, saveEquipmentHeadAction } from "@/lib/actions/fnb-opening-precision";
+import { archiveBarSauceConfigAction, archiveEquipmentHeadAction, listBarSauceConfigsAction, listEquipmentHeadsAction, saveBarSauceConfigAction, saveEquipmentHeadAction, syncEquipmentHeadsToBrandBranchesAction } from "@/lib/actions/fnb-opening-precision";
 import { setBarSauceAvailabilityAction } from "@/lib/actions/fnb-shortage";
 import type { FnbEquipmentHead } from "@/types/fnb";
 
@@ -31,7 +31,17 @@ export function OpeningPrecisionSettings(props: { brand: string; branch: string;
   return (
     <div className="space-y-4">
       <section className="space-y-2 rounded-xl border bg-white p-4">
-        <h2 className="font-semibold">หัวอุปกรณ์มาตรฐาน (หมวดที่ 2)</h2>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <h2 className="font-semibold">หัวอุปกรณ์มาตรฐาน (หมวดที่ 2)</h2>
+          <button type="button" className="rounded-md border px-2 py-1 text-xs text-slate-700" disabled={pending} onClick={() => {
+            if (!window.confirm("ใช้มาตรฐานหัวอุปกรณ์และเกณฑ์ช็อตกาแฟของสาขานี้กับทุกสาขาที่เปิดอยู่ในแบรนด์?")) return;
+            start(async () => {
+              const saved = await syncEquipmentHeadsToBrandBranchesAction({ brandCode: props.brand, sourceBranchCode: props.branch });
+              if (saved.error) toast.error(saved.error);
+              else toast.success(`ใช้มาตรฐานกับ ${saved.data?.branchCount ?? 0} สาขาแล้ว`);
+            });
+          }}>[ 🔄 ใช้มาตรฐานชุดนี้กับทุกสาขาในแบรนด์ ]</button>
+        </div>
         {activeHeads.map((head) => (
           <form key={head.headCode} className="grid gap-2 border-t py-2 md:grid-cols-4" onSubmit={(event) => {
             event.preventDefault();
@@ -57,17 +67,36 @@ export function OpeningPrecisionSettings(props: { brand: string; branch: string;
               else { toast.success("บันทึกหัวอุปกรณ์แล้ว"); reload(); }
             });
           }}>
-            <input name="label" className="h-9 rounded-md border px-2 text-sm" defaultValue={head.label} />
-            <input name="item" className="h-9 rounded-md border px-2 text-sm" defaultValue={head.linkedItemCode} placeholder="รหัสวัตถุดิบ" />
+            <label className="block text-xs text-slate-500">ชื่อหัวอุปกรณ์
+              <input name="label" className="mt-1 h-9 w-full rounded-md border px-2 text-sm text-slate-900" defaultValue={head.label} />
+            </label>
+            <label className="block text-xs text-slate-500">รหัสวัตถุดิบ
+              <input name="item" className="mt-1 h-9 w-full rounded-md border px-2 text-sm text-slate-900" defaultValue={head.linkedItemCode} />
+            </label>
             {head.headType === "COFFEE" ? <>
-              <input name="dose" type="number" className="h-9 rounded-md border px-2 text-sm" defaultValue={head.targetDoseG} placeholder="โดส" />
-              <input name="minSec" type="number" className="h-9 rounded-md border px-2 text-sm" defaultValue={head.minExtractSec} placeholder="วินาทีต่ำสุด" />
-              <input name="maxSec" type="number" className="h-9 rounded-md border px-2 text-sm" defaultValue={head.maxExtractSec} placeholder="วินาทีสูงสุด" />
-              <input name="minYield" type="number" className="h-9 rounded-md border px-2 text-sm" defaultValue={head.minYieldG} placeholder="กรัมต่ำสุด" />
-              <input name="maxYield" type="number" className="h-9 rounded-md border px-2 text-sm" defaultValue={head.maxYieldG} placeholder="กรัมสูงสุด" />
-            </> : <input name="tolerance" type="number" step="0.1" className="h-9 rounded-md border px-2 text-sm" defaultValue={head.syrupToleranceG} placeholder="ค่าเผื่อ g" />}
+              <label className="block text-xs text-slate-500">โดสเป้าหมาย (g)
+                <input name="dose" type="number" className="mt-1 h-9 w-full rounded-md border px-2 text-sm text-slate-900" defaultValue={head.targetDoseG} />
+              </label>
+              <label className="block text-xs text-slate-500">เวลาสกัดต่ำสุด (วิ)
+                <input name="minSec" type="number" className="mt-1 h-9 w-full rounded-md border px-2 text-sm text-slate-900" defaultValue={head.minExtractSec} />
+              </label>
+              <label className="block text-xs text-slate-500">เวลาสกัดสูงสุด (วิ)
+                <input name="maxSec" type="number" className="mt-1 h-9 w-full rounded-md border px-2 text-sm text-slate-900" defaultValue={head.maxExtractSec} />
+              </label>
+              <label className="block text-xs text-slate-500">น้ำกาแฟต่ำสุด (g)
+                <input name="minYield" type="number" className="mt-1 h-9 w-full rounded-md border px-2 text-sm text-slate-900" defaultValue={head.minYieldG} />
+              </label>
+              <label className="block text-xs text-slate-500">น้ำกาแฟสูงสุด (g)
+                <input name="maxYield" type="number" className="mt-1 h-9 w-full rounded-md border px-2 text-sm text-slate-900" defaultValue={head.maxYieldG} />
+              </label>
+            </> : <label className="block text-xs text-slate-500">ค่าคลาดเคลื่อนยอมรับได้ (±g)
+              <input name="tolerance" type="number" step="0.1" className="mt-1 h-9 w-full rounded-md border px-2 text-sm text-slate-900" defaultValue={head.syrupToleranceG} />
+            </label>}
             <button className="rounded-md bg-slate-900 px-3 text-sm text-white" disabled={pending}>บันทึก</button>
-            {head.id ? <button type="button" className="text-sm underline" onClick={() => setTarget(`head:${head.id}`)}>ระงับ</button> : null}
+            {head.id ? <button type="button" className="text-sm underline" onClick={() => {
+              if (!window.confirm(`ยืนยันระงับหัวอุปกรณ์ ${head.label}?`)) return;
+              setTarget(`head:${head.id}`);
+            }}>ระงับ</button> : null}
           </form>
         ))}
         <form className="grid gap-2 border-t pt-3 md:grid-cols-4" onSubmit={(event) => {
@@ -147,7 +176,7 @@ export function OpeningPrecisionSettings(props: { brand: string; branch: string;
           start(async () => {
             const saved = kind === "pause"
               ? await setBarSauceAvailabilityAction({ id, mode: "FRANCHISE_SHORTAGE_PAUSED", note: pauseNote })
-              : kind === "head" ? await archiveEquipmentHeadAction({ id, reason }) : await archiveBarSauceConfigAction({ id, reason });
+              : kind === "head" ? await archiveEquipmentHeadAction({ id, reason, branchCode: props.branch }) : await archiveBarSauceConfigAction({ id, reason });
             if (saved.error) toast.error(saved.error);
             else { toast.success(kind === "pause" ? "พักชั่วคราวแล้ว" : "ระงับแล้ว"); setTarget(""); setReason(""); setPauseNote(""); reload(); }
           });
