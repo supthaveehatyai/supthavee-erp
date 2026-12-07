@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { fnbDesktopHref, readStoredFnbBranch } from "@/components/fnb/branch-pills";
 import { SignOutButton } from "@/components/auth/sign-out-button";
 import { canAccessPath, canSeeNavItem, isAuthPath, isLiffPath, isPublicOnboardPath, normalizePathname, STOCK_CARD_PATH } from "@/lib/auth/module-access";
 import { AccessProvider } from "@/components/auth/access-context";
@@ -284,6 +285,11 @@ function SidebarContent({
   fnbModulePermissions: FnbModulePermissions;
 }) {
   const pathname = usePathname();
+  const [storedBranch, setStoredBranch] = useState("");
+  useEffect(() => {
+    if (workspace !== "fnb") return;
+    setStoredBranch(readStoredFnbBranch(fnbBrand));
+  }, [workspace, fnbBrand, pathname]);
   const theme = WORKSPACE_THEMES[workspace];
   const visibleGroups = navigationGroups
     .map((group) => ({
@@ -375,7 +381,7 @@ function SidebarContent({
               const isActive = exactOnly
                 ? pathname === itemPath
                 : pathname === itemPath || pathname.startsWith(`${itemPath}/`);
-              const href = workspace === "fnb" && item.href.startsWith("/fnb") ? `${item.href}${item.href.includes("?") ? "&" : "?"}brand=${fnbBrand}` : item.href;
+              const href = workspace === "fnb" && item.href.startsWith("/fnb") ? fnbDesktopHref(item.href, fnbBrand, storedBranch) : item.href;
               const activeClass = workspace === "fnb" ? (fnbBrand === "CHATORN" ? "bg-white text-[#6B0F1A]" : "bg-white text-[#DC2626]") : theme.activeLinkClass;
               return (
                 <Link

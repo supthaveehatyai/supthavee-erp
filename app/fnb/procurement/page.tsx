@@ -8,9 +8,10 @@ import { ProcurementWorkspace } from "@/app/fnb/procurement/procurement-workspac
 
 export const dynamic = "force-dynamic";
 
-export default async function FnbProcurementPage({ searchParams }: { searchParams: Promise<{ brand?: string }> }) {
+export default async function FnbProcurementPage({ searchParams }: { searchParams: Promise<{ brand?: string; branch?: string }> }) {
   const ctx = await requireFnbProcurementOffice();
-  const brand = resolveActiveBrand(ctx.isSuperAdmin, ctx.assignedBrandCode, (await searchParams).brand);
+  const params = await searchParams;
+  const brand = resolveActiveBrand(ctx.isSuperAdmin, ctx.assignedBrandCode, params.brand);
   const [branches, queue, items, expiry] = await Promise.all([
     listFnbBranchOptionsAction(),
     listProcurementQueueAction(),
@@ -21,9 +22,10 @@ export default async function FnbProcurementPage({ searchParams }: { searchParam
   const branchCodes = new Set(visibleBranches.map((item) => item.branch_code));
   return (
     <div className={`space-y-4 ${fnbToneClass(brand)}`}>
-    <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} /></Suspense>
+    <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} branches={visibleBranches} allowAll /></Suspense>
     <ProcurementWorkspace
       branches={visibleBranches}
+      scopeBranch={params.branch || "ALL"}
       items={items.data.filter((item) => item.brand_scope === brand)}
       pending={expiry.data.pending.filter((item) => branchCodes.has(item.branch_code))}
       lots={expiry.data.lots.filter((item) => branchCodes.has(item.branch_code))}

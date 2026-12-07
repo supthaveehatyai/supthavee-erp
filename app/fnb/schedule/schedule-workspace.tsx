@@ -55,9 +55,6 @@ export function ScheduleWorkspace({ payload, initialTab, mine }: { payload: WfmS
           <p className="text-sm text-slate-500">{payload.brand === "CHATORN" ? "ชาทรตะโหมด" : "Lucky Cup"} · เลือกชื่อจากทะเบียนพนักงานเท่านั้น</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <select className="rounded-lg border px-3 py-2 text-sm" value={payload.branchCode} onChange={(event) => move({ branch: event.target.value })}>
-            {payload.branches.map((item) => <option key={item.code} value={item.code}>{item.code} {item.name}</option>)}
-          </select>
           <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={() => move(prev)}>เดือนก่อน</button>
           <span className="text-sm font-semibold">{payload.month}/{payload.year}</span>
           <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={() => move(nextMonth)}>เดือนถัดไป</button>

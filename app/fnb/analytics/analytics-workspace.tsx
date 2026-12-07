@@ -5,23 +5,23 @@ import { toast } from "sonner";
 import { getShiftConsumerBehaviorAction } from "@/lib/actions/fnb-shift-handover";
 import { getMenuAnalyticsAction } from "@/lib/actions/fnb-menu-sales";
 import { getWipCostAnalyticsAction } from "@/lib/actions/fnb-wip";
+import { formatFnbDateTH } from "@/lib/utils/fnb-format";
 import type { FnbBrandCode, FnbMenuRank, FnbPromoHint, FnbShiftBehavior, FnbWipCostRow } from "@/types/fnb";
 
 function today(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
 }
 
-export function AnalyticsWorkspace({ brand }: { brand: FnbBrandCode }) {
+export function AnalyticsWorkspace({ brand, scopeBranch = "ALL" }: { brand: FnbBrandCode; scopeBranch?: string }) {
   const [start, setStart] = useState(today().slice(0, 8) + "01");
   const [end, setEnd] = useState(today());
   const [ranks, setRanks] = useState<FnbMenuRank[]>([]);
   const [promos, setPromos] = useState<FnbPromoHint[]>([]);
   const [costs, setCosts] = useState<FnbWipCostRow[]>([]);
   const [pending, startTransition] = useTransition();
-  const [behaviorBranch, setBehaviorBranch] = useState("");
   const [behavior, setBehavior] = useState<FnbShiftBehavior[]>([]);
-  const branches = [...new Set(ranks.map((row) => row.branch_code))];
-  const branchChoices = brand === "LUCKY_CUP" ? ["LC-HDY", "LC-PSU"] : ["CT-KLN", "CT-BNP", "CT-NMM"];
+  const scope = scopeBranch && scopeBranch !== "ALL" ? scopeBranch : "";
+  const branches = [...new Set(ranks.map((row) => row.branch_code))].filter((code) => !scope || code === scope);
 
   return (
     <div className="space-y-4">
@@ -31,7 +31,7 @@ export function AnalyticsWorkspace({ brand }: { brand: FnbBrandCode }) {
         <form className="flex flex-wrap gap-2" onSubmit={(event) => {
           event.preventDefault();
           startTransition(async () => {
-            const loaded = await getShiftConsumerBehaviorAction({ brand, branchCode: behaviorBranch, startDate: start, endDate: end });
+            const loaded = await getShiftConsumerBehaviorAction({ brand, branchCode: scope, startDate: start, endDate: end });
             if (loaded.error) toast.error(loaded.error);
             else setBehavior(loaded.data);
           });
@@ -39,13 +39,9 @@ export function AnalyticsWorkspace({ brand }: { brand: FnbBrandCode }) {
           <span className="flex h-10 items-center rounded-full bg-red-50 px-3 text-sm">{brand === "LUCKY_CUP" ? "🔴 Lucky Cup" : "🍷 ชาทรตะโหมด"}</span>
           <input className="h-10 rounded-md border px-3" type="date" value={start} onChange={(event) => setStart(event.target.value)} />
           <input className="h-10 rounded-md border px-3" type="date" value={end} onChange={(event) => setEnd(event.target.value)} />
-          <select className="h-10 rounded-md border px-3" value={behaviorBranch} onChange={(event) => setBehaviorBranch(event.target.value)}>
-            <option value="">รวมทุกสาขา</option>
-            {branchChoices.map((code) => <option key={code} value={code}>{code}</option>)}
-          </select>
           <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" disabled={pending}>เปรียบเทียบเช้ากับบ่าย</button>
         </form>
-        {behavior.map((row) => {
+        {behavior.filter((row) => !scope || row.branchCode === scope).map((row) => {
           const sales = row.morningSales + row.afternoonSales;
           const cups = row.morningCups + row.afternoonCups;
           const morningBill = row.morningOrders > 0 ? row.morningSales / row.morningOrders : 0;
@@ -93,7 +89,7 @@ export function AnalyticsWorkspace({ brand }: { brand: FnbBrandCode }) {
           const [loaded, wip] = await Promise.all([getMenuAnalyticsAction(start, end), getWipCostAnalyticsAction(start, end)]);
           if (loaded.error) toast.error(loaded.error);
           else toast.success("โหลดยอดขายรายเมนูแล้ว");
-          const keep = (code: string) => brand === "LUCKY_CUP" ? code.startsWith("LC") : code.startsWith("CT");
+          const keep = (code: string) => (!scope || code === scope) && (brand === "LUCKY_CUP" ? code.startsWith("LC") : code.startsWith("CT"));
           setRanks(loaded.data.ranks.filter((row) => keep(row.branch_code)));
           setPromos(loaded.data.promos.filter((row) => keep(row.branch_code)));
           setCosts(wip.data.filter((row) => keep(row.branch_code)));
@@ -126,7 +122,7 @@ export function AnalyticsWorkspace({ brand }: { brand: FnbBrandCode }) {
       })}
       <section className="space-y-3 rounded-xl border bg-white p-4">
         <h2 className="font-semibold">วิเคราะห์ต้นทุนเบิกทำเบส vs ความสูญเสียรายวันและรอบอายุหลายวัน</h2>
-        {costs.length === 0 ? <p className="text-sm">ยังไม่มียอดเบิกขึ้นบาร์ในช่วงวันที่นี้</p> : costs.map((row) => (
+        {costs.filter((row) => !scope || row.branch_code === scope).length === 0 ? <p className="text-sm">ยังไม่มียอดเบิกขึ้นบาร์ในช่วงวันที่นี้</p> : costs.filter((row) => !scope || row.branch_code === scope).map((row) => (
           <article key={row.branch_code} className="rounded-lg bg-slate-50 p-3 text-sm">
             <p className="font-semibold">{row.branch_code}</p>
             <p>ต้นทุนวัตถุดิบเบิกขึ้นบาร์รวม {row.issued_cost.toFixed(2)} บาท</p>
@@ -140,8 +136,8 @@ export function AnalyticsWorkspace({ brand }: { brand: FnbBrandCode }) {
       </section>
       <section className="rounded-xl border border-amber-200 bg-amber-50 p-4">
         <h2 className="font-semibold">โปรแนะนำจากล็อตที่หมดอายุภายใน 14 วัน</h2>
-        {promos.length === 0 ? <p className="text-sm">ยังไม่มีล็อตที่จับคู่กับสูตรเมนูได้</p> : promos.map((row, index) => (
-          <p key={`${row.branch_code}-${row.menu_name_th}-${index}`} className="text-sm">{row.branch_code}: {row.item_name} หมดอายุ {row.expiry_date} (อีก {row.days_left} วัน) แนะนำโปรโมต {row.menu_name_th}</p>
+        {promos.filter((row) => !scope || row.branch_code === scope).length === 0 ? <p className="text-sm">ยังไม่มีล็อตที่จับคู่กับสูตรเมนูได้</p> : promos.filter((row) => !scope || row.branch_code === scope).map((row, index) => (
+          <p key={`${row.branch_code}-${row.menu_name_th}-${index}`} className="text-sm">{row.branch_code}: {row.item_name} หมดอายุ {formatFnbDateTH(row.expiry_date)} (อีก {row.days_left} วัน) แนะนำโปรโมต {row.menu_name_th}</p>
         ))}
       </section>
     </div>

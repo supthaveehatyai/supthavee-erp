@@ -18,7 +18,7 @@ export default async function FnbInventoryPage({ searchParams }: { searchParams:
   const visible = branches.data.filter((item) => item.brand_code === brand && (ctx.isSuperAdmin || ctx.allowedBranchCodes.includes(item.branch_code)));
   return (
     <div className={fnbToneClass(brand)}>
-      <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} /></Suspense>
+      <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} branches={visible} /></Suspense>
       <InventoryWorkspace
         brand={brand}
         branches={visible}

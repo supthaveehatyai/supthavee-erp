@@ -12,10 +12,11 @@ import {
 import { EmployeeEditor, LinkDialog, OnboardingQueue, ResignDialog, VaultOverlay, openVault } from "@/components/fnb/people/onboarding-desk";
 import type { FnbOnboardingMode, FnbVaultPreview } from "@/types/fnb-onboarding";
 import { payrollAmounts } from "@/lib/fnb/payroll-math";
+import { formatFnbDateTH } from "@/lib/utils/fnb-format";
 import type { FnbEmployeeCard, FnbPayrollDraftLine, FnbPeoplePayload } from "@/types/iam";
 import { FnbRoleMatrix } from "./role-matrix";
 
-export function FnbPeopleWorkspace({ payload }: { payload: FnbPeoplePayload }) {
+export function FnbPeopleWorkspace({ payload, scopeBranch = "ALL" }: { payload: FnbPeoplePayload; scopeBranch?: string }) {
   const [tab, setTab] = useState<"people" | "payroll" | "roles">("people");
   return (
     <div className="space-y-4">
@@ -29,7 +30,7 @@ export function FnbPeopleWorkspace({ payload }: { payload: FnbPeoplePayload }) {
         <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "payroll" ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setTab("payroll")}>เตรียมเงินเดือนและชั่วโมงพาร์ทไทม์</button>
         <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "roles" ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setTab("roles")}>🛡️ จัดการสิทธิ์ระดับบทบาท (Role Permissions)</button>
       </div>
-      {tab === "people" ? <PeopleTab payload={payload} /> : null}
+      {tab === "people" ? <PeopleTab payload={payload} scopeBranch={scopeBranch} /> : null}
       {tab === "payroll" ? <PayrollTab payload={payload} /> : null}
       {tab === "roles" ? <FnbRoleMatrix roles={payload.roles} canEdit={payload.canEditRolePermissions} brandCode={payload.brands[0] === "CHATORN" ? "CHATORN" : "LUCKY_CUP"} /> : null}
     </div>
@@ -37,13 +38,8 @@ export function FnbPeopleWorkspace({ payload }: { payload: FnbPeoplePayload }) {
 }
 
 function thaiDate(iso: string): string {
-  const match = iso.match(/(\d{4})-(\d{2})-(\d{2})/);
-  if (!match) return "";
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  if (!year || !month || !day) return "";
-  return `${day}/${month}/${year + 543}`;
+  const shown = formatFnbDateTH(iso);
+  return shown === "—" ? "" : shown;
 }
 
 function nextDate(iso: string): string {
@@ -55,7 +51,10 @@ function nextDate(iso: string): string {
   return thaiDate(date.toISOString().slice(0, 10));
 }
 
-function PeopleTab({ payload }: { payload: FnbPeoplePayload }) {
+function PeopleTab({ payload, scopeBranch }: { payload: FnbPeoplePayload; scopeBranch: string }) {
+  const people = scopeBranch && scopeBranch !== "ALL"
+    ? payload.employees.filter((row) => row.allowedBranchCodes.length === 0 || row.allowedBranchCodes.includes(scopeBranch))
+    : payload.employees;
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<FnbEmployeeCard | null>(null);
@@ -76,7 +75,7 @@ function PeopleTab({ payload }: { payload: FnbPeoplePayload }) {
         <table className="w-full text-left text-sm">
           <thead className="bg-red-50 text-slate-600"><tr><th className="px-3 py-2">พนักงาน</th><th className="px-3 py-2">Username</th><th className="px-3 py-2">สาขา</th><th className="px-3 py-2">จัดการ</th></tr></thead>
           <tbody>
-            {payload.employees.map((row) => (
+            {people.map((row) => (
               <tr key={row.id} className="border-t">
                 <td className="px-3 py-2">{row.nickname} · {row.fullNameTh}<div className="text-xs text-slate-500">{row.employmentStatus} {row.hidePay ? "" : row.employmentType}</div>{row.scheduledLastWorkDate && thaiDate(row.scheduledLastWorkDate) ? <p className="mt-1 text-xs font-semibold text-amber-800">⏳ แจ้งลาออกล่วงหน้า · วันทำงานสุดท้าย {thaiDate(row.scheduledLastWorkDate)} (ตัดสิทธิ์อัตโนมัติ {nextDate(row.scheduledLastWorkDate)})</p> : null}</td>
                 <td className="px-3 py-2">{row.username || "—"}</td>

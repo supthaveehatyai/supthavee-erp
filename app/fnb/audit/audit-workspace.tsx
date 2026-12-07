@@ -18,12 +18,20 @@ import {
   setAuditPeriodLockAction,
 } from "@/lib/actions/fnb-audit";
 import { buildStoreZip } from "@/lib/holding/store-zip";
+import { formatTimeHHMM, formatFnbDateTH } from "@/lib/utils/fnb-format";
 import { FNB_QA_SECTIONS, type FnbAuditPeriodRow, type FnbAuditProfile, type FnbBrandCode, type FnbEodWasteBreakdown, type FnbQaPack } from "@/types/fnb";
 
 const field = "h-10 rounded-md border border-slate-200 px-3 text-sm";
 
 function today(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+}
+
+function shownStamp(value: string | null | undefined): string {
+  const date = formatFnbDateTH(value);
+  const time = formatTimeHHMM(value);
+  if (date === "—") return "—";
+  return time === "—" ? date : `${date} ${time}`;
 }
 
 function downloadBlob(blob: Blob, name: string) {
@@ -35,9 +43,10 @@ function downloadBlob(blob: Blob, name: string) {
   URL.revokeObjectURL(url);
 }
 
-export function AuditWorkspace({ brand, branches }: { brand: FnbBrandCode; branches: { branch_code: string; branch_name_th: string }[] }) {
+export function AuditWorkspace({ brand, branches, scopeBranch = "ALL" }: { brand: FnbBrandCode; branches: { branch_code: string; branch_name_th: string }[]; scopeBranch?: string }) {
   const [tab, setTab] = useState<"tracing" | "summary" | "forensic" | "qa" | "lock">("tracing");
-  const [branch, setBranch] = useState(branches[0]?.branch_code ?? "");
+  const scoped = scopeBranch && scopeBranch !== "ALL" ? scopeBranch : "";
+  const [branch, setBranch] = useState(scoped || branches[0]?.branch_code || "");
   const [workDate, setWorkDate] = useState(today());
   const [startDate, setStartDate] = useState(today().slice(0, 8) + "01");
   const [endDate, setEndDate] = useState(today());
@@ -56,6 +65,9 @@ export function AuditWorkspace({ brand, branches }: { brand: FnbBrandCode; branc
   const [reason, setReason] = useState("");
   const [progress, setProgress] = useState("");
 
+  useEffect(() => {
+    if (scoped) setBranch(scoped);
+  }, [scoped]);
   useEffect(() => {
     void getAuditProfileAction(brand).then((loaded) => {
       if (loaded.error) toast.error(loaded.error);
@@ -82,7 +94,7 @@ export function AuditWorkspace({ brand, branches }: { brand: FnbBrandCode; branc
         ))}
       </div>
 
-      {tab === "tracing" ? <FnbTracingAuditPanel brand={brand} branches={branches} /> : null}
+      {tab === "tracing" ? <FnbTracingAuditPanel brand={brand} branches={branches} scopeBranch={scopeBranch} /> : null}
       {tab === "summary" ? (
         <section className="space-y-3 rounded-xl border bg-white p-4">
           <h2 className="font-semibold">📅 สรุปข้อมูล รายวัน / รายสัปดาห์ / รายเดือน / รายปี</h2>
@@ -98,7 +110,7 @@ export function AuditWorkspace({ brand, branches }: { brand: FnbBrandCode; branc
             <table className="min-w-full text-left text-sm">
               <thead><tr className="border-b">{["งวด", "สาขา", "ตรงเวลา %", "เปิดร้าน %", "ปิดร้าน %", "ยอด POS", "เงินนำฝาก", "ของเสียบาท", "ของเสีย %", "ของหาย", "เคลม"].map((head) => <th key={head} className="px-2 py-1">{head}</th>)}</tr></thead>
               <tbody>
-                {summary.map((row) => (
+                {summary.filter((row) => !scoped || row.branchCode === scoped).map((row) => (
                   <tr key={`${row.period}-${row.branchCode}`} className="border-b">
                     <td className="px-2 py-1">{row.period}</td>
                     <td className="px-2 py-1">{row.branchCode}</td>
@@ -123,7 +135,7 @@ export function AuditWorkspace({ brand, branches }: { brand: FnbBrandCode; branc
         <section className="space-y-3 rounded-xl border bg-white p-4">
           <h2 className="font-semibold">🔍 สืบค้นย้อนรอยกรณีลูกค้าร้องเรียน</h2>
           <div className="flex flex-wrap gap-2">
-            <select className={field} value={branch} onChange={(event) => setBranch(event.target.value)}>{branches.map((item) => <option key={item.branch_code} value={item.branch_code}>{item.branch_code} {item.branch_name_th}</option>)}</select>
+            {scoped ? null : <select className={field} value={branch} onChange={(event) => setBranch(event.target.value)}>{branches.map((item) => <option key={item.branch_code} value={item.branch_code}>{item.branch_code} {item.branch_name_th}</option>)}</select>}
             <input className={field} type="date" value={workDate} onChange={(event) => setWorkDate(event.target.value)} />
             <input className={field} type="time" value={fromTime} onChange={(event) => setFromTime(event.target.value)} />
             <input className={field} type="time" value={toTime} onChange={(event) => setToTime(event.target.value)} />
@@ -140,9 +152,9 @@ export function AuditWorkspace({ brand, branches }: { brand: FnbBrandCode; branc
               <h3 className="font-semibold">เบสที่ต้ม</h3>
               {dossier.brews.map((row, index) => <p key={index}>{row.label} · {row.portion} · {row.staff} · {row.at}</p>)}
               <h3 className="font-semibold">ของเปิดใช้และใบรับเข้า</h3>
-              {dossier.containers.map((row, index) => <p key={index}>{row.label} · เปิด {row.openedAt} · หมดอายุ {row.expiresAt} · {row.grNo} · {row.vendor} · ล็อต {row.lotExpiry}</p>)}
+              {dossier.containers.map((row, index) => <p key={index}>{row.label} · เปิด {shownStamp(row.openedAt)} · หมดอายุ {shownStamp(row.expiresAt)} · {row.grNo} · {row.vendor} · ล็อต {shownStamp(row.lotExpiry)}</p>)}
               <h3 className="font-semibold">ล็อตตู้โชว์</h3>
-              {dossier.displayLots.map((row, index) => <p key={index}>{row.item} {row.qty} หมด {row.expiry}</p>)}
+              {dossier.displayLots.map((row, index) => <p key={index}>{row.item} {row.qty} หมด {shownStamp(row.expiry)}</p>)}
               <PhotoLightbox photos={dossier.photos} />
               <EodWasteBreakdown breakdown={eodWaste} showCost={showWasteCost} />
             </div>
@@ -184,7 +196,7 @@ export function AuditWorkspace({ brand, branches }: { brand: FnbBrandCode; branc
               {profile.signoffTitles.map((title, index) => <input key={index} className={field} value={title} onChange={(event) => setProfile({ ...profile, signoffTitles: profile.signoffTitles.map((item, itemIndex) => itemIndex === index ? event.target.value : item) })} />)}
             </div>
             <div className="flex flex-wrap gap-2">
-              <select className={field} value={branch} onChange={(event) => setBranch(event.target.value)}>{branches.map((item) => <option key={item.branch_code} value={item.branch_code}>{item.branch_code}</option>)}</select>
+              {scoped ? null : <select className={field} value={branch} onChange={(event) => setBranch(event.target.value)}>{branches.map((item) => <option key={item.branch_code} value={item.branch_code}>{item.branch_code}</option>)}</select>}
               <input className={field} type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} />
               <input className={field} type="date" value={endDate} onChange={(event) => setEndDate(event.target.value)} />
               <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => void saveAuditProfileAction({ brand, sections: profile.sections, spotIds: profile.spotIds, extraTopics: profile.extraTopics.filter(Boolean), headerTitle: profile.headerTitle, signoffTitles: profile.signoffTitles }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "บันทึกไม่สำเร็จ") : toast.success("บันทึกเป็นแม่แบบมาตรฐานแล้ว"))}>💾 บันทึกเป็นแม่แบบมาตรฐาน</button>
@@ -212,8 +224,8 @@ export function AuditWorkspace({ brand, branches }: { brand: FnbBrandCode; branc
                 <tr key={row.month} className="border-b">
                   <td className="px-2 py-2">{row.month}/{row.year}</td>
                   <td>{row.isLocked ? "🔒 ล็อกปิดงวดแล้ว" : "🟢 เปิดใช้งาน"}</td>
-                  <td>{row.lockedByName} {row.lockedAt ? row.lockedAt.slice(0, 16) : ""}</td>
-                  <td>{row.lastBackupAt ? row.lastBackupAt.slice(0, 16) : "—"}</td>
+                  <td>{row.lockedByName} {shownStamp(row.lockedAt)}</td>
+                  <td>{shownStamp(row.lastBackupAt)}</td>
                   <td className="space-x-2 py-2">
                     <button type="button" className="rounded-md border px-2 py-1" onClick={() => void setAuditPeriodLockAction({ brand, year, month: row.month, lock: !row.isLocked, reason }).then((saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "บันทึกงวดไม่สำเร็จ"); else { toast.success(row.isLocked ? "ปลดล็อกแล้ว" : "ล็อกงวดแล้ว"); void listAuditPeriodsAction(brand, year).then((loaded) => setPeriods(loaded.data)); } })}>{row.isLocked ? "🔓 ปลดล็อกชั่วคราว" : "🔒 ล็อกข้อมูลประจำเดือน"}</button>
                     <button type="button" className="rounded-md border px-2 py-1" onClick={() => void downloadMonth(brand, year, row.month, setProgress)}>📦 ดาวน์โหลดชุด Backup ประจำเดือน</button>
@@ -233,12 +245,12 @@ function QaPrint({ pack, branch }: { pack: FnbQaPack; branch: string }) {
     <article id="fnb-qa-print" className="erp-print-document space-y-4 rounded-xl border bg-white p-4 text-sm print:border-0">
       <h2 className="text-xl font-bold">{pack.headerTitle || "รายงานมาตรฐานคุณภาพ"}</h2>
       <p>สาขา {branch}</p>
-      {pack.equipment.length ? <table className="w-full"><tbody>{pack.equipment.map((row, index) => <tr key={index}><td>{row.workDate}</td><td>โดส {row.doseG ?? "—"} g</td><td>ช็อต {row.shotSec ?? "—"} s / {row.shotG ?? "—"} g</td><td>น้ำเชื่อม {row.syrupActualG ?? "—"} / {row.syrupTargetG ?? "—"} g</td></tr>)}</tbody></table> : null}
-      {pack.sauces.map((row, index) => <p key={index}>{row.label} · เปิด {row.openedAt} · หมดอายุ {row.expiresAt} · {row.sticker}</p>)}
-      {pack.lots.map((row, index) => <p key={index}>{row.item} คงเหลือ {row.qty} {row.uom} หมด {row.expiry}</p>)}
+      {pack.equipment.length ? <table className="w-full"><tbody>{pack.equipment.map((row, index) => <tr key={index}><td>{shownStamp(row.workDate)}</td><td>โดส {row.doseG ?? "—"} g</td><td>ช็อต {row.shotSec ?? "—"} s / {row.shotG ?? "—"} g</td><td>น้ำเชื่อม {row.syrupActualG ?? "—"} / {row.syrupTargetG ?? "—"} g</td></tr>)}</tbody></table> : null}
+      {pack.sauces.map((row, index) => <p key={index}>{row.label} · เปิด {shownStamp(row.openedAt)} · หมดอายุ {shownStamp(row.expiresAt)} · {row.sticker}</p>)}
+      {pack.lots.map((row, index) => <p key={index}>{row.item} คงเหลือ {row.qty} {row.uom} หมด {shownStamp(row.expiry)}</p>)}
       {pack.cleaning.map((row, index) => <p key={index}>{row.spot} · {row.staff} · {row.at} · {row.status}</p>)}
       {pack.wip.map((row, index) => <p key={index}>{row.label} · {row.portion} · {row.staff} · {row.at}</p>)}
-      {pack.displayLots.map((row, index) => <p key={index}>{row.item} {row.qty} หมด {row.expiry}</p>)}
+      {pack.displayLots.map((row, index) => <p key={index}>{row.item} {row.qty} หมด {shownStamp(row.expiry)}</p>)}
       {pack.destructions.map((row, index) => <p key={index}>{row.item} · {row.reason} · {row.qty} · {row.destroyed ? "ทำลายสภาพแล้ว" : "ยังไม่ยืนยันทำลาย"}</p>)}
       <div className="grid grid-cols-4 gap-2">
         {[...pack.cleaning.flatMap((row) => row.photos), ...pack.wip.flatMap((row) => row.photos), ...pack.destructions.flatMap((row) => row.photos)].slice(0, 24).map((url) => (

@@ -4,15 +4,24 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { listFnbTracingAuditLogsAction } from "@/lib/actions/fnb-tracing-audit";
+import { formatFnbDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
 
 type Row = Awaited<ReturnType<typeof listFnbTracingAuditLogsAction>>["data"][number];
 
 const MODULES = ["MENU_BOM", "ITEM_MASTER", "APPROVAL_CENTER", "SHIFT_CLOSING", "STORE_OPS", "WIP_BAR", "INVENTORY_MOVE", "STOCK_COUNT", "GOODS_RECEIPT", "BRANCH_LOAN", "REIMBURSEMENT", "SCHEDULE_HR"];
 const field = "h-10 rounded-md border border-slate-200 px-2 text-sm";
 
-export function FnbTracingAuditPanel({ brand, branches }: { brand: string; branches: { branch_code: string; branch_name_th: string }[] }) {
+function stamp(value: string): string {
+  const date = formatFnbDateTH(value);
+  const time = formatTimeHHMM(value);
+  if (date === "—") return value || "—";
+  return time === "—" ? date : `${date} ${time}`;
+}
+
+export function FnbTracingAuditPanel({ brand, branches, scopeBranch = "" }: { brand: string; branches: { branch_code: string; branch_name_th: string }[]; scopeBranch?: string }) {
+  const locked = scopeBranch && scopeBranch !== "ALL" ? scopeBranch : "";
   const [brandFilter, setBrandFilter] = useState(brand);
-  const [branch, setBranch] = useState("");
+  const [branch, setBranch] = useState(locked);
   const [moduleCode, setModuleCode] = useState("");
   const [action, setAction] = useState("");
   const [dateFrom, setDateFrom] = useState("");
@@ -25,10 +34,16 @@ export function FnbTracingAuditPanel({ brand, branches }: { brand: string; branc
     if (loaded.error) toast.error(loaded.error);
     setRows(loaded.data || []);
   }
-  useEffect(() => { void load(); }, [brand]);
+  useEffect(() => {
+    setBranch(locked);
+    void listFnbTracingAuditLogsAction({ brand: brandFilter, branch: locked, moduleCode, action, actorQuery: query, keyword: query, dateFrom, dateTo, limit: 200 }).then((loaded) => {
+      if (loaded.error) toast.error(loaded.error);
+      setRows(loaded.data || []);
+    });
+  }, [brand, locked]);
   function exportExcel() {
     const sheet = XLSX.utils.json_to_sheet(rows.map((row) => ({
-      เวลา: row.changedAt,
+      เวลา: stamp(row.changedAt),
       ผู้ทำ: row.changedByName,
       สาขา: row.branchCode,
       แบรนด์: row.brandCode,
@@ -52,10 +67,12 @@ export function FnbTracingAuditPanel({ brand, branches }: { brand: string; branc
           <option value="LUCKY_CUP">Lucky Cup</option>
           <option value="CHATORN">ชาทรตะโหมด</option>
         </select>
-        <select className={field} value={branch} onChange={(event) => setBranch(event.target.value)}>
-          <option value="">ทุกสาขา</option>
-          {branches.map((row) => <option key={row.branch_code} value={row.branch_code}>{row.branch_code} · {row.branch_name_th}</option>)}
-        </select>
+        {locked ? <p className={`${field} flex items-center`}>📍 {locked}</p> : (
+          <select className={field} value={branch} onChange={(event) => setBranch(event.target.value)}>
+            <option value="">ทุกสาขา</option>
+            {branches.map((row) => <option key={row.branch_code} value={row.branch_code}>{row.branch_code} · {row.branch_name_th}</option>)}
+          </select>
+        )}
         <select className={field} value={moduleCode} onChange={(event) => setModuleCode(event.target.value)}>
           <option value="">ทุกโมดูล</option>
           {MODULES.map((code) => <option key={code} value={code}>{code}</option>)}
@@ -89,7 +106,7 @@ export function FnbTracingAuditPanel({ brand, branches }: { brand: string; branc
             {rows.length === 0 ? <tr><td className="px-2 py-4 text-slate-500" colSpan={8}>ยังไม่มีประวัติในช่วงที่เลือก</td></tr> : null}
             {rows.map((row) => (
               <tr key={row.id} className="border-t align-top">
-                <td className="px-2 py-2 whitespace-nowrap">{row.changedAt}</td>
+                <td className="px-2 py-2 whitespace-nowrap">{stamp(row.changedAt)}</td>
                 <td className="px-2 py-2">{row.changedByName}</td>
                 <td className="px-2 py-2">{row.branchCode}</td>
                 <td className="px-2 py-2">{row.moduleLabel}<div className="text-xs text-slate-500">{row.tableLabel}</div></td>
@@ -106,7 +123,7 @@ export function FnbTracingAuditPanel({ brand, branches }: { brand: string; branc
         <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={() => setOpen(null)}>
           <aside className="h-full w-full max-w-xl space-y-3 overflow-y-auto bg-white p-4" onClick={(event) => event.stopPropagation()}>
             <div className="flex items-center justify-between"><h3 className="font-semibold">{open.recordLabel}</h3><button type="button" onClick={() => setOpen(null)}>ปิด</button></div>
-            <p className="text-sm">{open.changedAt} · {open.changedByName} · {open.branchCode} · {open.moduleLabel} · {open.actionLabel}</p>
+            <p className="text-sm">{stamp(open.changedAt)} · {open.changedByName} · {open.branchCode} · {open.moduleLabel} · {open.actionLabel}</p>
             <ul className="space-y-1 text-sm">{open.diffs.map((diff) => <li key={diff.field}>{diff.label}: {diff.oldValue} ➡️ {diff.newValue}</li>)}</ul>
             <div className="grid gap-3 md:grid-cols-2">
               <pre className="overflow-auto rounded-lg bg-slate-950 p-3 text-xs text-slate-100">{JSON.stringify(open.oldData, null, 2)}</pre>

@@ -1,18 +1,9 @@
+import { formatFnbDateTH } from "@/lib/utils/fnb-format";
+
+export { formatFnbDateTH };
+
 export function formatFnbDateYYMMDD(dateInput: string | Date | null | undefined): string {
-  if (dateInput == null || dateInput === "") return "-";
-  if (typeof dateInput === "string") {
-    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateInput.trim());
-    if (match) return `${match[1].slice(-2)}/${match[2]}/${match[3]}`;
-  }
-  const date = dateInput instanceof Date ? dateInput : new Date(dateInput);
-  if (Number.isNaN(date.getTime())) return "-";
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
-  const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
-  const year = pick("year");
-  const month = pick("month");
-  const day = pick("day");
-  if (!year || !month || !day) return "-";
-  return `${year.slice(-2)}/${month}/${day}`;
+  return formatFnbDateTH(dateInput);
 }
 
 export function addFnbCalendarDays(iso: string, days: number): string {

@@ -45,6 +45,47 @@ export function produceProfile(item: {
   };
 }
 
+function beYear(year: number): number {
+  return year >= 2400 ? year : year + 543;
+}
+
+function two(value: string | number): string {
+  return String(value).padStart(2, "0");
+}
+
+function datePartsTH(day: string, month: string, year: number): string {
+  return `${two(day)}/${two(month)}/${beYear(year)}`;
+}
+
+function bangkokClock(date: Date): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Bangkok",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+  const year = Number(pick("year"));
+  const month = pick("month");
+  const day = pick("day");
+  if (!year || !month || !day) return "—";
+  return datePartsTH(day, month, year);
+}
+
+export function formatFnbDateTH(input: string | Date | null | undefined): string {
+  if (input == null) return "—";
+  if (input instanceof Date) return Number.isNaN(input.getTime()) ? "—" : bangkokClock(input);
+  const raw = input.trim();
+  if (!raw || raw === "-" || raw === "—" || raw === "–") return "—";
+  const ymd = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(raw);
+  if (ymd) return datePartsTH(ymd[3], ymd[2], Number(ymd[1]));
+  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/.exec(raw);
+  if (dmy) return datePartsTH(dmy[1], dmy[2], Number(dmy[3]));
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return "—";
+  return bangkokClock(date);
+}
+
 function bangkokParts(input: string | Date): { year: number; month: number; day: number; hour: number; minute: number } | null {
   const date = input instanceof Date ? input : new Date(input);
   if (Number.isNaN(date.getTime())) return null;
@@ -66,21 +107,17 @@ function bangkokParts(input: string | Date): { year: number; month: number; day:
 }
 
 export function formatShortDateTH(input: string | Date | null | undefined): string {
-  if (input == null || input === "") return "—";
-  if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) {
-    const [year, month, day] = input.trim().split("-").map(Number);
-    const yy = String((year + 543) % 100).padStart(2, "0");
-    return `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${yy}`;
-  }
-  const parts = bangkokParts(input);
-  if (!parts) return "—";
-  const yy = String((parts.year + 543) % 100).padStart(2, "0");
-  return `${String(parts.day).padStart(2, "0")}/${String(parts.month).padStart(2, "0")}/${yy}`;
+  return formatFnbDateTH(input);
 }
 
 export function formatTimeHHMM(input: string | Date | null | undefined): string {
   if (input == null || input === "") return "—";
-  if (typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.trim())) return "—";
+  if (typeof input === "string") {
+    const raw = input.trim();
+    if (/^\d{4}[/-]\d{1,2}[/-]\d{1,2}$/.test(raw)) return "—";
+    const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/.exec(raw);
+    if (dmy) return dmy[4] ? `${two(dmy[4])}:${dmy[5]}` : "—";
+  }
   const parts = bangkokParts(input);
   if (!parts) return "—";
   return `${String(parts.hour).padStart(2, "0")}:${String(parts.minute).padStart(2, "0")}`;

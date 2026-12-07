@@ -8,18 +8,21 @@ import { SopSettingsWorkspace } from "@/app/fnb/sop-settings/sop-settings-worksp
 
 export const dynamic = "force-dynamic";
 
-export default async function SopSettingsPage({ searchParams }: { searchParams: Promise<{ brand?: string }> }) {
+export default async function SopSettingsPage({ searchParams }: { searchParams: Promise<{ brand?: string; branch?: string }> }) {
   const ctx = await requireFnbModuleAccess("sop_shift_settings");
-  const brand = resolveActiveBrand(ctx.isSuperAdmin, ctx.assignedBrandCode, (await searchParams).brand);
+  const params = await searchParams;
+  const brand = resolveActiveBrand(ctx.isSuperAdmin, ctx.assignedBrandCode, params.brand);
   const [branches, items] = await Promise.all([
     listFnbBranchOptionsAction(),
     listFnbItemsAction(),
   ]);
+  const visible = branches.data.filter((item) => item.brand_code === brand);
   return (
     <div className={`space-y-4 ${fnbToneClass(brand)}`}>
-    <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} /></Suspense>
+    <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} branches={visible} /></Suspense>
     <SopSettingsWorkspace
-      branches={branches.data.filter((item) => item.brand_code === brand)}
+      branches={visible}
+      initialBranch={params.branch || ""}
       items={items.data.items.filter((item) => item.is_active && (item.brand_scope === brand || item.brand_scope === "ALL")).map((item) => ({
         id: item.id,
         short_code: item.short_code,

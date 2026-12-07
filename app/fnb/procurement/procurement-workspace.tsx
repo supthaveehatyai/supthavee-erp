@@ -17,7 +17,7 @@ import { branchForBrand } from "@/lib/fnb/brand-branch";
 import { itemMatches } from "@/lib/fnb/item-search";
 import { emptyExpiryLot, MfdExpiryLotEditor, resolvedExpiry, type ExpiryLotDraft } from "@/components/fnb/mfd-expiry-lot-editor";
 import { clearSectionDraft, readSectionDraft, writeSectionDraft } from "@/lib/fnb/instant-client";
-import { produceProfile } from "@/lib/utils/fnb-format";
+import { formatFnbDateTH, produceProfile } from "@/lib/utils/fnb-format";
 import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
 import type { FnbBranchOption, FnbBrandCode, FnbExpiryLotRow, FnbItemRow, FnbReimbursementRow, FnbUnpackLine, FnbVendorSheetRow } from "@/types/fnb";
 
@@ -33,10 +33,12 @@ export function ProcurementWorkspace({
   showPayout = true,
   revealCost = true,
   brand,
+  scopeBranch = "ALL",
 }: {
   branches: FnbBranchOption[];
   items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean })[];
   brand: FnbBrandCode;
+  scopeBranch?: string;
   pending: FnbUnpackLine[];
   lots: FnbExpiryLotRow[];
   payouts: FnbReimbursementRow[];
@@ -44,6 +46,10 @@ export function ProcurementWorkspace({
   showPayout?: boolean;
   revealCost?: boolean;
 }) {
+  const scope = scopeBranch && scopeBranch !== "ALL" ? scopeBranch : "";
+  const pendingView = scope ? pending.filter((row) => row.branch_code === scope) : pending;
+  const lotView = scope ? lots.filter((row) => row.branch_code === scope) : lots;
+  const payoutView = scope ? payouts.filter((row) => row.branch_code === scope) : payouts;
   const [tab, setTab] = useState<"scan" | "manual" | "lots" | "pay">(showGoods ? "scan" : "pay");
   const [message, setMessage] = useState("");
   useEffect(() => {
@@ -65,11 +71,11 @@ export function ProcurementWorkspace({
         {showGoods ? <Tab active={tab === "lots"} onClick={() => setTab("lots")}>แกะกล่องลงวันหมดอายุ</Tab> : null}
         {showPayout ? <Tab active={tab === "pay"} onClick={() => setTab("pay")}>คิวโอนคืนพนักงาน</Tab> : null}
       </div>
-      {tab === "scan" && showGoods ? <ScanTab branches={branches} items={items} brand={brand} setMessage={setMessage} /> : null}
-      {tab === "manual" && showGoods ? <ManualReceive branches={branches} items={items} brandLock={brand} revealCost={revealCost} setMessage={setMessage} /> : null}
-      {tab === "lots" && showGoods ? <ExpiryPanel pending={pending} lots={lots} brandLock={brand} /> : null}
-      {tab === "pay" && showPayout ? <PayoutQueue payouts={payouts} setMessage={setMessage} /> : null}
-      <WriteOffButton branch={branches[0]?.branch_code ?? ""} workDate={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date())} actorSource="desktop" brand={brand} staffName="" locations={[]} />
+      {tab === "scan" && showGoods ? <ScanTab branches={branches} items={items} brand={brand} preferredBranch={scope} setMessage={setMessage} /> : null}
+      {tab === "manual" && showGoods ? <ManualReceive branches={branches} items={items} brandLock={brand} revealCost={revealCost} branchCode={scope} setMessage={setMessage} /> : null}
+      {tab === "lots" && showGoods ? <ExpiryPanel pending={pendingView} lots={lotView} brandLock={brand} /> : null}
+      {tab === "pay" && showPayout ? <PayoutQueue payouts={payoutView} setMessage={setMessage} /> : null}
+      <WriteOffButton branch={scope || branches[0]?.branch_code || ""} workDate={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date())} actorSource="desktop" brand={brand} staffName="" locations={[]} />
       <VendorClaimPanel brand={brand} />
     </div>
   );
@@ -79,18 +85,23 @@ function ScanTab({
   branches,
   items,
   brand,
+  preferredBranch = "",
   setMessage,
 }: {
   branches: FnbBranchOption[];
   items: Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom">[];
   brand: FnbBrandCode;
+  preferredBranch?: string;
   setMessage: (message: string) => void;
 }) {
   const [rows, setRows] = useState<FnbVendorSheetRow[]>([]);
-  const [branch, setBranch] = useState(branches[0]?.branch_code ?? "");
+  const [branch, setBranch] = useState(preferredBranch || branches[0]?.branch_code || "");
+  useEffect(() => {
+    if (preferredBranch && branches.some((item) => item.branch_code === preferredBranch)) setBranch(preferredBranch);
+  }, [preferredBranch, branches]);
   useEffect(() => {
     const next = branchForBrand(branches, brand, branch);
-    if (next !== branch) setBranch(next);
+    if (next && next !== branch) setBranch(next);
   }, [brand, branches, branch]);
   const [vendor, setVendor] = useState("");
   const [busy, setBusy] = useState(false);
@@ -445,7 +456,7 @@ export function ExpiryPanel({ pending, lots, brandLock, actorSource = "desktop" 
           const badge = days <= 7 ? "ใช้ก่อนด่วน" : days <= 30 ? "ใกล้ครบกำหนด" : "ปกติ";
           return (
             <div key={lot.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-              <p>{lot.short_code} {lot.name_th} · คงเหลือ {lot.remaining_pack_qty} {lot.pack_uom} · หมดอายุ {lot.expiry_date} · {badge} เหลือ {days} วัน</p>
+              <p>{lot.short_code} {lot.name_th} · คงเหลือ {lot.remaining_pack_qty} {lot.pack_uom} · หมดอายุ {actorSource === "liff" ? lot.expiry_date : formatFnbDateTH(lot.expiry_date)} · {badge} เหลือ {days} วัน</p>
               <button type="button" className="rounded-md border px-3 py-1" disabled={busy} onClick={() => {
                 setBusy(true);
                 start(async () => {

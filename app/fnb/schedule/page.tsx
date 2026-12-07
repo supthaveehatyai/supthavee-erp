@@ -19,7 +19,7 @@ export default async function FnbSchedulePage({ searchParams }: { searchParams: 
   if (!loaded.data) return <p className="p-6 text-sm text-red-700">{loaded.error || "อ่านตารางกะไม่สำเร็จ"}</p>;
   return (
     <div className={`space-y-4 ${fnbToneClass(brand)}`}>
-      <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} /></Suspense>
+      <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} branches={loaded.data.branches.map((item) => ({ branch_code: item.code, branch_name_th: item.name }))} /></Suspense>
       {loaded.error ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{loaded.error}</p> : null}
       <ScheduleWorkspace payload={loaded.data} initialTab={params.tab || "roster"} mine={params.view === "mine"} />
     </div>

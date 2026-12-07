@@ -7,15 +7,17 @@ import { FnbPeopleWorkspace } from "./people-workspace";
 
 export const dynamic = "force-dynamic";
 
-export default async function FnbPeoplePage({ searchParams }: { searchParams: Promise<{ brand?: string }> }) {
+export default async function FnbPeoplePage({ searchParams }: { searchParams: Promise<{ brand?: string; branch?: string }> }) {
   const ctx = await requireFnbPeopleAccess();
-  const brand = resolveActiveBrand(ctx.isSuperAdmin, ctx.assignedBrandCode, (await searchParams).brand);
+  const params = await searchParams;
+  const brand = resolveActiveBrand(ctx.isSuperAdmin, ctx.assignedBrandCode, params.brand);
   const payload = await getFnbPeoplePayloadAction(brand);
   if (!payload.data) return <p className="p-6 text-sm text-red-700">{payload.error}</p>;
+  const branches = payload.data.branches.filter((item) => item.brand === brand).map((item) => ({ branch_code: item.code, branch_name_th: item.name, brand_code: item.brand }));
   return (
     <div className={`space-y-4 ${fnbToneClass(brand)}`}>
-      <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} /></Suspense>
-      <FnbPeopleWorkspace payload={payload.data} />
+      <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} branches={branches} allowAll /></Suspense>
+      <FnbPeopleWorkspace payload={payload.data} scopeBranch={params.branch || "ALL"} />
     </div>
   );
 }

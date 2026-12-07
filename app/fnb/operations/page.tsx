@@ -21,7 +21,7 @@ export default async function FnbOperationsPage({ searchParams }: { searchParams
   const visible = branches.data.filter((item) => item.brand_code === brand && (ctx.isSuperAdmin || ctx.allowedBranchCodes.includes(item.branch_code)));
   return (
     <div className={`space-y-4 ${fnbToneClass(brand)}`}>
-      <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} /></Suspense>
+      <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} branches={visible} /></Suspense>
       <OperationsWorkspace
         branches={visible}
         shelfItems={shelf.data.filter((item) => item.brand_scope === brand)}

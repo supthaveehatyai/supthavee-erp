@@ -1,13 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useMemo, useState, useTransition, type FormEvent } from "react";
+import { useEffect, useRef, useMemo, useState, useTransition, type FormEvent } from "react";
 import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
 import { Package, RotateCcw, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
-import { BranchPills, fnbBranchStorageKey, useStoredBranch } from "@/components/fnb/branch-pills";
 import { ZoneCountDesk } from "@/components/fnb/zone-count-desk";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import { ItemSlideShowPreview } from "@/components/fnb/item-slide-show";
@@ -90,8 +88,6 @@ export function InventoryWorkspace({
   initialBranch?: string;
   actorName?: string;
 }) {
-  const router = useRouter();
-  const pathname = usePathname();
   const [tab, setTab] = useState<"work" | "transfer">("work");
   const [lens, setLens] = useState<"executive" | "count">(blindCount ? "count" : "executive");
   const [overview, setOverview] = useState<FnbExecutiveInventory | null>(null);
@@ -102,18 +98,6 @@ export function InventoryWorkspace({
   const [pin, setPin] = useState("");
   const [focusIndex, setFocusIndex] = useState(0);
   const [branch, setBranch] = useState(() => branchForBrand(branches, brand, initialBranch || branches[0]?.branch_code || ""));
-  const storageKey = fnbBranchStorageKey(brand, actorName);
-  const pickBranch = useCallback((code: string) => {
-    const next = branchForBrand(branches, brand, code);
-    if (!next) return;
-    setBranch(next);
-    localStorage.setItem(storageKey, next);
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("branch") === next) return;
-    params.set("branch", next);
-    router.replace(`${pathname}?${params.toString()}`);
-  }, [brand, branches, pathname, router, storageKey]);
-  useStoredBranch(storageKey, branches, pickBranch);
   const seenBranch = useRef(initialBranch);
   useEffect(() => {
     if (initialBranch === seenBranch.current) return;
@@ -237,8 +221,7 @@ export function InventoryWorkspace({
             <button type="button" className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${mode === "count" ? "bg-[var(--fnb-brand)] text-white" : "border border-slate-200 bg-white text-slate-700"}`} onClick={() => { setTab("work"); setLens("count"); }}>[ ✍️ คีย์ตรวจนับหน้างาน ]</button>
             <button type="button" className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${mode === "transfer" ? "bg-[var(--fnb-brand)] text-white" : "border border-slate-200 bg-white text-slate-700"}`} onClick={() => setTab("transfer")}>[ 🤝 ยืม–คืน & โอนระหว่างสาขา ]</button>
           </div>
-          <BranchPills branches={sameBrand} active={branch} onPick={pickBranch} />
-          <Link href={`/fnb/sop-settings?brand=${brand}`} className="text-xs text-[var(--fnb-brand)]">ตั้งชื่อย่อจุดจัดเก็บ</Link>
+          <Link href={`/fnb/sop-settings?brand=${brand}&branch=${branch}`} className="text-xs text-[var(--fnb-brand)]">ตั้งชื่อย่อจุดจัดเก็บ</Link>
         </div>
       </div>
       <PinnedLoanBanner brand={brand} branchCode={branch} actorSource="desktop" isManagerOrAdmin={canAudit} />

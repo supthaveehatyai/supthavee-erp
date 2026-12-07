@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { branchForBrand } from "@/lib/fnb/brand-branch";
-import { BranchPills, fnbBranchStorageKey, useStoredBranch } from "@/components/fnb/branch-pills";
+import { useStoredBranch, writeStoredFnbBranch } from "@/components/fnb/branch-pills";
 import { DualShiftRoster } from "@/components/fnb/dual-shift-roster";
 import { CrewLockedFieldset, LiveBranchProvider, useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { ShiftWriteLock } from "@/components/fnb/shift-write-lock";
@@ -96,12 +96,13 @@ export function OperationsWorkspace({
   const [, start] = useTransition();
   const selected = branches.find((item) => item.branch_code === branch) ?? null;
   const brand = activeBrand;
-  const storageKey = fnbBranchStorageKey(activeBrand, actorName);
+  const liffStorageKey = actorSource === "liff" ? `fnb-branch:${activeBrand}:${actorName || "staff"}` : "";
   const pickBranch = useCallback((code: string) => {
     const next = branchForBrand(branches, activeBrand, code);
     if (!next) return;
     setBranch(next);
-    localStorage.setItem(storageKey, next);
+    if (actorSource === "liff") localStorage.setItem(liffStorageKey, next);
+    else writeStoredFnbBranch(activeBrand, next);
     if (actorSource === "desktop") {
       router.push(`/fnb/operations?brand=${activeBrand}&branch=${next}`);
       return;
@@ -109,8 +110,8 @@ export function OperationsWorkspace({
     const params = new URLSearchParams(window.location.search);
     params.set("branch", next);
     router.push(`${pathname}?${params.toString()}`);
-  }, [activeBrand, actorSource, branches, pathname, router, storageKey]);
-  useStoredBranch(lockedShift ? "" : storageKey, branches, pickBranch);
+  }, [activeBrand, actorSource, branches, liffStorageKey, pathname, router]);
+  useStoredBranch(lockedShift ? "" : liffStorageKey, branches, pickBranch);
   const seenBranch = useRef(initialBranch);
   useEffect(() => {
     if (initialBranch === seenBranch.current) return;
@@ -203,7 +204,6 @@ export function OperationsWorkspace({
       {superAdmin && viewMode === "STAFF_ASSIST" ? <p className="rounded-lg bg-amber-100 px-3 py-2 text-sm text-amber-950">กำลังอยู่ในโหมดคีย์ข้อมูลแทนพนักงาน — กลับสู่โหมดผู้บริหาร Read-Only</p> : null}
       {message ? <p className={`rounded-lg px-3 py-2 text-sm ${message.includes("รออนุมัติ") ? "bg-amber-50 text-amber-900" : message.includes("เรียบร้อย") || message.includes("แล้ว") ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800"}`}>{message}</p> : null}
       {superAdmin ? <ApprovalQueue requests={approvals} onDone={() => { void listPendingShiftApprovalsAction().then((listed) => setApprovals(listed.data)); }} /> : null}
-      {actorSource === "desktop" ? <BranchPills branches={branches} active={branch} onPick={pickBranch} /> : null}
       {superAdmin && viewMode === "EXECUTIVE_INSPECTOR" ? (
         <label className="flex h-10 max-w-sm items-center gap-2 text-sm text-slate-800">
           <span className="shrink-0 font-medium">วันที่ตรวจสอบ</span>

@@ -20,8 +20,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "ops", label: "🧾 แก้ไขยอดปิดกะ & ยืม-โอนสาขา" },
 ];
 
-export function FnbApprovalsWorkspace({ brand, isSuperAdmin = false }: { brand: "LUCKY_CUP" | "CHATORN"; isSuperAdmin?: boolean }) {
-  const [brandFilter, setBrandFilter] = useState<"ALL" | "LUCKY_CUP" | "CHATORN">(isSuperAdmin ? "ALL" : brand);
+export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch = "ALL", isSuperAdmin = false }: { brand: "LUCKY_CUP" | "CHATORN"; brandFilter?: "ALL" | "LUCKY_CUP" | "CHATORN"; scopeBranch?: string; isSuperAdmin?: boolean }) {
   const [lane, setLane] = useState<Lane>(isSuperAdmin ? "all_open" : "manager");
   const [tab, setTab] = useState<Tab>("menu");
   const [center, setCenter] = useState<Center | null>(null);
@@ -39,7 +38,7 @@ export function FnbApprovalsWorkspace({ brand, isSuperAdmin = false }: { brand: 
   useEffect(() => { load(brandFilter); }, [brandFilter]);
   const all = center?.cards || [];
   const visibleLane = (card: Card) => lane === "all_open" ? card.lane !== "done" : card.lane === lane;
-  const cards = all.filter((card) => card.tab === tab && visibleLane(card));
+  const cards = all.filter((card) => card.tab === tab && visibleLane(card) && (scopeBranch === "ALL" || !card.branch || card.branch === scopeBranch));
   const execTotal = all.filter((card) => card.lane === "exec").length;
   const managerTotal = all.filter((card) => card.lane === "manager").length;
   const doneTotal = all.filter((card) => card.lane === "done").length;
@@ -83,11 +82,6 @@ export function FnbApprovalsWorkspace({ brand, isSuperAdmin = false }: { brand: 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h1 className="text-2xl font-bold text-[#7F1D1D]">🔴 ศูนย์อนุมัติธุรกิจเครื่องดื่ม (FnB Approval Center — แยกอิสระจากทรัพย์ทวี)</h1>
         <Link href="/fnb/audit" className="rounded-full bg-slate-900 px-3 py-2 text-sm font-semibold text-white">🕵️ ประวัติแก้ไขทั้งระบบ</Link>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {([["ALL", "ทั้งหมด"], ["LUCKY_CUP", "🔴 Lucky Cup"], ["CHATORN", "🍷 ชาทรตะโหมด"]] as const).map(([id, label]) => (
-          <button key={id} type="button" className={`rounded-full px-3 py-1.5 text-sm ${brandFilter === id ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setBrandFilter(id)}>{label}</button>
-        ))}
       </div>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "all_open" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("all_open")}>📌 งานค้างทั้งหมด ({openTotal})</button>

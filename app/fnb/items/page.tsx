@@ -20,7 +20,7 @@ export default async function FnbItemsPage({
   const itemIds = new Set(items.map((item) => item.id));
   return (
     <div className={`space-y-4 ${fnbToneClass(brand)}`}>
-      <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} /></Suspense>
+      <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} masterScope /></Suspense>
       <ItemsWorkspace items={items} packs={listed.data.packs.filter((pack) => itemIds.has(pack.item_id))} initialTab={params.tab ?? ""} brand={brand} admin={ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER"} />
     </div>
   );

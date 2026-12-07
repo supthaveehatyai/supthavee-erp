@@ -23,28 +23,25 @@ export function SopSettingsWorkspace({
   items,
   schemaMessage,
   brand,
+  initialBranch = "",
 }: {
   branches: FnbBranchOption[];
   items: CatalogItem[];
   schemaMessage: string | null;
   brand: FnbBrandCode;
+  initialBranch?: string;
 }) {
   const [tab, setTab] = useState<Tab>("shift");
-  const [branchCode, setBranchCode] = useState(branches[0]?.branch_code ?? "");
+  const [branchCode, setBranchCode] = useState(initialBranch && branches.some((item) => item.branch_code === initialBranch) ? initialBranch : branches[0]?.branch_code ?? "");
   const branch = branches.find((item) => item.branch_code === branchCode) ?? branches[0] ?? null;
-  const tone = brand === "CHATORN" ? "bg-[#6B0F1A]" : "bg-[#DC2626]";
+  useEffect(() => {
+    if (initialBranch && branches.some((item) => item.branch_code === initialBranch)) setBranchCode(initialBranch);
+  }, [branches, initialBranch]);
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">ตั้งค่าระเบียบหน้าร้าน & กะสาขา</h1>
-          <p className="text-sm text-slate-500">{brand === "CHATORN" ? "🍷 ชาทรตะโหมด" : "🔴 Lucky Cup"}</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {branches.map((item) => (
-            <button key={item.branch_code} type="button" className={`rounded-full px-3 py-1 text-sm font-semibold ${item.branch_code === branch?.branch_code ? `${tone} text-white` : "bg-white ring-1 ring-slate-300"}`} onClick={() => setBranchCode(item.branch_code)}>{item.branch_code}</button>
-          ))}
-        </div>
+      <div>
+        <h1 className="text-2xl font-bold">ตั้งค่าระเบียบหน้าร้าน & กะสาขา</h1>
+        <p className="text-sm text-slate-500">{brand === "CHATORN" ? "🍷 ชาทรตะโหมด" : "🔴 Lucky Cup"}</p>
       </div>
       {schemaMessage ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{schemaMessage}</p> : null}
       <div className="flex flex-wrap gap-2">
