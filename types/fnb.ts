@@ -28,7 +28,7 @@ export const FNB_STOCK_SHEET_GROUPS = [
   { key: "MERCHANDISE", label: "ของพรีเมียม" },
   { key: "PACKAGING", label: "บรรจุภัณฑ์" },
   { key: "CLEANING_SUPPLY", label: "น้ำยาและของใช้สิ้นเปลือง" },
-  { key: "EQUIPMENT_CAPEX", label: "อุปกรณ์" },
+  { key: "EQUIPMENT_CAPEX", label: "อุปกรณ์ & อะไหล่เครื่องจักร (เช่น ไส้กรองน้ำ)" },
 ] as const;
 export const FNB_ITEM_CATEGORIES = [
   "RAW_MATERIAL",
@@ -59,7 +59,20 @@ export const FNB_CATEGORY_LABEL: Record<(typeof FNB_ITEM_CATEGORIES)[number], st
   ICE_CREAM: "ไอศกรีม",
   MERCHANDISE: "ของพรีเมียม",
   CLEANING_SUPPLY: "ของใช้ทำความสะอาด",
-  EQUIPMENT_CAPEX: "อุปกรณ์",
+  EQUIPMENT_CAPEX: "อุปกรณ์ & อะไหล่เครื่องจักร (เช่น ไส้กรองน้ำ)",
+};
+
+export type FnbMasterUomRow = {
+  id: string;
+  uomCode: string;
+  uomNameTh: string;
+  uomGroup: string;
+  allowAsCountUom: boolean;
+  allowAsPurchaseUom: boolean;
+  compatibleRecipeUoms: string[];
+  defaultOneToOnePcs: boolean;
+  isDiscrete: boolean;
+  sortOrder: number;
 };
 
 export const FNB_FRONT_GROUP_LABEL: Record<(typeof FNB_FRONT_GROUPS)[number], string> = {

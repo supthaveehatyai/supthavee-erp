@@ -149,6 +149,9 @@ export async function submitStoreItemProposalAction(input: {
   countUom?: string;
   recipePer?: number;
   purchaseUom?: string;
+  externalCode?: string;
+  packsPerCarton?: number;
+  recipePerPurchase?: number;
   shelfValue?: number;
   shelfUnit?: string;
   schedule?: string;
@@ -164,34 +167,52 @@ export async function submitStoreItemProposalAction(input: {
     const queue = queueOf(actor.ctx);
     const name = input.name.trim();
     if (input.mode === "CREATE_ITEM") {
-      const shortCode = text(input.shortCode).trim().toUpperCase();
+      const typedShort = text(input.shortCode).trim().toUpperCase();
+      const typedExternal = text(input.externalCode).trim().toUpperCase();
+      const shortCode = typedShort || typedExternal;
+      const externalCode = typedExternal || (/^X\d+/i.test(shortCode) ? shortCode : "");
       if (!shortCode || !name) return result({ ok: false, itemCode: "" }, "กรอกรหัสย่อและชื่อวัตถุดิบ");
-      const clash = await db.from("items").select("id").eq("short_code", shortCode).limit(1);
+      const clash = await db.from("items").select("id").eq("short_code", shortCode).eq("brand_scope", input.brand).limit(1);
       if (asRows(clash.data).length > 0) return result({ ok: false, itemCode: shortCode }, `รหัส ${shortCode} มีอยู่แล้ว`);
+      const category = input.category || "RAW_MATERIAL";
+      const countUom = input.countUom || "ชิ้น";
+      const purchaseUom = input.purchaseUom || countUom;
+      const recipePer = Number(input.recipePer) || 1;
+      const samePack = purchaseUom === countUom;
+      const packs = samePack ? 0 : Number(input.packsPerCarton) || 0;
+      const perPurchase = samePack ? recipePer : Number(input.recipePerPurchase) || recipePer * (packs || 1);
+      const shelf = Number(input.shelfValue);
+      const hasShelf = shelf > 0;
+      const shelfUnit = input.shelfUnit || "MONTHS";
+      const durable = category === "EQUIPMENT_CAPEX" || category === "CLEANING_SUPPLY" || category === "MERCHANDISE";
       const itemId = crypto.randomUUID();
       const created = await db.from("items").insert({
         id: itemId,
         short_code: shortCode,
+        external_code: externalCode || null,
         brand_scope: input.brand,
-        item_category: input.category || "RAW_MATERIAL",
+        item_category: category,
         name_th: name,
         recipe_uom: input.recipeUom || "g",
-        count_uom: input.countUom || "ชิ้น",
-        recipe_per_count_uom: Number(input.recipePer) || 1,
-        default_purchase_uom: input.purchaseUom || input.countUom || "ชิ้น",
-        recipe_per_purchase_uom: Number(input.recipePer) || 1,
+        count_uom: countUom,
+        recipe_per_count_uom: recipePer,
+        default_purchase_uom: purchaseUom,
+        recipe_per_purchase_uom: perPurchase,
+        has_carton_uom: packs >= 2,
+        packs_per_carton: packs >= 2 ? packs : null,
+        carton_uom_label: samePack ? null : purchaseUom,
         reference_purchase_price: 0,
         default_vat_mode: "EX_VAT",
         is_active: true,
         approval_status: "PENDING_APPROVAL",
-        shelf_life_value: Number(input.shelfValue) || 0,
-        shelf_life_unit: input.shelfUnit || "MONTHS",
-        shelf_life_months: input.shelfUnit === "MONTHS" ? Number(input.shelfValue) || 0 : 0,
+        shelf_life_value: hasShelf ? shelf : null,
+        shelf_life_unit: shelfUnit,
+        shelf_life_months: hasShelf && shelfUnit === "MONTHS" ? shelf : null,
         display_sub_group: input.displayGroup || null,
         track_front_display_daily: Boolean(input.displayGroup),
         image_urls: input.photoUrl ? [input.photoUrl] : [],
-        requires_expiry_tracking: true,
-        backroom_count_schedule: input.schedule || "WEEKLY_2X",
+        requires_expiry_tracking: durable ? hasShelf : true,
+        backroom_count_schedule: input.schedule || (durable && !hasShelf ? "MONTHLY_ONLY" : "WEEKLY_2X"),
       });
       if (created.error) return fail({ ok: false, itemCode: shortCode }, created.error, "เปิดใช้วัตถุดิบชั่วคราวไม่สำเร็จ");
       const saved = await db.from("item_master_proposals").insert(itemProposalRow({
@@ -223,14 +244,17 @@ export async function submitStoreItemProposalAction(input: {
     const before = snapshotOf(current);
     if (input.mode === "UPDATE_ITEM") {
       if (!name) return result({ ok: false, itemCode: text(current.short_code) }, "กรอกชื่อวัตถุดิบ");
+      const shelf = Number(input.shelfValue);
+      const hasShelf = shelf > 0;
+      const shelfUnit = input.shelfUnit || before.shelf_life_unit;
       const patch: Record<string, unknown> = {
         name_th: name,
         count_uom: input.countUom || before.count_uom,
         recipe_per_count_uom: Number(input.recipePer) || before.recipe_per_count_uom,
         default_purchase_uom: input.purchaseUom || before.default_purchase_uom,
-        shelf_life_value: Number(input.shelfValue) || 0,
-        shelf_life_unit: input.shelfUnit || before.shelf_life_unit,
-        shelf_life_months: (input.shelfUnit || before.shelf_life_unit) === "MONTHS" ? Number(input.shelfValue) || 0 : before.shelf_life_months,
+        shelf_life_value: hasShelf ? shelf : null,
+        shelf_life_unit: shelfUnit,
+        shelf_life_months: hasShelf && shelfUnit === "MONTHS" ? shelf : null,
         backroom_count_schedule: input.schedule || before.backroom_count_schedule,
         display_sub_group: input.displayGroup || null,
         track_front_display_daily: Boolean(input.displayGroup),

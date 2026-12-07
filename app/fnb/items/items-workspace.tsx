@@ -7,11 +7,12 @@ import { OpenShelfLifePanel } from "@/components/fnb/open-shelf-life-panel";
 import { StoreItemProposalModal } from "@/components/fnb/store-item-proposal-modal";
 import { UomLadderModal } from "@/components/fnb/uom-ladder-modal";
 import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
-import { commitFnbPriceExcelAction, previewFnbPriceExcelAction, saveFnbItemAction, saveFnbVendorPackAction, toggleDirectFrontReceiveAction, uploadFnbItemPhotoAction } from "@/lib/actions/fnb-items";
+import { QuickAddUomButton } from "@/components/fnb/quick-add-uom-button";
+import { commitFnbPriceExcelAction, listFnbMasterUomsAction, previewFnbPriceExcelAction, saveFnbItemAction, saveFnbVendorPackAction, toggleDirectFrontReceiveAction, uploadFnbItemPhotoAction } from "@/lib/actions/fnb-items";
 import { dateStampMode, shelfLifeLabel, shelfLifeUnit } from "@/lib/utils/fnb-expiry";
 import { itemMatches } from "@/lib/fnb/item-search";
 import { produceProfile } from "@/lib/utils/fnb-format";
-import { FNB_BACKROOM_SCHEDULE_LABEL, FNB_BACKROOM_SCHEDULES, FNB_CATEGORY_LABEL, FNB_DISPLAY_SUB_GROUPS, FNB_FRONT_GROUPS, FNB_ITEM_CATEGORIES, FNB_RECIPE_UOMS, FNB_VAT_MODES, FNB_WEEKDAY_OPTIONS, type FnbExcelPriceRow, type FnbItemRow, type FnbVendorPackRow } from "@/types/fnb";
+import { FNB_BACKROOM_SCHEDULE_LABEL, FNB_BACKROOM_SCHEDULES, FNB_CATEGORY_LABEL, FNB_DISPLAY_SUB_GROUPS, FNB_FRONT_GROUPS, FNB_ITEM_CATEGORIES, FNB_RECIPE_UOMS, FNB_VAT_MODES, FNB_WEEKDAY_OPTIONS, type FnbExcelPriceRow, type FnbItemRow, type FnbMasterUomRow, type FnbVendorPackRow } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
 
@@ -41,7 +42,7 @@ function UomCostTranslator(props: { recipeUom: string; countUom: string; recipeP
   const tiny = Math.abs(eachRecipe) > 0 && Math.abs(eachRecipe) < 1 ? 4 : 2;
   return (
     <div className="space-y-1 rounded-lg border border-sky-300 bg-sky-100 px-3 py-2 text-sm leading-6 text-sky-950">
-      {packs >= 2 ? <p>📦 หน่วยนับใหญ่: 1 {purchase} = {qtyText(packs)} {count} (คำนวณจาก {qtyText(perPurchase)} ÷ {qtyText(perCount)} · รวมปริมาณ {qtyText(perPurchase)} {recipe})</p> : <p>📦 หน่วยนับใหญ่: ยังไม่ครบอัตราลัง (ใส่ปริมาณต่อหน่วยซื้อใหญ่ให้มากกว่าหน่วยนับสต็อก)</p>}
+      {purchase === count && Math.abs(packs - 1) < 0.001 ? <p>📦 รูปแบบสั่งซื้อ: ซื้อแยกเป็นราย{count}ตรงกับหน่วยนับสต็อก (1 {purchase} = {qtyText(perCount)} {recipe} · ไม่มียกลัง)</p> : packs >= 2 ? <p>📦 หน่วยนับใหญ่: 1 {purchase} = {qtyText(packs)} {count} (คำนวณจาก {qtyText(perPurchase)} ÷ {qtyText(perCount)} · รวมปริมาณ {qtyText(perPurchase)} {recipe})</p> : <p>📦 หน่วยนับใหญ่: ยังไม่ครบอัตราลัง (ใส่ปริมาณต่อหน่วยซื้อใหญ่ให้มากกว่าหน่วยนับสต็อก)</p>}
       <p>🛍️ หน่วยนับย่อย 1: 1 {count} = {qtyText(perCount)} {recipe} ({bulk}) | ⚖️ หน่วยย่อยสุดตัดสูตรชง: {recipeName}</p>
       <p>💰 ราคาต้นทุนอ้างอิง: {amount(price)} บาท/{purchase} ({vatNote}) ➡️ เฉลี่ย{count}ละ {amount(eachPack)} บาท ({recipe}ละ {amount(eachRecipe, tiny)} บาท)</p>
     </div>
@@ -57,6 +58,11 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
   const [message, setMessage] = useState("");
   const [pending, start] = useTransition();
   const [proposalOpen, setProposalOpen] = useState(false);
+  const [uoms, setUoms] = useState<FnbMasterUomRow[]>([]);
+  const [uomAdmin, setUomAdmin] = useState(false);
+  useEffect(() => {
+    void listFnbMasterUomsAction().then((loaded) => { setUoms(loaded.data.uoms); setUomAdmin(loaded.data.isSuperAdmin); });
+  }, []);
   const visible = useMemo(
     () => items.filter((item) => item.brand_scope === brand && (category === "ALL" || item.item_category === category) && itemMatches(query, item)),
     [items, brand, category, query],
@@ -107,8 +113,8 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
           ))}
         </div>
         <div className="space-y-4">
-          <ItemForm item={item} brand={brand} pending={pending} start={start} setMessage={setMessage} />
-          {item ? <PackForm itemId={item.id} packs={itemPacks} pending={pending} start={start} setMessage={setMessage} /> : null}
+          <ItemForm item={item} brand={brand} pending={pending} start={start} setMessage={setMessage} uoms={uoms} uomAdmin={uomAdmin} onUom={(row) => setUoms((current) => [...current, row])} />
+          {item ? <PackForm itemId={item.id} packs={itemPacks} pending={pending} start={start} setMessage={setMessage} uoms={uoms} /> : null}
         </div>
       </div>
       <section
@@ -158,12 +164,18 @@ function ItemForm({
   pending,
   start,
   setMessage,
+  uoms,
+  uomAdmin,
+  onUom,
 }: {
   item: FnbItemRow | null;
   brand: "LUCKY_CUP" | "CHATORN";
   pending: boolean;
   start: (callback: () => void) => void;
   setMessage: (message: string) => void;
+  uoms: FnbMasterUomRow[];
+  uomAdmin: boolean;
+  onUom: (row: FnbMasterUomRow) => void;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const [photos, setPhotos] = useState(() => (item?.image_urls ?? []).map((url, index) => ({ url, caption: item?.image_captions[index] ?? "" })));
@@ -265,19 +277,32 @@ function ItemForm({
       <p className="text-sm">แบรนด์ <strong>{brand === "CHATORN" ? "ชาทรตะโหมด" : "Lucky Cup"}</strong><input type="hidden" name="brand_scope" value={brand} /></p>
       <label className="text-sm">หมวดวัตถุดิบ<select className={field} name="item_category" defaultValue={item?.item_category ?? "RAW_MATERIAL"}>{FNB_ITEM_CATEGORIES.map((key) => <option key={key} value={key}>{FNB_CATEGORY_LABEL[key]}</option>)}</select></label>
       <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/40 p-3 md:col-span-2">
-        <p className="text-sm font-semibold text-sky-950">📐 โครงสร้างหน่วยนับ 3 ระดับ & ราคาต้นทุนอ้างอิง</p>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <p className="text-sm font-semibold text-sky-950">📐 โครงสร้างหน่วยนับ 3 ระดับ & ราคาต้นทุนอ้างอิง</p>
+          <QuickAddUomButton isSuperAdmin={uomAdmin} onCreated={onUom} />
+        </div>
         <p className="text-xs font-semibold text-slate-600">ระดับย่อยที่ 2 (เล็กที่สุด — หน่วยตัดสูตรชง BOM)</p>
         <label className="block text-sm">หน่วยย่อยสุดสำหรับตัดสูตรชง (Recipe UOM เช่น g, ml, pcs)
           <select className={field} name="recipe_uom" value={recipeUom} onChange={(event) => setRecipeUom(event.target.value)}>{FNB_RECIPE_UOMS.map((uom) => <option key={uom} value={uom}>{uom === "g" ? "กรัม (g)" : uom === "ml" ? "มิลลิลิตร (ml)" : "ชิ้น (pcs)"}</option>)}</select>
         </label>
         <p className="text-xs font-semibold text-slate-600">ระดับย่อยที่ 1 (หน่วยนับสต็อกหน้าร้าน)</p>
         <div className="grid gap-2 md:grid-cols-2">
-          <label className="text-sm">หน่วยนับสต็อกย่อย (Count UOM เช่น ถุง, ขวด, ชิ้น)<input className={field} name="count_uom" value={countUom} onChange={(event) => setCountUom(event.target.value)} /></label>
+          <label className="text-sm">หน่วยนับสต็อกย่อย (Count UOM)
+            <select className={field} name="count_uom" value={countUom} onChange={(event) => setCountUom(event.target.value)}>
+              {[...uoms.filter((row) => row.allowAsCountUom)].sort((left, right) => Number(right.compatibleRecipeUoms.includes(recipeUom)) - Number(left.compatibleRecipeUoms.includes(recipeUom)) || left.sortOrder - right.sortOrder).map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}
+              {countUom && !uoms.some((row) => row.allowAsCountUom && row.uomNameTh === countUom) ? <option value={countUom}>⚠️ {countUom} (ค่าเดิม — แนะนำเปลี่ยนเป็นหน่วยย่อย เช่น แพ็ค/ห่อ/ถุง)</option> : null}
+            </select>
+          </label>
           <label className="text-sm">ปริมาณหน่วยย่อยสุดต่อ 1 หน่วยนับสต็อก (เช่น 1 ถุง = 1,000 g)<input className={field} name="recipe_per_count_uom" type="number" step="0.0001" value={recipePerCount} onChange={(event) => setRecipePerCount(event.target.value)} /></label>
         </div>
         <p className="text-xs font-semibold text-slate-600">ระดับหน่วยใหญ่ (หน่วยสั่งซื้อยกลัง/แพ็คใหญ่)</p>
         <div className="grid gap-2 md:grid-cols-2">
-          <label className="text-sm">หน่วยสั่งซื้อใหญ่ (Purchase UOM เช่น ลัง, แพ็ค)<input className={field} name="default_purchase_uom" value={purchaseUom} onChange={(event) => setPurchaseUom(event.target.value)} /></label>
+          <label className="text-sm">หน่วยสั่งซื้อใหญ่ (Purchase UOM)
+            <select className={field} name="default_purchase_uom" value={purchaseUom} onChange={(event) => setPurchaseUom(event.target.value)}>
+              {uoms.filter((row) => row.allowAsPurchaseUom).map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}
+              {purchaseUom && !uoms.some((row) => row.allowAsPurchaseUom && row.uomNameTh === purchaseUom) ? <option value={purchaseUom}>{purchaseUom}</option> : null}
+            </select>
+          </label>
           <label className="text-sm">ปริมาณหน่วยย่อยสุดรวมต่อ 1 หน่วยซื้อใหญ่ (เช่น 1 ลังมี 20 ถุง = 20,000 g)<input className={field} name="recipe_per_purchase_uom" type="number" step="0.0001" value={recipePerPurchase} onChange={(event) => setRecipePerPurchase(event.target.value)} /></label>
         </div>
         <p className="text-xs font-semibold text-slate-600">ราคาต้นทุนอ้างอิง</p>
@@ -387,12 +412,14 @@ function PackForm({
   pending,
   start,
   setMessage,
+  uoms,
 }: {
   itemId: string;
   packs: FnbVendorPackRow[];
   pending: boolean;
   start: (callback: () => void) => void;
   setMessage: (message: string) => void;
+  uoms: FnbMasterUomRow[];
 }) {
   return (
     <form className="space-y-2 rounded-xl border bg-white p-4" onSubmit={(event) => {
@@ -419,7 +446,7 @@ function PackForm({
       <input className={field} name="vendor_name" placeholder="SUPER DAN / มาลี / แพนฟู้ด / GO Wholesale" required />
       <div className="grid gap-2 md:grid-cols-2">
         <input className={field} name="pack_label" placeholder="Litre / Carton" />
-        <input className={field} name="purchase_uom" placeholder="หน่วยซื้อ" />
+        <select className={field} name="purchase_uom" defaultValue={uoms.find((row) => row.allowAsPurchaseUom)?.uomNameTh || "ชิ้น"}>{uoms.filter((row) => row.allowAsPurchaseUom).map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}</select>
         <input className={field} name="recipe_qty_per_pack" type="number" step="0.0001" placeholder="ปริมาณสูตรต่อแพ็ก" />
         <input className={field} name="unit_price" type="number" step="0.01" placeholder="ราคา" />
         <select className={field} name="vat_mode">{FNB_VAT_MODES.map((mode) => <option key={mode}>{mode}</option>)}</select>

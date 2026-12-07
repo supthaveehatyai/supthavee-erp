@@ -5,7 +5,7 @@ import { shelfLifeLabel, shelfLifeUnit, dateStampMode } from "@/lib/utils/fnb-ex
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbModuleAccess } from "@/lib/holding/workspace-access";
-import { FNB_DISPLAY_SUB_GROUPS, FNB_FRONT_DISPLAY_CATEGORIES, type FnbActionResult, type FnbExcelPriceRow, type FnbItemRow, type FnbVendorPackRow } from "@/types/fnb";
+import { FNB_DISPLAY_SUB_GROUPS, FNB_FRONT_DISPLAY_CATEGORIES, type FnbActionResult, type FnbExcelPriceRow, type FnbItemRow, type FnbMasterUomRow, type FnbVendorPackRow } from "@/types/fnb";
 
 function mapItem(row: Record<string, unknown>): FnbItemRow {
   return {
@@ -57,13 +57,30 @@ function mapItem(row: Record<string, unknown>): FnbItemRow {
   };
 }
 
-function cartonSnapshot(perCount: number, perPurchase: number, purchaseUom: string): { has_carton_uom: boolean; packs_per_carton: number; carton_uom_label: string } | Record<string, never> {
+function cartonSnapshot(perCount: number, perPurchase: number, purchaseUom: string): { has_carton_uom: boolean; packs_per_carton: number | null; carton_uom_label: string } {
   const ratio = perCount > 0 ? perPurchase / perCount : 0;
-  if (!(perPurchase > perCount) || ratio < 2) return {};
+  if (!(perPurchase > perCount) || ratio < 2) {
+    return { has_carton_uom: false, packs_per_carton: null, carton_uom_label: purchaseUom.trim() || "ลัง" };
+  }
   return {
     has_carton_uom: true,
     packs_per_carton: Math.round(ratio * 100) / 100,
     carton_uom_label: purchaseUom.trim() || "ลัง",
+  };
+}
+
+function mapMasterUom(row: Record<string, unknown>): FnbMasterUomRow {
+  return {
+    id: text(row.id),
+    uomCode: text(row.uom_code),
+    uomNameTh: text(row.uom_name_th),
+    uomGroup: text(row.uom_group),
+    allowAsCountUom: row.allow_as_count_uom === true,
+    allowAsPurchaseUom: row.allow_as_purchase_uom !== false,
+    compatibleRecipeUoms: Array.isArray(row.compatible_recipe_uoms) ? row.compatible_recipe_uoms.map((unit) => text(unit)).filter(Boolean) : [],
+    defaultOneToOnePcs: row.default_one_to_one_pcs === true,
+    isDiscrete: row.is_discrete !== false,
+    sortOrder: num(row.sort_order),
   };
 }
 
@@ -83,6 +100,49 @@ function mapPack(row: Record<string, unknown>): FnbVendorPackRow {
     is_preferred: row.is_preferred === true,
     is_active: row.is_active !== false,
   };
+}
+
+export async function listFnbMasterUomsAction(): Promise<FnbActionResult<{ uoms: FnbMasterUomRow[]; isSuperAdmin: boolean }>> {
+  try {
+    const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer", "goods_receipt_expiry", "sop_shift_settings"]);
+    const listed = await schemaAdmin().schema("fnb").from("mst_uoms").select("id,uom_code,uom_name_th,uom_group,allow_as_count_uom,allow_as_purchase_uom,compatible_recipe_uoms,default_one_to_one_pcs,is_discrete,sort_order").eq("is_active", true).order("sort_order", { ascending: true }).limit(200);
+    if (listed.error) return fail({ uoms: [], isSuperAdmin: ctx.isSuperAdmin }, listed.error, "อ่านหน่วยนับมาตรฐานไม่สำเร็จ");
+    const uoms = asRows(listed.data).map(mapMasterUom).sort((left, right) => left.sortOrder - right.sortOrder || left.uomNameTh.localeCompare(right.uomNameTh, "th"));
+    return result({ uoms, isSuperAdmin: ctx.isSuperAdmin });
+  } catch (error) {
+    return caught({ uoms: [], isSuperAdmin: false }, error, "อ่านหน่วยนับมาตรฐานไม่สำเร็จ");
+  }
+}
+
+export async function createFnbMasterUomAction(input: { uomNameTh: string; tierMode: "COUNT_AND_BUY" | "PURCHASE_ONLY"; compatibleRecipeUoms: string[]; defaultOneToOnePcs?: boolean }): Promise<FnbActionResult<{ ok: boolean; uom: FnbMasterUomRow | null }>> {
+  try {
+    const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal"]);
+    if (!ctx.isSuperAdmin) return result({ ok: false, uom: null }, "เฉพาะผู้บริหารเพิ่มหน่วยนับมาตรฐานได้");
+    const name = input.uomNameTh.trim();
+    if (name.length < 1) return result({ ok: false, uom: null }, "กรอกชื่อหน่วยนับภาษาไทย");
+    const db = schemaAdmin().schema("fnb");
+    const existing = asRows((await db.from("mst_uoms").select("id,uom_name_th").eq("uom_name_th", name).limit(5)).data);
+    if (existing.length > 0) return result({ ok: false, uom: null }, `มีหน่วย ${name} อยู่แล้ว`);
+    const code = `UOM_${Date.now().toString(36).toUpperCase()}`;
+    const recipes = [...new Set(input.compatibleRecipeUoms.map((unit) => unit.trim()).filter((unit) => unit === "pcs" || unit === "g" || unit === "ml"))];
+    const created = await db.from("mst_uoms").insert({
+      uom_code: code,
+      uom_name_th: name,
+      uom_group: input.tierMode === "PURCHASE_ONLY" ? "MASTER_PURCHASE" : (input.defaultOneToOnePcs ? "PIECE_SINGLE" : "CONTAINER"),
+      allow_as_count_uom: input.tierMode === "COUNT_AND_BUY",
+      allow_as_purchase_uom: true,
+      compatible_recipe_uoms: recipes.length ? recipes : ["pcs", "g", "ml"],
+      default_one_to_one_pcs: input.defaultOneToOnePcs === true,
+      is_discrete: true,
+      is_active: true,
+      sort_order: 800,
+    });
+    if (created.error) return fail({ ok: false, uom: null }, created.error, "เพิ่มหน่วยนับมาตรฐานไม่สำเร็จ");
+    const saved = asRows((await db.from("mst_uoms").select("id,uom_code,uom_name_th,uom_group,allow_as_count_uom,allow_as_purchase_uom,compatible_recipe_uoms,default_one_to_one_pcs,is_discrete,sort_order").eq("uom_code", code).limit(1)).data)[0];
+    return result({ ok: true, uom: saved ? mapMasterUom(saved) : null });
+  } catch (error) {
+    return caught({ ok: false, uom: null }, error, "เพิ่มหน่วยนับมาตรฐานไม่สำเร็จ");
+  }
 }
 
 export async function listFnbItemsAction(): Promise<FnbActionResult<{ items: FnbItemRow[]; packs: FnbVendorPackRow[] }>> {
@@ -144,7 +204,7 @@ export async function saveFnbItemAction(input: {
     if (input.brand_scope !== "LUCKY_CUP" && input.brand_scope !== "CHATORN") return result({ ok: false }, "วัตถุดิบต้องสังกัด Lucky Cup หรือชาทรตะโหมด");
     const shortCode = input.short_code.trim().toUpperCase();
     if (!shortCode) return result({ ok: false }, "กรอกรหัสย่อตามคู่มือ");
-    const clash = await schemaAdmin().schema("fnb").from("items").select("id").eq("short_code", shortCode).maybeSingle();
+    const clash = await schemaAdmin().schema("fnb").from("items").select("id").eq("short_code", shortCode).eq("brand_scope", input.brand_scope).maybeSingle();
     const clashId = text((clash.data as { id?: string } | null)?.id);
     if (clashId && clashId !== input.id) return result({ ok: false }, `รหัสย่อ ${shortCode} ถูกใช้แล้ว`);
     const aliases = String(input.alias_codes ?? "").split(/[,|\s]+/).map((code) => code.trim().toUpperCase()).filter(Boolean);
