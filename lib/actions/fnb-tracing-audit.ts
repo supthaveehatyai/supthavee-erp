@@ -1,14 +1,17 @@
 "use server";
 
-import { fnbActionLabel, fnbModuleLabel, fnbTableLabel, parseFnbAuditChange, redactFnbAuditJson, type FnbAuditDiff } from "@/lib/fnb/parse-fnb-audit-change";
+import { collectFnbAuditPhotos, describeFnbAuditFacts, emptyFnbAuditLookups, fnbActionLabel, fnbModuleLabel, fnbTableLabel, parseFnbAuditChange, redactFnbAuditJson, type FnbAuditDiff, type FnbAuditFact, type FnbAuditLookups } from "@/lib/fnb/parse-fnb-audit-change";
 import { asRows, caught, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
+import { formatFnbDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
 import type { FnbActionResult } from "@/types/fnb";
 
 type FnbTracingAuditRow = {
   id: string;
   changedAt: string;
+  changedDate: string;
+  changedTime: string;
   changedByName: string;
   branchCode: string;
   brandCode: string;
@@ -17,56 +20,232 @@ type FnbTracingAuditRow = {
   action: string;
   actionLabel: string;
   recordLabel: string;
+  recordSubLabel: string;
   diffs: FnbAuditDiff[];
+  facts: FnbAuditFact[];
+  photos: string[];
   oldData: unknown;
   newData: unknown;
 };
 
-function thaiStamp(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso || "—";
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(date);
-  const pick = (kind: string) => parts.find((part) => part.type === kind)?.value || "";
-  return `${pick("day")}/${pick("month")}/${Number(pick("year")) + 543} ${pick("hour")}:${pick("minute")}:${pick("second")} น.`;
+type RawLog = {
+  id: string;
+  at: string;
+  ms: number;
+  actor: string;
+  branch: string;
+  brand: string;
+  module: string;
+  table: string;
+  action: string;
+  recordLabel: string;
+  recordId: string;
+  oldData: unknown;
+  newData: unknown;
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function payloadOf(row: RawLog): Record<string, unknown> {
+  const previous = row.oldData && typeof row.oldData === "object" && !Array.isArray(row.oldData) ? row.oldData as Record<string, unknown> : {};
+  const next = row.newData && typeof row.newData === "object" && !Array.isArray(row.newData) ? row.newData as Record<string, unknown> : {};
+  return { ...previous, ...next };
+}
+
+function itemPhrase(id: string, lookups: FnbAuditLookups, fallbackCode = "", fallbackName = ""): string {
+  const item = lookups.items[id];
+  const code = item?.code || fallbackCode;
+  const name = item?.name || fallbackName;
+  return `${code} ${name}`.trim();
+}
+
+function place(code: string, lookups: FnbAuditLookups): string {
+  return lookups.locations[code] || code;
+}
+
+function recordTitle(row: RawLog, lookups: FnbAuditLookups): { label: string; sub: string } {
+  const data = payloadOf(row);
+  const table = row.table;
+  if (table === "zone_stock_counts") {
+    const item = itemPhrase(text(data.item_id), lookups, text(data.item_code), text(data.item_name_th));
+    const slot = place(text(data.location_code) || text(data.zone_code), lookups);
+    return { label: item || "นับสต็อก", sub: slot ? `(${slot})` : "" };
+  }
+  if (table === "bar_wip_batches" || table === "wip_batches") {
+    const base = text(data.prep_base_code);
+    const lot = [text(data.batch_no), text(data.lot_no), text(data.wip_no), text(data.display_lot_no)].find((value) => /WIP-/i.test(value)) || "";
+    if (base) return { label: `ต้มเบส · ${base} ${lookups.prepBases[base] || ""}`.trim(), sub: lot };
+    const item = itemPhrase(text(data.item_id), lookups);
+    return { label: item ? `เปิดใช้หน้าบาร์ · ${item}` : "งานหน้าบาร์", sub: lot };
+  }
+  if (table === "shift_closings") {
+    const shift = text(data.shift_type).toUpperCase();
+    const when = formatFnbDateTH(text(data.work_date));
+    const name = shift === "AFTERNOON" ? "ปิดยอดกะบ่าย" : shift === "FULL_DAY" ? "ปิดยอดทั้งวัน" : "ปิดยอดกะเช้า";
+    return { label: when && when !== "—" ? `${name} · ${when}` : name, sub: "" };
+  }
+  if (table === "menus" || table === "menu_bom_lines" || table === "store_menu_proposals") {
+    const menu = lookups.menus[text(data.menu_id) || text(data.target_menu_id) || text(data.id)] || null;
+    const code = menu?.code || text(data.menu_code);
+    const name = menu?.name || text(data.menu_name_th);
+    const size = menu?.size || text(data.cup_size);
+    const title = `${code}${name ? ` · ${name}` : ""}`.trim();
+    return { label: size ? `${title} (ไซส์ ${size})` : title || "เมนู", sub: text(data.doc_no) || text(data.request_no) };
+  }
+  if (table === "branch_stock_requests") {
+    return { label: `ใบยืม/โอน ${text(data.request_no) || text(data.doc_no)} · ${text(data.item_code)} ${text(data.item_name_th)} (${text(data.from_branch_code)} → ${text(data.to_branch_code)})`.replace(/\s+/g, " ").trim(), sub: "" };
+  }
+  if (table === "goods_receipts" || table === "goods_receipt_lines") {
+    const who = text(data.vendor_name) || text(data.supplier_name) || itemPhrase(text(data.item_id), lookups, text(data.item_code), text(data.item_name_th));
+    return { label: `ใบรับของ ${text(data.gr_no) || text(data.doc_no)}${who ? ` · ${who}` : ""}`.trim(), sub: "" };
+  }
+  if (table === "internal_zone_transfers") {
+    const item = itemPhrase(text(data.item_id), lookups, text(data.item_code), text(data.item_name_th));
+    return { label: `ย้ายของในร้าน · ${item} (${place(text(data.from_location_code), lookups)} → ${place(text(data.to_location_code), lookups)})`, sub: "" };
+  }
+  if (table === "item_write_offs") {
+    return { label: `ตัดของเสีย · ${itemPhrase(text(data.item_id), lookups, text(data.item_code), text(data.item_name_th))}`, sub: "" };
+  }
+  if (table === "daily_stage_section_confirmations") {
+    const stage = text(data.stage_code).toUpperCase();
+    const when = stage === "CLOSING" ? "ปิดร้าน" : "เปิดร้าน";
+    return { label: `${when} · ${text(data.section_title_th) || "รายการตรวจร้าน"}`, sub: "" };
+  }
+  if (table === "employees" || table === "wfm_shift_requests") {
+    const person = lookups.people[text(data.employee_id)] || lookups.people[text(data.user_id)] || lookups.people[text(data.id)] || text(data.nickname) || text(data.full_name_th);
+    const legal = text(data.full_name_th);
+    return { label: person && legal && person !== legal ? `${person} · ${legal}` : person || legal || "พนักงาน", sub: text(data.request_no) };
+  }
+  const original = row.recordLabel;
+  if (!original || UUID.test(original)) return { label: `${fnbTableLabel(table)} · ${row.branch || "ทุกสาขา"}`, sub: "" };
+  return { label: original, sub: "" };
+}
+
+function collapseLogs(rows: RawLog[]): RawLog[] {
+  const ordered = [...rows].sort((left, right) => left.ms - right.ms);
+  const buckets = new Map<string, RawLog[]>();
+  for (const row of ordered) {
+    const key = row.recordId ? `${row.table}|${row.recordId}|${row.actor}` : row.id;
+    const list = buckets.get(key) || [];
+    list.push(row);
+    buckets.set(key, list);
+  }
+  const merged: RawLog[] = [];
+  for (const list of buckets.values()) {
+    let group: RawLog[] = [];
+    const flush = () => {
+      if (!group.length) return;
+      const first = group[0];
+      const last = group[group.length - 1];
+      merged.push({ ...last, action: first.action === "INSERT" ? "INSERT" : last.action, oldData: first.oldData, newData: last.newData, recordLabel: last.recordLabel || first.recordLabel });
+      group = [];
+    };
+    for (const row of list) {
+      const last = group[group.length - 1];
+      if (last && row.ms - last.ms <= 15000) group.push(row);
+      else { flush(); group = [row]; }
+    }
+    flush();
+  }
+  return merged.sort((left, right) => right.ms - left.ms);
+}
+
+async function pages(run: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message?: string } | null }>): Promise<Record<string, unknown>[]> {
+  const rows: Record<string, unknown>[] = [];
+  let from = 0;
+  while (from < 3000) {
+    const page = await run(from, from + 999);
+    if (page.error) return rows;
+    const chunk = asRows(page.data);
+    rows.push(...chunk);
+    if (chunk.length < 1000) return rows;
+    from += 1000;
+  }
+  return rows;
+}
+
+async function loadLookups(): Promise<FnbAuditLookups> {
+  const db = schemaAdmin().schema("fnb");
+  const lookups = emptyFnbAuditLookups();
+  const [items, menus, bases, places, people] = await Promise.all([
+    pages((from, to) => db.from("items").select("id,short_code,name_th,count_uom,recipe_uom").order("id", { ascending: true }).range(from, to)),
+    pages((from, to) => db.from("menus").select("id,menu_code,menu_name_th,cup_size").order("id", { ascending: true }).range(from, to)),
+    pages((from, to) => db.from("prep_bases").select("base_code,base_name_th").order("base_code", { ascending: true }).range(from, to)),
+    pages((from, to) => db.from("storage_locations").select("location_code,short_label,location_name_th").order("location_code", { ascending: true }).range(from, to)),
+    pages((from, to) => db.from("employees").select("id,user_id,nickname,full_name_th").order("id", { ascending: true }).range(from, to)),
+  ]);
+  for (const row of items) lookups.items[text(row.id)] = { code: text(row.short_code), name: text(row.name_th), uom: text(row.count_uom), recipeUom: text(row.recipe_uom) };
+  for (const row of menus) lookups.menus[text(row.id)] = { code: text(row.menu_code), name: text(row.menu_name_th), size: text(row.cup_size) };
+  for (const row of bases) lookups.prepBases[text(row.base_code)] = text(row.base_name_th);
+  for (const row of places) lookups.locations[text(row.location_code)] = text(row.short_label) || text(row.location_name_th);
+  for (const row of people) {
+    const name = text(row.nickname) || text(row.full_name_th);
+    if (text(row.id)) lookups.people[text(row.id)] = name;
+    if (text(row.user_id)) lookups.people[text(row.user_id)] = name;
+  }
+  return lookups;
 }
 
 export async function listFnbTracingAuditLogsAction(input: { brand?: string; branch?: string; moduleCode?: string; action?: string; actorQuery?: string; keyword?: string; dateFrom?: string; dateTo?: string; limit?: number }): Promise<FnbActionResult<FnbTracingAuditRow[]>> {
   try {
     const ctx = await requireAnyFnbModule(["all_branch_analytics", "tax_accounting_reports"]);
     const hideCost = !ctx.isSuperAdmin && ctx.fnbGuardrailPermissions.can_view_cost_price !== true;
-    const limit = Math.min(Math.max(Number(input.limit) || 200, 1), 500);
-    let query = schemaAdmin().schema("fnb").from("audit_logs").select("id,changed_at,changed_by_name,branch_code,brand_code,module_code,table_name,action,record_label,record_id,old_data,new_data").order("changed_at", { ascending: false }).limit(limit);
+    const fetchLimit = Math.min(Math.max((Number(input.limit) || 200) * 2, 100), 800);
+    let query = schemaAdmin().schema("fnb").from("audit_logs").select("id,changed_at,changed_by_name,branch_code,brand_code,module_code,table_name,action,record_label,record_id,old_data,new_data").order("changed_at", { ascending: false }).limit(fetchLimit);
     if (input.brand) query = query.eq("brand_code", input.brand);
     if (input.branch) query = query.eq("branch_code", input.branch);
     if (input.moduleCode) query = query.eq("module_code", input.moduleCode);
     if (input.action) query = query.eq("action", input.action);
     if (input.dateFrom) query = query.gte("changed_at", `${input.dateFrom}T00:00:00+07:00`);
     if (input.dateTo) query = query.lte("changed_at", `${input.dateTo}T23:59:59+07:00`);
-    const listed = await query;
+    const [listed, lookups] = await Promise.all([query, loadLookups()]);
     if (listed.error) return result([], listed.error.message || "อ่านประวัติทั้งระบบไม่สำเร็จ");
+    const raw = asRows(listed.data).map((row) => {
+      const at = text(row.changed_at);
+      const ms = Date.parse(at);
+      return {
+        id: text(row.id), at, ms: Number.isFinite(ms) ? ms : 0, actor: text(row.changed_by_name),
+        branch: text(row.branch_code), brand: text(row.brand_code), module: text(row.module_code),
+        table: text(row.table_name), action: text(row.action), recordLabel: text(row.record_label),
+        recordId: text(row.record_id), oldData: row.old_data, newData: row.new_data,
+      };
+    });
     const actor = (input.actorQuery || "").trim().toLowerCase();
     const keyword = (input.keyword || "").trim().toLowerCase();
-    const rows = asRows(listed.data).filter((row) => {
-      const who = text(row.changed_by_name).toLowerCase();
-      const label = `${text(row.record_label)} ${text(row.record_id)} ${text(row.table_name)}`.toLowerCase();
-      if (actor && !who.includes(actor) && !label.includes(actor)) return false;
-      if (keyword && !who.includes(keyword) && !label.includes(keyword)) return false;
+    const rows = collapseLogs(raw).map((row) => {
+      const context = { hideCost, action: row.action, table: row.table, lookups };
+      const title = recordTitle(row, lookups);
+      const clock = formatTimeHHMM(row.at);
+      const changedDate = formatFnbDateTH(row.at);
+      const changedTime = clock === "—" ? "—" : `${clock} น.`;
+      const current = row.action === "DELETE" ? row.oldData : row.newData;
+      return {
+        id: row.id,
+        changedAt: `${changedDate} ${changedTime}`,
+        changedDate,
+        changedTime,
+        changedByName: row.actor || "ระบบ",
+        branchCode: row.branch || "—",
+        brandCode: row.brand || "—",
+        moduleLabel: fnbModuleLabel(row.module || row.table),
+        tableLabel: fnbTableLabel(row.table),
+        action: row.action,
+        actionLabel: fnbActionLabel(row.action),
+        recordLabel: title.label,
+        recordSubLabel: title.sub,
+        diffs: parseFnbAuditChange(row.oldData, row.newData, context),
+        facts: describeFnbAuditFacts(current, context),
+        photos: collectFnbAuditPhotos(row.oldData, row.newData),
+        oldData: redactFnbAuditJson(row.oldData, hideCost),
+        newData: redactFnbAuditJson(row.newData, hideCost),
+      };
+    }).filter((row) => {
+      if (row.action === "UPDATE" && row.diffs.length === 0) return false;
+      const haystack = `${row.changedByName} ${row.recordLabel} ${row.recordSubLabel} ${row.moduleLabel} ${row.tableLabel} ${row.diffs.map((diff) => `${diff.label} ${diff.oldValue} ${diff.newValue}`).join(" ")}`.toLowerCase();
+      if (actor && !haystack.includes(actor)) return false;
+      if (keyword && !haystack.includes(keyword)) return false;
       return true;
-    }).map((row) => ({
-      id: text(row.id),
-      changedAt: thaiStamp(text(row.changed_at)),
-      changedByName: text(row.changed_by_name) || "ระบบ",
-      branchCode: text(row.branch_code) || "—",
-      brandCode: text(row.brand_code) || "—",
-      moduleLabel: fnbModuleLabel(text(row.module_code) || text(row.table_name)),
-      tableLabel: fnbTableLabel(text(row.table_name)),
-      action: text(row.action),
-      actionLabel: fnbActionLabel(text(row.action)),
-      recordLabel: text(row.record_label) || text(row.record_id) || text(row.table_name),
-      diffs: parseFnbAuditChange(row.old_data, row.new_data, hideCost),
-      oldData: redactFnbAuditJson(row.old_data, hideCost),
-      newData: redactFnbAuditJson(row.new_data, hideCost),
-    }));
+    });
     return result(rows);
   } catch (error) {
     return caught([], error, "อ่านประวัติทั้งระบบไม่สำเร็จ");
