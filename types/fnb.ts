@@ -69,6 +69,7 @@ export type FnbMasterUomRow = {
   uomGroup: string;
   allowAsCountUom: boolean;
   allowAsPurchaseUom: boolean;
+  allowAsBaseUom?: boolean;
   compatibleRecipeUoms: string[];
   defaultOneToOnePcs: boolean;
   isDiscrete: boolean;
@@ -309,6 +310,7 @@ export type FnbItemRow = {
   name_th: string;
   name_cn: string | null;
   recipe_uom: string;
+  base_uom_label?: string | null;
   count_uom: string;
   recipe_per_count_uom: number;
   default_purchase_uom: string;

@@ -63,6 +63,7 @@ function mapItem(row: Record<string, unknown>): FnbItemRow {
     name_th: text(row.name_th),
     name_cn: row.name_cn == null ? null : text(row.name_cn),
     recipe_uom: text(row.recipe_uom),
+    base_uom_label: text(row.base_uom_label) || (text(row.recipe_uom) === "g" ? "g" : text(row.recipe_uom) === "ml" ? "ml" : "ชิ้น"),
     count_uom: text(row.count_uom),
     recipe_per_count_uom: num(row.recipe_per_count_uom),
     default_purchase_uom: text(row.default_purchase_uom),
@@ -124,6 +125,7 @@ function mapMasterUom(row: Record<string, unknown>): FnbMasterUomRow {
     uomGroup: text(row.uom_group),
     allowAsCountUom: row.allow_as_count_uom === true,
     allowAsPurchaseUom: row.allow_as_purchase_uom !== false,
+    allowAsBaseUom: row.allow_as_base_uom === true,
     compatibleRecipeUoms: Array.isArray(row.compatible_recipe_uoms) ? row.compatible_recipe_uoms.map((unit) => text(unit)).filter(Boolean) : [],
     defaultOneToOnePcs: row.default_one_to_one_pcs === true,
     isDiscrete: row.is_discrete !== false,
@@ -152,7 +154,7 @@ function mapPack(row: Record<string, unknown>): FnbVendorPackRow {
 export async function listFnbMasterUomsAction(): Promise<FnbActionResult<{ uoms: FnbMasterUomRow[]; isSuperAdmin: boolean }>> {
   try {
     const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer", "goods_receipt_expiry", "sop_shift_settings"]);
-    const listed = await schemaAdmin().schema("fnb").from("mst_uoms").select("id,uom_code,uom_name_th,uom_group,allow_as_count_uom,allow_as_purchase_uom,compatible_recipe_uoms,default_one_to_one_pcs,is_discrete,sort_order").eq("is_active", true).order("sort_order", { ascending: true }).limit(200);
+    const listed = await schemaAdmin().schema("fnb").from("mst_uoms").select("id,uom_code,uom_name_th,uom_group,allow_as_count_uom,allow_as_purchase_uom,allow_as_base_uom,compatible_recipe_uoms,default_one_to_one_pcs,is_discrete,sort_order").eq("is_active", true).order("sort_order", { ascending: true }).limit(200);
     if (listed.error) return fail({ uoms: [], isSuperAdmin: ctx.isSuperAdmin }, listed.error, "อ่านหน่วยนับมาตรฐานไม่สำเร็จ");
     const uoms = asRows(listed.data).map(mapMasterUom).sort((left, right) => left.sortOrder - right.sortOrder || left.uomNameTh.localeCompare(right.uomNameTh, "th"));
     return result({ uoms, isSuperAdmin: ctx.isSuperAdmin });
@@ -161,7 +163,7 @@ export async function listFnbMasterUomsAction(): Promise<FnbActionResult<{ uoms:
   }
 }
 
-export async function createFnbMasterUomAction(input: { uomNameTh: string; tierMode: "COUNT_AND_BUY" | "PURCHASE_ONLY"; compatibleRecipeUoms: string[]; defaultOneToOnePcs?: boolean }): Promise<FnbActionResult<{ ok: boolean; uom: FnbMasterUomRow | null }>> {
+export async function createFnbMasterUomAction(input: { uomNameTh: string; tierMode: "COUNT_AND_BUY" | "PURCHASE_ONLY" | "BASE_AND_COUNT"; compatibleRecipeUoms: string[]; defaultOneToOnePcs?: boolean }): Promise<FnbActionResult<{ ok: boolean; uom: FnbMasterUomRow | null }>> {
   try {
     const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal"]);
     if (!ctx.isSuperAdmin) return result({ ok: false, uom: null }, "เฉพาะผู้บริหารเพิ่มหน่วยนับมาตรฐานได้");
@@ -172,20 +174,22 @@ export async function createFnbMasterUomAction(input: { uomNameTh: string; tierM
     if (existing.length > 0) return result({ ok: false, uom: null }, `มีหน่วย ${name} อยู่แล้ว`);
     const code = `UOM_${Date.now().toString(36).toUpperCase()}`;
     const recipes = [...new Set(input.compatibleRecipeUoms.map((unit) => unit.trim()).filter((unit) => unit === "pcs" || unit === "g" || unit === "ml"))];
+    const baseTier = input.tierMode === "BASE_AND_COUNT";
     const created = await db.from("mst_uoms").insert({
       uom_code: code,
       uom_name_th: name,
-      uom_group: input.tierMode === "PURCHASE_ONLY" ? "MASTER_PURCHASE" : (input.defaultOneToOnePcs ? "PIECE_SINGLE" : "CONTAINER"),
-      allow_as_count_uom: input.tierMode === "COUNT_AND_BUY",
+      uom_group: input.tierMode === "PURCHASE_ONLY" ? "MASTER_PURCHASE" : (baseTier || input.defaultOneToOnePcs ? "PIECE_SINGLE" : "CONTAINER"),
+      allow_as_base_uom: baseTier,
+      allow_as_count_uom: input.tierMode !== "PURCHASE_ONLY",
       allow_as_purchase_uom: true,
       compatible_recipe_uoms: recipes.length ? recipes : ["pcs", "g", "ml"],
-      default_one_to_one_pcs: input.defaultOneToOnePcs === true,
+      default_one_to_one_pcs: baseTier || input.defaultOneToOnePcs === true,
       is_discrete: true,
       is_active: true,
       sort_order: 800,
     });
     if (created.error) return fail({ ok: false, uom: null }, created.error, "เพิ่มหน่วยนับมาตรฐานไม่สำเร็จ");
-    const saved = asRows((await db.from("mst_uoms").select("id,uom_code,uom_name_th,uom_group,allow_as_count_uom,allow_as_purchase_uom,compatible_recipe_uoms,default_one_to_one_pcs,is_discrete,sort_order").eq("uom_code", code).limit(1)).data)[0];
+    const saved = asRows((await db.from("mst_uoms").select("id,uom_code,uom_name_th,uom_group,allow_as_count_uom,allow_as_purchase_uom,allow_as_base_uom,compatible_recipe_uoms,default_one_to_one_pcs,is_discrete,sort_order").eq("uom_code", code).limit(1)).data)[0];
     return result({ ok: true, uom: saved ? mapMasterUom(saved) : null });
   } catch (error) {
     return caught({ ok: false, uom: null }, error, "เพิ่มหน่วยนับมาตรฐานไม่สำเร็จ");
@@ -250,6 +254,7 @@ export async function saveFnbItemAction(input: {
   tare_weight_g?: number;
   image_urls?: string[];
   image_captions?: string[];
+  base_uom_label?: string;
 }): Promise<FnbActionResult<{ ok: boolean; image_urls?: string[]; image_preview_urls?: string[]; image_captions?: string[] }>> {
   try {
     await requireFnbModuleAccess("master_items_bom");
@@ -285,7 +290,8 @@ export async function saveFnbItemAction(input: {
       brand_scope: input.brand_scope,
       item_category: input.item_category,
       name_th: input.name_th.trim(),
-      recipe_uom: input.recipe_uom,
+      recipe_uom: input.recipe_uom === "g" || input.recipe_uom === "ml" ? input.recipe_uom : "pcs",
+      base_uom_label: input.recipe_uom === "g" ? "g" : input.recipe_uom === "ml" ? "ml" : (text(input.base_uom_label).trim() || "ชิ้น"),
       count_uom: input.count_uom.trim() || "ชิ้น",
       recipe_per_count_uom: Number(input.recipe_per_count_uom) || 1,
       default_purchase_uom: input.default_purchase_uom.trim() || input.count_uom.trim() || "ชิ้น",

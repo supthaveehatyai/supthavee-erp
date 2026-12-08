@@ -8,7 +8,7 @@ import type { FnbMasterUomRow } from "@/types/fnb";
 export function QuickAddUomButton({ isSuperAdmin, onCreated }: { isSuperAdmin: boolean; onCreated: (uom: FnbMasterUomRow) => void }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
-  const [tier, setTier] = useState<"COUNT_AND_BUY" | "PURCHASE_ONLY">("COUNT_AND_BUY");
+  const [tier, setTier] = useState<"COUNT_AND_BUY" | "PURCHASE_ONLY" | "BASE_AND_COUNT">("COUNT_AND_BUY");
   const [recipes, setRecipes] = useState<string[]>(["pcs", "g", "ml"]);
   const [oneToOne, setOneToOne] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -33,8 +33,13 @@ export function QuickAddUomButton({ isSuperAdmin, onCreated }: { isSuperAdmin: b
         <div className="mt-2 space-y-2 rounded-lg border bg-white p-2">
           <label className="block">ชื่อหน่วยนับภาษาไทย<input className="mt-1 h-9 w-full rounded-md border px-2" value={name} placeholder="เช่น ตลับ, ขด, ถาด" onChange={(event) => setName(event.target.value)} /></label>
           <label className="block">ระดับการใช้งาน
-            <select className="mt-1 h-9 w-full rounded-md border px-2" value={tier} onChange={(event) => setTier(event.target.value === "PURCHASE_ONLY" ? "PURCHASE_ONLY" : "COUNT_AND_BUY")}>
+            <select className="mt-1 h-9 w-full rounded-md border px-2" value={tier} onChange={(event) => {
+              const next = event.target.value === "PURCHASE_ONLY" ? "PURCHASE_ONLY" : event.target.value === "BASE_AND_COUNT" ? "BASE_AND_COUNT" : "COUNT_AND_BUY";
+              setTier(next);
+              if (next === "BASE_AND_COUNT") setOneToOne(true);
+            }}>
               <option value="COUNT_AND_BUY">ใช้เป็นได้ทั้งหน่วยนับสต็อกย่อย & หน่วยรับซื้อ</option>
+              <option value="BASE_AND_COUNT">ใช้เป็นหน่วยย่อยที่สุดรายชิ้น เช่น ใบ/เส้น/เม็ด + หน่วยนับสต็อก & รับซื้อ</option>
               <option value="PURCHASE_ONLY">ใช้เป็นหน่วยสั่งซื้อใหญ่เท่านั้น (ห้ามตั้งเป็นหน่วยนับย่อย)</option>
             </select>
           </label>

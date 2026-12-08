@@ -110,7 +110,7 @@ export async function listStoreMenuProposalContextAction(brand: string, branchCo
       db.from("pos_slip_categories").select("pos_cat_code,display_name_th,sort_order,is_active,category_group_type").eq("brand_code", brand).eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
       db.from("menus").select("id,menu_code,menu_name_th,cup_size,temperature,menu_category,pos_cat_code,retail_price,is_active,is_bom_pending,is_provisional_hidden").eq("brand_code", brand).eq("is_active", true).order("menu_name_th", { ascending: true }).limit(800),
       db.from("menu_bom_lines").select("menu_id,component_type,item_id,prep_base_code,utility_code,usage_qty,usage_uom,is_packaging").limit(4000),
-      db.from("items").select("id,short_code,name_th,recipe_uom,count_uom,item_category,is_active,is_provisional_hidden,brand_scope").eq("brand_scope", brand).eq("is_active", true).order("short_code", { ascending: true }).limit(800),
+      db.from("items").select("id,short_code,name_th,recipe_uom,base_uom_label,count_uom,item_category,is_active,is_provisional_hidden,brand_scope").eq("brand_scope", brand).eq("is_active", true).order("short_code", { ascending: true }).limit(800),
       db.from("prep_bases").select("base_code,base_name_th,brand_code,is_active").eq("brand_code", brand).eq("is_active", true).limit(40),
       db.from("employees").select("id,nickname,full_name_th,position_title,employment_type,employment_status,is_active,primary_branch_code,allowed_branch_codes,user_id,scheduled_last_work_date").eq("employment_status", "ACTIVE").eq("is_active", true).limit(300),
       employeeOf(access.userId),
@@ -145,7 +145,7 @@ export async function listStoreMenuProposalContextAction(brand: string, branchCo
         utilityCode: componentType === "UTILITY" ? (utilityCode || "WATER") : "",
         };
       }),
-      items: sortCodeName(asRows(items.data).filter((row) => row.is_provisional_hidden !== true && (BOM_ITEM_CATEGORIES as readonly string[]).includes(text(row.item_category))).map((row) => ({ id: text(row.id), code: text(row.short_code), name: text(row.name_th), uom: text(row.recipe_uom) || text(row.count_uom) || "pcs", category: text(row.item_category) }))),
+      items: sortCodeName(asRows(items.data).filter((row) => row.is_provisional_hidden !== true && (BOM_ITEM_CATEGORIES as readonly string[]).includes(text(row.item_category))).map((row) => ({ id: text(row.id), code: text(row.short_code), name: text(row.name_th), uom: text(row.recipe_uom) === "pcs" && text(row.base_uom_label) ? text(row.base_uom_label) : (text(row.recipe_uom) || text(row.count_uom) || "pcs"), category: text(row.item_category) }))),
       bases: asRows(bases.data).map((row) => ({ code: text(row.base_code), name: text(row.base_name_th) })).sort((left, right) => left.code.localeCompare(right.code, "en")),
       approvers: asRows(employees.data).filter((row) => text(row.employment_type) === "FULL_TIME_MONTHLY" && text(row.id) !== requesterId && inBranch(row, branchCode) && approverStillCoversNewWork(text(row.scheduled_last_work_date) || null, todayBangkok())).map((row) => ({
         id: text(row.id),

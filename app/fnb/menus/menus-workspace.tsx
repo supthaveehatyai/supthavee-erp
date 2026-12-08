@@ -54,6 +54,13 @@ function lineBucket(line: FnbMenuBomLineRow, catalog: FnbBomCatalogItem[]): "bas
   return "drink";
 }
 
+function shownBomUnit(line: FnbMenuBomLineRow, catalog: FnbBomCatalogItem[]) {
+  if (line.usage_uom !== "pcs") return line.usage_uom || "pcs";
+  const item = catalog.find((row) => row.id === line.item_id);
+  if (item?.recipe_uom && item.recipe_uom !== "g" && item.recipe_uom !== "ml" && item.recipe_uom !== "pcs") return item.recipe_uom;
+  return "pcs";
+}
+
 function partTitle(line: FnbMenuBomLineRow, catalog: FnbBomCatalogItem[], bases: FnbPrepBaseRow[], brand: string): string {
   if (line.component_type === "UTILITY") return utilityDisplay(line.utility_code || "");
   if (line.component_type === "PREP_BASE") {
@@ -608,7 +615,7 @@ function RecipeBox(props: { title: string; rows: FnbMenuBomLineRow[]; catalog: F
       {props.rows.length === 0 ? <p className="text-sm text-slate-400">—</p> : props.rows.map((line) => (
         <p key={line.id} className="flex items-center justify-between gap-3 py-1 text-sm">
           <span>{partTitle(line, props.catalog, props.bases, props.brand)}{props.admin && line.component_type === "UTILITY" ? <span className="ml-2 text-xs text-slate-400">ไม่ตัดสต็อก</span> : null}</span>
-          <span className="font-semibold tabular-nums">{line.usage_qty} {line.component_type === "UTILITY" ? "ml" : line.usage_uom}</span>
+          <span className="font-semibold tabular-nums">{line.usage_qty} {line.component_type === "UTILITY" ? "ml" : shownBomUnit(line, props.catalog)}</span>
         </p>
       ))}
     </section>
@@ -683,16 +690,17 @@ function BomEditor(props: {
                 return;
               }
               const item = props.catalog.find((entry) => entry.id === event.target.value);
-              patch(index, { item_id: event.target.value, utility_code: "", usage_uom: item?.recipe_uom || "g", is_packaging: false, component_type: "RAW_ITEM" });
+              const unit = item?.recipe_uom === "g" || item?.recipe_uom === "ml" ? item.recipe_uom : "pcs";
+              patch(index, { item_id: event.target.value, utility_code: "", usage_uom: unit, is_packaging: false, component_type: "RAW_ITEM" });
             }}>
               <option value="">เลือกวัตถุดิบชง</option>
               <optgroup label="💧 น้ำเปล่า / น้ำร้อน (ไม่คิดต้นทุน · ไม่ตัดสต็อก)">
                 <option value="utility:WATER">💧 WATER · น้ำเปล่า (กรอง)</option>
                 <option value="utility:HOT_WATER">♨️ HOT_WATER · น้ำร้อน</option>
               </optgroup>
-              <optgroup label="🥛 วัตถุดิบชง · นม · ไซรัป · ผลไม้ (A–Z)">{drink.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}</optgroup>
-              <optgroup label="🍦 เนื้อไอศกรีม & โคน (A–Z)">{ice.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}</optgroup>
-              <optgroup label="🍃 ใบชาแห้ง (เฉพาะกรณีชงตรงไม่ผ่านเบส)">{leaf.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}</optgroup>
+              <optgroup label="🥛 วัตถุดิบชง · นม · ไซรัป · ผลไม้ (A–Z)">{drink.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}{item.recipe_uom && item.recipe_uom !== "g" && item.recipe_uom !== "ml" ? ` · 1 ${item.recipe_uom}` : ""}</option>)}</optgroup>
+              <optgroup label="🍦 เนื้อไอศกรีม & โคน (A–Z)">{ice.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}{item.recipe_uom && item.recipe_uom !== "g" && item.recipe_uom !== "ml" ? ` · 1 ${item.recipe_uom}` : ""}</option>)}</optgroup>
+              <optgroup label="🍃 ใบชาแห้ง (เฉพาะกรณีชงตรงไม่ผ่านเบส)">{leaf.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}{item.recipe_uom && item.recipe_uom !== "g" && item.recipe_uom !== "ml" ? ` · 1 ${item.recipe_uom}` : ""}</option>)}</optgroup>
             </select>
             <input className={field} type="number" step="0.01" value={row.usage_qty} onChange={(event) => patch(index, row.component_type === "UTILITY" ? { usage_qty: event.target.value, usage_uom: "ml" } : { usage_qty: event.target.value })} />
             {row.component_type === "UTILITY" ? <span className="flex h-10 items-center text-sm">ml</span> : <select className={field} value={row.usage_uom} onChange={(event) => patch(index, { usage_uom: event.target.value })}>{["ml", "g", "pcs"].map((unit) => <option key={unit}>{unit}</option>)}</select>}
@@ -706,7 +714,7 @@ function BomEditor(props: {
           <div key={`${props.menuId}-pack-${index}`} className="grid grid-cols-[1fr_6rem_2.5rem] gap-2">
             <select className={field} value={row.item_id} onChange={(event) => patch(index, { item_id: event.target.value, usage_uom: "pcs", is_packaging: true, component_type: "RAW_ITEM" })}>
               <option value="">เลือกบรรจุภัณฑ์</option>
-              {packs.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}
+              {packs.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}{item.recipe_uom && item.recipe_uom !== "pcs" ? ` · 1 ${item.recipe_uom}` : ""}</option>)}
             </select>
             <input className={field} type="number" step="0.01" value={row.usage_qty} onChange={(event) => patch(index, { usage_qty: event.target.value, usage_uom: "pcs", is_packaging: true })} />
             <button type="button" className="rounded-md border text-red-700" onClick={() => setRows((current) => current.filter((_, itemIndex) => itemIndex !== index))}>[×]</button>

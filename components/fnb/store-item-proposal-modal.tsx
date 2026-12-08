@@ -13,12 +13,12 @@ const BIG_PACKS = ["ลัง", "แพ็ค", "กล่อง", "ห่อ", 
 type Mode = "CREATE_ITEM" | "UPDATE_ITEM" | "REMOVE_NONEXISTENT";
 
 function presetOf(category: string) {
-  if (category === "EQUIPMENT_CAPEX" || category === "MERCHANDISE") return { recipeUom: "pcs", countUom: "ชิ้น", purchaseUom: "ชิ้น" };
-  if (category === "CLEANING_SUPPLY") return { recipeUom: "pcs", countUom: "ขวด", purchaseUom: "ขวด" };
-  if (category === "PACKAGING") return { recipeUom: "pcs", countUom: "แถว", purchaseUom: "ลัง" };
-  if (category === "BAKERY_FROZEN") return { recipeUom: "pcs", countUom: "ชิ้น", purchaseUom: "กล่อง" };
-  if (category === "ICE_CREAM") return { recipeUom: "g", countUom: "กล่อง", purchaseUom: "กล่อง" };
-  return { recipeUom: "g", countUom: "ถุง", purchaseUom: "ลัง" };
+  if (category === "EQUIPMENT_CAPEX" || category === "MERCHANDISE") return { recipeUom: "pcs", baseUom: "ชิ้น", countUom: "ชิ้น", purchaseUom: "ชิ้น" };
+  if (category === "CLEANING_SUPPLY") return { recipeUom: "pcs", baseUom: "ขวด", countUom: "ขวด", purchaseUom: "ขวด" };
+  if (category === "PACKAGING") return { recipeUom: "pcs", baseUom: "ใบ", countUom: "แถว", purchaseUom: "ลัง" };
+  if (category === "BAKERY_FROZEN") return { recipeUom: "pcs", baseUom: "ชิ้น", countUom: "ชิ้น", purchaseUom: "กล่อง" };
+  if (category === "ICE_CREAM") return { recipeUom: "g", baseUom: "g", countUom: "กล่อง", purchaseUom: "กล่อง" };
+  return { recipeUom: "g", baseUom: "g", countUom: "ถุง", purchaseUom: "ลัง" };
 }
 
 export function StoreItemProposalModal({ brand, branch, onClose }: { brand: string; branch: string; onClose: () => void }) {
@@ -33,6 +33,7 @@ export function StoreItemProposalModal({ brand, branch, onClose }: { brand: stri
   const [name, setName] = useState("");
   const [category, setCategory] = useState("RAW_MATERIAL");
   const [recipeUom, setRecipeUom] = useState("g");
+  const [baseUom, setBaseUom] = useState("g");
   const [countUom, setCountUom] = useState("ถุง");
   const [recipePer, setRecipePer] = useState("");
   const [purchaseUom, setPurchaseUom] = useState("ลัง");
@@ -55,7 +56,8 @@ export function StoreItemProposalModal({ brand, branch, onClose }: { brand: stri
     if (!item) return;
     setName(item.name);
     setCategory(item.category || "RAW_MATERIAL");
-    setRecipeUom(item.recipeUom || "g");
+    setRecipeUom(item.recipeUom === "ml" ? "ml" : item.recipeUom === "g" ? "g" : "pcs");
+    setBaseUom(item.baseUom || (item.recipeUom === "ml" ? "ml" : item.recipeUom === "g" ? "g" : "ชิ้น"));
     setCountUom(item.countUom);
     setRecipePer(String(item.recipePer || 1));
     setPurchaseUom(item.purchaseUom);
@@ -68,15 +70,18 @@ export function StoreItemProposalModal({ brand, branch, onClose }: { brand: stri
     const preset = presetOf(next);
     setCategory(next);
     setRecipeUom(preset.recipeUom);
+    setBaseUom(preset.baseUom);
     setCountUom(preset.countUom);
     setPurchaseUom(preset.purchaseUom);
-    setRecipePer(preset.recipeUom === "pcs" ? "1" : "");
+    setRecipePer(preset.recipeUom === "pcs" && preset.countUom === preset.baseUom ? "1" : "");
     setPacks("");
   }
   const countChoices = uoms.filter((row) => row.allowAsCountUom && row.compatibleRecipeUoms.includes(recipeUom));
   const countList = countChoices.length ? countChoices : uoms.filter((row) => row.allowAsCountUom);
-  const selected = uoms.find((row) => row.uomNameTh === countUom);
-  const oneToOne = recipeUom === "pcs" && selected?.defaultOneToOnePcs === true;
+  const pieceUnits = uoms.filter((row) => row.allowAsBaseUom || row.uomGroup === "PIECE_SINGLE");
+  const baseValue = recipeUom === "g" || recipeUom === "ml" ? recipeUom : baseUom;
+  const baseDisplay = recipeUom === "g" ? "กรัม (g)" : recipeUom === "ml" ? "มิลลิลิตร (ml)" : (baseUom || "ชิ้น");
+  const sameCount = recipeUom === "pcs" && countUom === baseUom;
   const purchaseChoices = [
     { value: countUom, label: `${countUom} (ซื้อแยกเป็น${countUom} — ไม่ได้ยกแพ็กใหญ่)` },
     ...uoms.filter((row) => row.allowAsPurchaseUom && row.uomNameTh !== countUom && (BIG_PACKS.includes(row.uomNameTh) || row.uomGroup === "MASTER_PURCHASE" || !row.allowAsCountUom)).map((row) => ({ value: row.uomNameTh, label: row.uomNameTh })),
@@ -97,7 +102,7 @@ export function StoreItemProposalModal({ brand, branch, onClose }: { brand: stri
   async function submit() {
     const shortCode = code.trim() || external.trim();
     const externalCode = external.trim() || (/^X\d+/i.test(shortCode) ? shortCode : "");
-    const per = oneToOne ? 1 : Number(recipePer) || 0;
+    const per = sameCount ? 1 : Number(recipePer) || 0;
     const packQty = samePurchase ? 0 : Number(packs) || 0;
     if (mode !== "REMOVE_NONEXISTENT" && per <= 0) { toast.error("กรอกปริมาณต่อหน่วยนับ"); return; }
     if (mode !== "REMOVE_NONEXISTENT" && !samePurchase && packQty < 2) { toast.error(`กรอกว่า 1 ${purchaseUom} มีกี่ ${countUom}`); return; }
@@ -112,6 +117,7 @@ export function StoreItemProposalModal({ brand, branch, onClose }: { brand: stri
       name,
       category,
       recipeUom,
+      baseUomLabel: recipeUom === "g" ? "g" : recipeUom === "ml" ? "ml" : baseUom,
       countUom,
       recipePer: per || 1,
       purchaseUom,
@@ -162,13 +168,26 @@ export function StoreItemProposalModal({ brand, branch, onClose }: { brand: stri
             <label className="text-sm">ชื่อวัตถุดิบ / วัสดุ (ภาษาไทย) *<input className={field} value={name} placeholder="ไส้กรองแบบผสมสำหรับเครื่องน้ำบริสุทธิ์" onChange={(event) => setName(event.target.value)} /></label>
             <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50/50 p-3">
               <div className="flex items-start justify-between gap-2"><p className="text-sm font-semibold">หน่วยนับ</p><QuickAddUomButton isSuperAdmin={uomAdmin} onCreated={addUom} /></div>
-              <label className="text-sm">หน่วยตัดสูตรย่อยสุด<select className={field} value={recipeUom} onChange={(event) => { setRecipeUom(event.target.value); if (event.target.value === "pcs") setRecipePer("1"); }}><option value="pcs">ชิ้น (pcs)</option><option value="g">กรัม (g)</option><option value="ml">มิลลิลิตร (ml)</option></select></label>
-              <label className="text-sm">หน่วยนับสต็อกหน้าร้าน<select className={field} value={countUom} onChange={(event) => setCountUom(event.target.value)}>{countList.map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}{countList.some((row) => row.uomNameTh === countUom) ? null : <option value={countUom}>{countUom}</option>}</select></label>
-              {recipeUom === "g" || recipeUom === "ml" ? <label className="text-sm">ปริมาณสุทธิต่อ 1 {countUom} ({recipeUom})<input className={field} inputMode="decimal" value={recipePer} placeholder="1000" onChange={(event) => setRecipePer(event.target.value)} /></label> : null}
-              {recipeUom === "pcs" && !oneToOne ? <label className="text-sm">1 {countUom} มีกี่ชิ้น (pcs)<input className={field} inputMode="decimal" value={recipePer || "1"} onChange={(event) => setRecipePer(event.target.value)} /></label> : null}
-              {oneToOne ? <p className="text-sm text-emerald-800">✅ นับสต็อกราย{countUom} (1 {countUom} = 1 ชิ้น)</p> : null}
+              <label className="text-sm">หน่วยย่อยที่สุด<select className={field} value={baseValue} onChange={(event) => {
+                const value = event.target.value;
+                if (value === "g" || value === "ml") { setRecipeUom(value); setBaseUom(value); return; }
+                setRecipeUom("pcs");
+                setBaseUom(value);
+                if (countUom === value) setRecipePer("1");
+              }}>
+                <optgroup label="⚖️ ตวงตามน้ำหนัก / ปริมาตร">
+                  <option value="g">กรัม (g)</option>
+                  <option value="ml">มิลลิลิตร (ml)</option>
+                </optgroup>
+                <optgroup label="🔢 นับรายหน่วยย่อย (ลักษณะนาม)">
+                  {pieceUnits.map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}
+                  {baseUom && recipeUom === "pcs" && !pieceUnits.some((row) => row.uomNameTh === baseUom) ? <option value={baseUom}>{baseUom}</option> : null}
+                </optgroup>
+              </select></label>
+              <label className="text-sm">หน่วยนับสต็อกหน้าร้าน<select className={field} value={countUom} onChange={(event) => { setCountUom(event.target.value); if (recipeUom === "pcs" && event.target.value === baseUom) setRecipePer("1"); }}>{countList.map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}{countList.some((row) => row.uomNameTh === countUom) ? null : <option value={countUom}>{countUom}</option>}</select></label>
+              {sameCount ? <p className="text-sm text-emerald-800">นับสต็อกราย{baseUom}โดยตรง (1 {countUom} = 1 {baseUom})</p> : <label className="text-sm">1 {countUom || "หน่วยนับ"} มีกี่ {baseDisplay}<input className={field} inputMode="decimal" value={recipePer} placeholder="25 หรือ 1000" onChange={(event) => setRecipePer(event.target.value)} /></label>}
               <label className="text-sm">หน่วยรับซื้อ<select className={field} value={purchaseUom} onChange={(event) => setPurchaseUom(event.target.value)}>{purchaseChoices.map((row) => <option key={row.value} value={row.value}>{row.label}</option>)}{purchaseChoices.some((row) => row.value === purchaseUom) ? null : <option value={purchaseUom}>{purchaseUom}</option>}</select></label>
-              {!samePurchase ? <label className="text-sm">1 {purchaseUom} มีกี่ {countUom}<input className={field} inputMode="decimal" value={packs} placeholder="12 หรือ 20" onChange={(event) => setPacks(event.target.value)} /></label> : null}
+              {samePurchase ? <p className="text-sm text-emerald-800">ซื้อแยกเป็นราย{countUom}ตรงกับหน่วยนับสต็อก (ไม่มียกลัง)</p> : <label className="text-sm">1 {purchaseUom} มีกี่ {countUom}<input className={field} inputMode="decimal" value={packs} placeholder="20" onChange={(event) => setPacks(event.target.value)} /></label>}
             </div>
             <label className="text-sm">รูปถ่ายฉลาก/สินค้าจริง (ไม่บังคับ)<input className="text-sm" type="file" accept="image/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file); }} /></label>
             {photoUrl ? <img src={photoUrl} alt="ฉลาก" className="h-20 w-20 rounded object-cover" /> : null}

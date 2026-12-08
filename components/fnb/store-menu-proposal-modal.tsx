@@ -392,16 +392,17 @@ function FormulaBoxes({ ctx, lines, setLines, onAdd, onFill }: { ctx: Context | 
               }
               const item = items.find((row) => row.id === event.target.value);
               const bucket = bomItemBucket(item?.category || "", item?.code || "");
-              patch(index, { componentType: "RAW_ITEM", utilityCode: "", itemId: event.target.value, shortCode: item?.code || "", usageUom: item?.uom || "g", isPackaging: bucket === "pack" });
+              const unit = item?.uom === "g" || item?.uom === "ml" ? item.uom : "pcs";
+              patch(index, { componentType: "RAW_ITEM", utilityCode: "", itemId: event.target.value, shortCode: item?.code || "", usageUom: unit, isPackaging: bucket === "pack" });
             }}>
               <option value="">{line.componentType === "UTILITY" ? utilityDisplay(line.utilityCode || line.shortCode) : (line.shortCode || "เลือกวัตถุดิบชง")}</option>
               <optgroup label="💧 น้ำเปล่า / น้ำร้อน (ไม่คิดต้นทุน · ไม่ตัดสต็อก)">
                 <option value="utility:WATER">💧 WATER · น้ำเปล่า (กรอง)</option>
                 <option value="utility:HOT_WATER">♨️ HOT_WATER · น้ำร้อน</option>
               </optgroup>
-              <optgroup label="🥛 วัตถุดิบชง · นม · ไซรัป · ผลไม้ (A–Z)">{drink.map((item) => <option key={item.id} value={item.id}>{item.code} {item.name}</option>)}</optgroup>
-              <optgroup label="🍦 เนื้อไอศกรีม & โคน (A–Z)">{ice.map((item) => <option key={item.id} value={item.id}>{item.code} {item.name}</option>)}</optgroup>
-              <optgroup label="🍃 ใบชาแห้ง (เฉพาะกรณีชงตรงไม่ผ่านเบส)">{leaf.map((item) => <option key={item.id} value={item.id}>{item.code} {item.name}</option>)}</optgroup>
+              <optgroup label="🥛 วัตถุดิบชง · นม · ไซรัป · ผลไม้ (A–Z)">{drink.map((item) => <option key={item.id} value={item.id}>{item.code} {item.name}{item.uom && item.uom !== "g" && item.uom !== "ml" ? ` · 1 ${item.uom}` : ""}</option>)}</optgroup>
+              <optgroup label="🍦 เนื้อไอศกรีม & โคน (A–Z)">{ice.map((item) => <option key={item.id} value={item.id}>{item.code} {item.name}{item.uom && item.uom !== "g" && item.uom !== "ml" ? ` · 1 ${item.uom}` : ""}</option>)}</optgroup>
+              <optgroup label="🍃 ใบชาแห้ง (เฉพาะกรณีชงตรงไม่ผ่านเบส)">{leaf.map((item) => <option key={item.id} value={item.id}>{item.code} {item.name}{item.uom && item.uom !== "g" && item.uom !== "ml" ? ` · 1 ${item.uom}` : ""}</option>)}</optgroup>
             </select>
             <input className={field} inputMode="decimal" value={line.usageQty || ""} onChange={(event) => patch(index, line.componentType === "UTILITY" ? { usageQty: Number(event.target.value) || 0, usageUom: "ml" } : { usageQty: Number(event.target.value) || 0 })} />
             {line.componentType === "UTILITY" ? <span className="flex h-10 items-center text-sm">ml</span> : <select className={field} value={line.usageUom} onChange={(event) => patch(index, { usageUom: event.target.value })}>{["ml", "g", "pcs"].map((unit) => <option key={unit}>{unit}</option>)}</select>}
@@ -422,7 +423,7 @@ function FormulaBoxes({ ctx, lines, setLines, onAdd, onFill }: { ctx: Context | 
               patch(index, { itemId: event.target.value, shortCode: item?.code || "", usageUom: "pcs", isPackaging: true, componentType: "RAW_ITEM" });
             }}>
               <option value="">{line.shortCode || "เลือกบรรจุภัณฑ์"}</option>
-              {packs.map((item) => <option key={item.id} value={item.id}>{item.code} {item.name}</option>)}
+              {packs.map((item) => <option key={item.id} value={item.id}>{item.code} {item.name}{item.uom && item.uom !== "pcs" ? ` · 1 ${item.uom}` : ""}</option>)}
             </select>
             <input className={field} inputMode="decimal" value={line.usageQty || ""} onChange={(event) => patch(index, { usageQty: Number(event.target.value) || 0, usageUom: "pcs", isPackaging: true })} />
             <button type="button" className="rounded-md border text-red-700" onClick={() => remove(index)}>[×]</button>

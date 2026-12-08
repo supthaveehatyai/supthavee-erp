@@ -112,10 +112,10 @@ function snapshotOf(row: Record<string, unknown>) {
   };
 }
 
-export async function listStoreItemProposalContextAction(brand: string): Promise<FnbActionResult<{ items: { id: string; code: string; name: string; category: string; countUom: string; recipeUom: string; recipePer: number; purchaseUom: string; shelfValue: number; shelfUnit: string; schedule: string; displayGroup: string }[] }>> {
+export async function listStoreItemProposalContextAction(brand: string): Promise<FnbActionResult<{ items: { id: string; code: string; name: string; category: string; countUom: string; recipeUom: string; baseUom: string; recipePer: number; purchaseUom: string; shelfValue: number; shelfUnit: string; schedule: string; displayGroup: string }[] }>> {
   try {
     await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer"]);
-    const listed = await schemaAdmin().schema("fnb").from("items").select("id,short_code,name_th,item_category,count_uom,recipe_uom,recipe_per_count_uom,default_purchase_uom,shelf_life_value,shelf_life_unit,backroom_count_schedule,display_sub_group,brand_scope,is_active").eq("brand_scope", brand).eq("is_active", true).order("short_code", { ascending: true }).limit(800);
+    const listed = await schemaAdmin().schema("fnb").from("items").select("id,short_code,name_th,item_category,count_uom,recipe_uom,base_uom_label,recipe_per_count_uom,default_purchase_uom,shelf_life_value,shelf_life_unit,backroom_count_schedule,display_sub_group,brand_scope,is_active").eq("brand_scope", brand).eq("is_active", true).order("short_code", { ascending: true }).limit(800);
     if (listed.error) return fail({ items: [] }, listed.error, "อ่านวัตถุดิบไม่สำเร็จ");
     return result({
       items: asRows(listed.data).map((row) => ({
@@ -125,6 +125,7 @@ export async function listStoreItemProposalContextAction(brand: string): Promise
         category: text(row.item_category),
         countUom: text(row.count_uom) || "ชิ้น",
         recipeUom: text(row.recipe_uom) || "g",
+        baseUom: text(row.base_uom_label) || (text(row.recipe_uom) === "g" ? "g" : text(row.recipe_uom) === "ml" ? "ml" : "ชิ้น"),
         recipePer: num(row.recipe_per_count_uom) || 1,
         purchaseUom: text(row.default_purchase_uom) || text(row.count_uom) || "ชิ้น",
         shelfValue: num(row.shelf_life_value),
@@ -147,6 +148,7 @@ export async function submitStoreItemProposalAction(input: {
   name: string;
   category?: string;
   recipeUom?: string;
+  baseUomLabel?: string;
   countUom?: string;
   recipePer?: number;
   purchaseUom?: string;
@@ -194,7 +196,8 @@ export async function submitStoreItemProposalAction(input: {
         brand_scope: input.brand,
         item_category: category,
         name_th: name,
-        recipe_uom: input.recipeUom || "g",
+        recipe_uom: input.recipeUom === "g" || input.recipeUom === "ml" ? input.recipeUom : "pcs",
+        base_uom_label: input.recipeUom === "g" ? "g" : input.recipeUom === "ml" ? "ml" : (text(input.baseUomLabel).trim() || "ชิ้น"),
         count_uom: countUom,
         recipe_per_count_uom: recipePer,
         default_purchase_uom: purchaseUom,
@@ -250,11 +253,15 @@ export async function submitStoreItemProposalAction(input: {
       const shelf = Number(input.shelfValue);
       const hasShelf = shelf > 0;
       const shelfUnit = input.shelfUnit || before.shelf_life_unit;
+      const ledgerRecipe = input.recipeUom === "g" || input.recipeUom === "ml" ? input.recipeUom : "pcs";
       const patch: Record<string, unknown> = {
         name_th: name,
+        recipe_uom: ledgerRecipe,
+        base_uom_label: ledgerRecipe === "g" ? "g" : ledgerRecipe === "ml" ? "ml" : (text(input.baseUomLabel).trim() || "ชิ้น"),
         count_uom: input.countUom || before.count_uom,
         recipe_per_count_uom: Number(input.recipePer) || before.recipe_per_count_uom,
         default_purchase_uom: input.purchaseUom || before.default_purchase_uom,
+        recipe_per_purchase_uom: Number(input.recipePerPurchase) || (Number(input.recipePer) || before.recipe_per_count_uom),
         shelf_life_value: hasShelf ? shelf : null,
         shelf_life_unit: shelfUnit,
         shelf_life_months: hasShelf && shelfUnit === "MONTHS" ? shelf : null,

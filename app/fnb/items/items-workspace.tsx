@@ -15,7 +15,7 @@ import { commitFnbPriceExcelAction, deleteFnbItemPermanentlyAction, inspectFnbIt
 import { dateStampMode, shelfLifeLabel, shelfLifeUnit } from "@/lib/utils/fnb-expiry";
 import { itemMatches } from "@/lib/fnb/item-search";
 import { produceProfile } from "@/lib/utils/fnb-format";
-import { FNB_BACKROOM_SCHEDULE_LABEL, FNB_BACKROOM_SCHEDULES, FNB_CATEGORY_LABEL, FNB_DISPLAY_SUB_GROUPS, FNB_FRONT_GROUPS, FNB_ITEM_CATEGORIES, FNB_RECIPE_UOMS, FNB_VAT_MODES, FNB_WEEKDAY_OPTIONS, type FnbExcelPriceRow, type FnbItemRow, type FnbMasterUomRow, type FnbVendorPackRow } from "@/types/fnb";
+import { FNB_BACKROOM_SCHEDULE_LABEL, FNB_BACKROOM_SCHEDULES, FNB_CATEGORY_LABEL, FNB_DISPLAY_SUB_GROUPS, FNB_FRONT_GROUPS, FNB_ITEM_CATEGORIES, FNB_VAT_MODES, FNB_WEEKDAY_OPTIONS, type FnbExcelPriceRow, type FnbItemRow, type FnbMasterUomRow, type FnbVendorPackRow } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-2xs transition focus:border-red-600 focus:ring-2 focus:ring-red-100 focus:outline-none";
 
@@ -27,27 +27,26 @@ function qtyText(value: number) {
   return (Math.round(value * 100) / 100).toLocaleString("th-TH", { maximumFractionDigits: 2 });
 }
 
-function UomCostTranslator(props: { recipeUom: string; countUom: string; recipePerCount: string; purchaseUom: string; recipePerPurchase: string; purchasePrice: string; vatMode: string }) {
-  const recipe = props.recipeUom || "g";
+function UomCostTranslator(props: { baseUomLabel: string; countUom: string; recipePerCount: string; purchaseUom: string; packsPerPurchase: string; purchasePrice: string; vatMode: string }) {
+  const base = props.baseUomLabel.trim() || "ชิ้น";
   const count = props.countUom.trim() || "หน่วยนับสต็อก";
   const purchase = props.purchaseUom.trim() || "หน่วยซื้อใหญ่";
   const perCount = Number(props.recipePerCount) || 0;
-  const perPurchase = Number(props.recipePerPurchase) || 0;
-  const packs = perCount > 0 ? perPurchase / perCount : 0;
+  const packs = Number(props.packsPerPurchase) || 0;
+  const total = Math.round(((packs || 1) * (perCount || 1)) * 10000) / 10000;
   const price = Number(props.purchasePrice) || 0;
-  const recipeName = recipe === "g" ? "กรัม (g)" : recipe === "ml" ? "มิลลิลิตร (ml)" : "ชิ้น (pcs)";
-  const bulk = recipe === "g" && perCount >= 1000 ? `${(perCount / 1000).toFixed(2)} กก.` : recipe === "ml" && perCount >= 1000 ? `${(perCount / 1000).toFixed(2)} ลิตร` : `${qtyText(perCount)} ${recipe}`;
   const inc = props.vatMode === "INC_VAT" ? price : props.vatMode === "EXEMPT" ? price : price * 1.07;
   const ex = props.vatMode === "INC_VAT" ? price / 1.07 : price;
   const vatNote = props.vatMode === "INC_VAT" ? `รวม VAT แล้ว · ก่อน VAT = ${amount(ex)} ฿` : props.vatMode === "EXEMPT" ? "ยกเว้นภาษี/ไม่มี VAT" : `ไม่รวม VAT · รวม VAT = ${amount(inc)} ฿`;
   const eachPack = packs >= 2 ? price / packs : price;
-  const eachRecipe = perPurchase > 0 ? price / perPurchase : 0;
-  const tiny = Math.abs(eachRecipe) > 0 && Math.abs(eachRecipe) < 1 ? 4 : 2;
+  const eachBase = total > 0 ? price / total : 0;
+  const tiny = Math.abs(eachBase) > 0 && Math.abs(eachBase) < 1 ? 4 : 2;
+  const sameBuy = purchase === count && Math.abs(packs - 1) < 0.001;
   return (
     <div className="space-y-1 rounded-lg border border-sky-300 bg-sky-100 px-3 py-2 text-sm leading-6 text-sky-950">
-      {purchase === count && Math.abs(packs - 1) < 0.001 ? <p>📦 รูปแบบสั่งซื้อ: ซื้อแยกเป็นราย{count}ตรงกับหน่วยนับสต็อก (1 {purchase} = {qtyText(perCount)} {recipe} · ไม่มียกลัง)</p> : packs >= 2 ? <p>📦 หน่วยนับใหญ่: 1 {purchase} = {qtyText(packs)} {count} (คำนวณจาก {qtyText(perPurchase)} ÷ {qtyText(perCount)} · รวมปริมาณ {qtyText(perPurchase)} {recipe})</p> : <p>📦 หน่วยนับใหญ่: ยังไม่ครบอัตราลัง (ใส่ปริมาณต่อหน่วยซื้อใหญ่ให้มากกว่าหน่วยนับสต็อก)</p>}
-      <p>🛍️ หน่วยนับย่อย 1: 1 {count} = {qtyText(perCount)} {recipe} ({bulk}) | ⚖️ หน่วยย่อยสุดตัดสูตรชง: {recipeName}</p>
-      <p>💰 ราคาต้นทุนอ้างอิง: {amount(price)} บาท/{purchase} ({vatNote}) ➡️ เฉลี่ย{count}ละ {amount(eachPack)} บาท ({recipe}ละ {amount(eachRecipe, tiny)} บาท)</p>
+      {sameBuy ? <p>📦 รูปแบบสั่งซื้อ: ซื้อแยกเป็นราย{count}ตรงกับหน่วยนับสต็อก (1 {purchase} = {qtyText(perCount)} {base} · ไม่มียกลัง)</p> : <p>📦 หน่วยสั่งซื้อใหญ่: 1 {purchase} = {qtyText(packs)} {count} (รวมทั้งสิ้น {qtyText(total)} {base})</p>}
+      <p>🛍️ หน่วยนับสต็อก: 1 {count} = {qtyText(perCount)} {base} | 🔹 หน่วยย่อยที่สุด: {base}</p>
+      <p>💰 ราคาต้นทุนอ้างอิง: {amount(price)} บาท/{purchase} ({vatNote}) ➡️ เฉลี่ย{count}ละ {amount(eachPack)} บาท (เฉลี่ย{base}ละ {amount(eachBase, tiny)} บาท)</p>
     </div>
   );
 }
@@ -83,15 +82,24 @@ function shelfText(item: FnbItemRow) {
   return item.shelf_life_value > 0 ? shelfLifeLabel(item.shelf_life_value, item.shelf_life_unit) : "ไม่จำกัดอายุ";
 }
 
+function baseLabelOf(item: FnbItemRow) {
+  const stored = (item.base_uom_label || "").trim();
+  if (stored) return stored;
+  if (item.recipe_uom === "g") return "g";
+  if (item.recipe_uom === "ml") return "ml";
+  return "ชิ้น";
+}
+
 function uomLine(item: FnbItemRow) {
   const perCount = item.recipe_per_count_uom || 0;
   const perPurchase = item.recipe_per_purchase_uom || 0;
   const packs = perCount > 0 ? perPurchase / perCount : 0;
   const count = item.count_uom || "หน่วย";
   const purchase = item.default_purchase_uom || count;
+  const base = baseLabelOf(item);
   const same = purchase === count && Math.abs(packs - 1) < 0.001;
-  const buy = same ? `ซื้อราย${purchase}` : packs >= 2 ? `ซื้อเป็น ${purchase} (${qtyText(packs)} ${count})` : `ซื้อเป็น ${purchase}`;
-  return { text: `${buy} · นับเป็น ${count} (${qtyText(perCount)} ${item.recipe_uom || "pcs"})`, warn: count.trim() === "ลัง" };
+  const buy = same ? `ซื้อราย${purchase}` : packs >= 2 ? `ซื้อเป็น ${purchase} (${qtyText(packs)} ${count} · รวม ${qtyText(perPurchase)} ${base})` : `ซื้อเป็น ${purchase}`;
+  return { text: `${buy} · นับเป็น ${count} (${qtyText(perCount)} ${base})`, warn: count.trim() === "ลัง" };
 }
 
 function priceLine(item: FnbItemRow) {
@@ -385,6 +393,18 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
   }
 }
 
+function openingBase(item: FnbItemRow) {
+  if (item.recipe_uom === "g") return { recipe: "g", base: "g" };
+  if (item.recipe_uom === "ml") return { recipe: "ml", base: "ml" };
+  return { recipe: "pcs", base: (item.base_uom_label || "").trim() || "ชิ้น" };
+}
+
+function openingPacks(item: FnbItemRow) {
+  const per = item.recipe_per_count_uom || 0;
+  if (!(per > 0)) return "1";
+  return String(Number(((item.recipe_per_purchase_uom || 0) / per).toFixed(4)));
+}
+
 function ItemEditor({
   item,
   packs,
@@ -427,11 +447,14 @@ function ItemEditor({
   const [photoBaseline, setPhotoBaseline] = useState(() => shotKey(shotsFromItem(item)));
   const [lifeValue, setLifeValue] = useState(String(item.shelf_life_value > 0 ? item.shelf_life_value : item.shelf_life_months || 0));
   const [lifeUnit, setLifeUnit] = useState(shelfLifeUnit(item.shelf_life_unit));
-  const [recipeUom, setRecipeUom] = useState(item.recipe_uom || "g");
+  const opened = openingBase(item);
+  const [itemCategory, setItemCategory] = useState(item.item_category || "RAW_MATERIAL");
+  const [recipeUom, setRecipeUom] = useState(opened.recipe);
+  const [baseUomLabel, setBaseUomLabel] = useState(opened.base);
   const [countUom, setCountUom] = useState(item.count_uom || "");
   const [recipePerCount, setRecipePerCount] = useState(String(item.recipe_per_count_uom ?? 1));
   const [purchaseUom, setPurchaseUom] = useState(item.default_purchase_uom || "");
-  const [recipePerPurchase, setRecipePerPurchase] = useState(String(item.recipe_per_purchase_uom ?? 1));
+  const [packsPerPurchase, setPacksPerPurchase] = useState(openingPacks(item));
   const [purchasePrice, setPurchasePrice] = useState(String(item.reference_purchase_price ?? 0));
   const [vatMode, setVatMode] = useState(item.default_vat_mode || "EX_VAT");
   const cover = photos[0]?.previewUrl || photos[0]?.url || "";
@@ -443,11 +466,14 @@ function ItemEditor({
     setPhotoBaseline(shotKey(next));
     setLifeValue(String(item.shelf_life_value > 0 ? item.shelf_life_value : item.shelf_life_months || 0));
     setLifeUnit(shelfLifeUnit(item.shelf_life_unit));
-    setRecipeUom(item.recipe_uom || "g");
+    const nextBase = openingBase(item);
+    setItemCategory(item.item_category || "RAW_MATERIAL");
+    setRecipeUom(nextBase.recipe);
+    setBaseUomLabel(nextBase.base);
     setCountUom(item.count_uom || "");
     setRecipePerCount(String(item.recipe_per_count_uom ?? 1));
     setPurchaseUom(item.default_purchase_uom || "");
-    setRecipePerPurchase(String(item.recipe_per_purchase_uom ?? 1));
+    setPacksPerPurchase(openingPacks(item));
     setPurchasePrice(String(item.reference_purchase_price ?? 0));
     setVatMode(item.default_vat_mode || "EX_VAT");
     setAllowFront(item.allow_direct_front_receive === true);
@@ -488,6 +514,14 @@ function ItemEditor({
       setPhotos((current) => [...current, { url: uploaded.url, previewUrl: uploaded.previewUrl, caption: "" }]);
     }
   }
+  const pieceUnits = uoms.filter((row) => row.allowAsBaseUom || row.uomGroup === "PIECE_SINGLE");
+  const countUnits = [...uoms.filter((row) => row.allowAsCountUom)].sort((left, right) => Number(right.compatibleRecipeUoms.includes(recipeUom)) - Number(left.compatibleRecipeUoms.includes(recipeUom)) || left.sortOrder - right.sortOrder);
+  const baseDisplay = recipeUom === "g" ? "กรัม (g)" : recipeUom === "ml" ? "มิลลิลิตร (ml)" : (baseUomLabel || "ชิ้น");
+  const sameCount = recipeUom === "pcs" && countUom === baseUomLabel;
+  const samePurchase = purchaseUom === countUom;
+  const countFactor = sameCount ? 1 : Number(recipePerCount) || 1;
+  const packFactor = samePurchase ? 1 : Number(packsPerPurchase) || 1;
+  const computedRecipePerPurchase = Math.round((packFactor * countFactor) * 10000) / 10000;
   const tabClass = (key: EditorTab) => `rounded-full px-3 py-1 text-xs ${editorTab === key ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`;
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -533,13 +567,14 @@ function ItemEditor({
           short_code: String(form.get("short_code") ?? ""),
           external_code: String(form.get("external_code") ?? ""),
           brand_scope: brand,
-          item_category: String(form.get("item_category") ?? "RAW_MATERIAL"),
+          item_category: itemCategory,
           name_th: String(form.get("name_th") ?? ""),
-          recipe_uom: String(form.get("recipe_uom") ?? "g"),
-          count_uom: String(form.get("count_uom") ?? ""),
-          recipe_per_count_uom: Number(form.get("recipe_per_count_uom") ?? 1),
-          default_purchase_uom: String(form.get("default_purchase_uom") ?? ""),
-          recipe_per_purchase_uom: Number(form.get("recipe_per_purchase_uom") ?? 1),
+          recipe_uom: recipeUom,
+          base_uom_label: baseUomLabel,
+          count_uom: countUom,
+          recipe_per_count_uom: recipeUom === "pcs" && countUom === baseUomLabel ? 1 : Number(recipePerCount) || 1,
+          default_purchase_uom: purchaseUom,
+          recipe_per_purchase_uom: Math.round((((Number(packsPerPurchase) || 1) * (recipeUom === "pcs" && countUom === baseUomLabel ? 1 : Number(recipePerCount) || 1))) * 10000) / 10000,
           reference_purchase_price: Number(form.get("reference_purchase_price") ?? 0),
           default_vat_mode: String(form.get("default_vat_mode") ?? "EX_VAT"),
           is_front_back_checked: form.get("is_front_back_checked") === "on",
@@ -583,44 +618,68 @@ function ItemEditor({
       <label className="text-sm">รหัสคลังจีน<input className={field} name="external_code" defaultValue={item.external_code ?? ""} /></label>
       <label className="text-sm">ชื่อวัตถุดิบ<input className={field} name="name_th" defaultValue={item.name_th} required /></label>
       <p className="text-sm">แบรนด์ <strong>{brand === "CHATORN" ? "ชาทรตะโหมด" : "Lucky Cup"}</strong><input type="hidden" name="brand_scope" value={brand} /></p>
-      <label className="text-sm">หมวดวัตถุดิบ<select className={field} name="item_category" defaultValue={item.item_category ?? "RAW_MATERIAL"}>{FNB_ITEM_CATEGORIES.map((key) => <option key={key} value={key}>{FNB_CATEGORY_LABEL[key]}</option>)}</select></label>
+      <label className="text-sm">หมวดวัตถุดิบ<select className={field} name="item_category" value={itemCategory} onChange={(event) => setItemCategory(event.target.value)}>{FNB_ITEM_CATEGORIES.map((key) => <option key={key} value={key}>{FNB_CATEGORY_LABEL[key]}</option>)}</select></label>
       <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/40 p-3 md:col-span-2">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <p className="text-sm font-semibold text-sky-950">📐 โครงสร้างหน่วยนับ 3 ระดับ & ราคาต้นทุนอ้างอิง</p>
           <QuickAddUomButton isSuperAdmin={uomAdmin} onCreated={onUom} />
         </div>
-        <p className="text-xs font-semibold text-slate-600">ระดับย่อยที่ 2 (เล็กที่สุด — หน่วยตัดสูตรชง BOM)</p>
-        <label className="block text-sm">หน่วยย่อยสุดสำหรับตัดสูตรชง (Recipe UOM เช่น g, ml, pcs)
-          <select className={field} name="recipe_uom" value={recipeUom} onChange={(event) => setRecipeUom(event.target.value)}>{FNB_RECIPE_UOMS.map((uom) => <option key={uom} value={uom}>{uom === "g" ? "กรัม (g)" : uom === "ml" ? "มิลลิลิตร (ml)" : "ชิ้น (pcs)"}</option>)}</select>
-        </label>
-        <p className="text-xs font-semibold text-slate-600">ระดับย่อยที่ 1 (หน่วยนับสต็อกหน้าร้าน)</p>
+        <p className="text-xs font-semibold text-slate-600">ขั้นที่ 1 — หน่วยย่อยที่สุด</p>
+        <div className="flex flex-col">
+          <span className="mb-1.5 block truncate text-xs font-semibold text-slate-700">{itemCategory === "RAW_MATERIAL" || itemCategory === "ICE_CREAM" ? "หน่วยย่อยที่สุด (สำหรับตัดสูตรชง / คำนวณต้นทุน)" : "หน่วยย่อยที่สุดของตัวสินค้า (เช่น ใบ, ชิ้น, อัน, แผ่น, เส้น, มล.)"}</span>
+          <select className={field} value={recipeUom === "g" || recipeUom === "ml" ? recipeUom : baseUomLabel} onChange={(event) => {
+            const value = event.target.value;
+            if (value === "g" || value === "ml") { setRecipeUom(value); setBaseUomLabel(value); return; }
+            setRecipeUom("pcs");
+            setBaseUomLabel(value);
+            if (countUom === value) setRecipePerCount("1");
+          }}>
+            <optgroup label="⚖️ ตวงตามน้ำหนัก / ปริมาตร">
+              <option value="g">กรัม (g)</option>
+              <option value="ml">มิลลิลิตร (ml)</option>
+            </optgroup>
+            <optgroup label="🔢 นับรายหน่วยย่อย (ลักษณะนาม)">
+              {pieceUnits.map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}
+              {baseUomLabel && recipeUom === "pcs" && !pieceUnits.some((row) => row.uomNameTh === baseUomLabel) ? <option value={baseUomLabel}>{baseUomLabel}</option> : null}
+            </optgroup>
+          </select>
+        </div>
+        <p className="text-xs font-semibold text-slate-600">ขั้นที่ 2 — หน่วยนับสต็อกหน้าร้าน</p>
         <div className="grid items-start gap-2 md:grid-cols-2">
           <div className="flex flex-col">
             <span className="mb-1.5 block truncate text-xs font-semibold text-slate-700">หน่วยนับสต็อกย่อย (Count UOM)</span>
-            <select className={field} name="count_uom" value={countUom} onChange={(event) => setCountUom(event.target.value)}>
-              {[...uoms.filter((row) => row.allowAsCountUom)].sort((left, right) => Number(right.compatibleRecipeUoms.includes(recipeUom)) - Number(left.compatibleRecipeUoms.includes(recipeUom)) || left.sortOrder - right.sortOrder).map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}
-              {countUom && !uoms.some((row) => row.allowAsCountUom && row.uomNameTh === countUom) ? <option value={countUom}>⚠️ {countUom} (ค่าเดิม — แนะนำเปลี่ยนเป็นหน่วยย่อย เช่น แพ็ค/ห่อ/ถุง)</option> : null}
+            <select className={field} name="count_uom" value={countUom} onChange={(event) => {
+              const next = event.target.value;
+              setCountUom(next);
+              if (recipeUom === "pcs" && next === baseUomLabel) setRecipePerCount("1");
+            }}>
+              {countUnits.map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}
+              {countUom && !countUnits.some((row) => row.uomNameTh === countUom) ? <option value={countUom}>{countUom}</option> : null}
             </select>
           </div>
           <div className="flex flex-col">
-            <span className="mb-1.5 block truncate text-xs font-semibold text-slate-700">ปริมาณหน่วยสูตรต่อ 1 หน่วยนับสต็อก</span>
-            <input className={field} name="recipe_per_count_uom" type="number" step="0.0001" value={recipePerCount} onChange={(event) => setRecipePerCount(event.target.value)} />
-            <span className="mt-1 block text-[11px] text-slate-500">เช่น 1 ถุง = 1,000 g หรือ 1 ขวด = 1,000 ml</span>
+            <span className="mb-1.5 block truncate text-xs font-semibold text-slate-700">{sameCount ? `นับสต็อกราย${baseUomLabel}` : `1 ${countUom || "หน่วยนับ"} มีกี่ ${baseDisplay}`}</span>
+            <input className={sameCount ? `${field} bg-slate-100 text-slate-500` : field} name="recipe_per_count_uom" type="number" step="0.0001" readOnly={sameCount} value={sameCount ? "1" : recipePerCount} onChange={(event) => setRecipePerCount(event.target.value)} />
+            <span className="mt-1 block text-[11px] text-slate-500">{sameCount ? `นับสต็อกราย${baseUomLabel}โดยตรง (1 ${countUom} = 1 ${baseUomLabel})` : `กรอกจำนวน${baseDisplay}ใน 1 ${countUom || "หน่วยนับ"}`}</span>
           </div>
         </div>
-        <p className="text-xs font-semibold text-slate-600">ระดับหน่วยใหญ่ (หน่วยสั่งซื้อยกลัง/แพ็คใหญ่)</p>
+        <p className="text-xs font-semibold text-slate-600">ขั้นที่ 3 — หน่วยสั่งซื้อใหญ่</p>
         <div className="grid items-start gap-2 md:grid-cols-2">
           <div className="flex flex-col">
             <span className="mb-1.5 block truncate text-xs font-semibold text-slate-700">หน่วยสั่งซื้อใหญ่ (Purchase UOM)</span>
-            <select className={field} name="default_purchase_uom" value={purchaseUom} onChange={(event) => setPurchaseUom(event.target.value)}>
+            <select className={field} name="default_purchase_uom" value={purchaseUom} onChange={(event) => {
+              const next = event.target.value;
+              setPurchaseUom(next);
+              if (next === countUom) setPacksPerPurchase("1");
+            }}>
               {uoms.filter((row) => row.allowAsPurchaseUom).map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}
               {purchaseUom && !uoms.some((row) => row.allowAsPurchaseUom && row.uomNameTh === purchaseUom) ? <option value={purchaseUom}>{purchaseUom}</option> : null}
             </select>
           </div>
           <div className="flex flex-col">
-            <span className="mb-1.5 block truncate text-xs font-semibold text-slate-700">ปริมาณหน่วยสูตรรวมต่อ 1 หน่วยซื้อใหญ่</span>
-            <input className={field} name="recipe_per_purchase_uom" type="number" step="0.0001" value={recipePerPurchase} onChange={(event) => setRecipePerPurchase(event.target.value)} />
-            <span className="mt-1 block text-[11px] text-slate-500">เช่น 1 ลังมี 20 ถุง = 20,000 g</span>
+            <span className="mb-1.5 block truncate text-xs font-semibold text-slate-700">{samePurchase ? `ซื้อราย${countUom}` : `1 ${purchaseUom || "ลัง"} มีกี่ ${countUom || "หน่วยนับ"}`}</span>
+            <input className={samePurchase ? `${field} bg-slate-100 text-slate-500` : field} type="number" step="0.0001" readOnly={samePurchase} value={samePurchase ? "1" : packsPerPurchase} onChange={(event) => setPacksPerPurchase(event.target.value)} />
+            <span className="mt-1 block text-[11px] text-slate-500">{samePurchase ? `ซื้อแยกเป็นราย${countUom}ตรงกับหน่วยนับสต็อก (ไม่มียกลัง)` : `= รวม ${qtyText(computedRecipePerPurchase)} ${baseUomLabel} ต่อ 1 ${purchaseUom || "ลัง"}`}</span>
           </div>
         </div>
         <p className="text-xs font-semibold text-slate-600">ราคาต้นทุนอ้างอิง</p>
@@ -638,7 +697,7 @@ function ItemEditor({
             </select>
           </div>
         </div>
-        <UomCostTranslator recipeUom={recipeUom} countUom={countUom} recipePerCount={recipePerCount} purchaseUom={purchaseUom} recipePerPurchase={recipePerPurchase} purchasePrice={purchasePrice} vatMode={vatMode} />
+        <UomCostTranslator baseUomLabel={baseUomLabel} countUom={countUom} recipePerCount={sameCount ? "1" : recipePerCount} purchaseUom={purchaseUom} packsPerPurchase={samePurchase ? "1" : packsPerPurchase} purchasePrice={purchasePrice} vatMode={vatMode} />
       </div>
       <div
         className="space-y-2 rounded-lg border border-dashed p-3 md:col-span-2"
