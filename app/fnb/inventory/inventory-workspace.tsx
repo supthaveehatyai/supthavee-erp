@@ -19,7 +19,7 @@ import { listBranchZonesAction } from "@/lib/actions/fnb-store-day";
 import { branchForBrand } from "@/lib/fnb/brand-branch";
 import { hidesOpenPackWeight, openPackNetQty } from "@/lib/utils/fnb-expiry";
 import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
-import { cartonParts, wholeCount, zoneStockText } from "@/lib/utils/fnb-stock-pack";
+import { cartonParts, wholeCount, zoneDiscreteStockText, zoneStockText } from "@/lib/utils/fnb-stock-pack";
 import { formatFnbDateTH, formatFnbQty, formatShortDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
 import { FNB_OVERVIEW_CATEGORIES, inventorySections } from "@/lib/utils/fnb-inventory-groups";
 import { locationShortLabel } from "@/lib/utils/fnb-location-label";
@@ -639,10 +639,9 @@ function ExecutiveOverview(props: {
                                         const place = resolveZoneLabel(zone, locations, props.zones);
                                         const amount = countedAmountText(zone, row);
                                         const who = zone.countedBy || "—";
-                                        const uom = zone.countUom || row.count_uom;
                                         if (zone.countStage === "OPENING") return <span key={zone.zoneCountId || `${zone.locationCode}-${zone.countStage}`} className="block text-[11px] text-slate-400">☀️ เช็กเปิดร้าน · {place}: {amount} ({who})</span>;
                                         if (zone.auditStatus === "PASSED") return <span key={zone.zoneCountId || `${zone.locationCode}-${zone.countStage}`} className="block text-[11px] text-slate-600">📋 นับวันนี้ · {place}: {amount} ({who}) · 🛡️ ตรวจผ่านโดย {zone.auditedBy}</span>;
-                                        if (zone.needsAudit) return <span key={zone.zoneCountId || `${zone.locationCode}-${zone.countStage}`} className="block text-[11px] font-semibold text-amber-800">📋 นับวันนี้ · {place}: {amount} ({who}) · ⏳ รอสุ่มตรวจ (ระบบ {wholeCount(zone.systemBefore)} → นับ {wholeCount(zone.total)} · ต่าง {zone.variance > 0 ? "+" : ""}{wholeCount(zone.variance)} {uom})</span>;
+                                        if (zone.needsAudit) return <span key={zone.zoneCountId || `${zone.locationCode}-${zone.countStage}`} className="block text-[11px] font-semibold text-amber-800">📋 นับวันนี้ · {place}: {amount} ({who}) · ⏳ รอสุ่มตรวจ (ระบบ {auditFigure(zone.systemBefore, row)} → นับ {auditFigure(zone.total, row)} · ต่าง {auditFigure(zone.variance, row, true)})</span>;
                                         return <span key={zone.zoneCountId || `${zone.locationCode}-${zone.countStage}`} className="block text-[11px] text-slate-500">📋 นับวันนี้ · {place}: {amount} ({who} · ตรงยอดระบบ)</span>;
                                       })}
                                     </span>
@@ -652,16 +651,15 @@ function ExecutiveOverview(props: {
                                   <div className="flex flex-wrap gap-1">
                                     {locations.map((zone) => {
                                       const amount = row.by_location_count_qty[zone.location_code] ?? 0;
-                                      const whole = wholeCount(amount);
-                                      const tone = whole < 0 ? "border border-red-200 bg-red-50 font-semibold text-red-700" : whole > 0 ? "border border-emerald-200 bg-emerald-50 font-semibold text-emerald-800" : "bg-slate-50 text-slate-400";
-                                      return <span key={zone.location_code} title={zone.location_name_th} className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs tabular-nums ${tone}`}>{zone.short_label} {zoneStockText(amount, row.packs_per_carton, row.carton_uom_label)}</span>;
+                                      const tone = zoneQtyTone(amount, row);
+                                      return <span key={zone.location_code} title={zone.location_name_th} className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs tabular-nums ${tone}`}>{zone.short_label} {stockAmountText(amount, row)}</span>;
                                     })}
                                   </div>
                                 </td>
                                 <td className={`px-3 py-2.5 text-right text-sm font-semibold tabular-nums ${row.total_count_qty < 0 ? "text-red-600" : "text-slate-900"}`}>
-                                  <span className="block">{wholeCount(row.total_count_qty)} {row.count_uom}</span>
-                                  {cartonParts(row.total_count_qty, row.packs_per_carton) ? <span className="block text-[11px] font-normal text-slate-500">= {cartonParts(row.total_count_qty, row.packs_per_carton)?.cartons} {row.carton_uom_label || "ลัง"} + {cartonParts(row.total_count_qty, row.packs_per_carton)?.loose} {row.count_uom}</span> : null}
-                                  {row.open_remainder_recipe_qty > 0 ? <span className="block text-[11px] font-normal text-sky-700">+ เปิดใช้หน้าบาร์ {Math.round(row.open_remainder_recipe_qty)} {row.recipe_uom}</span> : null}
+                                  <span className="block">{balanceText(row)}</span>
+                                  {row.recipe_uom === "pcs" && row.recipe_per_count_uom > 1 ? null : cartonParts(row.total_count_qty, row.packs_per_carton) ? <span className="block text-[11px] font-normal text-slate-500">= {cartonParts(row.total_count_qty, row.packs_per_carton)?.cartons} {row.carton_uom_label || "ลัง"} + {cartonParts(row.total_count_qty, row.packs_per_carton)?.loose} {row.count_uom}</span> : null}
+                                  {row.open_remainder_recipe_qty > 0 ? <span className="block text-[11px] font-normal text-sky-700">{row.recipe_uom === "pcs" ? `+ เศษ ${Math.round(row.open_remainder_recipe_qty)} ${row.base_uom_label || "ชิ้น"}` : `+ เปิดใช้หน้าบาร์ ${Math.round(row.open_remainder_recipe_qty)} ${row.recipe_uom}`}</span> : null}
                                 </td>
                                 {props.showCost ? <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">฿{(row.unit_cost_per_count_uom ?? 0).toFixed(2)}{row.is_reference_cost_fallback ? <span className="block text-[10px] font-normal text-slate-400">อ้างอิง</span> : null}</td> : null}
                                 {props.showCost ? <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900">฿{(row.total_stock_value_thb ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td> : null}
@@ -720,13 +718,38 @@ function resolveZoneLabel(zone: { locationCode?: string; zoneCode: string }, loc
   return "จุดจัดเก็บ";
 }
 
-function countedAmountText(zone: { cartons: number; loose: number; total: number; openG: number; countUom?: string }, row: { count_uom: string; carton_uom_label?: string }) {
+function stockAmountText(qty: number, row: { recipe_uom: string; recipe_per_count_uom: number; count_uom: string; base_uom_label?: string | null; packs_per_carton: number; carton_uom_label: string }) {
+  return zoneDiscreteStockText(qty, row) || zoneStockText(qty, row.packs_per_carton, row.carton_uom_label);
+}
+
+function auditFigure(qty: number, row: FnbExecutiveInventoryItem, withSign = false) {
+  const discrete = zoneDiscreteStockText(qty, row);
+  if (discrete) return withSign && qty > 0 && !discrete.startsWith("-") ? `+${discrete}` : discrete;
+  const whole = wholeCount(qty);
+  const signed = withSign && whole > 0 ? `+${whole}` : String(whole);
+  return withSign ? `${signed} ${row.count_uom}` : signed;
+}
+
+function zoneQtyTone(qty: number, row: { recipe_uom: string; recipe_per_count_uom: number }) {
+  const sub = row.recipe_uom === "pcs" && row.recipe_per_count_uom > 1 ? Math.round(qty * row.recipe_per_count_uom) : wholeCount(qty);
+  if (sub < 0) return "border border-red-200 bg-red-50 font-semibold text-red-700";
+  if (sub > 0) return "border border-emerald-200 bg-emerald-50 font-semibold text-emerald-800";
+  return "bg-slate-50 text-slate-400";
+}
+
+function balanceText(row: FnbExecutiveInventoryItem) {
+  const discrete = row.recipe_uom === "pcs" && row.recipe_per_count_uom > 1 ? zoneDiscreteStockText(row.total_count_qty, row) : null;
+  return discrete || `${wholeCount(row.total_count_qty)} ${row.count_uom}`;
+}
+
+function countedAmountText(zone: { cartons: number; loose: number; total: number; openG: number; countUom?: string }, row: FnbExecutiveInventoryItem) {
   const uom = zone.countUom || row.count_uom;
+  const loose = zone.cartons > 0 ? null : zoneDiscreteStockText(zone.total, row);
   const packs = zone.cartons > 0
     ? zone.loose > 0
-      ? `${zone.cartons} ${row.carton_uom_label || "ลัง"} + ${zone.loose} ${uom} (= ${wholeCount(zone.total)} ${uom})`
-      : `${zone.cartons} ${row.carton_uom_label || "ลัง"} (= ${wholeCount(zone.total)} ${uom})`
-    : `${wholeCount(zone.total)} ${uom}`;
+      ? `${zone.cartons} ${row.carton_uom_label || "ลัง"} + ${zone.loose} ${uom} (= ${stockAmountText(zone.total, row)})`
+      : `${zone.cartons} ${row.carton_uom_label || "ลัง"} (= ${stockAmountText(zone.total, row)})`
+    : loose || `${wholeCount(zone.total)} ${uom}`;
   return zone.openG > 0 ? `${packs} + เปิดค้าง ${Math.round(zone.openG)} g` : packs;
 }
 
@@ -764,7 +787,7 @@ function AuditModal(props: {
           return (
           <div key={zone.zoneCountId || `${zone.locationCode}-${zone.countStage}`} className="space-y-2 rounded-lg border p-3 text-sm">
             <p className="font-semibold">{place}</p>
-            {zone.countStage === "OPENING" ? <p>ยอดเช็กตู้โชว์ตอนเปิดร้าน: {wholeCount(zone.total)} {uom}</p> : <p>ยอดระบบก่อนนับ {wholeCount(zone.systemBefore)} {uom} → พนักงานนับ {wholeCount(zone.total)} {uom}{zone.auditedBy ? ` · 🛡️ ตรวจผ่านโดย ${zone.auditedBy}` : ""}</p>}
+            {zone.countStage === "OPENING" ? <p>ยอดเช็กตู้โชว์ตอนเปิดร้าน: {props.item ? stockAmountText(zone.total, props.item) : `${wholeCount(zone.total)} ${uom}`}</p> : <p>ยอดระบบก่อนนับ {props.item ? stockAmountText(zone.systemBefore, props.item) : `${wholeCount(zone.systemBefore)} ${uom}`} → พนักงานนับ {props.item ? stockAmountText(zone.total, props.item) : `${wholeCount(zone.total)} ${uom}`}{zone.auditedBy ? ` · 🛡️ ตรวจผ่านโดย ${zone.auditedBy}` : ""}</p>}
             <input className="h-10 w-full rounded-md border px-2" placeholder="ยอดผู้จัดการนับซ้ำจริง" value={qty[zone.zoneCountId] ?? ""} onChange={(event) => setQty((current) => ({ ...current, [zone.zoneCountId]: event.target.value }))} />
             <div className="flex flex-wrap gap-2">
               <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-white" disabled={busy || !zone.zoneCountId} onClick={() => { void save(zone.zoneCountId, false); }}>✅ ยืนยันตรงจริง</button>

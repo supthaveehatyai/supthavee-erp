@@ -526,6 +526,7 @@ export type FnbExecutiveInventoryItem = {
   image_captions: string[];
   recipe_uom: string;
   count_uom: string;
+  base_uom_label?: string;
   recipe_per_count_uom: number;
   reorder_point_count_qty: number;
   total_recipe_qty: number;

@@ -13,6 +13,9 @@ export function UomLadderModal(props: {
   countUom: string;
   recipeUom: string;
   recipePer: number;
+  baseUomLabel?: string;
+  packsPerCarton?: number;
+  cartonUomLabel?: string;
   locked: boolean;
   admin: boolean;
   quick?: boolean;
@@ -21,7 +24,8 @@ export function UomLadderModal(props: {
   onSaved: () => void;
 }) {
   const suggestPack = /CROISSANT|PUFF|PIE|ครัวซอง|พัฟ|พาย/i.test(`${props.code} ${props.name}`);
-  const [rows, setRows] = useState(props.quick && suggestPack ? [{ name: "แพ็ค", qty: "4" }] : [{ name: "กล่อง", qty: "12" }, { name: "ลัง", qty: "" }]);
+  const masterCarton = (props.packsPerCarton ?? 0) >= 2;
+  const [rows, setRows] = useState(props.quick && suggestPack ? [{ name: "แพ็ค", qty: "4" }] : masterCarton ? [{ name: props.cartonUomLabel || "ลัง", qty: String(props.packsPerCarton) }] : [{ name: "กล่อง", qty: "12" }, { name: "ลัง", qty: "" }]);
   const [reason, setReason] = useState(props.quick ? "พนักงานกำหนดหน่วยนับหลังร้านครั้งแรก" : "");
   const [confirmed, setConfirmed] = useState(props.quick === true);
   const [busy, setBusy] = useState(false);
@@ -50,7 +54,7 @@ export function UomLadderModal(props: {
         });
       }}>
         <h2 className="font-semibold">{props.quick ? "กำหนดหน่วยแพ็ค/กล่องหลังร้าน" : "ตั้งค่าอัตราแปลงหน่วยนับ (UOM Conversion)"}: {props.code} · {props.name}</h2>
-        <p className="text-sm">หน่วยย่อยสุด {props.countUom} · หน่วยสูตร {props.recipeUom} · 1 {props.countUom} = {props.recipePer.toLocaleString()} {props.recipeUom}</p>
+        <p className="text-sm">หน่วยนับสต็อกหลัก: {props.countUom}{props.baseUomLabel && props.recipePer > 1 ? ` (1 ${props.countUom} = ${props.recipePer.toLocaleString()} ${props.baseUomLabel} — เลือกนับแยกเป็น '${props.baseUomLabel}' ได้ในช่องเลือกหน่วย)` : ` · หน่วยสูตร ${props.recipeUom} · 1 ${props.countUom} = ${props.recipePer.toLocaleString()} ${props.recipeUom}`}</p>
         {readOnly ? <p className="rounded-md bg-slate-100 px-2 py-1 text-sm">🔒 ล็อกหน่วยนับมาตรฐานแล้ว ดูอัตราได้อย่างเดียว</p> : null}
         {rows.map((row, index) => (
           <div key={index} className="flex gap-2 text-sm">

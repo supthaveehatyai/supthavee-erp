@@ -18,6 +18,24 @@ export function zoneStockText(qty: number, packsPerCarton: number, cartonLabel: 
   return parts ? `${whole} (${parts.cartons} ${carton})` : String(whole);
 }
 
+export function zoneDiscreteStockText(qty: number, row: { recipe_uom: string; recipe_per_count_uom: number; count_uom: string; base_uom_label?: string | null; packs_per_carton: number; carton_uom_label: string }): string | null {
+  const per = Number(row.recipe_per_count_uom) || 0;
+  if (row.recipe_uom !== "pcs" || per <= 1) return null;
+  if (!Number.isFinite(qty)) return "0";
+  const totalSub = Math.round(qty * per);
+  const base = row.base_uom_label || "ชิ้น";
+  const count = row.count_uom || "ชิ้น";
+  if (totalSub === 0) return "0";
+  const negative = totalSub < 0;
+  const abs = Math.abs(totalSub);
+  const sign = negative ? "-" : "";
+  if (abs < per) return `${sign}${abs} ${base}`;
+  const packs = Math.trunc(abs / per);
+  const rem = abs % per;
+  if (rem === 0) return zoneStockText(negative ? -packs : packs, row.packs_per_carton, row.carton_uom_label);
+  return `${sign}${packs} ${count} + ${rem} ${base}`;
+}
+
 export function daysUntilBangkok(iso: string): number | null {
   const match = iso.match(/(\d{4})-(\d{2})-(\d{2})/);
   if (!match) return null;

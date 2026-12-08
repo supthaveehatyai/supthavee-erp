@@ -12,7 +12,8 @@ import { listZoneCountDeskAction, saveZoneItemCountAction, setItemCoverFromUploa
 import { FNB_OVERVIEW_CATEGORIES } from "@/lib/utils/fnb-inventory-groups";
 
 type Desk = Awaited<ReturnType<typeof listZoneCountDeskAction>>["data"];
-type Line = { qty: string; label: string; multiplier: number };
+type Line = { qty: string; label: string; multiplier: number; isBaseUnit?: boolean; shortLabel?: string };
+type UnitChoice = { label: string; shortLabel: string; multiplier: number; isBaseUnit: boolean };
 
 const pastel = ["bg-rose-100 text-rose-800", "bg-amber-100 text-amber-800", "bg-emerald-100 text-emerald-800", "bg-sky-100 text-sky-800", "bg-violet-100 text-violet-800"];
 
@@ -77,23 +78,71 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
   const savedInZone = desk.saved.filter((row) => row.zone === zone);
   function cellKey(itemId: string) { return `${zone}:${itemId}`; }
   function savedRecord(itemId: string) { return savedInZone.find((row) => row.itemId === itemId); }
-  function rowsOf(itemId: string, countUom: string): Line[] {
-    const cached = lines[cellKey(itemId)];
+  function unitsOf(item: Desk["items"][number]): UnitChoice[] {
+    const list: UnitChoice[] = [{ label: item.countUom, shortLabel: item.countUom, multiplier: 1, isBaseUnit: false }];
+    const legacyCarton = item.recipePer > 500 && item.countUom === "ลัง";
+    if (item.recipeUom === "pcs" && !item.catchWeight && item.recipePer > 1 && item.baseUomLabel && item.baseUomLabel !== item.countUom && !legacyCarton) {
+      list.push({
+        label: `${item.baseUomLabel} (เศษแยก · ${item.recipePer} ${item.baseUomLabel}/${item.countUom})`,
+        shortLabel: item.baseUomLabel,
+        multiplier: 1 / item.recipePer,
+        isBaseUnit: true,
+      });
+    }
+    const conversions = desk.conversions.filter((row) => row.itemId === item.id);
+    if (item.packsPerCarton >= 2 && !conversions.some((row) => Math.abs(row.multiplier - item.packsPerCarton) < 0.001)) {
+      const carton = item.cartonUomLabel || "ลัง";
+      list.push({ label: `${carton} (${item.packsPerCarton} ${item.countUom})`, shortLabel: carton, multiplier: item.packsPerCarton, isBaseUnit: false });
+    }
+    for (const row of conversions) {
+      list.push({ label: row.label, shortLabel: row.shortName || row.label.split("(")[0]?.trim() || row.label, multiplier: row.multiplier, isBaseUnit: row.multiplier > 0 && row.multiplier < 1 });
+    }
+    return list.filter((unit, index, all) => all.findIndex((row) => row.label === unit.label) === index);
+  }
+  function adoptLine(row: { qty: string | number; label: string; multiplier: number; isBaseUnit?: boolean }, units: UnitChoice[], countUom: string): Line {
+    const base = row.isBaseUnit === true || (Number(row.multiplier) > 0 && Number(row.multiplier) < 1);
+    const match = base
+      ? units.find((unit) => unit.isBaseUnit)
+      : units.find((unit) => unit.label === row.label) || units.find((unit) => !unit.isBaseUnit && Math.abs(unit.multiplier - (Number(row.multiplier) || 1)) < 0.001);
+    const unit = match || { label: row.label || countUom, shortLabel: (row.label || countUom).split("(")[0]?.trim() || countUom, multiplier: Number(row.multiplier) || 1, isBaseUnit: base };
+    return { qty: row.qty ? String(row.qty) : "", label: unit.label, shortLabel: unit.shortLabel, multiplier: unit.multiplier, isBaseUnit: unit.isBaseUnit };
+  }
+  function rowsOf(item: Desk["items"][number]): Line[] {
+    const cached = lines[cellKey(item.id)];
     if (cached) return cached;
-    const recorded = savedRecord(itemId);
-    if (recorded && recorded.rows.length > 0) return recorded.rows.map((row) => ({ qty: row.qty ? String(row.qty) : "", label: row.label || countUom, multiplier: row.multiplier || 1 }));
-    const raw = typeof window === "undefined" ? "" : window.localStorage.getItem(draftKey(props.branch, props.workDate, zone, itemId)) || "";
+    const units = unitsOf(item);
+    const recorded = savedRecord(item.id);
+    if (recorded && recorded.rows.length > 0) return recorded.rows.map((row) => adoptLine(row, units, item.countUom));
+    const raw = typeof window === "undefined" ? "" : window.localStorage.getItem(draftKey(props.branch, props.workDate, zone, item.id)) || "";
     if (raw) {
-      try { return JSON.parse(raw) as Line[]; } catch { /* fresh row */ }
+      try { return (JSON.parse(raw) as Line[]).map((row) => adoptLine(row, units, item.countUom)); } catch { /* fresh row */ }
     }
-    const units = desk.conversions.filter((row) => row.itemId === itemId);
     const front = zone === "ZONE_1_BAR_DISPLAY" || currentZone?.allowOpen === true;
-    if (front) {
-      const zoned = units.find((row) => row.zones.includes("ZONE_1_BAR_DISPLAY"));
-      return [{ qty: "", label: zoned?.label || countUom, multiplier: zoned?.multiplier || 1 }];
+    if (front) return [{ qty: "", label: item.countUom, shortLabel: item.countUom, multiplier: 1, isBaseUnit: false }];
+    const conversions = desk.conversions.filter((row) => row.itemId === item.id);
+    const pack = conversions.find((row) => row.zones.includes(zone)) || conversions[0];
+    const match = pack ? units.find((unit) => unit.label === pack.label) || units.find((unit) => !unit.isBaseUnit && Math.abs(unit.multiplier - pack.multiplier) < 0.001) : undefined;
+    if (match) return [{ qty: "", label: match.label, shortLabel: match.shortLabel, multiplier: match.multiplier, isBaseUnit: match.isBaseUnit }];
+    return [{ qty: "", label: item.countUom, shortLabel: item.countUom, multiplier: 1, isBaseUnit: false }];
+  }
+  function countBar(item: Desk["items"][number], entry: Line[]): string {
+    const active = entry.filter((row) => Number(row.qty) > 0);
+    const discrete = item.recipeUom === "pcs" && !item.catchWeight && item.recipePer > 1 && Boolean(item.baseUomLabel);
+    const nameOf = (row: Line) => row.isBaseUnit ? item.baseUomLabel : (row.shortLabel || row.label.split("(")[0]?.trim() || item.countUom);
+    if (!discrete) {
+      const total = entry.reduce((sum, row) => sum + (Number(row.qty) || 0) * row.multiplier, 0);
+      const shown = active.map((row) => `${row.qty} ${nameOf(row)}`).join(" + ") || "0";
+      const clean = Math.abs(total - Math.round(total)) < 0.0001 ? String(Math.round(total)) : String(Math.round(total * 100) / 100);
+      return `${shown} = ${clean} ${item.countUom}`;
     }
-    const pack = units.find((row) => row.zones.includes(zone)) || units[0];
-    return [{ qty: "", label: pack?.label || countUom, multiplier: pack?.multiplier || 1 }];
+    const exact = Math.round(entry.reduce((sum, row) => sum + (Number(row.qty) || 0) * (row.isBaseUnit ? 1 : row.multiplier * item.recipePer), 0));
+    if (exact <= 0) return "0";
+    const packs = Math.trunc(exact / item.recipePer);
+    const rem = exact - packs * item.recipePer;
+    if (packs === 0) return `${rem} ${item.baseUomLabel} (จาก${item.countUom}ละ ${item.recipePer} ${item.baseUomLabel})`;
+    const shown = active.map((row) => `${Number.isInteger(Number(row.qty)) ? String(Number(row.qty)) : row.qty} ${nameOf(row)}`).join(" + ");
+    if (rem === 0) return shown;
+    return `${shown} (รวม ${exact} ${item.baseUomLabel})`;
   }
   function openOf(itemId: string): string {
     const key = cellKey(itemId);
@@ -117,6 +166,7 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
   }
   const visible = useMemo(() => desk.items.filter((item) => `${item.code} ${item.name}`.toLowerCase().includes(query.trim().toLowerCase())).sort((left, right) => left.walk - right.walk || left.name.localeCompare(right.name, "th")), [desk.items, query]);
   function needsPack(item: Desk["items"][number]): boolean {
+    if (item.packsPerCarton >= 2) return false;
     const back = zone === "ZONE_2_BACKROOM" || zone === "ZONE_3_FLOOR2_WAREHOUSE";
     if (!back || item.locked) return false;
     const none = desk.conversions.every((row) => row.itemId !== item.id);
@@ -134,7 +184,7 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
       countDate: props.workDate,
       zoneCode: zone,
       itemId,
-      rows: rowsOf(itemId, item.countUom).map((row) => ({ qty: Number(row.qty) || 0, label: row.label, multiplier: row.multiplier })),
+      rows: rowsOf(item).map((row) => ({ qty: Number(row.qty) || 0, label: row.shortLabel || row.label.split("(")[0]?.trim() || row.label, multiplier: row.multiplier, isBaseUnit: row.isBaseUnit === true })),
       openWeight: currentZone?.allowOpen && item.category === "RAW_MATERIAL" && (item.recipeUom === "g" || item.recipeUom === "ml") && !item.catchWeight ? Number(openOf(itemId)) || 0 : 0,
       lotPacks: lotsOf(itemId).reduce((sum, lot) => sum + (Number(lot.qty) || 0), 0),
       lots: lotsOf(itemId).map((lot) => ({ entry_mode: lot.entry_mode, mfg_date: lot.mfg_date, shelf_life_value: lot.shelf_life_value, shelf_life_unit: lot.shelf_life_unit, expiry_date: resolvedExpiry(lot) || "", qty: lot.qty })),
@@ -190,8 +240,8 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
               <span>{group.label}</span><span>บันทึกแล้ว {done}/{rows.length}</span>
             </button>
             {opened ? rows.map((item) => {
-              const units = [{ label: item.countUom, multiplier: 1 }, ...desk.conversions.filter((row) => row.itemId === item.id).map((row) => ({ label: row.label, multiplier: row.multiplier }))].filter((unit, index, list) => list.findIndex((row) => row.label === unit.label) === index);
-              const entry = rowsOf(item.id, item.countUom);
+              const units = unitsOf(item);
+              const entry = rowsOf(item);
               const total = entry.reduce((sum, row) => sum + (Number(row.qty) || 0) * row.multiplier, 0);
               const clock = savedAt[`${zone}:${item.id}`] || (savedInZone.find((row) => row.itemId === item.id)?.at ? new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" }).format(new Date(savedInZone.find((row) => row.itemId === item.id)?.at || "")) : "");
               const lotQty = lotsOf(item.id).reduce((sum, lot) => sum + (Number(lot.qty) || 0), 0);
@@ -214,17 +264,25 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
                       <input className="h-10 w-20 rounded-md border px-2 text-base" type="text" inputMode="decimal" value={line.qty} onFocus={() => { if (needsPack(item) && !skippedUom[item.id]) openPack(item.id, true); }} onChange={(event) => setRows(item.id, entry.map((row, rowIndex) => rowIndex === index ? { ...row, qty: event.target.value } : row))} />
                       <select className="h-10 rounded-md border px-2" value={line.label} onChange={(event) => {
                         const unit = units.find((row) => row.label === event.target.value) || units[0];
-                        setRows(item.id, entry.map((row, rowIndex) => rowIndex === index ? { ...row, label: unit.label, multiplier: unit.multiplier } : row));
+                        setRows(item.id, entry.map((row, rowIndex) => rowIndex === index ? { ...row, label: unit.label, shortLabel: unit.shortLabel, multiplier: unit.multiplier, isBaseUnit: unit.isBaseUnit } : row));
                       }}>{units.map((unit) => <option key={unit.label}>{unit.label}</option>)}</select>
                     </div>
                   ))}
-                  <button type="button" className="text-sm text-[var(--fnb-brand)]" onClick={() => setRows(item.id, [...entry, { qty: "", label: item.countUom, multiplier: 1 }])}>+ เพิ่มหน่วยย่อย</button>
+                  <button type="button" className="text-sm text-[var(--fnb-brand)]" onClick={() => {
+                    const base = units.find((unit) => unit.isBaseUnit);
+                    const first = entry[0];
+                    const firstIsCount = Boolean(first) && first.isBaseUnit !== true && Math.abs(first.multiplier - 1) < 0.001 && (first.shortLabel || first.label) === item.countUom;
+                    const next: Line = firstIsCount && base
+                      ? { qty: "", label: base.label, shortLabel: base.shortLabel, multiplier: base.multiplier, isBaseUnit: true }
+                      : { qty: "", label: item.countUom, shortLabel: item.countUom, multiplier: 1, isBaseUnit: false };
+                    setRows(item.id, [...entry, next]);
+                  }}>+ เพิ่มหน่วยย่อย</button>
                   {showOpen ? <label className="block text-xs">น้ำหนักแพ็คเปิดค้าง (g/ml)<input className="mt-1 h-10 w-28 rounded-md border px-2 text-base" type="text" inputMode="decimal" value={openOf(item.id)} onChange={(event) => { setOpenG((current) => ({ ...current, [cellKey(item.id)]: event.target.value })); window.localStorage.setItem(openKey(props.branch, props.workDate, zone, item.id), event.target.value); }} /></label> : null}
-                  <p className="rounded-md bg-sky-50 px-2 py-1 text-sm text-sky-950">รวมยอดในคลังนี้: {entry.filter((row) => Number(row.qty) > 0).map((row) => `${row.qty} ${row.label}`).join(" + ") || "0"} = {total} {item.countUom}</p>
+                  <p className="rounded-md bg-sky-50 px-2 py-1 text-sm text-sky-950">รวมยอดในคลังนี้: {countBar(item, entry)}</p>
                   {desk.todayMoves.some((move) => move.itemCode === item.code) || pulled[`${zone}:${item.id}`] ? <p className="rounded-md bg-emerald-50 px-2 py-1 text-sm text-emerald-900">📦 อัปเดตยอดย้ายคลังทั้งต้นทางและปลายทางแล้ว</p> : null}
-                  <button type="button" className="text-xs underline" onClick={() => setLotOpen((current) => ({ ...current, [cellKey(item.id)]: !current[cellKey(item.id)] }))}>{lotOpen[cellKey(item.id)] ? "หุบวันหมดอายุ" : "📅 กางระบุวันผลิตจีน (MFD) / วันหมดอายุ (EXP)"}</button>
-                  {lotOpen[cellKey(item.id)] ? <MfdExpiryLotEditor lots={lotsOf(item.id).length ? lotsOf(item.id) : [emptyExpiryLot()]} countUom={item.countUom} expectedQty={["MERCHANDISE", "EQUIPMENT_CAPEX", "CLEANING_SUPPLY"].includes(item.category) ? undefined : total} onChange={(next) => { setLots((current) => ({ ...current, [cellKey(item.id)]: next })); window.localStorage.setItem(lotsKey(props.branch, props.workDate, zone, item.id), JSON.stringify(next)); }} /> : null}
-                  {!["MERCHANDISE", "EQUIPMENT_CAPEX", "CLEANING_SUPPLY"].includes(item.category) && total > 0 && lotQty < total ? <p className="text-sm font-semibold text-red-700">🔴 ข้อมูลวันหมดอายุยังไม่ครบ</p> : null}
+                  {item.tracksExpiry ? <button type="button" className="text-xs underline" onClick={() => setLotOpen((current) => ({ ...current, [cellKey(item.id)]: !current[cellKey(item.id)] }))}>{lotOpen[cellKey(item.id)] ? "หุบวันหมดอายุ" : "📅 กางระบุวันผลิตจีน (MFD) / วันหมดอายุ (EXP)"}</button> : null}
+                  {item.tracksExpiry && lotOpen[cellKey(item.id)] ? <MfdExpiryLotEditor lots={lotsOf(item.id).length ? lotsOf(item.id) : [emptyExpiryLot()]} countUom={item.countUom} expectedQty={total} onChange={(next) => { setLots((current) => ({ ...current, [cellKey(item.id)]: next })); window.localStorage.setItem(lotsKey(props.branch, props.workDate, zone, item.id), JSON.stringify(next)); }} /> : null}
+                  {item.tracksExpiry && total > 0 && lotQty < total ? <p className="text-sm font-semibold text-red-700">🔴 ข้อมูลวันหมดอายุยังไม่ครบ</p> : null}
                   <div className="flex gap-2">
                     <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => { void save(item.id); }}>💾 บันทึก</button>
                     {needsPack(item) ? <button type="button" className="rounded-md bg-amber-500 px-3 py-2 text-sm font-semibold text-white" onClick={() => openPack(item.id, true)}>⚡ กำหนดหน่วยแพ็ค/กล่อง (ใช้ได้ทันที)</button> : null}
@@ -239,7 +297,7 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
       {uomItem ? (() => {
         const item = desk.items.find((row) => row.id === uomItem);
         if (!item) return null;
-        return <UomLadderModal key={`${item.id}-${quickUom ? "quick" : "edit"}`} brand={props.brand} branch={props.branch} itemId={item.id} code={item.code} name={item.name} countUom={item.countUom} recipeUom={item.recipeUom} recipePer={item.recipePer} locked={item.locked} admin={props.admin === true} quick={quickUom} onClose={() => setUomItem("")} onSkip={() => { setSkippedUom((current) => ({ ...current, [item.id]: true })); setUomItem(""); }} onSaved={() => { setLines((current) => { const next = { ...current }; delete next[cellKey(item.id)]; return next; }); window.localStorage.removeItem(draftKey(props.branch, props.workDate, zone, item.id)); reload(); }} />;
+        return <UomLadderModal key={`${item.id}-${quickUom ? "quick" : "edit"}`} brand={props.brand} branch={props.branch} itemId={item.id} code={item.code} name={item.name} countUom={item.countUom} recipeUom={item.recipeUom} recipePer={item.recipePer} baseUomLabel={item.baseUomLabel} packsPerCarton={item.packsPerCarton} cartonUomLabel={item.cartonUomLabel} locked={item.locked} admin={props.admin === true} quick={quickUom} onClose={() => setUomItem("")} onSkip={() => { setSkippedUom((current) => ({ ...current, [item.id]: true })); setUomItem(""); }} onSaved={() => { setLines((current) => { const next = { ...current }; delete next[cellKey(item.id)]; return next; }); window.localStorage.removeItem(draftKey(props.branch, props.workDate, zone, item.id)); reload(); }} />;
       })() : null}
     </section>
   );

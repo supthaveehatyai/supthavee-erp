@@ -18,11 +18,38 @@ function cartonPacks(row: Record<string, unknown>): number {
   return stored >= 2 ? Math.round(stored * 100) / 100 : 0;
 }
 
+function rowIsBaseUnit(row: { isBaseUnit?: boolean; multiplier?: number }): boolean {
+  const multiplier = Number(row.multiplier) || 0;
+  return row.isBaseUnit === true || (multiplier > 0 && multiplier < 1);
+}
+
+function plainQty(qty: number): string {
+  const rounded = Math.round((Number(qty) || 0) * 10000) / 10000;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+function discreteCountSummary(rows: { qty: number; label: string; multiplier: number; isBaseUnit?: boolean }[], countUom: string, baseLabel: string, per: number): { exact: number; total: number; text: string } {
+  const exact = Math.round(rows.reduce((sum, row) => sum + (Number(row.qty) || 0) * (rowIsBaseUnit(row) ? 1 : (Number(row.multiplier) || 1) * per), 0));
+  const total = per > 0 ? Math.round((exact / per) * 10000) / 10000 : exact;
+  const active = rows.filter((row) => (Number(row.qty) || 0) > 0);
+  const packs = per > 0 ? Math.trunc(exact / per) : exact;
+  const rem = exact - packs * per;
+  const parts = active.map((row) => {
+    const base = rowIsBaseUnit(row);
+    const name = base ? baseLabel : (row.label.split("(")[0]?.trim() || row.label);
+    return `${plainQty(row.qty)} ${name}`;
+  });
+  if (exact <= 0) return { exact, total, text: "0" };
+  if (rem === 0) return { exact, total, text: parts.join(" + ") || `${packs} ${countUom}` };
+  if (packs === 0) return { exact, total, text: `${rem} ${baseLabel}` };
+  return { exact, total, text: `${parts.join(" + ")} = ${packs} ${countUom} ${rem} ${baseLabel} (${exact} ${baseLabel})` };
+}
+
 export async function listZoneCountDeskAction(branchCode: string, countDate: string): Promise<FnbActionResult<{
   zones: { code: string; name: string; allowOpen: boolean; mapped: string }[];
-  items: { id: string; code: string; name: string; category: string; image: string; countUom: string; recipeUom: string; recipePer: number; locked: boolean; walk: number; catchWeight: boolean; packsPerCarton: number; cartonUomLabel: string }[];
+  items: { id: string; code: string; name: string; category: string; image: string; countUom: string; recipeUom: string; recipePer: number; baseUomLabel: string; tracksExpiry: boolean; locked: boolean; walk: number; catchWeight: boolean; packsPerCarton: number; cartonUomLabel: string }[];
   conversions: { id: string; itemId: string; label: string; shortName: string; multiplier: number; zones: string[]; pending: boolean }[];
-  saved: { itemId: string; zone: string; summary: string; total: number; at: string; rows: { qty: number; label: string; multiplier: number }[]; openWeight: number; lots: { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]; auditStatus: string; auditedBy: string; auditedAt: string }[];
+  saved: { itemId: string; zone: string; summary: string; total: number; at: string; rows: { qty: number; label: string; multiplier: number; isBaseUnit: boolean }[]; openWeight: number; lots: { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]; auditStatus: string; auditedBy: string; auditedAt: string }[];
   todayMoves: { id: string; transferNo: string; itemCode: string; itemName: string; fromZoneName: string; toZoneName: string; qty: number; uom: string; staffName: string; at: string }[];
 }>> {
   const empty = { zones: [], items: [], conversions: [], saved: [], todayMoves: [] };
@@ -34,18 +61,23 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
     const brand = text((branch.data as { brand_code?: string } | null)?.brand_code);
     const [zones, items, conversions, saved, lotRows, moves, places] = await Promise.all([
       db.from("branch_storage_zones").select("zone_code,zone_name_th,allow_open_pack_weight,mapped_location_code,sort_order,is_active").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
-      db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,recipe_per_count_uom,recipe_per_purchase_uom,default_purchase_uom,has_carton_uom,packs_per_carton,carton_uom_label,is_uom_locked,is_active,brand_scope,display_walk_order,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,display_sub_group").eq("brand_scope", brand).eq("is_active", true).order("display_walk_order", { ascending: true }).limit(800),
+      db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,base_uom_label,requires_expiry_tracking,recipe_per_count_uom,recipe_per_purchase_uom,default_purchase_uom,has_carton_uom,packs_per_carton,carton_uom_label,is_uom_locked,is_active,brand_scope,display_walk_order,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,display_sub_group").eq("brand_scope", brand).eq("is_active", true).order("display_walk_order", { ascending: true }).limit(800),
       db.from("item_uom_conversions").select("id,item_id,uom_label,unit_short_name,multiplier_to_count_uom,default_zone_codes,is_active,approval_status").eq("is_active", true).limit(2000),
       db.from("zone_stock_counts").select("id,item_id,zone_code,location_code,count_stage,uom_breakdown_json,open_pack_weight_g,total_full_packs_qty,breakdown_summary_text,counted_at,counted_by_name,audit_status,audited_by_name,audited_at").eq("branch_code", branchCode).eq("count_date", countDate).limit(800),
       db.from("zone_stock_count_lots").select("zone_count_id,input_mode,mfg_date,shelf_life_value,shelf_life_unit,expiry_date,lot_pack_qty").limit(2000),
       db.from("internal_zone_transfers").select("id,transfer_no,item_id,from_location_code,to_location_code,qty_in_count_uom,staff_name,created_at,notes").eq("branch_code", branchCode).eq("work_date", countDate).order("created_at", { ascending: false }).limit(200),
       db.from("storage_locations").select("location_code,location_name_th,zone_type").eq("branch_code", branchCode).limit(20),
     ]);
-    if (items.error) return fail(empty, items.error, "อ่านสินค้าไม่สำเร็จ");
+    let itemResult = items;
+    if (items.error) {
+      itemResult = await db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,recipe_per_count_uom,recipe_per_purchase_uom,default_purchase_uom,has_carton_uom,packs_per_carton,carton_uom_label,is_uom_locked,is_active,brand_scope,display_walk_order,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,display_sub_group").eq("brand_scope", brand).eq("is_active", true).order("display_walk_order", { ascending: true }).limit(800);
+      if (itemResult.error) return fail(empty, itemResult.error, "อ่านสินค้าไม่สำเร็จ");
+    }
+    const itemRows = asRows(itemResult.data);
     const moveQuery = moves.error
       ? await db.from("internal_zone_transfers").select("id,item_id,from_location_code,to_location_code,qty_in_count_uom,staff_name,created_at,notes").eq("branch_code", branchCode).eq("work_date", countDate).order("created_at", { ascending: false }).limit(200)
       : moves;
-    const itemIds = new Set(asRows(items.data).map((row) => text(row.id)));
+    const itemIds = new Set(itemRows.map((row) => text(row.id)));
     const zoneRows = asRows(zones.data).map((row) => ({ code: text(row.zone_code), name: text(row.zone_name_th), allowOpen: row.allow_open_pack_weight === true, mapped: text(row.mapped_location_code) }));
     const countIds = new Set(asRows(saved.data).map((row) => text(row.id)));
     const lotsByCount = new Map<string, { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]>();
@@ -66,7 +98,7 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
     }
     return result({
       zones: zoneRows,
-      items: asRows(items.data).map((row) => ({
+      items: itemRows.map((row) => ({
         id: text(row.id),
         code: text(row.short_code),
         name: text(row.name_th),
@@ -75,6 +107,8 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
         countUom: row.is_catch_weight_produce === true ? (text(row.piece_uom_label) || "ลูก") : (text(row.count_uom) || "ชิ้น"),
         recipeUom: text(row.recipe_uom) || "g",
         recipePer: num(row.recipe_per_count_uom) || 1,
+        baseUomLabel: text(row.base_uom_label) || (text(row.recipe_uom) === "pcs" ? "ชิ้น" : text(row.recipe_uom)),
+        tracksExpiry: row.requires_expiry_tracking !== false && !["MERCHANDISE", "EQUIPMENT_CAPEX", "CLEANING_SUPPLY"].includes(text(row.item_category)),
         locked: row.is_uom_locked === true,
         walk: num(row.display_walk_order),
         catchWeight: row.is_catch_weight_produce === true,
@@ -103,7 +137,8 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
           at: text(row.counted_at),
           rows: breakdown.map((line) => {
             const rec = line && typeof line === "object" ? line as Record<string, unknown> : {};
-            return { qty: num(rec.qty), label: text(rec.label), multiplier: num(rec.multiplier) || 1 };
+            const multiplier = num(rec.multiplier) || 1;
+            return { qty: num(rec.qty), label: text(rec.label), multiplier, isBaseUnit: rec.isBaseUnit === true || (multiplier > 0 && multiplier < 1) };
           }),
           openWeight: num(row.open_pack_weight_g),
           lots: lotsByCount.get(text(row.id)) ?? [],
@@ -113,7 +148,7 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
         }];
       }),
       todayMoves: asRows(moveQuery.data).filter((row) => !text(row.notes).startsWith("CANCELLED|")).map((row) => {
-        const item = asRows(items.data).find((entry) => text(entry.id) === text(row.item_id));
+        const item = itemRows.find((entry) => text(entry.id) === text(row.item_id));
         const placeName = (code: string) => {
           const place = asRows(places.data).find((entry) => text(entry.location_code) === code);
           const zone = asRows(zones.data).find((entry) => text(entry.mapped_location_code) === code);
@@ -143,7 +178,7 @@ export async function saveZoneItemCountAction(input: {
   countDate: string;
   zoneCode: string;
   itemId: string;
-  rows: { qty: number; label: string; multiplier: number }[];
+  rows: { qty: number; label: string; multiplier: number; isBaseUnit?: boolean }[];
   openWeight: number;
   lotPacks: number;
   stage: string;
@@ -153,17 +188,23 @@ export async function saveZoneItemCountAction(input: {
   try {
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result(blank, access.error);
-    const total = input.rows.reduce((sum, row) => sum + (Number(row.qty) || 0) * (Number(row.multiplier) || 1), 0);
-    const summary = input.rows.filter((row) => row.qty > 0).map((row) => `${row.qty} ${row.label}`).join(" + ");
     const db = schemaAdmin().schema("fnb");
-    const item = await db.from("items").select("recipe_per_count_uom,count_uom,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,requires_expiry_tracking,item_category").eq("id", input.itemId).limit(1);
+    let item = await db.from("items").select("recipe_per_count_uom,count_uom,recipe_uom,base_uom_label,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,requires_expiry_tracking,item_category").eq("id", input.itemId).limit(1);
+    if (item.error) item = await db.from("items").select("recipe_per_count_uom,count_uom,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,requires_expiry_tracking,item_category").eq("id", input.itemId).limit(1);
     const itemRow = asRows(item.data)[0];
     const tracksExpiry = itemRow?.requires_expiry_tracking !== false && !["MERCHANDISE", "EQUIPMENT_CAPEX", "CLEANING_SUPPLY"].includes(text(itemRow?.item_category));
-    const missing = tracksExpiry ? Math.max(0, total - (Number(input.lotPacks) || 0)) : 0;
-    const incomplete = tracksExpiry && total > 0 && (Number(input.lotPacks) || 0) < total;
     const catchWeight = itemRow?.is_catch_weight_produce === true;
+    const recipeUom = text(itemRow?.recipe_uom) || "g";
     const per = catchWeight ? (num(itemRow?.avg_gross_grams_per_piece) || 110) : (num(itemRow?.recipe_per_count_uom) || 1);
     const countUom = catchWeight ? (text(itemRow?.piece_uom_label) || "ลูก") : (text(itemRow?.count_uom) || "ชิ้น");
+    const baseLabel = text(itemRow?.base_uom_label) || (recipeUom === "pcs" ? "ชิ้น" : recipeUom);
+    const discrete = recipeUom === "pcs" && !catchWeight;
+    const counted = discrete ? discreteCountSummary(input.rows, countUom, baseLabel, per) : null;
+    const total = counted ? counted.total : input.rows.reduce((sum, row) => sum + (Number(row.qty) || 0) * (Number(row.multiplier) || 1), 0);
+    const exactRecipeQty = counted ? counted.exact : total * per;
+    const summary = counted ? counted.text : input.rows.filter((row) => row.qty > 0).map((row) => `${plainQty(row.qty)} ${row.label.split("(")[0]?.trim() || row.label}`).join(" + ");
+    const missing = tracksExpiry ? Math.max(0, total - (Number(input.lotPacks) || 0)) : 0;
+    const incomplete = tracksExpiry && total > 0 && (Number(input.lotPacks) || 0) < total;
     const zone = await db.from("branch_storage_zones").select("mapped_location_code,zone_code").eq("branch_code", input.branchCode).eq("zone_code", input.zoneCode).limit(1);
     const location = text(asRows(zone.data)[0]?.mapped_location_code);
     if (!location) return result(blank, "ไม่พบรหัสคลังของโซนนี้");
@@ -182,10 +223,10 @@ export async function saveZoneItemCountAction(input: {
       counted_qty: total,
       sealed_pack_qty: total,
       total_full_packs_qty: total,
-      total_recipe_qty: total * per,
+      total_recipe_qty: exactRecipeQty,
       open_pack_weight_g: Number(input.openWeight) || 0,
       uom_breakdown_json: input.rows,
-      breakdown_summary_text: summary ? `${summary} = ${total}` : `${total}`,
+      breakdown_summary_text: summary || plainQty(total),
       lot_specified_packs_qty: Number(input.lotPacks) || 0,
       missing_lot_packs_qty: missing,
       has_incomplete_expiry_lots: incomplete,

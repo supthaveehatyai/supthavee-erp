@@ -470,7 +470,10 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
     const canView = access.ctx.isSuperAdmin || access.ctx.fnbGuardrailPermissions.can_view_cost_price;
     const zoneRows = await schemaAdmin().schema("fnb").from("storage_locations").select("location_code,location_name_th,short_label,sort_order").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(40);
     const zoneShort = new Map(asRows(zoneRows.error ? [] : zoneRows.data).map((row) => [text(row.location_code), text(row.short_label)]));
-    const subgroupRows = await schemaAdmin().schema("fnb").from("items").select("id,display_sub_group,has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty").eq("is_active", true).limit(800);
+    const subgroupQuery = await schemaAdmin().schema("fnb").from("items").select("id,display_sub_group,has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty,base_uom_label").eq("is_active", true).limit(800);
+    const subgroupRows = subgroupQuery.error
+      ? await schemaAdmin().schema("fnb").from("items").select("id,display_sub_group,has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty").eq("is_active", true).limit(800)
+      : subgroupQuery;
     const subgroups = new Map(asRows(subgroupRows.data).map((row) => [text(row.id), text(row.display_sub_group)]));
     const packsByItem = new Map(asRows(subgroupRows.data).map((row) => [text(row.id), row]));
     const hintRows = await schemaAdmin().schema("fnb").from("items").select("id,external_code,spec_text,shelf_life_text,is_reference_cost_fallback,requires_expiry_tracking,item_category").eq("is_active", true).limit(800);
@@ -503,6 +506,7 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
         image_captions: Array.isArray(rec.image_captions) ? rec.image_captions.map((caption) => text(caption)) : [],
         recipe_uom: text(rec.recipe_uom) || "g",
         count_uom: text(rec.count_uom) || "ชิ้น",
+        base_uom_label: text(pack?.base_uom_label) || (text(rec.recipe_uom) === "pcs" ? "ชิ้น" : text(rec.recipe_uom) || "g"),
         recipe_per_count_uom: per,
         reorder_point_count_qty: num(rec.reorder_point_count_qty),
         total_recipe_qty: num(rec.total_recipe_qty),
