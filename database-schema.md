@@ -1,6 +1,6 @@
-# Supthavee ERP — Database Schema Reference (Phase 34.23 — 28 พฤศจิกายน 2026)
+# Supthavee ERP — Database Schema Reference (Phase 34.71 — 08 ธันวาคม 2569)
 
-PART A ด้านล่างคือสคีมา `public` ของทรัพย์ทวีหาดใหญ่ จาก `Supabase Snippet-SchemaDump.csv` และคอลัมน์/RPC ถึง Phase 32.4 ห้ามเปลี่ยนชื่อหรือชนิดคอลัมน์ในส่วนนี้ PART B–D คือ `holding`, `fnb`, `prop` และ `agri` ตามที่โค้ดเรียกจริงถึง Phase 34.23
+PART A ด้านล่างคือสคีมา `public` ของทรัพย์ทวีหาดใหญ่ จาก `Supabase Snippet-SchemaDump.csv` และคอลัมน์/RPC ถึง Phase 32.4 ห้ามเปลี่ยนชื่อหรือชนิดคอลัมน์ในส่วนนี้ PART B–D คือ `holding`, `fnb`, `prop` และ `agri` ตามที่โค้ดเรียกจริง ฝั่ง fnb เติมถึง Phase 34.71 (08 ธันวาคม 2569) โดยไม่แก้รายการเดิมของ Phase 34.23
 
 CRITICAL INSTRUCTION FOR AI: STRICTLY use the table names, column names, views, triggers, and RPC functions listed below. DO NOT invent, assume, or create new tables. (`bank_accounts` ใน `public` is DEPRECATED — always use `public.mst_bank_accounts`). ห้ามเขียน `public.expenses.grand_total` และ `fnb.shift_closings.cash_variance` เพราะทั้งคู่เป็น `GENERATED ALWAYS`. ชื่อนิติบุคคลของโฮลดิ้งคือ `holding.legal_entities.entity_name_th`
 
@@ -204,6 +204,18 @@ CRITICAL INSTRUCTION FOR AI: STRICTLY use the table names, column names, views, 
 - RPC ตารางกะ Phase 34.24: `upsert_wfm_roster_slot`, `copy_wfm_week_pattern`, `transition_wfm_roster_status`, `submit_wfm_shift_request`, `review_wfm_shift_request`
 - RPC ที่โค้ดเรียกถึง Phase 34.23: `check_in_shift_crew_seat`, `swap_shift_crew_seat`, `leave_unused_shift_crew_seat`, `confirm_stage_section_atomic`, `upsert_cleaning_spot_log`, `save_single_display_count_instant`, `save_display_section_counts_atomic`, `upsert_single_daily_waste_item`, `save_shift_closing_draft_instant`, `submit_shift_closing_and_menu_sales_atomic`, `acknowledge_morning_cash_handover`, `record_shift_drink_remake`, `void_bar_wip_batch_with_reversal`, `issue_bar_wip_batch`, `register_existing_open_bar_item`, `close_open_container_batch`, `issue_catch_weight_produce_slice`, `preview_or_calc_produce_waste`, `record_item_write_off`, `record_morning_opening_and_calibration`, `record_shift_closing_transaction`, `record_night_waste_and_reverse_bom`, `record_internal_zone_replenishment`, `save_fnb_goods_receipt_transaction`, `save_gr_line_expiry_lots`, `consume_display_chiller_lots_fefo`, `get_executive_inventory_overview`, `get_fnb_item_stock_card`, `save_single_inventory_item_count_atomic`, `get_bom_usage_variance_and_forecast`, `get_eod_waste_detailed_breakdown`, `get_branch_live_snapshot_fast`, `submit_sop_task_atomic`, `review_shift_change_request`, `set_fnb_monthly_period_lock`
 - เส้นทางรูปและบันทึกทันทีไม่ใช่ RPC: `POST /api/fnb/upload-photo`, `POST /api/fnb/instant-save`, `GET /api/fnb/server-time`
+
+### fnb เพิ่มถึง Phase 34.71 (08 ธันวาคม 2569)
+
+รายการด้านบนของ Phase 34.1–34.23 คงไว้ทั้งชุด รายการนี้คือคอลัมน์และพฤติกรรมที่โค้ดเรียกเพิ่ม
+
+- `items.base_uom_label` คือคำนามหน่วยย่อยสุด เช่น `ม้วน` `ใบ` `เส้น` `คัน` `แผ่น` `recipe_uom` ยังเป็น `g` | `ml` | `pcs` สำหรับสูตรและ RPC สต็อก `recipe_per_count_uom` คือจำนวนหน่วยย่อยต่อ 1 หน่วยนับ `packs_per_carton` กับ `carton_uom_label` คือหน่วยสั่งซื้อใหญ่
+- `items.image_urls` เป็นแหล่งรูปเดียว ตอนบันทึกซิงก์ `image_captions`, `image_url` และ `image_storage_path` พร้อมกัน `requires_expiry_tracking = false` ปิดเตือนวันหมดอายุของกระดาษ ของพรีเมียม และอุปกรณ์ `is_active` ใช้ระงับสินค้าชั่วคราว การลบถาวรตรวจ `stock_ledger` ทุกสาขาและสูตร BOM ก่อน
+- `mst_uoms` (`uom_code`, `uom_name_th`, `uom_group`, `allow_as_base_uom`, `allow_as_count_uom`, `allow_as_purchase_uom`, `compatible_recipe_uoms`, `default_one_to_one_pcs`, `is_discrete`, `sort_order`, `is_active`) หน้าจอเลือกจากตารางนี้ ปุ่มเพิ่มหน่วยใหม่จำกัดที่ Super Admin
+- `zone_stock_counts` ที่หน้านับใช้ `count_stage` (`OPENING` | `CYCLE_COUNT` | `CLOSING`), `count_uom`, `counted_qty`, `total_full_packs_qty`, `total_recipe_qty`, `carton_qty`, `loose_pack_qty`, `open_pack_weight_g`, `breakdown_summary_text`, `uom_breakdown_json`, `system_count_qty_before`, `variance_count_qty`, `expected_qty`, `shrinkage_diff_qty`, `audit_status` ค่าเริ่มต้น `PENDING_AUDIT` ไม่ได้แปลว่ามีส่วนต่าง ผลต่างจริงมาจาก `variance_count_qty` เมื่อมีฐาน `system_count_qty_before`
+- RPC `sync_zone_count_to_stock_ledger(p_zone_count_id, p_actor_name)` หลัง Phase 34.71 เก็บจำนวนหน่วยย่อยสุดเป็นจำนวนเต็มเป๊ะ เศษ 3 ม้วนจากแพ็คละ 4 ม้วนอยู่ที่ `total_recipe_qty = 3` และยอดแพ็ค `0.75` ป้ายโซนบน `/fnb/inventory` แสดง `3 ม้วน` ไม่ปัดเป็น 0
+- `branch_stock_requests.governance_status` มี `EXEC_ACKNOWLEDGED` เมื่อผู้บริหารรับทราบคำขอยืม ยกเลิกคำขอได้ก่อนตัด `stock_ledger` เสียงโหวตอยู่ที่ `branch_stock_request_approvals`
+- มาสเตอร์ที่เพิ่มใน Phase 34.69–34.70: กระดาษและไส้กรอง Lucky Cup `X410034`, `X410035`, `X360003`, `X360006`, `X360007` และบรรจุภัณฑ์จากใบกำกับอาณาจักรเบเกอรี่ 12 รายการแบบ `INC_VAT` พร้อมแพ็กผู้ขายกับหน่วยลัง
 
 ## PART D: prop และ agri (โครง Phase 35–36)
 

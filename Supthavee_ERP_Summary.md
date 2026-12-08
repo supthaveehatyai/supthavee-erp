@@ -257,3 +257,12 @@
 235. SOP Settings, 4 Tabs (Phase 34): `/fnb/sop-settings` จัดจุดเก็บ จุดความสะอาด เทมเพลตงาน และกระดานโซนในที่เดียว
 236. Reverse-BOM EOD Waste (Phase 34.23): หมวดปิดร้านที่ 4 กางปริมาณ `ml`/`g` เปอร์เซ็นต์เทียบของที่เตรียม รูปชั่ง และสูตรต้นทุนทีละบาทจาก `fnb.get_eod_waste_detailed_breakdown`
 237. Generated Cash Variance Guard (Phase 34): `fnb.shift_closings.cash_variance` เป็น `GENERATED ALWAYS` เช่นเดียวกับ `public.expenses.grand_total` แอปส่งยอดสดและยอด POS แล้วให้ฐานข้อมูลคำนวณส่วนต่างเอง
+238. Unified Branch Scope & Thai Buddhist Dates (Phase 34.60–34.61.1): แถบแบรนด์จำสาขาเฉพาะหน้าปฏิบัติการรายสาขา หน้าอนุมัติ ตรวจ วิเคราะห์ จัดซื้อ และพนักงานเปิดที่ `ALL` วันที่อ่านเป็น `DD/MM/2569` โต๊ะยืมซิงก์คำค้น ยกเลิกได้ก่อนตัดสต็อก และขึ้นแบนเนอร์เขียวเมื่อ `EXEC_ACKNOWLEDGED`
+239. Two-Layer Tracing Audit (Phase 34.62): `/fnb/audit` ยุบจังหวะคำนวณใน 15 วินาที ตัดแถว `—` แปล UUID เป็นชื่อไทย เวลา 2 บรรทัด เปิดใบตรวจพร้อมรูป และพับ JSON ดิบไว้ล่างสุด
+240. Standard UOM Dropdown & Lean Item Proposal (Phase 34.63): หน่วยนับมาจาก `fnb.mst_uoms` Super Admin เพิ่มหน่วยได้ คำขอสินค้ากรอกเฉพาะช่องจำเป็น และไม่ส่งอายุการเก็บเมื่อพนักงานไม่ได้ระบุ
+241. Visual Item Catalog & Photo Source of Truth (Phase 34.64–34.64.1): `/fnb/items` เป็นแคตตาล็อกภาพ แผงแก้ 3 แท็บ กรอบรูป 96×96 มุมซ้ายบน `image_urls` เป็นแหล่งเดียวและซิงก์ `image_url` กับ `image_storage_path` ทุกครั้งที่บันทึก
+242. Masked Shared-Terminal PIN (Phase 34.65): `FnbPinInput` แสดง `******` ปุ่มดวงตาซ่อนกลับใน 4 วินาที กัน iOS Safari Keychain จำรหัสเพื่อนร่วมกะ และล้างรหัสหลังกดยืนยัน
+243. Item Suspend, FEFO Lots & Collapsed Catalogs (Phase 34.66): ระงับหรือลบสินค้าหลังตรวจ `stock_ledger` ทุกสาขาและ BOM ช่องกรอกซ้าย-ขวาตรงกัน หมวดหุบไว้ก่อนทั้งหน้าสินค้าและบัตรสต็อก ล็อต FEFO รวมชื่อผู้บันทึก ป้ายขวดเปิดหน้าบาร์ และชื่อเมนูไทย
+244. Three-Tier UOM Ladder (Phase 34.67–34.68): `base_uom_label` กับ `mst_uoms.allow_as_base_uom` ให้กรอก หน่วยย่อย × หน่วยนับ × ลัง ในฟอร์มเดียวทุกหมวด `recipe_uom` คงเป็น `g` | `ml` | `pcs` สรุปใบนับใต้ชื่อสินค้าเป็นภาษาไทยสั้นและใช้ชื่อโซนไทย
+245. Paper, Filters & Bakery Packaging Masters (Phase 34.69–34.70): กระดาษและไส้กรอง Lucky Cup `X410034`, `X410035`, `X360003`, `X360006`, `X360007` และบรรจุภัณฑ์อาณาจักรเบเกอรี่ 12 รายการแบบ `INC_VAT` พร้อมแพ็กผู้ขายและหน่วยลัง
+246. Discrete Sub-Pack Zone Count (Phase 34.71): `ZoneCountDesk` ได้หน่วยย่อยและหน่วยลังจากมาสเตอร์อัตโนมัติ ค่าเริ่มต้นโซนหน้าบาร์ยังเป็น `count_uom` RPC `sync_zone_count_to_stock_ledger` เก็บจำนวนม้วนหรือใบเป็นจำนวนเต็ม และป้ายโซนแสดง `ตู้หน้า 3 ม้วน` แทนการปัดเศษแพ็คทิ้ง

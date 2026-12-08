@@ -1,28 +1,32 @@
 ====================================================================
 SUPTHAVEE ERP SUPERAPP - CODEBASE ARCHITECTURE AUDIT
-Generated At: 2026-11-28T16:18:50.826Z
+Generated At: 2026-12-08T09:14:55.259Z
 ====================================================================
 
 [1] GIT STATUS & RECENT COMMITS (Branch: main)
-M .cursorrules
- M Supthavee_ERP_Document_Standards.md
+M Supthavee_ERP_Document_Standards.md
  M Supthavee_ERP_Roadmap.md
  M Supthavee_ERP_Summary.md
  M blueprint.md
  M database-schema.md
- M scripts/audit-codebase.mjs
-a56d92b 202611282230 FnBSystem rev26
-6f815b5 202611282130 FnBSystem rev25
-60440ad 202611282030 FnBSystem rev24
-69236f8 202611281953 FnBSystem rev23
-15166cb 202611281837 FnBSystem rev22
-13329bd 202611281717 FnBSystem rev21
-6fee9f7 202611281600 FnBSystem rev20
-81955d9 202611281516 FnBSystem rev19
-4f0b1ac 202611281345 FnBSystem rev18
-1503482 202611281308 FnBSystem rev17
-c95d8e9 202611281125 FnBSystem rev16
-accbd06 202611281125 FnBSystem rev15
+ D fnb_cam_check.txt
+ D fnb_inventory_check.txt
+ D fnb_mobile_audit.txt
+ D fnb_pre_verify_code.txt
+ D fnb_targeted_check.txt
+?? fnb_sub_uom_zone_count_verify.txt
+18a41c1 202612081449 FnBSystem rev81
+ef61361 202612081134 FnBSystem rev80
+044a8d7 202612081116 FnBSystem rev79
+c82fd1c 202612081105 FnBSystem rev78
+73aa86e 202612080941 FnBSystem rev77
+71e0285 202612080900 FnBSystem rev76
+960effd 202612080844 FnBSystem rev75
+dc2bc0f 202612072001 FnBSystem rev74
+42195c5 202612071418 FnBSystem rev73
+eb746bc 202612071336 FnBSystem rev72
+653c107 202612071222 FnBSystem rev71
+816266e 202612071118 FnBSystem rev70
 
 [2] PACKAGE.JSON (Scripts & Dependencies)
 {
@@ -57,6 +61,7 @@ accbd06 202611281125 FnBSystem rev15
     "exceljs": "^4.4.0",
     "lucide-react": "^1.25.0",
     "next": "16.2.10",
+    "qrcode": "^1.5.4",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "react-hook-form": "^7.84.0",
@@ -73,6 +78,7 @@ accbd06 202611281125 FnBSystem rev15
     "@tailwindcss/postcss": "^4",
     "@types/exceljs": "^0.5.3",
     "@types/node": "^20",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "dotenv": "^17.4.2",
@@ -84,7 +90,7 @@ accbd06 202611281125 FnBSystem rev15
   }
 }
 
-[3] PROJECT FILE TREE (857 source files)
+[3] PROJECT FILE TREE (946 source files)
   app/(auth)/change-pin/change-pin-form.tsx
   app/(auth)/change-pin/page.tsx
   app/(auth)/login/login-form.tsx
@@ -236,6 +242,8 @@ accbd06 202611281125 FnBSystem rev15
   app/actions/finance/line-oa.ts
   app/actions/finance/payment-register.ts
   app/actions/fixed-assets.ts
+  app/actions/fnb/employee-onboarding-actions.ts
+  app/actions/fnb/schedule-actions.ts
   app/actions/inventory-actions.ts
   app/actions/kanban-actions.ts
   app/actions/payment-slips.ts
@@ -249,10 +257,18 @@ accbd06 202611281125 FnBSystem rev15
   app/api/finance/export-cash-receipts/route.ts
   app/api/finance/export-payment-register/route.ts
   app/api/finance/export-tax/route.ts
+  app/api/fnb/delete-draft-photo/route.ts
   app/api/fnb/instant-save/route.ts
+  app/api/fnb/onboarding-file/route.ts
+  app/api/fnb/roster-card/route.ts
   app/api/fnb/server-time/route.ts
+  app/api/fnb/upload-campaign-poster/route.ts
+  app/api/fnb/upload-photo/finalize/route.ts
+  app/api/fnb/upload-photo/presign/route.ts
+  app/api/fnb/upload-photo/process-photo.ts
   app/api/fnb/upload-photo/route.ts
   app/api/holding/backup/snapshot/route.ts
+  app/api/line/holding-webhook/route.ts
   app/api/line/holding/[channel_code]/webhook/route.ts
   app/api/line/slip-image/route.ts
   app/api/line/webhook/route.ts
@@ -275,6 +291,8 @@ accbd06 202611281125 FnBSystem rev15
   app/fnb/analytics/analytics-workspace.tsx
   app/fnb/analytics/page.tsx
   app/fnb/approval-queue.tsx
+  app/fnb/approvals/fnb-approvals-workspace.tsx
+  app/fnb/approvals/page.tsx
   app/fnb/audit/audit-workspace.tsx
   app/fnb/audit/page.tsx
   app/fnb/fnb-hub.tsx
@@ -292,6 +310,8 @@ accbd06 202611281125 FnBSystem rev15
   app/fnb/people/role-matrix.tsx
   app/fnb/procurement/page.tsx
   app/fnb/procurement/procurement-workspace.tsx
+  app/fnb/schedule/page.tsx
+  app/fnb/schedule/schedule-workspace.tsx
   app/fnb/sop-settings/page.tsx
   app/fnb/sop-settings/sop-settings-workspace.tsx
   app/forbidden/page.tsx
@@ -390,41 +410,78 @@ accbd06 202611281125 FnBSystem rev15
   components/finance/replace-payment-slip-dialog.tsx
   components/finance/TechnicianBillingPanel.tsx
   components/finance/unswept-receipts-card.tsx
+  components/fnb/branch-loan-desk.tsx
   components/fnb/branch-pills.tsx
   components/fnb/branch-place-manager.tsx
   components/fnb/cash-float-confirm.tsx
   components/fnb/cash-float-note.tsx
   components/fnb/cleaning-spots.tsx
+  components/fnb/closing-showcase-desk.tsx
   components/fnb/closing-wip-banner.tsx
   components/fnb/coworker-banner.tsx
   components/fnb/display-cabinet-grid.tsx
   components/fnb/dual-shift-roster.tsx
   components/fnb/eod-waste-breakdown.tsx
+  components/fnb/equipment-heads-form.tsx
   components/fnb/executive-inspector.tsx
   components/fnb/fnb-brand-bar.tsx
+  components/fnb/fnb-pin-input.tsx
   components/fnb/fnb-qty-input.tsx
   components/fnb/fnb-stock-card-sheet.tsx
+  components/fnb/fnb-tracing-audit-panel.tsx
   components/fnb/item-slide-show.tsx
   components/fnb/live-watermark-camera.tsx
   components/fnb/menu-sales-panel.tsx
   components/fnb/mfd-expiry-lot-editor.tsx
   components/fnb/open-shelf-life-panel.tsx
+  components/fnb/opening-precision-settings.tsx
   components/fnb/opening-sauce-cards.tsx
+  components/fnb/people/onboarding-desk.tsx
+  components/fnb/photo-attachment-slot.tsx
   components/fnb/photo-lightbox.tsx
+  components/fnb/pinned-loan-banner.tsx
+  components/fnb/pos-shift-desk.tsx
   components/fnb/produce-slice-form.tsx
   components/fnb/produce-waste-form.tsx
+  components/fnb/quick-add-uom-button.tsx
+  components/fnb/roster-checkin-dialog.tsx
+  components/fnb/schedule/advance-board.tsx
+  components/fnb/schedule/campaign-board.tsx
+  components/fnb/schedule/deviation-approval-banner.tsx
+  components/fnb/schedule/holiday-board.tsx
+  components/fnb/schedule/my-schedule-panel.tsx
+  components/fnb/schedule/request-board.tsx
+  components/fnb/schedule/roster-dispatch.tsx
+  components/fnb/schedule/schedule-board.tsx
+  components/fnb/schedule/settings-board.tsx
+  components/fnb/schedule/staff-schedule-strip.tsx
+  components/fnb/section-author-picker.tsx
   components/fnb/section-confirm-card.tsx
   components/fnb/section-photo-drawer.tsx
   components/fnb/shift-crew-bar.tsx
   components/fnb/shift-handover-panels.tsx
   components/fnb/shift-incident-block.tsx
   components/fnb/shift-start-gate.tsx
+  components/fnb/shift-write-lock.tsx
+  components/fnb/shortage-ops-banner.tsx
+  components/fnb/shortage-picker.tsx
+  components/fnb/showcase-restock-list.tsx
+  components/fnb/showcase-restock-panel.tsx
   components/fnb/sop-board.tsx
   components/fnb/sop-photo-board.tsx
+  components/fnb/staff-branch-stock-view.tsx
   components/fnb/store-day-board.tsx
+  components/fnb/store-item-proposal-modal.tsx
+  components/fnb/store-menu-proposal-modal.tsx
+  components/fnb/store-ops-line-settings.tsx
+  components/fnb/unified-count-row.tsx
+  components/fnb/uom-ladder-modal.tsx
+  components/fnb/uom-review-banner.tsx
   components/fnb/void-bar-batch-modal.tsx
+  components/fnb/warehouse-to-backroom-modal.tsx
   components/fnb/wip-panel.tsx
   components/fnb/write-off-panel.tsx
+  components/fnb/zone-count-desk.tsx
   components/inventory/adjustment-detail-sheet.tsx
   components/inventory/adjustment-form-dialog.tsx
   components/inventory/adjustment-matrix-picker.tsx
@@ -550,25 +607,35 @@ accbd06 202611281125 FnBSystem rev15
   lib/actions/finance/expense-cash-settlement.ts
   lib/actions/finance/payment.ts
   lib/actions/finance/receipt-sweep-actions.ts
+  lib/actions/fnb-approvals.ts
   lib/actions/fnb-audit.ts
+  lib/actions/fnb-branch-loans.ts
+  lib/actions/fnb-closing-showcase.ts
   lib/actions/fnb-identity.ts
   lib/actions/fnb-inventory.ts
+  lib/actions/fnb-item-proposals.ts
   lib/actions/fnb-items.ts
   lib/actions/fnb-live-sync.ts
+  lib/actions/fnb-menu-proposals.ts
   lib/actions/fnb-menu-sales.ts
   lib/actions/fnb-menus.ts
+  lib/actions/fnb-opening-precision.ts
   lib/actions/fnb-operations.ts
   lib/actions/fnb-people.ts
   lib/actions/fnb-pos-ocr.ts
+  lib/actions/fnb-pos-shift.ts
   lib/actions/fnb-procurement.ts
   lib/actions/fnb-produce.ts
   lib/actions/fnb-shift-handover.ts
   lib/actions/fnb-shift-incidents.ts
+  lib/actions/fnb-shortage.ts
   lib/actions/fnb-sop.ts
   lib/actions/fnb-staff-access.ts
   lib/actions/fnb-stage.ts
   lib/actions/fnb-store-day.ts
+  lib/actions/fnb-tracing-audit.ts
   lib/actions/fnb-wip.ts
+  lib/actions/fnb-zone-uom.ts
   lib/actions/gemini-model-actions.ts
   lib/actions/holding-backup.ts
   lib/actions/holding-entities.ts
@@ -606,6 +673,7 @@ accbd06 202611281125 FnBSystem rev15
   lib/actions/vendor-rounding.ts
   lib/actions/vendor-tax-invoice.ts
   lib/actions/wht-rate-actions.ts
+  lib/ai/fnb-employee-ocr.ts
   lib/ai/gemini-client.ts
   lib/ai/goods-receipt-ocr.ts
   lib/ai/ocr-quota.ts
@@ -643,18 +711,37 @@ accbd06 202611281125 FnBSystem rev15
   lib/finance/wht-base.ts
   lib/fnb/active-brand.ts
   lib/fnb/actor.ts
+  lib/fnb/affected-menus.ts
+  lib/fnb/bom-picker.ts
   lib/fnb/brand-branch.ts
+  lib/fnb/camera-guard.ts
+  lib/fnb/client-webp.ts
+  lib/fnb/date-format.ts
+  lib/fnb/display-order.ts
+  lib/fnb/due-resignations.ts
+  lib/fnb/employee-identity.ts
   lib/fnb/eod-waste-server.ts
   lib/fnb/eod-waste.ts
+  lib/fnb/equipment-heads.ts
   lib/fnb/excel.ts
+  lib/fnb/exif-time.ts
   lib/fnb/instant-client.ts
   lib/fnb/item-search.ts
+  lib/fnb/parse-fnb-audit-change.ts
   lib/fnb/payroll-math.ts
   lib/fnb/period-lock.ts
   lib/fnb/pos-sold.ts
+  lib/fnb/roster-card-canvas.ts
   lib/fnb/rows.ts
   lib/fnb/rpc.ts
+  lib/fnb/server-webp.ts
+  lib/fnb/shift-guard.ts
+  lib/fnb/shortage-labels.ts
+  lib/fnb/sign-operations-photo.ts
   lib/fnb/stage-progress.ts
+  lib/fnb/thai-national-id.ts
+  lib/fnb/webp-upload.ts
+  lib/fnb/wfm-calculator.ts
   lib/holding/access-routes.ts
   lib/holding/pin-policy.ts
   lib/holding/schema-db.ts
@@ -666,6 +753,9 @@ accbd06 202611281125 FnBSystem rev15
   lib/inventory/stock-availability.ts
   lib/line/bank-qr-reply.ts
   lib/line/catalog-sales-bot.ts
+  lib/line/fnb-onboarding-oa.ts
+  lib/line/fnb-shortage-line.ts
+  lib/line/fnb-wfm-line.ts
   lib/line/line-oa.ts
   lib/line/line-target.ts
   lib/line/slip-jpeg.ts
@@ -724,6 +814,7 @@ accbd06 202611281125 FnBSystem rev15
   lib/utils/fnb-format.ts
   lib/utils/fnb-inventory-groups.ts
   lib/utils/fnb-location-label.ts
+  lib/utils/fnb-stock-pack.ts
   lib/utils/image-compression.ts
   lib/utils/landed-cost.ts
   lib/utils/ocr-sku.ts
@@ -900,6 +991,8 @@ accbd06 202611281125 FnBSystem rev15
   types/finance-report.ts
   types/fixed-asset.ts
   types/fixed-assets.ts
+  types/fnb-onboarding.ts
+  types/fnb-wfm.ts
   types/fnb.ts
   types/gemini-model.ts
   types/holding.ts
@@ -1052,6 +1145,11 @@ accbd06 202611281125 FnBSystem rev15
     exported async fns: getPaymentReceiptRegisterAction
 - app/actions/fixed-assets.ts [USE SERVER]
     exported async fns: getAssetCategories, getLinkableExpenses, getLinkedExpenseDocumentNo, uploadFixedAssetAttachment, getFixedAssets, createFixedAsset, updateFixedAsset, hasFixedAssetForExpense, getFixedAssetById, disposeFixedAsset
+- app/actions/fnb/employee-onboarding-actions.ts [USE SERVER]
+    exported async fns: checkFnbIdentityAction, scanFnbIdCardAction, scanFnbBankBookAction, scanPublicOnboardingImageAction, sendOnboardingLinkViaLineOaAction, listFnbOaKnownUsersAction, listFnbOnboardingQueueAction, getPublicOnboardingLinkAction, submitPublicOnboardingAction, approveFnbOnboardingAction, rehireFnbEmployeeAction, openEmployeeVaultPreviewAction, previewStaffUsernameAction
+- app/actions/fnb/schedule-actions.ts [USE SERVER]
+    exported async fns: getFnbScheduleWorkspaceAction, upsertWfmRosterSlotAction, copyWfmWeekPatternAction, toggleExtraPromoDateAction, transitionWfmRosterStatusAction, submitWfmShiftRequestAction, reviewWfmShiftRequestAction, updateWfmEmployeeSettingAction, upsertWfmShiftTemplateAction, upsertWfmHolidayAction, deleteWfmHolidayAction, upsertWfmCampaignAction, getWfmLineQuotaAction, sendWfmCampaignTestLineAction, broadcastWfmCampaignLineAction, updateWfmBrandPolicyAction, sendWfmPolicyTestLineAction, getScheduleManageFlagAction, getActiveStaffPromoAlertsAction, getMyScheduleAndSwapWorkspaceAction, acknowledgeCheckinPartnerAction, listRosterDeviationCardsAction, submitWfmAdvanceRequestAction, reviewWfmAdvanceRequestAction, assignEmployeePastelAction, nudgeEmptyRosterAction, sendWfmRosterImagesAction
+    rpc: fnb.upsert_wfm_roster_slot, fnb.copy_wfm_week_pattern, fnb.transition_wfm_roster_status, fnb.submit_wfm_shift_request, fnb.review_wfm_shift_request_v2, fnb.submit_wfm_advance_request, fnb.review_wfm_advance_request, fnb.assign_or_recycle_employee_pastel
 - app/actions/inventory-actions.ts [USE SERVER]
 - app/actions/kanban-actions.ts [USE SERVER]
     exported async fns: getProductionJobs, getKanbanBoardData, createProductionJob, updateJobStatus, getJobDetails, cancelProductionJob, lookupTechnicianWageForService, getTechnicianOptions, updateProductionJobAssignment
@@ -1083,17 +1181,38 @@ accbd06 202611281125 FnBSystem rev15
 - app/api/finance/export-tax/route.ts [API ROUTE]
     http: GET
     exported async fns: GET
+- app/api/fnb/delete-draft-photo/route.ts [API ROUTE]
+    http: POST
+    exported async fns: POST
 - app/api/fnb/instant-save/route.ts [API ROUTE]
     http: POST
     exported async fns: POST
     rpc: fnb.upsert_cleaning_spot_log, fnb.save_single_display_count_instant, fnb.upsert_single_daily_waste_item, fnb.save_shift_closing_draft_instant
+- app/api/fnb/onboarding-file/route.ts [API ROUTE]
+    http: POST
+    exported async fns: POST
+- app/api/fnb/roster-card/route.ts [API ROUTE]
+    http: POST
+    exported async fns: POST
 - app/api/fnb/server-time/route.ts [API ROUTE]
+- app/api/fnb/upload-campaign-poster/route.ts [API ROUTE]
+    http: POST
+    exported async fns: POST
+- app/api/fnb/upload-photo/finalize/route.ts [API ROUTE]
+    http: POST
+    exported async fns: POST
+- app/api/fnb/upload-photo/presign/route.ts [API ROUTE]
+    http: POST
+    exported async fns: POST
 - app/api/fnb/upload-photo/route.ts [API ROUTE]
     http: POST
     exported async fns: POST
 - app/api/holding/backup/snapshot/route.ts [API ROUTE]
     http: GET
     exported async fns: GET
+- app/api/line/holding-webhook/route.ts [API ROUTE]
+    http: POST
+    exported async fns: POST
 - app/api/line/holding/[channel_code]/webhook/route.ts [API ROUTE]
     http: POST
     exported async fns: POST
@@ -1114,6 +1233,7 @@ accbd06 202611281125 FnBSystem rev15
     rpc: public.generate_or_sync_payroll_period, public.recalculate_payroll_period_totals, public.update_employee_id_card_attachment, public.record_sso_remittance_and_expense
 - app/finance/payroll/page.tsx
 - app/fnb/analytics/page.tsx
+- app/fnb/approvals/page.tsx
 - app/fnb/audit/page.tsx
 - app/fnb/inventory/page.tsx
 - app/fnb/items/page.tsx
@@ -1122,6 +1242,7 @@ accbd06 202611281125 FnBSystem rev15
 - app/fnb/page.tsx
 - app/fnb/people/page.tsx
 - app/fnb/procurement/page.tsx
+- app/fnb/schedule/page.tsx
 - app/fnb/sop-settings/page.tsx
 - app/forbidden/page.tsx
 - app/holding/backup/page.tsx
@@ -1199,33 +1320,50 @@ accbd06 202611281125 FnBSystem rev15
     rpc: public.process_ar_receipt_transaction, public.settle_sales_document_payment
 - lib/actions/finance/receipt-sweep-actions.ts [USE SERVER]
     exported async fns: resolveCompanyBankAccountId, getUnsweptReceipts, markReceiptsSweptToCompany, getAccountantReceiptFiles, paymentChannelFields
+- lib/actions/fnb-approvals.ts [USE SERVER]
+    exported async fns: getFnbApprovalBannerAction, listFnbApprovalCenterAction, resolvePosUnmappedQueueAction, decideFnbApprovalAction
 - lib/actions/fnb-audit.ts [USE SERVER]
     exported async fns: getMonthLockAction, getExecutiveInspectorAction, getEodWasteBreakdownAction, voidBarWipBatchAction, flagInspectionRetakeAction, getAuditSummaryAction, getForensicDossierAction, getAuditProfileAction, saveAuditProfileAction, getFranchiseQaPackAction, listAuditPeriodsAction, setAuditPeriodLockAction, listMonthBackupAction, markMonthBackupAction
     rpc: fnb.void_bar_wip_batch_with_reversal, fnb.set_fnb_monthly_period_lock
+- lib/actions/fnb-branch-loans.ts [USE SERVER]
+    exported async fns: describeBranchItemStockAction, listBranchLoanDeskAction, createBranchStockRequestAction, cancelBranchStockRequestAction, approveOrAgreeBranchRequestAction, lenderDecideBranchRequestAction, acknowledgeBranchLoanAction, dispatchBranchRequestAction, receiveBranchRequestAction, sendLoanReturnAction, confirmLoanReturnReceiptAction, convertLoanToPermanentTransferAction
+- lib/actions/fnb-closing-showcase.ts [USE SERVER]
+    exported async fns: listClosingShowcaseAction, saveClosingShowcaseItemAction, syncClosingPosSoldQtyAction, listOvernightCarryAction
 - lib/actions/fnb-identity.ts [USE SERVER]
     exported async fns: bindLiffSessionAction, clearLiffSessionAction
 - lib/actions/fnb-inventory.ts [USE SERVER]
-    exported async fns: listFnbStockAction, transferFnbStockAction, submitBlindCountAction, listBrandCountItemsAction, listStoreCountItemsAction, saveSingleInventoryItemCountAction, getFnbItemStockCardAction, getExecutiveInventoryOverviewAction
-    rpc: fnb.save_single_inventory_item_count_atomic, fnb.get_fnb_item_stock_card, fnb.get_executive_inventory_overview
+    exported async fns: listFnbStockAction, transferFnbStockAction, submitBlindCountAction, listBrandCountItemsAction, listStoreCountItemsAction, saveSingleInventoryItemCountAction, getFnbItemStockCardAction, getExecutiveInventoryOverviewAction, listZoneCountBoardAction, submitManagerZoneAuditAction, getStaffBranchStockOverviewAction, saveItemCartonPackAction
+    rpc: fnb.save_single_inventory_item_count_atomic, fnb.get_fnb_item_stock_card, fnb.get_executive_inventory_overview, fnb.record_manager_zone_spot_audit
+- lib/actions/fnb-item-proposals.ts [USE SERVER]
+    exported async fns: listStoreItemProposalContextAction, submitStoreItemProposalAction, reviewStoreItemProposalAction
 - lib/actions/fnb-items.ts [USE SERVER]
-    exported async fns: listFnbItemsAction, saveFnbItemAction, saveFnbVendorPackAction, uploadFnbItemPhotoAction, previewFnbPriceExcelAction, commitFnbPriceExcelAction
+    exported async fns: listFnbMasterUomsAction, createFnbMasterUomAction, listFnbItemsAction, saveFnbItemAction, saveFnbVendorPackAction, uploadFnbItemPhotoAction, previewFnbPriceExcelAction, commitFnbPriceExcelAction, inspectFnbItemLifecycleImpactAction, setFnbItemActiveStatusAction, deleteFnbItemPermanentlyAction, toggleDirectFrontReceiveAction
 - lib/actions/fnb-live-sync.ts [USE SERVER]
-    exported async fns: getLiveBranchShiftSnapshotAction, checkInShiftCrewAction, swapShiftCrewSeatAction, leaveUnusedShiftCrewSeatAction
-    rpc: fnb.check_in_shift_crew_seat, fnb.swap_shift_crew_seat, fnb.leave_unused_shift_crew_seat
+    exported async fns: getLiveBranchShiftSnapshotAction, getEmployeeDailyCheckinContextAction, checkInShiftCrewAction, swapShiftCrewSeatAction, leaveUnusedShiftCrewSeatAction
+    rpc: fnb.get_employee_daily_checkin_context, fnb.check_in_shift_crew_with_roster_sync, fnb.swap_shift_crew_seat, fnb.leave_unused_shift_crew_seat
+- lib/actions/fnb-menu-proposals.ts [USE SERVER]
+    exported async fns: listStoreMenuProposalContextAction, listPendingMenuProposalsAction, submitStoreMenuProposalAction, reviewStoreMenuProposalAction, approveMenuProposalAction, packagingPresetAction, listAssignableBrandStaffAction, assignOrReturnMenuProposalAction
+    rpc: fnb.execute_approved_menu_removal
 - lib/actions/fnb-menu-sales.ts [USE SERVER]
     exported async fns: parseMenuSlipAction, saveMenuSalesAction, listBrandMenusAction, getMenuAnalyticsAction, getScopedBranchMenuSalesAction
     rpc: fnb.consume_display_chiller_lots_fefo
 - lib/actions/fnb-menus.ts [USE SERVER]
-    exported async fns: listFnbMenusAction, savePrepBaseAction, saveMenuAction, copyMenuToChatornAction, copyBrandStarterAction, saveMenuBomAction, getBomUsageForecastAction
+    exported async fns: listFnbMenusAction, savePrepBaseAction, archivePrepBaseAction, restorePrepBaseAction, saveMenuAction, updateMenuChannelPricesAction, copyMenuToChatornAction, copyBrandStarterAction, saveMenuBomAction, getBomUsageForecastAction
     rpc: fnb.get_bom_usage_variance_and_forecast
+- lib/actions/fnb-opening-precision.ts [USE SERVER]
+    exported async fns: listEquipmentHeadsAction, saveEquipmentHeadAction, archiveEquipmentHeadAction, syncEquipmentHeadsToBrandBranchesAction, savePrecisionCalibrationAction, saveSingleEquipmentHeadAction, listBarSauceConfigsAction, saveBarSauceConfigAction, archiveBarSauceConfigAction, confirmSauceLotAction, syncBarSauceLotFromIssue, sauceLotsForBoard
+    rpc: fnb.record_item_write_off, fnb.issue_bar_wip_batch
 - lib/actions/fnb-operations.ts [USE SERVER]
     exported async fns: listFnbBranchOptionsAction, getFnbDashboardAction, recordMorningOpeningAction, recordShiftClosingAction, recordNightWasteAction, listFrontBackItemsAction, saveShelfChecksAction, prefillPosSlipAction, previewPosExcelAction, commitPosExcelAction, getFnbDayStateAction, listPendingShiftApprovalsAction, reviewShiftChangeAction, settlePlatformPayoutAction
     rpc: fnb.record_morning_opening_and_calibration, fnb.record_shift_closing_transaction, fnb.record_night_waste_and_reverse_bom, fnb.review_shift_change_request
 - lib/actions/fnb-people.ts [USE SERVER]
-    exported async fns: listFnbRolePermissionsAction, upsertFnbRolePermissionAction, getFnbPeoplePayloadAction, previewFnbUsernameAction, saveFnbEmployeeAction, resetFnbEmployeePinAction, resignFnbEmployeeAction, openPrivateDocAction, loadFnbPayrollAction, submitFnbPayrollAction, approveFnbPayrollAction
-    rpc: fnb.upsert_fnb_role_permission, holding.generate_unique_username
+    exported async fns: listFnbRolePermissionsAction, upsertFnbRolePermissionAction, getFnbPeoplePayloadAction, previewFnbUsernameAction, saveFnbEmployeeAction, resetFnbEmployeePinAction, scheduleOrExecuteResignationAction, resignFnbEmployeeAction, openPrivateDocAction, loadFnbPayrollAction, submitFnbPayrollAction, approveFnbPayrollAction
+    rpc: fnb.upsert_fnb_role_permission, holding.generate_unique_username, fnb.schedule_or_execute_employee_resignation
 - lib/actions/fnb-pos-ocr.ts [USE SERVER]
-    exported async fns: uploadFnbPosSlipAction, extractFnbPosSlipOcrAction, listBranchMenusForSalesAction
+    exported async fns: uploadFnbPosSlipAction, extractFnbPosSlipOcrAction, listBranchMenusForSalesAction, rememberPosSlipAliasAction, quickCreateMenuFromSlipLineAction, runFullDaySlipAuditSpotCheckAction
+- lib/actions/fnb-pos-shift.ts [USE SERVER]
+    exported async fns: listPosSlipCatalogAction, loadMorningShiftFiguresAction, submitPosShiftAction, loadCurrentShiftDeskAction, withdrawShiftToDraftAction, appendVerifiedShiftPhotoAction, listShiftCheckersAction, verifyShiftBySessionAction, verifyShiftByPinAction, returnShiftForEditAction, listPosAliasDeskAction, savePosMenuAliasAction, queueUnmappedMenuAction
+    rpc: fnb.record_shift_closing_transaction
 - lib/actions/fnb-procurement.ts [USE SERVER]
     exported async fns: listProcurementQueueAction, listReceiptLinesAction, listReceiveItemsAction, submitBlindGoodsReceiptAction, previewVendorSheetAction, listExpiryWorkspaceAction, saveExpiryLotsAction, parseFnbBillImageAction, depleteExpiryLotAction, confirmHqGoodsReceiptAction, submitStaffReimbursementAction, markReimbursementsPaidAction
     rpc: fnb.save_fnb_goods_receipt_transaction, fnb.save_gr_line_expiry_lots
@@ -1233,11 +1371,13 @@ accbd06 202611281125 FnBSystem rev15
     exported async fns: issueCatchWeightProduceSliceAction, previewProduceWasteAction, saveProduceWasteSummaryAction
     rpc: fnb.issue_catch_weight_produce_slice, fnb.preview_or_calc_produce_waste
 - lib/actions/fnb-shift-handover.ts [USE SERVER]
-    exported async fns: submitShiftClosingAndMenuSalesAction, acknowledgeMorningCashHandoverAction, getShiftConsumerBehaviorAction
+    exported async fns: submitShiftClosingAndMenuSalesAction, acknowledgeMorningCashHandoverAction, returnMorningCashForFixAction, resubmitMorningDrawerAction, getShiftConsumerBehaviorAction
     rpc: fnb.submit_shift_closing_and_menu_sales_atomic, fnb.acknowledge_morning_cash_handover
 - lib/actions/fnb-shift-incidents.ts [USE SERVER]
     exported async fns: listShiftIncidentsAction, recordShiftDrinkRemakeAction
     rpc: fnb.record_shift_drink_remake
+- lib/actions/fnb-shortage.ts [USE SERVER]
+    exported async fns: reportBranchShortageAction, resolveShortageAfterRestock, listBranchShortagesAction, setPrepBaseAvailabilityAction, setBarSauceAvailabilityAction, listKnownLineGroupsAction, saveStoreOpsPolicyAction, saveBranchLineGroupAction, testLineGroupAction, getStoreOpsPolicyAction
 - lib/actions/fnb-sop.ts [USE SERVER]
     exported async fns: listSopTemplatesAction, saveSopTemplateAction, toggleSopAssignmentAction, saveBranchShiftSettingsAction, listParLevelsAction, saveParLevelAction, saveDisplayShelfDaysAction, getSopBoardAction, uploadFnbEvidenceAction, submitSopTaskAction, lockSopStageAction, requestSopRetakeAction, listSopPhotoBoardAction, getCashFloatContextAction, saveShift3HandoverAction, listEarlyWarningsAction
     rpc: fnb.submit_sop_task_atomic
@@ -1247,11 +1387,16 @@ accbd06 202611281125 FnBSystem rev15
     exported async fns: confirmStageSectionAction, listStageConfirmationsAction, listBrandStagePhotosAction, recordItemWriteOffAction, listVendorClaimsAction, settleVendorClaimAction
     rpc: fnb.check_in_shift_crew_seat, fnb.confirm_stage_section_atomic, fnb.record_item_write_off
 - lib/actions/fnb-store-day.ts [USE SERVER]
-    exported async fns: listBranchZonesAction, saveStorageZoneAction, listCleaningSpotsAction, saveCleaningSpotAction, copyCleaningSpotsAction, saveCleaningSpotLogAction, getStoreDayBoardAction, saveZoneCountsAction, saveDisplaySectionCountsAction, saveEquipmentCalibrationAction, replenishZoneAction, saveCleaningPhotoAction
+    exported async fns: listBranchZonesAction, saveStorageZoneAction, listCleaningSpotsAction, saveCleaningSpotAction, copyCleaningSpotsAction, saveCleaningSpotLogAction, getStoreDayBoardAction, saveZoneCountsAction, saveDisplaySectionCountsAction, saveEquipmentCalibrationAction, replenishZoneAction, saveShowcaseRestockBatchAction, listShowcaseMovesAction, cancelShowcaseRestockAction, saveCleaningPhotoAction
     rpc: fnb.upsert_cleaning_spot_log, fnb.save_display_section_counts_atomic, fnb.record_internal_zone_replenishment, fnb.submit_sop_task_atomic
+- lib/actions/fnb-tracing-audit.ts [USE SERVER]
+    exported async fns: listFnbTracingAuditLogsAction
 - lib/actions/fnb-wip.ts [USE SERVER]
     exported async fns: listOpenShelfRulesAction, saveOpenShelfRuleAction, listWipBoardAction, issueWipBatchAction, registerExistingOpenBarItemAction, closeWipBatchAction, getClosingWipContextAction, getWipCostAnalyticsAction, issueOpeningPrepFromSopAction
     rpc: fnb.issue_bar_wip_batch, fnb.register_existing_open_bar_item, fnb.close_open_container_batch
+- lib/actions/fnb-zone-uom.ts [USE SERVER]
+    exported async fns: listZoneCountDeskAction, saveZoneItemCountAction, setItemCoverFromUploadAction, saveItemUomLadderAction, listUomReviewQueueAction, lockItemUomAction
+    rpc: fnb.sync_zone_count_to_stock_ledger
 - lib/actions/gemini-model-actions.ts [USE SERVER]
     exported async fns: listAvailableGeminiModels
 - lib/actions/holding-backup.ts [USE SERVER]
@@ -1347,6 +1492,9 @@ accbd06 202611281125 FnBSystem rev15
 - lib/finance/payment-register-data.ts
     exported async fns: queryPaymentReceiptRegister
     rpc: public.get_ar_inbound_payment_register, public.get_accounting_payment_receipt_register
+- lib/fnb/due-resignations.ts
+    exported async fns: enforceDueResignations
+    rpc: fnb.enforce_due_scheduled_resignations
 - lib/fnb/eod-waste-server.ts
     exported async fns: loadEodWasteBreakdown
     rpc: fnb.get_eod_waste_detailed_breakdown, fnb.get_branch_live_snapshot_fast
@@ -1365,24 +1513,31 @@ accbd06 202611281125 FnBSystem rev15
 - supabase/functions/process-receipt-ocr/index.ts
     rpc: public.record_and_get_ocr_quota
 
-[4b] API ROUTE HANDLERS (14)
+[4b] API ROUTE HANDLERS (21)
 - app/api/backup/export/route.ts [GET]
 - app/api/backup/restore/route.ts [POST]
 - app/api/expenses/ocr/route.ts [POST]
 - app/api/finance/export-cash-receipts/route.ts [GET]
 - app/api/finance/export-payment-register/route.ts [GET]
 - app/api/finance/export-tax/route.ts [GET]
+- app/api/fnb/delete-draft-photo/route.ts [POST]
 - app/api/fnb/instant-save/route.ts [POST]
     rpc: fnb.upsert_cleaning_spot_log, fnb.save_single_display_count_instant, fnb.upsert_single_daily_waste_item, fnb.save_shift_closing_draft_instant
+- app/api/fnb/onboarding-file/route.ts [POST]
+- app/api/fnb/roster-card/route.ts [POST]
 - app/api/fnb/server-time/route.ts
+- app/api/fnb/upload-campaign-poster/route.ts [POST]
+- app/api/fnb/upload-photo/finalize/route.ts [POST]
+- app/api/fnb/upload-photo/presign/route.ts [POST]
 - app/api/fnb/upload-photo/route.ts [POST]
 - app/api/holding/backup/snapshot/route.ts [GET]
+- app/api/line/holding-webhook/route.ts [POST]
 - app/api/line/holding/[channel_code]/webhook/route.ts [POST]
 - app/api/line/slip-image/route.ts [GET]
 - app/api/line/webhook/route.ts [POST]
 - app/api/tax/export-wht/route.ts [GET]
 
-[5] UNIQUE SUPABASE RPCs BY SCHEMA (104)
+[5] UNIQUE SUPABASE RPCs BY SCHEMA (119)
   public (64)
     - public.admin_revise_purchase_vat_mode
     - public.attach_sales_document_wht_certificate
@@ -1453,14 +1608,20 @@ accbd06 202611281125 FnBSystem rev15
     - holding.get_user_access_context
     - holding.record_login_attempt
     - holding.resolve_login_identifier
-  fnb (36)
+  fnb (51)
     - fnb.acknowledge_morning_cash_handover
+    - fnb.assign_or_recycle_employee_pastel
     - fnb.check_in_shift_crew_seat
+    - fnb.check_in_shift_crew_with_roster_sync
     - fnb.close_open_container_batch
     - fnb.confirm_stage_section_atomic
     - fnb.consume_display_chiller_lots_fefo
+    - fnb.copy_wfm_week_pattern
+    - fnb.enforce_due_scheduled_resignations
+    - fnb.execute_approved_menu_removal
     - fnb.get_bom_usage_variance_and_forecast
     - fnb.get_branch_live_snapshot_fast
+    - fnb.get_employee_daily_checkin_context
     - fnb.get_eod_waste_detailed_breakdown
     - fnb.get_executive_inventory_overview
     - fnb.get_fnb_item_stock_card
@@ -1470,25 +1631,34 @@ accbd06 202611281125 FnBSystem rev15
     - fnb.preview_or_calc_produce_waste
     - fnb.record_internal_zone_replenishment
     - fnb.record_item_write_off
+    - fnb.record_manager_zone_spot_audit
     - fnb.record_morning_opening_and_calibration
     - fnb.record_night_waste_and_reverse_bom
     - fnb.record_shift_closing_transaction
     - fnb.record_shift_drink_remake
     - fnb.register_existing_open_bar_item
     - fnb.review_shift_change_request
+    - fnb.review_wfm_advance_request
+    - fnb.review_wfm_shift_request_v2
     - fnb.save_display_section_counts_atomic
     - fnb.save_fnb_goods_receipt_transaction
     - fnb.save_gr_line_expiry_lots
     - fnb.save_shift_closing_draft_instant
     - fnb.save_single_display_count_instant
     - fnb.save_single_inventory_item_count_atomic
+    - fnb.schedule_or_execute_employee_resignation
     - fnb.set_fnb_monthly_period_lock
     - fnb.submit_shift_closing_and_menu_sales_atomic
     - fnb.submit_sop_task_atomic
+    - fnb.submit_wfm_advance_request
+    - fnb.submit_wfm_shift_request
     - fnb.swap_shift_crew_seat
+    - fnb.sync_zone_count_to_stock_ledger
+    - fnb.transition_wfm_roster_status
     - fnb.upsert_cleaning_spot_log
     - fnb.upsert_fnb_role_permission
     - fnb.upsert_single_daily_waste_item
+    - fnb.upsert_wfm_roster_slot
     - fnb.void_bar_wip_batch_with_reversal
   prop (0)
   agri (0)
