@@ -1,7 +1,7 @@
 "use server";
 
 import { parseLuckyCupPriceWorkbook } from "@/lib/fnb/excel";
-import { signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
+import { fnbOperationsStoragePath, signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
 import { shelfLifeLabel, shelfLifeUnit, dateStampMode } from "@/lib/utils/fnb-expiry";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -24,9 +24,33 @@ function canonicalFnbPhotoUrl(value: string): string {
   return raw;
 }
 
+function cleanPhotoSet(urls: string[], captions: string[] = []): { urls: string[]; captions: string[] } {
+  const seen = new Set<string>();
+  const cleanUrls: string[] = [];
+  const cleanCaptions: string[] = [];
+  urls.forEach((value, index) => {
+    const url = canonicalFnbPhotoUrl(value);
+    if (!url) return;
+    const key = fnbOperationsStoragePath(url) || url;
+    if (seen.has(key)) return;
+    seen.add(key);
+    cleanUrls.push(url);
+    cleanCaptions.push(text(captions[index] ?? ""));
+  });
+  return { urls: cleanUrls, captions: cleanCaptions };
+}
+
 function rawPhotoUrls(row: Record<string, unknown>): string[] {
+  const listed = Array.isArray(row.image_urls) ? row.image_urls.map((url) => text(url)).filter(Boolean) : [];
+  if (listed.length > 0) return cleanPhotoSet(listed).urls;
+  const single = text(row.image_url);
+  return single ? cleanPhotoSet([single]).urls : [];
+}
+
+function previousCatalogPaths(row: Record<string, unknown>): string[] {
   const listed = Array.isArray(row.image_urls) ? row.image_urls.map((url) => text(url)) : [];
-  return [...new Set([...listed, text(row.image_url), text(row.image_storage_path)].map(canonicalFnbPhotoUrl).filter(Boolean))];
+  const values = [...listed, text(row.image_url), text(row.image_storage_path)].filter(Boolean);
+  return [...new Set(values.map((value) => fnbOperationsStoragePath(canonicalFnbPhotoUrl(value) || value)).filter((path) => path.startsWith("items/")))];
 }
 
 function mapItem(row: Record<string, unknown>): FnbItemRow {
@@ -226,7 +250,7 @@ export async function saveFnbItemAction(input: {
   tare_weight_g?: number;
   image_urls?: string[];
   image_captions?: string[];
-}): Promise<FnbActionResult<{ ok: boolean }>> {
+}): Promise<FnbActionResult<{ ok: boolean; image_urls?: string[]; image_preview_urls?: string[]; image_captions?: string[] }>> {
   try {
     await requireFnbModuleAccess("master_items_bom");
     if (input.brand_scope !== "LUCKY_CUP" && input.brand_scope !== "CHATORN") return result({ ok: false }, "วัตถุดิบต้องสังกัด Lucky Cup หรือชาทรตะโหมด");
@@ -236,7 +260,14 @@ export async function saveFnbItemAction(input: {
     const clashId = text((clash.data as { id?: string } | null)?.id);
     if (clashId && clashId !== input.id) return result({ ok: false }, `รหัสย่อ ${shortCode} ถูกใช้แล้ว`);
     const aliases = String(input.alias_codes ?? "").split(/[,|\s]+/).map((code) => code.trim().toUpperCase()).filter(Boolean);
-    const cleanUrls = [...new Set((input.image_urls ?? []).map(canonicalFnbPhotoUrl).filter(Boolean))];
+    let previousPaths: string[] = [];
+    if (input.id) {
+      const existing = await schemaAdmin().schema("fnb").from("items").select("image_urls,image_url,image_storage_path").eq("id", input.id).maybeSingle();
+      if (existing.data) previousPaths = previousCatalogPaths(existing.data as Record<string, unknown>);
+    }
+    const cleaned = cleanPhotoSet(input.image_urls ?? [], input.image_captions ?? []);
+    const cleanUrls = cleaned.urls;
+    const cleanCaptions = cleaned.captions;
     const schedule = ["DAILY", "EVERY_3_DAYS", "WEEKLY_2X", "WEEKLY_1X", "MONTHLY_ONLY"].includes(String(input.backroom_count_schedule))
       ? String(input.backroom_count_schedule)
       : "WEEKLY_2X";
@@ -268,8 +299,10 @@ export async function saveFnbItemAction(input: {
       specific_gravity: Number(input.specific_gravity) > 0 ? Number(input.specific_gravity) : 1,
       tare_weight_g: Number(input.tare_weight_g) || 0,
       image_urls: cleanUrls,
+      image_captions: cleanCaptions,
       image_url: cleanUrls[0] || null,
-      image_captions: input.image_captions ?? [],
+      image_storage_path: cleanUrls[0] ? (fnbOperationsStoragePath(cleanUrls[0]) || null) : null,
+      updated_at: new Date().toISOString(),
       requires_expiry_tracking: Boolean(input.requires_expiry_tracking),
       alias_codes: aliases,
       track_front_display_daily: input.id ? Boolean(input.track_front_display_daily) : autoFront || Boolean(input.track_front_display_daily),
@@ -289,7 +322,17 @@ export async function saveFnbItemAction(input: {
       ? await table.update(payload).eq("id", input.id)
       : await table.insert({ ...payload, moving_avg_cost_per_recipe_unit: 0 });
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกวัตถุดิบไม่สำเร็จ");
-    return result({ ok: true });
+    const nextPaths = new Set(cleanUrls.map((url) => fnbOperationsStoragePath(url)).filter(Boolean));
+    const removed = previousPaths.filter((path) => !nextPaths.has(path));
+    if (removed.length > 0) {
+      try {
+        await schemaAdmin().storage.from("fnb_operations").remove(removed);
+      } catch {
+        // ลบไฟล์เก่าไม่สำเร็จไม่ย้อนการบันทึกวัตถุดิบ
+      }
+    }
+    const image_preview_urls = await Promise.all(cleanUrls.map((url) => signFnbOperationsPhoto(url)));
+    return result({ ok: true, image_urls: cleanUrls, image_preview_urls, image_captions: cleanCaptions });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกวัตถุดิบไม่สำเร็จ");
   }

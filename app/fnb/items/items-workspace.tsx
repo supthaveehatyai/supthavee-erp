@@ -55,6 +55,15 @@ function UomCostTranslator(props: { recipeUom: string; countUom: string; recipeP
 type StatusFilter = "all" | "photo" | "nophoto" | "nocost" | "pending";
 type EditorTab = "main" | "packs" | "ops";
 type ZoomState = { code: string; title: string; urls: string[]; captions: string[]; index: number };
+type ItemShot = { url: string; previewUrl: string; caption: string };
+
+function shotsFromItem(item: FnbItemRow): ItemShot[] {
+  return (item.image_urls ?? []).map((url, index) => ({ url, previewUrl: item.image_preview_urls?.[index] || url, caption: item.image_captions?.[index] ?? "" }));
+}
+
+function shotKey(rows: ItemShot[]) {
+  return rows.map((row) => `${row.url}\n${row.caption}`).join("\n---\n");
+}
 
 function hasPhoto(item: FnbItemRow) {
   return (item.image_preview_urls ?? []).some(Boolean) || item.image_urls.some(Boolean);
@@ -368,7 +377,8 @@ function ItemEditor({
   const [editorTab, setEditorTab] = useState<EditorTab>("main");
   const [ladderOpen, setLadderOpen] = useState(false);
   const [allowFront, setAllowFront] = useState(item.allow_direct_front_receive === true);
-  const [photos, setPhotos] = useState(() => item.image_urls.map((url, index) => ({ url, preview: item.image_preview_urls?.[index] || url, caption: item.image_captions[index] ?? "" })));
+  const [photos, setPhotos] = useState<ItemShot[]>(() => shotsFromItem(item));
+  const [photoBaseline, setPhotoBaseline] = useState(() => shotKey(shotsFromItem(item)));
   const [lifeValue, setLifeValue] = useState(String(item.shelf_life_value > 0 ? item.shelf_life_value : item.shelf_life_months || 0));
   const [lifeUnit, setLifeUnit] = useState(shelfLifeUnit(item.shelf_life_unit));
   const [recipeUom, setRecipeUom] = useState(item.recipe_uom || "g");
@@ -378,9 +388,13 @@ function ItemEditor({
   const [recipePerPurchase, setRecipePerPurchase] = useState(String(item.recipe_per_purchase_uom ?? 1));
   const [purchasePrice, setPurchasePrice] = useState(String(item.reference_purchase_price ?? 0));
   const [vatMode, setVatMode] = useState(item.default_vat_mode || "EX_VAT");
-  const cover = photos[0]?.preview || photos[0]?.url || "";
+  const cover = photos[0]?.previewUrl || photos[0]?.url || "";
+  const photosDirty = shotKey(photos) !== photoBaseline;
+  const itemId = item.id;
   useEffect(() => {
-    setPhotos(item.image_urls.map((url, index) => ({ url, preview: item.image_preview_urls?.[index] || url, caption: item.image_captions[index] ?? "" })));
+    const next = shotsFromItem(item);
+    setPhotos(next);
+    setPhotoBaseline(shotKey(next));
     setLifeValue(String(item.shelf_life_value > 0 ? item.shelf_life_value : item.shelf_life_months || 0));
     setLifeUnit(shelfLifeUnit(item.shelf_life_unit));
     setRecipeUom(item.recipe_uom || "g");
@@ -391,7 +405,9 @@ function ItemEditor({
     setPurchasePrice(String(item.reference_purchase_price ?? 0));
     setVatMode(item.default_vat_mode || "EX_VAT");
     setAllowFront(item.allow_direct_front_receive === true);
-  }, [item]);
+    // รีเซ็ตเฉพาะตอนเปลี่ยนรายการ ไม่ให้รีเฟรชตารางเขียนทับรูปที่เพิ่งบันทึก
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemId]);
   useEffect(() => {
     const block = (event: DragEvent) => { event.preventDefault(); };
     window.addEventListener("dragover", block);
@@ -401,17 +417,29 @@ function ItemEditor({
       window.removeEventListener("drop", block);
     };
   }, []);
-  async function uploadPhotos(files: File[]) {
-    const code = String(new FormData(formRef.current ?? undefined).get("short_code") ?? item?.short_code ?? "ITEM");
+  async function storePhoto(file: File, index: number) {
+    const code = String(new FormData(formRef.current ?? undefined).get("short_code") ?? item.short_code ?? "ITEM");
+    const body = new FormData();
+    body.set("file", file);
+    body.set("brand_code", brand);
+    body.set("short_code", code);
+    body.set("index", String(index));
+    const saved = await uploadFnbItemPhotoAction(body);
+    if (saved.error || !saved.data.url) { toast.error(saved.error || "อัปโหลดรูปไม่สำเร็จ"); return null; }
+    return { url: saved.data.url, previewUrl: saved.data.previewUrl || saved.data.url };
+  }
+  async function replaceCover(file: File) {
+    const uploaded = await storePhoto(file, 0);
+    if (!uploaded) return;
+    setPhotos((current) => current.length === 0
+      ? [{ url: uploaded.url, previewUrl: uploaded.previewUrl, caption: "" }]
+      : [{ url: uploaded.url, previewUrl: uploaded.previewUrl, caption: current[0]?.caption ?? "" }, ...current.slice(1)]);
+  }
+  async function appendPhotos(files: File[]) {
     for (const [index, file] of files.entries()) {
-      const body = new FormData();
-      body.set("file", file);
-      body.set("brand_code", brand);
-      body.set("short_code", code);
-      body.set("index", String(photos.length + index));
-      const saved = await uploadFnbItemPhotoAction(body);
-      if (saved.error || !saved.data.url) { toast.error(saved.error || "อัปโหลดรูปไม่สำเร็จ"); return; }
-      setPhotos((current) => [...current, { url: saved.data.url, preview: saved.data.previewUrl || saved.data.url, caption: "" }]);
+      const uploaded = await storePhoto(file, photos.length + index);
+      if (!uploaded) return;
+      setPhotos((current) => [...current, { url: uploaded.url, previewUrl: uploaded.previewUrl, caption: "" }]);
     }
   }
   const tabClass = (key: EditorTab) => `rounded-full px-3 py-1 text-xs ${editorTab === key ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`;
@@ -420,15 +448,15 @@ function ItemEditor({
       <header className="flex gap-3 border-b bg-white px-4 py-3 pr-12">
         <div className="relative shrink-0">
           {cover ? (
-            <button type="button" onClick={() => onZoom({ code: item.short_code, title: item.name_th, urls: photos.map((photo) => photo.preview || photo.url), captions: photos.map((photo) => photo.caption), index: 0 })}>
+            <button type="button" onClick={() => onZoom({ code: item.short_code, title: item.name_th, urls: photos.map((photo) => photo.previewUrl || photo.url), captions: photos.map((photo) => photo.caption), index: 0 })}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={cover} alt={item.name_th} className="h-24 w-24 rounded-xl border-2 border-slate-200 bg-slate-50 object-cover shadow-xs" />
             </button>
           ) : (
-            <button type="button" className="flex h-24 w-24 flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 text-center text-[11px] text-slate-500" onClick={() => fileRef.current?.click()}>📷 แตะเพิ่มรูปสินค้า</button>
+            <button type="button" className="flex h-24 w-24 flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-1 text-center text-[11px] leading-tight text-slate-500" onClick={() => fileRef.current?.click()}>[ 📷 เพิ่มรูปสินค้า ]</button>
           )}
-          {cover ? <button type="button" className="absolute right-1 bottom-1 rounded bg-white/95 px-1 py-0.5 text-[10px] shadow-xs" onClick={() => fileRef.current?.click()}>📷 เพิ่ม/เปลี่ยนรูป</button> : null}
-          <input ref={fileRef} className="hidden" type="file" accept="image/*" onChange={(event) => { if (event.target.files?.[0]) void uploadPhotos([event.target.files[0]]); event.target.value = ""; }} />
+          {photos.length > 0 ? <button type="button" className="absolute right-1 bottom-1 rounded bg-white/95 px-1 py-0.5 text-[10px] shadow-xs" onClick={() => fileRef.current?.click()}>[ 🔄 เปลี่ยนรูปหลัก ]</button> : null}
+          <input ref={fileRef} className="hidden" type="file" accept="image/*" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void replaceCover(file); }} />
         </div>
         <div className="min-w-0 flex-1 space-y-1">
           <SheetTitle className="text-lg leading-tight">{item.name_th}</SheetTitle>
@@ -491,8 +519,14 @@ function ItemEditor({
           image_urls: photos.map((photo) => photo.url),
           image_captions: photos.map((photo) => photo.caption),
         });
-        if (saved.error) toast.error(saved.error);
-        else { toast.success("บันทึกวัตถุดิบแล้ว"); onRefresh(); }
+        if (saved.error || !saved.data.ok) toast.error(saved.error || "บันทึกวัตถุดิบไม่สำเร็จ");
+        else {
+          const next = (saved.data.image_urls ?? []).map((url, index) => ({ url, previewUrl: saved.data.image_preview_urls?.[index] || url, caption: saved.data.image_captions?.[index] ?? "" }));
+          setPhotos(next);
+          setPhotoBaseline(shotKey(next));
+          toast.success("บันทึกวัตถุดิบแล้ว");
+          onRefresh();
+        }
         setMessage(saved.error ?? "บันทึกวัตถุดิบแล้ว");
       });
     }}>
@@ -548,18 +582,23 @@ function ItemEditor({
       <div
         className="space-y-2 rounded-lg border border-dashed p-3 md:col-span-2"
         onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }}
-        onDrop={(event) => { event.preventDefault(); event.stopPropagation(); void uploadPhotos([...event.dataTransfer.files]); }}
+        onDrop={(event) => { event.preventDefault(); event.stopPropagation(); void appendPhotos([...event.dataTransfer.files]); }}
       >
         <p className="text-sm font-medium">🖼️ รูปภาพตัวอย่าง Slide Show (อัปโหลดได้หลายรูปพร้อมคำอธิบายใต้ภาพ)</p>
-        <input className="text-sm" type="file" accept="image/*" multiple onChange={(event) => { if (event.target.files) void uploadPhotos([...event.target.files]); }} />
+        <label className="inline-flex cursor-pointer rounded-md border px-3 py-2 text-sm">[ ➕ เพิ่มรูปเพิ่มเติมใน Slide Show ]
+          <input className="hidden" type="file" accept="image/*" multiple onChange={(event) => { if (event.target.files) void appendPhotos([...event.target.files]); event.target.value = ""; }} />
+        </label>
         {photos.map((photo, index) => (
           <div key={`${photo.url}-${index}`} className="flex items-center gap-2">
-            <button type="button" onClick={() => onZoom({ code: item.short_code, title: item.name_th, urls: photos.map((shot) => shot.preview || shot.url), captions: photos.map((shot) => shot.caption), index })}>
+            <button type="button" onClick={() => onZoom({ code: item.short_code, title: item.name_th, urls: photos.map((shot) => shot.previewUrl || shot.url), captions: photos.map((shot) => shot.caption), index })}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={photo.preview || photo.url} alt={photo.caption || "ตัวอย่างสินค้า"} className="h-16 w-16 rounded object-cover" />
+              <img src={photo.previewUrl || photo.url} alt={photo.caption || "ตัวอย่างสินค้า"} className="h-16 w-16 rounded object-cover" />
             </button>
-            <input className={field} value={photo.caption} placeholder="คำอธิบายใต้ภาพ" onChange={(event) => setPhotos((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, caption: event.target.value } : row))} />
-            <button type="button" className="text-sm text-red-700" onClick={() => setPhotos((current) => current.filter((_, rowIndex) => rowIndex !== index))}>ลบ</button>
+            <div className="min-w-0 flex-1 space-y-1">
+              {index === 0 ? <span className="inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-900">⭐ รูปหลัก</span> : photos.length > 1 ? <button type="button" className="rounded border px-2 py-0.5 text-[11px]" onClick={() => setPhotos((current) => { const next = [...current]; const [picked] = next.splice(index, 1); return picked ? [picked, ...next] : current; })}>[ ตั้งเป็นรูปหลัก ]</button> : null}
+              <input className={field} value={photo.caption} placeholder="คำอธิบายใต้ภาพ" onChange={(event) => setPhotos((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, caption: event.target.value } : row))} />
+            </div>
+            <button type="button" className="text-sm text-red-700" onClick={() => setPhotos((current) => current.filter((_, rowIndex) => rowIndex !== index))}>[ ลบ ]</button>
           </div>
         ))}
       </div>
@@ -606,9 +645,12 @@ function ItemEditor({
         </form>
         {editorTab === "packs" ? <PackForm itemId={item.id} packs={packs} pending={pending} start={start} setMessage={setMessage} uoms={uoms} onRefresh={onRefresh} /> : null}
       </div>
-      <footer className="flex items-center justify-end gap-2 border-t bg-white px-4 py-3">
-        <button type="button" className="rounded-md border px-4 py-2 text-sm" onClick={onClose}>ปิด</button>
-        <button type="submit" form="fnb-item-master-form" className="rounded-md bg-[var(--fnb-brand)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={pending}>💾 บันทึกการแก้ไขข้อมูลสินค้า</button>
+      <footer className="border-t bg-white px-4 py-3">
+        {photosDirty ? <p className="mb-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">⚠️ มีการแก้ไขรูปภาพ — กดปุ่มบันทึกสีแดงด้านล่างเพื่อยืนยัน</p> : null}
+        <div className="flex items-center justify-end gap-2">
+          <button type="button" className="rounded-md border px-4 py-2 text-sm" onClick={onClose}>ปิด</button>
+          <button type="submit" form="fnb-item-master-form" className="rounded-md bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={pending}>💾 บันทึกการแก้ไขข้อมูลสินค้า</button>
+        </div>
       </footer>
       {ladderOpen ? <UomLadderModal brand={brand} branch="" itemId={item.id} code={item.short_code} name={item.name_th} countUom={item.count_uom} recipeUom={item.recipe_uom} recipePer={item.recipe_per_count_uom} locked={item.is_uom_locked === true} admin={admin} onClose={() => setLadderOpen(false)} onSaved={() => { setLadderOpen(false); onRefresh(); }} /> : null}
     </div>

@@ -1,5 +1,6 @@
 "use server";
 
+import { fnbOperationsStoragePath } from "@/lib/fnb/sign-operations-photo";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
@@ -211,6 +212,8 @@ export async function submitStoreItemProposalAction(input: {
         display_sub_group: input.displayGroup || null,
         track_front_display_daily: Boolean(input.displayGroup),
         image_urls: input.photoUrl ? [input.photoUrl] : [],
+        image_url: input.photoUrl || null,
+        image_storage_path: input.photoUrl ? (fnbOperationsStoragePath(input.photoUrl) || null) : null,
         requires_expiry_tracking: durable ? hasShelf : true,
         backroom_count_schedule: input.schedule || (durable && !hasShelf ? "MONTHLY_ONLY" : "WEEKLY_2X"),
       });
@@ -260,7 +263,11 @@ export async function submitStoreItemProposalAction(input: {
         track_front_display_daily: Boolean(input.displayGroup),
         approval_status: "PENDING_APPROVAL",
       };
-      if (input.photoUrl) patch.image_urls = [input.photoUrl];
+      if (input.photoUrl) {
+        patch.image_urls = [input.photoUrl];
+        patch.image_url = input.photoUrl;
+        patch.image_storage_path = fnbOperationsStoragePath(input.photoUrl) || null;
+      }
       const updated = await db.from("items").update(patch).eq("id", text(current.id));
       if (updated.error) return fail({ ok: false, itemCode: text(current.short_code) }, updated.error, "แก้ไขวัตถุดิบชั่วคราวไม่สำเร็จ");
     } else {
