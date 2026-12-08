@@ -1,8 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { Package } from "lucide-react";
 import { toast } from "sonner";
 import Link from "next/link";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { OpenShelfLifePanel } from "@/components/fnb/open-shelf-life-panel";
 import { StoreItemProposalModal } from "@/components/fnb/store-item-proposal-modal";
 import { UomLadderModal } from "@/components/fnb/uom-ladder-modal";
@@ -49,10 +52,66 @@ function UomCostTranslator(props: { recipeUom: string; countUom: string; recipeP
   );
 }
 
+type StatusFilter = "all" | "photo" | "nophoto" | "nocost" | "pending";
+type EditorTab = "main" | "packs" | "ops";
+type ZoomState = { code: string; title: string; urls: string[]; captions: string[]; index: number };
+
+function hasPhoto(item: FnbItemRow) {
+  return (item.image_preview_urls ?? []).some(Boolean) || item.image_urls.some(Boolean);
+}
+
+function thumbOf(item: FnbItemRow) {
+  return (item.image_preview_urls ?? []).find(Boolean) || item.image_urls.find(Boolean) || "";
+}
+
+function galleryOf(item: FnbItemRow) {
+  const urls = (item.image_preview_urls ?? []).filter(Boolean);
+  return urls.length ? urls : item.image_urls.filter(Boolean);
+}
+
+function shelfText(item: FnbItemRow) {
+  return item.shelf_life_value > 0 ? shelfLifeLabel(item.shelf_life_value, item.shelf_life_unit) : "ไม่จำกัดอายุ";
+}
+
+function uomLine(item: FnbItemRow) {
+  const perCount = item.recipe_per_count_uom || 0;
+  const perPurchase = item.recipe_per_purchase_uom || 0;
+  const packs = perCount > 0 ? perPurchase / perCount : 0;
+  const count = item.count_uom || "หน่วย";
+  const purchase = item.default_purchase_uom || count;
+  const same = purchase === count && Math.abs(packs - 1) < 0.001;
+  const buy = same ? `ซื้อราย${purchase}` : packs >= 2 ? `ซื้อเป็น ${purchase} (${qtyText(packs)} ${count})` : `ซื้อเป็น ${purchase}`;
+  return { text: `${buy} · นับเป็น ${count} (${qtyText(perCount)} ${item.recipe_uom || "pcs"})`, warn: count.trim() === "ลัง" };
+}
+
+function priceLine(item: FnbItemRow) {
+  const price = item.reference_purchase_price;
+  if (!(price > 0)) return "";
+  const perCount = item.recipe_per_count_uom || 0;
+  const perPurchase = item.recipe_per_purchase_uom || 0;
+  const packs = perCount > 0 ? perPurchase / perCount : 0;
+  const count = item.count_uom || "หน่วย";
+  const purchase = item.default_purchase_uom || count;
+  const each = packs >= 2 ? price / packs : price;
+  return `฿${amount(price)} / ${purchase} (เฉลี่ย ฿${amount(each)}/${count})`;
+}
+
+function matchesStatus(item: FnbItemRow, status: StatusFilter) {
+  if (status === "photo") return hasPhoto(item);
+  if (status === "nophoto") return !hasPhoto(item);
+  if (status === "nocost") return !(item.reference_purchase_price > 0);
+  if (status === "pending") return item.approval_status === "PENDING_APPROVAL";
+  return true;
+}
+
 export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admin = false }: { items: FnbItemRow[]; packs: FnbVendorPackRow[]; initialTab?: string; brand: "LUCKY_CUP" | "CHATORN"; admin?: boolean }) {
+  const router = useRouter();
   const [tab, setTab] = useState(initialTab === "shelf" ? "shelf" : "items");
   const [category, setCategory] = useState("ALL");
-  const [selected, setSelected] = useState(items[0]?.id ?? "");
+  const [status, setStatus] = useState<StatusFilter>("all");
+  const [excelOpen, setExcelOpen] = useState(false);
+  const [selected, setSelected] = useState("");
+  const [zoom, setZoom] = useState<ZoomState | null>(null);
   const [query, setQuery] = useState("");
   const [preview, setPreview] = useState<FnbExcelPriceRow[]>([]);
   const [message, setMessage] = useState("");
@@ -63,12 +122,35 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
   useEffect(() => {
     void listFnbMasterUomsAction().then((loaded) => { setUoms(loaded.data.uoms); setUomAdmin(loaded.data.isSuperAdmin); });
   }, []);
-  const visible = useMemo(
-    () => items.filter((item) => item.brand_scope === brand && (category === "ALL" || item.item_category === category) && itemMatches(query, item)),
-    [items, brand, category, query],
+  const packCount = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const pack of packs) map.set(pack.item_id, (map.get(pack.item_id) ?? 0) + 1);
+    return map;
+  }, [packs]);
+  const searched = useMemo(
+    () => items.filter((item) => item.brand_scope === brand && itemMatches(query, item)),
+    [items, brand, query],
   );
+  const statused = useMemo(() => searched.filter((item) => matchesStatus(item, status)), [searched, status]);
+  const visible = useMemo(
+    () => statused.filter((item) => category === "ALL" || item.item_category === category),
+    [statused, category],
+  );
+  const groups = useMemo(() => {
+    const known = new Set<string>(FNB_ITEM_CATEGORIES);
+    const listed = FNB_ITEM_CATEGORIES.map((key) => ({ key, label: FNB_CATEGORY_LABEL[key], rows: visible.filter((item) => item.item_category === key) })).filter((group) => group.rows.length > 0);
+    const extra = visible.filter((item) => !known.has(item.item_category));
+    return extra.length ? [...listed, { key: "OTHER", label: "หมวดอื่น", rows: extra }] : listed;
+  }, [visible]);
   const item = items.find((row) => row.id === selected) ?? null;
   const itemPacks = packs.filter((pack) => pack.item_id === selected);
+  const statusCounts: Record<StatusFilter, number> = {
+    all: searched.length,
+    photo: searched.filter((row) => hasPhoto(row)).length,
+    nophoto: searched.filter((row) => !hasPhoto(row)).length,
+    nocost: searched.filter((row) => !(row.reference_purchase_price > 0)).length,
+    pending: searched.filter((row) => row.approval_status === "PENDING_APPROVAL").length,
+  };
   useEffect(() => {
     const block = (event: DragEvent) => event.preventDefault();
     window.addEventListener("dragover", block);
@@ -81,14 +163,12 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold text-slate-900">วัตถุดิบหลายแหล่งซื้อ</h1>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className="rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setProposalOpen(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button>
-        <Link href={`/fnb/approvals?brand=${brand}`} className="rounded-md border border-red-200 px-3 py-2 text-sm text-red-800">ไปศูนย์อนุมัติร้านน้ำ</Link>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold text-slate-900">วัตถุดิบหลายแหล่งซื้อ & นำเข้าราคา</h1>
+        <Link href={`/fnb/approvals?brand=${brand}`} className="text-sm text-red-800">ไปศูนย์อนุมัติร้านน้ำ</Link>
       </div>
-      {proposalOpen ? <StoreItemProposalModal brand={brand} branch="" onClose={() => setProposalOpen(false)} /> : null}
+      {proposalOpen ? <StoreItemProposalModal brand={brand} branch="" onClose={() => { setProposalOpen(false); router.refresh(); }} /> : null}
       <UomReviewBanner brand={brand} admin={admin} />
-      {item ? <UomItemButton item={item} brand={brand} admin={admin} /> : null}
       {message ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{message}</p> : null}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "items" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("items")}>รายการวัตถุดิบ</button>
@@ -96,52 +176,148 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
       </div>
       {tab === "shelf" ? <OpenShelfLifePanel /> : null}
       {tab === "items" ? <>
-      <div className="flex flex-wrap gap-2">
-        <input className={field} value={query} placeholder="ค้นรหัสย่อ รหัสเรียก รหัสคลัง หรือชื่อ" onChange={(event) => setQuery(event.target.value)} />
-        <select className={field} value={category} onChange={(event) => setCategory(event.target.value)}>
-          <option value="ALL">ทุกหมวด</option>
-          {FNB_ITEM_CATEGORIES.map((key) => <option key={key} value={key}>{FNB_CATEGORY_LABEL[key]}</option>)}
-        </select>
-      </div>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="max-h-[32rem] space-y-2 overflow-auto">
-          {visible.map((row) => (
-            <button key={row.id} type="button" onClick={() => setSelected(row.id)} className={`block w-full rounded-lg border p-3 text-left ${row.id === selected ? "border-red-700 bg-red-50" : "border-slate-200 bg-white"}`}>
-              <p className="font-semibold">{row.short_code}{row.alias_codes?.length ? ` / ${row.alias_codes.join(" ")}` : ""} · {row.name_th}{row.is_catch_weight_produce ? " · 🍋 นับคู่" : ""}{row.approval_status === "PENDING_APPROVAL" ? <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">⏳ เปิดใช้ชั่วคราว (รออนุมัติ)</span> : null}</p>
-              <p className="text-xs text-slate-500">{row.brand_scope} · อายุยังไม่เปิดซอง {row.shelf_life_text || shelfLifeLabel(row.shelf_life_value, row.shelf_life_unit)} · คลาดเคลื่อน ±{row.usage_tolerance_pct}% · อายุตู้โชว์ {row.display_shelf_life_days ?? "-"} วัน</p>
-            </button>
+      <div className="space-y-2 rounded-xl border bg-white p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <input className="h-10 min-w-[16rem] flex-1 rounded-md border border-slate-200 px-3 text-sm" value={query} placeholder="ค้นรหัสย่อ, รหัสคลังจีน X..., หรือชื่อสินค้า" onChange={(event) => setQuery(event.target.value)} />
+          <button type="button" className="rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setProposalOpen(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button>
+          <button type="button" className={`rounded-md border px-3 py-2 text-sm ${excelOpen ? "border-red-700 bg-red-50 text-red-900" : "border-slate-200"}`} onClick={() => setExcelOpen((open) => !open)}>📥 นำเข้าราคา Excel</button>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" className={`rounded-full px-3 py-1 text-xs ${category === "ALL" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`} onClick={() => setCategory("ALL")}>ทั้งหมด ({statused.length})</button>
+          {FNB_ITEM_CATEGORIES.map((key) => {
+            const count = statused.filter((row) => row.item_category === key).length;
+            return <button key={key} type="button" className={`rounded-full px-3 py-1 text-xs ${category === key ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`} onClick={() => setCategory(key)}>{FNB_CATEGORY_LABEL[key]} ({count})</button>;
+          })}
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {([
+            ["all", "ทั้งหมด"],
+            ["photo", "🖼️ มีรูปแล้ว"],
+            ["nophoto", "📷 ยังไม่มีรูป"],
+            ["nocost", "💰 ยังไม่ใส่ราคาทุน"],
+            ["pending", "⏳ รออนุมัติ"],
+          ] as const).map(([key, label]) => (
+            <button key={key} type="button" className={`rounded-full px-3 py-1 text-xs ${status === key ? "bg-red-800 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setStatus(key)}>[ {label} {statusCounts[key]} ]</button>
           ))}
         </div>
-        <div className="space-y-4">
-          <ItemForm item={item} brand={brand} pending={pending} start={start} setMessage={setMessage} uoms={uoms} uomAdmin={uomAdmin} onUom={(row) => setUoms((current) => [...current, row])} />
-          {item ? <PackForm itemId={item.id} packs={itemPacks} pending={pending} start={start} setMessage={setMessage} uoms={uoms} /> : null}
-        </div>
-      </div>
-      <section
-        className="rounded-xl border border-dashed border-red-200 bg-white p-4"
-        onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }}
-        onDrop={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          const file = event.dataTransfer.files?.[0];
-          if (file) readExcel(file);
-        }}
-      >
-        <h2 className="font-semibold">นำเข้าราคา Excel Lucky Cup</h2>
-        <input className="mt-2 text-sm" type="file" accept=".xlsx,.xls" onChange={(event) => { const file = event.target.files?.[0]; if (file) readExcel(file); }} />
-        {preview.length > 0 ? (
-          <div className="mt-3 space-y-2">
-            {preview.slice(0, 20).map((row) => <p key={row.external_code} className="text-sm">{row.action === "insert" ? "ใหม่" : "อัปเดต"} {row.external_code} {row.unit_price.toFixed(2)}</p>)}
-            <button className="rounded-md bg-[var(--fnb-brand)] px-4 py-2 text-sm text-white disabled:opacity-60" disabled={pending} onClick={() => start(async () => {
-              const saved = await commitFnbPriceExcelAction(preview);
-              if (saved.error) toast.error(saved.error);
-              else toast.success(`ยืนยันอัปเดตราคา ${saved.data.saved} รายการแล้ว`);
-              setMessage(saved.error ?? `บันทึก ${saved.data.saved} รายการ`);
-            })}>{pending ? "กำลังบันทึก..." : "ยืนยันอัปเดตราคา"}</button>
-          </div>
+        {excelOpen ? (
+          <section
+            className="rounded-lg border border-dashed border-red-200 bg-red-50/40 p-3"
+            onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }}
+            onDrop={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              const file = event.dataTransfer.files?.[0];
+              if (file) readExcel(file);
+            }}
+          >
+            <p className="text-sm font-semibold">นำเข้าราคา Excel Lucky Cup</p>
+            <input className="mt-2 text-sm" type="file" accept=".xlsx,.xls" onChange={(event) => { const file = event.target.files?.[0]; if (file) readExcel(file); }} />
+            {preview.length > 0 ? (
+              <div className="mt-3 space-y-2">
+                {preview.slice(0, 20).map((row) => <p key={row.external_code} className="text-sm">{row.action === "insert" ? "ใหม่" : "อัปเดต"} {row.external_code} {row.unit_price.toFixed(2)}</p>)}
+                <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-4 py-2 text-sm text-white disabled:opacity-60" disabled={pending} onClick={() => start(async () => {
+                  const saved = await commitFnbPriceExcelAction(preview);
+                  if (saved.error) toast.error(saved.error);
+                  else { toast.success(`ยืนยันอัปเดตราคา ${saved.data.saved} รายการแล้ว`); router.refresh(); }
+                  setMessage(saved.error ?? `บันทึก ${saved.data.saved} รายการ`);
+                })}>{pending ? "กำลังบันทึก..." : "ยืนยันอัปเดตราคา"}</button>
+              </div>
+            ) : null}
+          </section>
         ) : null}
-      </section>
+      </div>
+      <div className="space-y-3">
+        {groups.map((group) => (
+          <details key={group.key} open className="overflow-hidden rounded-xl border bg-white">
+            <summary className="cursor-pointer bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-800">{group.label} ({group.rows.length})</summary>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[980px] text-left text-sm">
+                <thead className="text-xs text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">รูป</th>
+                    <th className="px-3 py-2 font-medium">รหัส / ชื่อสินค้า</th>
+                    <th className="px-3 py-2 font-medium">โครงสร้างหน่วยนับ</th>
+                    <th className="px-3 py-2 font-medium">ราคาทุน & แหล่งซื้อ</th>
+                    <th className="px-3 py-2 font-medium">อายุ & รอบนับ</th>
+                    <th className="px-3 py-2 font-medium">จัดการ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {group.rows.map((row) => {
+                    const line = uomLine(row);
+                    const shots = galleryOf(row);
+                    const sources = packCount.get(row.id) ?? 0;
+                    const schedule = FNB_BACKROOM_SCHEDULE_LABEL[row.backroom_count_schedule as keyof typeof FNB_BACKROOM_SCHEDULE_LABEL] || row.backroom_count_schedule;
+                    return (
+                      <tr key={row.id} className="cursor-pointer border-t hover:bg-red-50/40" onClick={() => setSelected(row.id)}>
+                        <td className="px-3 py-2">
+                          {thumbOf(row) ? (
+                            <button type="button" className="relative block" onClick={(event) => { event.stopPropagation(); setZoom({ code: row.short_code, title: row.name_th, urls: shots, captions: row.image_captions ?? [], index: 0 }); }}>
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={thumbOf(row)} alt={row.name_th} className="h-12 w-12 rounded-lg border object-cover" />
+                              {shots.length > 1 ? <span className="absolute right-0 bottom-0 rounded bg-slate-900/80 px-1 text-[10px] text-white">+{shots.length - 1}</span> : null}
+                            </button>
+                          ) : (
+                            <span className="flex h-12 w-12 flex-col items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 text-[10px] text-slate-400">
+                              <Package className="size-4" />
+                              ไม่มีรูป
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2">
+                          <p className="flex flex-wrap items-center gap-1">
+                            <span className="font-semibold">{row.short_code}</span>
+                            {row.external_code ? <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">{row.external_code}</span> : null}
+                            {row.approval_status === "PENDING_APPROVAL" ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">รออนุมัติ</span> : null}
+                            {row.is_catch_weight_produce ? <span className="text-xs">🍋 นับคู่</span> : null}
+                          </p>
+                          <p className="text-slate-700">{row.name_th}</p>
+                        </td>
+                        <td className="px-3 py-2">
+                          <p>{line.text}</p>
+                          {line.warn ? <span className="mt-1 inline-block rounded bg-orange-100 px-1.5 py-0.5 text-xs text-orange-800">หน่วยนับย่อยยังเป็นลัง</span> : null}
+                        </td>
+                        <td className="px-3 py-2">
+                          <p className={priceLine(row) ? "" : "text-slate-400"}>{priceLine(row) || "ยังไม่ระบุราคา"}</p>
+                          {sources > 0 ? <span className="mt-1 inline-block rounded bg-emerald-50 px-1.5 py-0.5 text-xs text-emerald-800">🏪 {sources} แหล่งซื้อ</span> : null}
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">{shelfText(row)}<p className="text-xs text-slate-500">{schedule}</p></td>
+                        <td className="px-3 py-2"><button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={(event) => { event.stopPropagation(); setSelected(row.id); }}>✏️ ดูรูป / แก้ไข</button></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        ))}
+        {groups.length === 0 ? <p className="rounded-xl border bg-white px-4 py-8 text-center text-sm text-slate-500">ไม่พบวัตถุดิบตามตัวกรองนี้</p> : null}
+      </div>
       </> : null}
+      <Sheet open={Boolean(item)} onOpenChange={(open) => { if (!open) setSelected(""); }}>
+        <SheetContent side="right" className="w-full p-0 sm:max-w-3xl flex flex-col">
+          {item ? (
+            <ItemEditor
+              key={item.id}
+              item={item}
+              packs={itemPacks}
+              brand={brand}
+              admin={admin}
+              pending={pending}
+              start={start}
+              setMessage={setMessage}
+              uoms={uoms}
+              uomAdmin={uomAdmin}
+              onUom={(row) => setUoms((current) => [...current, row])}
+              onClose={() => setSelected("")}
+              onZoom={setZoom}
+              onRefresh={() => router.refresh()}
+            />
+          ) : <SheetTitle className="sr-only">วัตถุดิบ</SheetTitle>}
+        </SheetContent>
+      </Sheet>
+      {zoom ? <PhotoLightbox zoom={zoom} onClose={() => setZoom(null)} onIndex={(index) => setZoom((current) => current ? { ...current, index } : current)} /> : null}
     </div>
   );
 
@@ -158,47 +334,63 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
   }
 }
 
-function ItemForm({
+function ItemEditor({
   item,
+  packs,
   brand,
+  admin,
   pending,
   start,
   setMessage,
   uoms,
   uomAdmin,
   onUom,
+  onClose,
+  onZoom,
+  onRefresh,
 }: {
-  item: FnbItemRow | null;
+  item: FnbItemRow;
+  packs: FnbVendorPackRow[];
   brand: "LUCKY_CUP" | "CHATORN";
+  admin: boolean;
   pending: boolean;
   start: (callback: () => void) => void;
   setMessage: (message: string) => void;
   uoms: FnbMasterUomRow[];
   uomAdmin: boolean;
   onUom: (row: FnbMasterUomRow) => void;
+  onClose: () => void;
+  onZoom: (zoom: ZoomState) => void;
+  onRefresh: () => void;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
-  const [photos, setPhotos] = useState(() => (item?.image_urls ?? []).map((url, index) => ({ url, caption: item?.image_captions[index] ?? "" })));
-  const [lifeValue, setLifeValue] = useState(String(item?.shelf_life_value || item?.shelf_life_months || 12));
-  const [lifeUnit, setLifeUnit] = useState(shelfLifeUnit(item?.shelf_life_unit));
-  const [recipeUom, setRecipeUom] = useState(item?.recipe_uom || "g");
-  const [countUom, setCountUom] = useState(item?.count_uom || "");
-  const [recipePerCount, setRecipePerCount] = useState(String(item?.recipe_per_count_uom ?? 1));
-  const [purchaseUom, setPurchaseUom] = useState(item?.default_purchase_uom || "");
-  const [recipePerPurchase, setRecipePerPurchase] = useState(String(item?.recipe_per_purchase_uom ?? 1));
-  const [purchasePrice, setPurchasePrice] = useState(String(item?.reference_purchase_price ?? 0));
-  const [vatMode, setVatMode] = useState(item?.default_vat_mode || "EX_VAT");
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [editorTab, setEditorTab] = useState<EditorTab>("main");
+  const [ladderOpen, setLadderOpen] = useState(false);
+  const [allowFront, setAllowFront] = useState(item.allow_direct_front_receive === true);
+  const [photos, setPhotos] = useState(() => item.image_urls.map((url, index) => ({ url, preview: item.image_preview_urls?.[index] || url, caption: item.image_captions[index] ?? "" })));
+  const [lifeValue, setLifeValue] = useState(String(item.shelf_life_value > 0 ? item.shelf_life_value : item.shelf_life_months || 0));
+  const [lifeUnit, setLifeUnit] = useState(shelfLifeUnit(item.shelf_life_unit));
+  const [recipeUom, setRecipeUom] = useState(item.recipe_uom || "g");
+  const [countUom, setCountUom] = useState(item.count_uom || "");
+  const [recipePerCount, setRecipePerCount] = useState(String(item.recipe_per_count_uom ?? 1));
+  const [purchaseUom, setPurchaseUom] = useState(item.default_purchase_uom || "");
+  const [recipePerPurchase, setRecipePerPurchase] = useState(String(item.recipe_per_purchase_uom ?? 1));
+  const [purchasePrice, setPurchasePrice] = useState(String(item.reference_purchase_price ?? 0));
+  const [vatMode, setVatMode] = useState(item.default_vat_mode || "EX_VAT");
+  const cover = photos[0]?.preview || photos[0]?.url || "";
   useEffect(() => {
-    setPhotos((item?.image_urls ?? []).map((url, index) => ({ url, caption: item?.image_captions[index] ?? "" })));
-    setLifeValue(String(item?.shelf_life_value || item?.shelf_life_months || 12));
-    setLifeUnit(shelfLifeUnit(item?.shelf_life_unit));
-    setRecipeUom(item?.recipe_uom || "g");
-    setCountUom(item?.count_uom || "");
-    setRecipePerCount(String(item?.recipe_per_count_uom ?? 1));
-    setPurchaseUom(item?.default_purchase_uom || "");
-    setRecipePerPurchase(String(item?.recipe_per_purchase_uom ?? 1));
-    setPurchasePrice(String(item?.reference_purchase_price ?? 0));
-    setVatMode(item?.default_vat_mode || "EX_VAT");
+    setPhotos(item.image_urls.map((url, index) => ({ url, preview: item.image_preview_urls?.[index] || url, caption: item.image_captions[index] ?? "" })));
+    setLifeValue(String(item.shelf_life_value > 0 ? item.shelf_life_value : item.shelf_life_months || 0));
+    setLifeUnit(shelfLifeUnit(item.shelf_life_unit));
+    setRecipeUom(item.recipe_uom || "g");
+    setCountUom(item.count_uom || "");
+    setRecipePerCount(String(item.recipe_per_count_uom ?? 1));
+    setPurchaseUom(item.default_purchase_uom || "");
+    setRecipePerPurchase(String(item.recipe_per_purchase_uom ?? 1));
+    setPurchasePrice(String(item.reference_purchase_price ?? 0));
+    setVatMode(item.default_vat_mode || "EX_VAT");
+    setAllowFront(item.allow_direct_front_receive === true);
   }, [item]);
   useEffect(() => {
     const block = (event: DragEvent) => { event.preventDefault(); };
@@ -219,16 +411,50 @@ function ItemForm({
       body.set("index", String(photos.length + index));
       const saved = await uploadFnbItemPhotoAction(body);
       if (saved.error || !saved.data.url) { toast.error(saved.error || "อัปโหลดรูปไม่สำเร็จ"); return; }
-      setPhotos((current) => [...current, { url: saved.data.url, caption: "" }]);
+      setPhotos((current) => [...current, { url: saved.data.url, preview: saved.data.previewUrl || saved.data.url, caption: "" }]);
     }
   }
+  const tabClass = (key: EditorTab) => `rounded-full px-3 py-1 text-xs ${editorTab === key ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`;
   return (
-    <form ref={formRef} key={item?.id ?? "new"} className="grid gap-2 rounded-xl border bg-white p-4 md:grid-cols-2" onSubmit={(event) => {
+    <div className="flex h-full min-h-0 flex-col">
+      <header className="flex gap-3 border-b bg-white px-4 py-3 pr-12">
+        <div className="relative shrink-0">
+          {cover ? (
+            <button type="button" onClick={() => onZoom({ code: item.short_code, title: item.name_th, urls: photos.map((photo) => photo.preview || photo.url), captions: photos.map((photo) => photo.caption), index: 0 })}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={cover} alt={item.name_th} className="h-24 w-24 rounded-xl border-2 border-slate-200 bg-slate-50 object-cover shadow-xs" />
+            </button>
+          ) : (
+            <button type="button" className="flex h-24 w-24 flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 text-center text-[11px] text-slate-500" onClick={() => fileRef.current?.click()}>📷 แตะเพิ่มรูปสินค้า</button>
+          )}
+          {cover ? <button type="button" className="absolute right-1 bottom-1 rounded bg-white/95 px-1 py-0.5 text-[10px] shadow-xs" onClick={() => fileRef.current?.click()}>📷 เพิ่ม/เปลี่ยนรูป</button> : null}
+          <input ref={fileRef} className="hidden" type="file" accept="image/*" onChange={(event) => { if (event.target.files?.[0]) void uploadPhotos([event.target.files[0]]); event.target.value = ""; }} />
+        </div>
+        <div className="min-w-0 flex-1 space-y-1">
+          <SheetTitle className="text-lg leading-tight">{item.name_th}</SheetTitle>
+          <p className="flex flex-wrap items-center gap-1 text-xs">
+            <span className="font-semibold">{item.short_code}</span>
+            {item.external_code ? <span className="rounded bg-slate-100 px-1.5 py-0.5">{item.external_code}</span> : null}
+            <span className="rounded bg-red-50 px-1.5 py-0.5 text-red-800">{FNB_CATEGORY_LABEL[item.item_category as keyof typeof FNB_CATEGORY_LABEL] || item.item_category}</span>
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={() => setLadderOpen(true)}>{item.is_uom_locked && !admin ? "🔒 ล็อกหน่วยนับมาตรฐานแล้ว" : "⚙️ ตั้งค่า/แก้หน่วยนับ"}</button>
+            {admin ? <label className="inline-flex items-center gap-1 text-xs"><input type="checkbox" checked={allowFront} onChange={(event) => { const next = event.target.checked; setAllowFront(next); void toggleDirectFrontReceiveAction(item.id, next).then((saved) => { if (saved.error) { setAllowFront(!next); toast.error(saved.error); return; } toast.success(next ? "เปิดรับเข้าหน้าบาร์แล้ว" : "ปิดรับเข้าหน้าบาร์แล้ว"); onRefresh(); }); }} />🏪 อนุญาตรับของเข้าหน้าบาร์โดยตรง</label> : null}
+          </div>
+        </div>
+      </header>
+      <div className="flex flex-wrap gap-1 border-b px-4 py-2">
+        <button type="button" className={tabClass("main")} onClick={() => setEditorTab("main")}>📐 ข้อมูลหลัก · หน่วยนับ & ราคาทุน</button>
+        <button type="button" className={tabClass("packs")} onClick={() => setEditorTab("packs")}>🏪 แหล่งซื้อหลายซัพพลายเออร์ ({packs.length})</button>
+        <button type="button" className={tabClass("ops")} onClick={() => setEditorTab("ops")}>⚙️ วันหมดอายุ · ตู้โชว์ & รอบนับสต็อก</button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <form ref={formRef} id="fnb-item-master-form" className={editorTab === "packs" ? "hidden" : ""} onSubmit={(event) => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
       start(async () => {
         const saved = await saveFnbItemAction({
-          id: item?.id,
+          id: item.id,
           short_code: String(form.get("short_code") ?? ""),
           external_code: String(form.get("external_code") ?? ""),
           brand_scope: brand,
@@ -266,16 +492,17 @@ function ItemForm({
           image_captions: photos.map((photo) => photo.caption),
         });
         if (saved.error) toast.error(saved.error);
-        else toast.success("บันทึกวัตถุดิบแล้ว");
+        else { toast.success("บันทึกวัตถุดิบแล้ว"); onRefresh(); }
         setMessage(saved.error ?? "บันทึกวัตถุดิบแล้ว");
       });
     }}>
-      <label className="text-sm">รหัสย่อตามคู่มือ (Short Code)<input className={field} name="short_code" defaultValue={item?.short_code} required /></label>
-      <label className="text-sm">รหัสเรียกติดปากสำรอง (Aliases)<input className={field} name="alias_codes" defaultValue={item?.alias_codes?.join(", ") ?? ""} placeholder="PS, CWT" /></label>
-      <label className="text-sm">รหัสคลังจีน<input className={field} name="external_code" defaultValue={item?.external_code ?? ""} /></label>
-      <label className="text-sm">ชื่อวัตถุดิบ<input className={field} name="name_th" defaultValue={item?.name_th} required /></label>
+      <div className={editorTab === "main" ? "grid gap-2 p-4 md:grid-cols-2" : "hidden"}>
+      <label className="text-sm">รหัสย่อตามคู่มือ (Short Code)<input className={field} name="short_code" defaultValue={item.short_code} required /></label>
+      <label className="text-sm">รหัสเรียกติดปากสำรอง (Aliases)<input className={field} name="alias_codes" defaultValue={item.alias_codes?.join(", ") ?? ""} placeholder="รหัสเรียกสำรอง (ถ้ามี เว้นว่างได้)" /></label>
+      <label className="text-sm">รหัสคลังจีน<input className={field} name="external_code" defaultValue={item.external_code ?? ""} /></label>
+      <label className="text-sm">ชื่อวัตถุดิบ<input className={field} name="name_th" defaultValue={item.name_th} required /></label>
       <p className="text-sm">แบรนด์ <strong>{brand === "CHATORN" ? "ชาทรตะโหมด" : "Lucky Cup"}</strong><input type="hidden" name="brand_scope" value={brand} /></p>
-      <label className="text-sm">หมวดวัตถุดิบ<select className={field} name="item_category" defaultValue={item?.item_category ?? "RAW_MATERIAL"}>{FNB_ITEM_CATEGORIES.map((key) => <option key={key} value={key}>{FNB_CATEGORY_LABEL[key]}</option>)}</select></label>
+      <label className="text-sm">หมวดวัตถุดิบ<select className={field} name="item_category" defaultValue={item.item_category ?? "RAW_MATERIAL"}>{FNB_ITEM_CATEGORIES.map((key) => <option key={key} value={key}>{FNB_CATEGORY_LABEL[key]}</option>)}</select></label>
       <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/40 p-3 md:col-span-2">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <p className="text-sm font-semibold text-sky-950">📐 โครงสร้างหน่วยนับ 3 ระดับ & ราคาต้นทุนอ้างอิง</p>
@@ -318,6 +545,26 @@ function ItemForm({
         </div>
         <UomCostTranslator recipeUom={recipeUom} countUom={countUom} recipePerCount={recipePerCount} purchaseUom={purchaseUom} recipePerPurchase={recipePerPurchase} purchasePrice={purchasePrice} vatMode={vatMode} />
       </div>
+      <div
+        className="space-y-2 rounded-lg border border-dashed p-3 md:col-span-2"
+        onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }}
+        onDrop={(event) => { event.preventDefault(); event.stopPropagation(); void uploadPhotos([...event.dataTransfer.files]); }}
+      >
+        <p className="text-sm font-medium">🖼️ รูปภาพตัวอย่าง Slide Show (อัปโหลดได้หลายรูปพร้อมคำอธิบายใต้ภาพ)</p>
+        <input className="text-sm" type="file" accept="image/*" multiple onChange={(event) => { if (event.target.files) void uploadPhotos([...event.target.files]); }} />
+        {photos.map((photo, index) => (
+          <div key={`${photo.url}-${index}`} className="flex items-center gap-2">
+            <button type="button" onClick={() => onZoom({ code: item.short_code, title: item.name_th, urls: photos.map((shot) => shot.preview || shot.url), captions: photos.map((shot) => shot.caption), index })}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={photo.preview || photo.url} alt={photo.caption || "ตัวอย่างสินค้า"} className="h-16 w-16 rounded object-cover" />
+            </button>
+            <input className={field} value={photo.caption} placeholder="คำอธิบายใต้ภาพ" onChange={(event) => setPhotos((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, caption: event.target.value } : row))} />
+            <button type="button" className="text-sm text-red-700" onClick={() => setPhotos((current) => current.filter((_, rowIndex) => rowIndex !== index))}>ลบ</button>
+          </div>
+        ))}
+      </div>
+      </div>
+      <div className={editorTab === "ops" ? "grid gap-2 p-4 md:grid-cols-2" : "hidden"}>
       <div className="space-y-2 rounded-lg border border-slate-200 p-3 md:col-span-2">
         <p className="text-sm font-medium">รูปแบบฉลากวันที่ข้างลัง/ซองเริ่มต้น</p>
         <select className={field} name="default_date_stamp_mode" defaultValue={dateStampMode(item?.default_date_stamp_mode)}>
@@ -335,31 +582,15 @@ function ItemForm({
               <option value="YEARS">ปี (YEARS)</option>
             </select>
           </label>
-          <p className="self-end text-sm">ข้อความอายุ: {shelfLifeLabel(Number(lifeValue) || 0, lifeUnit)}</p>
+          <p className="self-end text-sm">ข้อความอายุ: {Number(lifeValue) > 0 ? shelfLifeLabel(Number(lifeValue), lifeUnit) : "ไม่จำกัดอายุ"}</p>
         </div>
         <div className="grid gap-2 md:grid-cols-3">
-          <label className="text-sm">กรอบค่าคลาดเคลื่อนการใช้วัตถุดิบที่ยอมรับได้ (±%)<input className={field} name="usage_tolerance_pct" type="number" min={0} step="0.1" defaultValue={item?.usage_tolerance_pct ?? 5} /></label>
-          <label className="text-sm">น้ำหนักภาชนะเปล่า Tare Weight (g)<input className={field} name="tare_weight_g" type="number" min={0} step="0.01" defaultValue={item?.tare_weight_g ?? 0} /></label>
-          <label className="text-sm">ความถ่วงจำเพาะ Specific Gravity<input className={field} name="specific_gravity" type="number" min={0.1} step="0.001" defaultValue={item?.specific_gravity ?? 1} /></label>
+          <label className="text-sm">กรอบค่าคลาดเคลื่อนการใช้วัตถุดิบที่ยอมรับได้ (±%)<input className={field} name="usage_tolerance_pct" type="number" min={0} step="0.1" defaultValue={item.usage_tolerance_pct ?? 5} /></label>
+          <label className="text-sm">น้ำหนักภาชนะเปล่า Tare Weight (g)<input className={field} name="tare_weight_g" type="number" min={0} step="0.01" defaultValue={item.tare_weight_g ?? 0} /></label>
+          <label className="text-sm">ความถ่วงจำเพาะ Specific Gravity<input className={field} name="specific_gravity" type="number" min={0.1} step="0.001" defaultValue={item.specific_gravity ?? 1} /></label>
         </div>
       </div>
-      <div
-        className="space-y-2 rounded-lg border border-dashed p-3 md:col-span-2"
-        onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }}
-        onDrop={(event) => { event.preventDefault(); event.stopPropagation(); void uploadPhotos([...event.dataTransfer.files]); }}
-      >
-        <p className="text-sm font-medium">🖼️ รูปภาพตัวอย่าง Slide Show (อัปโหลดได้หลายรูปพร้อมคำอธิบายใต้ภาพ)</p>
-        <input className="text-sm" type="file" accept="image/*" multiple onChange={(event) => { if (event.target.files) void uploadPhotos([...event.target.files]); }} />
-        {photos.map((photo, index) => (
-          <div key={photo.url} className="flex items-center gap-2">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={photo.url} alt={photo.caption || "ตัวอย่างสินค้า"} className="h-16 w-16 rounded object-cover" />
-            <input className={field} value={photo.caption} placeholder="คำอธิบายใต้ภาพ" onChange={(event) => setPhotos((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, caption: event.target.value } : row))} />
-            <button type="button" className="text-sm text-red-700" onClick={() => setPhotos((current) => current.filter((_, rowIndex) => rowIndex !== index))}>ลบ</button>
-          </div>
-        ))}
-      </div>
-      <label className="text-sm md:col-span-2">อายุวางขายในตู้โชว์หน้าร้านหลังนำออกจากช่องแข็ง (วัน)<input className={field} name="display_shelf_life_days" type="number" min="0" step="1" defaultValue={item?.display_shelf_life_days ?? (item?.item_category === "BAKERY_FROZEN" ? 4 : "")} placeholder="เบเกอรี่ค่าเริ่มต้น 4 วัน" /></label>
+      <label className="text-sm md:col-span-2">อายุวางขายในตู้โชว์หน้าร้านหลังนำออกจากช่องแข็ง (วัน)<input className={field} name="display_shelf_life_days" type="number" min="0" step="1" defaultValue={item.display_shelf_life_days ?? (item.item_category === "BAKERY_FROZEN" ? 4 : "")} placeholder="เบเกอรี่ค่าเริ่มต้น 4 วัน" /></label>
       <label className="text-sm">กลุ่มตำแหน่งวางโชว์<select className={field} name="display_sub_group" defaultValue={item?.display_sub_group ?? ""}><option value="">ไม่จัดกลุ่มโชว์</option>{FNB_DISPLAY_SUB_GROUPS.map((group) => <option key={group.code} value={group.code}>{group.walk / 10}. {group.label}</option>)}</select></label>
       <label className="text-sm">ลำดับเดินนับ<input className={field} name="display_walk_order" type="number" min="1" step="1" defaultValue={item?.display_walk_order ?? 100} /></label>
       <label className="flex items-center gap-2 text-sm"><input name="requires_expiry_tracking" type="checkbox" defaultChecked={item?.requires_expiry_tracking !== false} />ต้องแกะกล่องลงวันหมดอายุหลังรับของ</label>
@@ -369,10 +600,18 @@ function ItemForm({
       </label>
       <div className="flex flex-wrap gap-3 text-sm md:col-span-2">{FNB_WEEKDAY_OPTIONS.map((day) => <label key={day.day} className="flex items-center gap-1"><input type="checkbox" name="weekday" value={day.day} defaultChecked={item?.backroom_count_weekdays?.includes(day.day)} />{day.label}</label>)}</div>
       <CatchWeightFields item={item} />
-      <label className="flex items-center gap-2 text-sm"><input name="is_front_back_checked" type="checkbox" defaultChecked={item?.is_front_back_checked} />เช็กหน้า/หลัง</label>
-      <label className="text-sm">กลุ่มเช็กหน้า/หลัง<select className={field} name="front_back_group" defaultValue={item?.front_back_group ?? "BAKERY_CAKE"}>{FNB_FRONT_GROUPS.map((group) => <option key={group}>{group}</option>)}</select></label>
-      <button className="rounded-md bg-[var(--fnb-brand)] px-4 py-2 text-sm text-white md:col-span-2" disabled={pending}>{item ? "บันทึกการแก้ไข" : "เพิ่มวัตถุดิบ"}</button>
-    </form>
+      <label className="flex items-center gap-2 text-sm"><input name="is_front_back_checked" type="checkbox" defaultChecked={item.is_front_back_checked} />เช็กหน้า/หลัง</label>
+      <label className="text-sm">กลุ่มเช็กหน้า/หลัง<select className={field} name="front_back_group" defaultValue={item.front_back_group ?? "BAKERY_CAKE"}>{FNB_FRONT_GROUPS.map((group) => <option key={group}>{group}</option>)}</select></label>
+      </div>
+        </form>
+        {editorTab === "packs" ? <PackForm itemId={item.id} packs={packs} pending={pending} start={start} setMessage={setMessage} uoms={uoms} onRefresh={onRefresh} /> : null}
+      </div>
+      <footer className="flex items-center justify-end gap-2 border-t bg-white px-4 py-3">
+        <button type="button" className="rounded-md border px-4 py-2 text-sm" onClick={onClose}>ปิด</button>
+        <button type="submit" form="fnb-item-master-form" className="rounded-md bg-[var(--fnb-brand)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={pending}>💾 บันทึกการแก้ไขข้อมูลสินค้า</button>
+      </footer>
+      {ladderOpen ? <UomLadderModal brand={brand} branch="" itemId={item.id} code={item.short_code} name={item.name_th} countUom={item.count_uom} recipeUom={item.recipe_uom} recipePer={item.recipe_per_count_uom} locked={item.is_uom_locked === true} admin={admin} onClose={() => setLadderOpen(false)} onSaved={() => { setLadderOpen(false); onRefresh(); }} /> : null}
+    </div>
   );
 }
 
@@ -413,6 +652,7 @@ function PackForm({
   start,
   setMessage,
   uoms,
+  onRefresh,
 }: {
   itemId: string;
   packs: FnbVendorPackRow[];
@@ -420,11 +660,13 @@ function PackForm({
   start: (callback: () => void) => void;
   setMessage: (message: string) => void;
   uoms: FnbMasterUomRow[];
+  onRefresh: () => void;
 }) {
   return (
-    <form className="space-y-2 rounded-xl border bg-white p-4" onSubmit={(event) => {
+    <form className="space-y-3 p-4" onSubmit={(event) => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
+      const node = event.currentTarget;
       start(async () => {
         const saved = await saveFnbVendorPackAction({
           item_id: itemId,
@@ -438,11 +680,18 @@ function PackForm({
           under_moq_surcharge_thb: Number(form.get("under_moq_surcharge_thb") ?? 0),
           is_local_urgent_pack: form.get("is_local_urgent_pack") === "on",
         });
+        if (saved.error) toast.error(saved.error);
+        else { toast.success("บันทึกแหล่งซื้อแล้ว"); node.reset(); onRefresh(); }
         setMessage(saved.error ?? "บันทึกแหล่งซื้อแล้ว");
       });
     }}>
-      <h2 className="font-semibold">แพ็กผู้ขาย</h2>
-      {packs.map((pack) => <p key={pack.id} className="text-sm">{pack.vendor_name} · {pack.pack_label} · {pack.unit_price.toFixed(2)} · MOQ {pack.moq_qty ?? 0}</p>)}
+      <table className="w-full text-left text-sm">
+        <thead className="text-xs text-slate-500"><tr><th className="py-1">ผู้ขาย</th><th>ขนาดแพ็ก</th><th>ราคา</th><th>VAT</th><th>MOQ</th></tr></thead>
+        <tbody>
+          {packs.map((pack) => <tr key={pack.id} className="border-t"><td className="py-1">{pack.vendor_name}</td><td>{pack.pack_label} · {pack.purchase_uom}</td><td>{pack.unit_price.toFixed(2)}</td><td>{pack.vat_mode}</td><td>{pack.moq_qty ?? 0}</td></tr>)}
+          {packs.length === 0 ? <tr><td colSpan={5} className="py-3 text-slate-400">ยังไม่มีแหล่งซื้อ</td></tr> : null}
+        </tbody>
+      </table>
       <input className={field} name="vendor_name" placeholder="SUPER DAN / มาลี / แพนฟู้ด / GO Wholesale" required />
       <div className="grid gap-2 md:grid-cols-2">
         <input className={field} name="pack_label" placeholder="Litre / Carton" />
@@ -459,13 +708,25 @@ function PackForm({
   );
 }
 
-function UomItemButton(props: { item: FnbItemRow; brand: "LUCKY_CUP" | "CHATORN"; admin: boolean }) {
-  const [open, setOpen] = useState(false);
+function PhotoLightbox({ zoom, onClose, onIndex }: { zoom: ZoomState; onClose: () => void; onIndex: (index: number) => void }) {
+  const url = zoom.urls[zoom.index] || "";
+  const caption = zoom.captions[zoom.index] || "";
   return (
-    <>
-      <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => setOpen(true)}>{props.item.is_uom_locked && !props.admin ? "🔒 ล็อกหน่วยนับมาตรฐานแล้ว" : "⚙️ ตั้งค่า/แก้หน่วยนับ"}</button>
-      {props.admin ? <label className="ml-2 inline-flex items-center gap-2 text-sm"><input type="checkbox" defaultChecked={props.item.allow_direct_front_receive === true} onChange={(event) => { void toggleDirectFrontReceiveAction(props.item.id, event.target.checked).then((saved) => saved.error ? toast.error(saved.error) : toast.success(event.target.checked ? "เปิดรับเข้าหน้าบาร์แล้ว" : "ปิดรับเข้าหน้าบาร์แล้ว")); }} />🏪 อนุญาตรับของเข้าหน้าบาร์โดยตรง</label> : null}
-      {open ? <UomLadderModal brand={props.brand} branch="" itemId={props.item.id} code={props.item.short_code} name={props.item.name_th} countUom={props.item.count_uom} recipeUom={props.item.recipe_uom} recipePer={props.item.recipe_per_count_uom} locked={props.item.is_uom_locked === true} admin={props.admin} onClose={() => setOpen(false)} onSaved={() => setOpen(false)} /> : null}
-    </>
+    <div className="fixed inset-0 z-[10050] flex items-center justify-center bg-slate-950/80 p-4" onClick={onClose}>
+      <div className="max-h-[92vh] w-full max-w-3xl overflow-auto rounded-xl bg-white p-4" onClick={(event) => event.stopPropagation()}>
+        <p className="text-sm font-semibold text-slate-900">{zoom.code} · {zoom.title}</p>
+        {url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={url} alt={caption || zoom.title} className="mt-3 max-h-[70vh] w-full object-contain" />
+        ) : null}
+        {caption ? <p className="mt-2 text-sm text-slate-600">{caption}</p> : null}
+        <div className="mt-3 flex items-center justify-between gap-2">
+          {zoom.urls.length > 1 ? <button type="button" className="rounded-md border px-3 py-1 text-sm disabled:opacity-40" disabled={zoom.index <= 0} onClick={() => onIndex(zoom.index - 1)}>ก่อนหน้า</button> : <span />}
+          <span className="text-xs text-slate-500">{zoom.urls.length ? `${zoom.index + 1} / ${zoom.urls.length}` : ""}</span>
+          {zoom.urls.length > 1 ? <button type="button" className="rounded-md border px-3 py-1 text-sm disabled:opacity-40" disabled={zoom.index >= zoom.urls.length - 1} onClick={() => onIndex(zoom.index + 1)}>ถัดไป</button> : null}
+          <button type="button" className="rounded-md bg-slate-900 px-3 py-1 text-sm text-white" onClick={onClose}>ปิด</button>
+        </div>
+      </div>
+    </div>
   );
 }

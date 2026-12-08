@@ -342,6 +342,7 @@ export type FnbItemRow = {
   shelf_life_text: string;
   usage_tolerance_pct: number;
   image_urls: string[];
+  image_preview_urls?: string[];
   image_captions: string[];
   allow_direct_front_receive?: boolean;
   approval_status?: string;

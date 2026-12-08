@@ -1,11 +1,33 @@
 "use server";
 
 import { parseLuckyCupPriceWorkbook } from "@/lib/fnb/excel";
+import { signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
 import { shelfLifeLabel, shelfLifeUnit, dateStampMode } from "@/lib/utils/fnb-expiry";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbModuleAccess } from "@/lib/holding/workspace-access";
 import { FNB_DISPLAY_SUB_GROUPS, FNB_FRONT_DISPLAY_CATEGORIES, type FnbActionResult, type FnbExcelPriceRow, type FnbItemRow, type FnbMasterUomRow, type FnbVendorPackRow } from "@/types/fnb";
+
+function canonicalFnbPhotoUrl(value: string): string {
+  const raw = value.trim();
+  if (!raw) return "";
+  const signed = raw.match(/\/storage\/v1\/object\/sign\/fnb_operations\/([^?]+)/);
+  if (signed) {
+    const path = decodeURIComponent(signed[1]);
+    const origin = raw.startsWith("http") ? raw.slice(0, raw.indexOf("/storage/")) : "";
+    const publicPath = `/storage/v1/object/public/fnb_operations/${path}`;
+    return origin ? `${origin}${publicPath}` : publicPath;
+  }
+  if (!raw.startsWith("http") && !raw.startsWith("/")) {
+    return schemaAdmin().storage.from("fnb_operations").getPublicUrl(raw.replace(/^\/+/, "")).data.publicUrl;
+  }
+  return raw;
+}
+
+function rawPhotoUrls(row: Record<string, unknown>): string[] {
+  const listed = Array.isArray(row.image_urls) ? row.image_urls.map((url) => text(url)) : [];
+  return [...new Set([...listed, text(row.image_url), text(row.image_storage_path)].map(canonicalFnbPhotoUrl).filter(Boolean))];
+}
 
 function mapItem(row: Record<string, unknown>): FnbItemRow {
   return {
@@ -49,7 +71,8 @@ function mapItem(row: Record<string, unknown>): FnbItemRow {
     shelf_life_unit: text(row.shelf_life_unit) || "MONTHS",
     shelf_life_text: text(row.shelf_life_text),
     usage_tolerance_pct: num(row.usage_tolerance_pct) || 5,
-    image_urls: Array.isArray(row.image_urls) ? row.image_urls.map((url) => text(url)).filter(Boolean) : [],
+    image_urls: rawPhotoUrls(row),
+    image_preview_urls: [],
     allow_direct_front_receive: row.allow_direct_front_receive === true,
     approval_status: text(row.approval_status),
     is_provisional_hidden: row.is_provisional_hidden === true,
@@ -155,7 +178,12 @@ export async function listFnbItemsAction(): Promise<FnbActionResult<{ items: Fnb
     ]);
     if (items.error) return fail({ items: [], packs: [] }, items.error, "อ่านวัตถุดิบไม่สำเร็จ");
     if (packs.error) return fail({ items: [], packs: [] }, packs.error, "อ่านแหล่งซื้อไม่สำเร็จ");
-    return result({ items: asRows(items.data).map(mapItem), packs: asRows(packs.data).map(mapPack) });
+    const mapped = await Promise.all(asRows(items.data).map(async (row) => {
+      const item = mapItem(row);
+      item.image_preview_urls = await Promise.all(item.image_urls.map((url) => signFnbOperationsPhoto(url)));
+      return item;
+    }));
+    return result({ items: mapped, packs: asRows(packs.data).map(mapPack) });
   } catch (error) {
     return caught({ items: [], packs: [] }, error, "อ่านวัตถุดิบไม่สำเร็จ");
   }
@@ -208,6 +236,7 @@ export async function saveFnbItemAction(input: {
     const clashId = text((clash.data as { id?: string } | null)?.id);
     if (clashId && clashId !== input.id) return result({ ok: false }, `รหัสย่อ ${shortCode} ถูกใช้แล้ว`);
     const aliases = String(input.alias_codes ?? "").split(/[,|\s]+/).map((code) => code.trim().toUpperCase()).filter(Boolean);
+    const cleanUrls = [...new Set((input.image_urls ?? []).map(canonicalFnbPhotoUrl).filter(Boolean))];
     const schedule = ["DAILY", "EVERY_3_DAYS", "WEEKLY_2X", "WEEKLY_1X", "MONTHLY_ONLY"].includes(String(input.backroom_count_schedule))
       ? String(input.backroom_count_schedule)
       : "WEEKLY_2X";
@@ -238,7 +267,8 @@ export async function saveFnbItemAction(input: {
       usage_tolerance_pct: Number(input.usage_tolerance_pct) >= 0 ? Number(input.usage_tolerance_pct) : 5,
       specific_gravity: Number(input.specific_gravity) > 0 ? Number(input.specific_gravity) : 1,
       tare_weight_g: Number(input.tare_weight_g) || 0,
-      image_urls: (input.image_urls ?? []).map((url) => url.trim()).filter(Boolean),
+      image_urls: cleanUrls,
+      image_url: cleanUrls[0] || null,
       image_captions: input.image_captions ?? [],
       requires_expiry_tracking: Boolean(input.requires_expiry_tracking),
       alias_codes: aliases,
@@ -305,11 +335,11 @@ export async function saveFnbVendorPackAction(input: {
   }
 }
 
-export async function uploadFnbItemPhotoAction(formData: FormData): Promise<FnbActionResult<{ url: string }>> {
+export async function uploadFnbItemPhotoAction(formData: FormData): Promise<FnbActionResult<{ url: string; previewUrl: string }>> {
   try {
     await requireFnbModuleAccess("master_items_bom");
     const file = formData.get("file");
-    if (!(file instanceof File) || file.size === 0) return result({ url: "" }, "ไม่พบรูปตัวอย่าง");
+    if (!(file instanceof File) || file.size === 0) return result({ url: "", previewUrl: "" }, "ไม่พบรูปตัวอย่าง");
     const brand = text(formData.get("brand_code")).replace(/[^A-Za-z0-9]/g, "") || "BRAND";
     const code = text(formData.get("short_code")).replace(/[^A-Za-z0-9]/g, "").slice(0, 24) || "ITEM";
     const index = Math.max(0, Math.trunc(Number(formData.get("index")) || 0));
@@ -319,10 +349,11 @@ export async function uploadFnbItemPhotoAction(formData: FormData): Promise<FnbA
       contentType: file.type || "image/jpeg",
       upsert: false,
     });
-    if (uploaded.error) return result({ url: "" }, uploaded.error.message || "อัปโหลดรูปไม่สำเร็จ");
-    return result({ url: schemaAdmin().storage.from("fnb_operations").getPublicUrl(path).data.publicUrl });
+    if (uploaded.error) return result({ url: "", previewUrl: "" }, uploaded.error.message || "อัปโหลดรูปไม่สำเร็จ");
+    const publicUrl = schemaAdmin().storage.from("fnb_operations").getPublicUrl(path).data.publicUrl;
+    return result({ url: publicUrl, previewUrl: await signFnbOperationsPhoto(publicUrl) });
   } catch (error) {
-    return caught({ url: "" }, error, "อัปโหลดรูปไม่สำเร็จ");
+    return caught({ url: "", previewUrl: "" }, error, "อัปโหลดรูปไม่สำเร็จ");
   }
 }
 
