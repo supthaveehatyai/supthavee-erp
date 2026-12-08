@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { blockWindowFileDrop } from "@/lib/fnb/client-webp";
+import { FnbPinInput } from "@/components/fnb/fnb-pin-input";
 import { PhotoAttachmentSlot, PhotoLightbox, type FnbPhotoShot } from "@/components/fnb/photo-attachment-slot";
 import { ShiftIncidentBlock } from "@/components/fnb/shift-incident-block";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
@@ -300,12 +301,12 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
           <button type="button" className="w-full rounded-md border px-3 py-2 text-sm" onClick={() => setHandoverPinOpen(true)}>🔐 เลือกชื่อเพื่อนร่วมกะบ่าย แล้วกดรหัส PIN 6 หลักยืนยันรับเงินเก๊ะ</button>
           {handoverPinOpen ? (
             <div className="space-y-2">
-              <select className="h-10 w-full rounded-md border px-2" value={handoverEmployeeId} onChange={(event) => setHandoverEmployeeId(event.target.value)}>
+              <select className="h-10 w-full rounded-md border px-2" value={handoverEmployeeId} onChange={(event) => { setHandoverEmployeeId(event.target.value); setHandoverPin(""); }}>
                 <option value="">เลือกคู่กะบ่าย</option>
                 {checkers.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
               </select>
-              <input className="h-10 w-full rounded-md border px-2 text-base" inputMode="numeric" maxLength={6} placeholder="PIN 6 หลัก" value={handoverPin} onChange={(event) => setHandoverPin(event.target.value.replace(/\D/g, "").slice(0, 6))} />
-              <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" onClick={() => { void acknowledgeMorningCashHandoverAction({ branchCode: props.branch, workDate: props.workDate, countedDrawerCash: number(handoverCount), photoUrl: "", note: "", brandLock: brandCode, actorSource: props.actorSource || "desktop", receiverEmployeeId: handoverEmployeeId, pin: handoverPin }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "รับยอดไม่สำเร็จ") : (toast.success("คู่กะบ่ายรับยอดเก๊ะแล้ว"), void live.refresh())); }}>ยืนยัน PIN ผู้รับเก๊ะ</button>
+              <FnbPinInput value={handoverPin} onChange={setHandoverPin} placeholder="รหัส PIN 6 หลัก" />
+              <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" onClick={() => { void acknowledgeMorningCashHandoverAction({ branchCode: props.branch, workDate: props.workDate, countedDrawerCash: number(handoverCount), photoUrl: "", note: "", brandLock: brandCode, actorSource: props.actorSource || "desktop", receiverEmployeeId: handoverEmployeeId, pin: handoverPin }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "รับยอดไม่สำเร็จ") : (toast.success("คู่กะบ่ายรับยอดเก๊ะแล้ว"), setHandoverPinOpen(false), void live.refresh())).finally(() => setHandoverPin("")); }}>ยืนยัน PIN ผู้รับเก๊ะ</button>
             </div>
           ) : null}
           <button type="button" className="w-full rounded-md border px-3 py-2 text-sm" onClick={() => { const reason = window.prompt("สาเหตุที่ตีกลับให้กะเช้าแก้", "") || ""; void returnMorningCashForFixAction({ branchCode: props.branch, workDate: props.workDate, reason, brandLock: props.brand }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "ตีกลับไม่สำเร็จ") : (toast.success("ตีกลับให้กะเช้าแล้ว"), void live.refresh())); }}>↩️ ตีกลับให้กะเช้าแก้ไขยอดที่คีย์ผิด</button>
@@ -489,12 +490,12 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
           <button type="button" className="text-sm underline" onClick={() => setPinOpen(true)}>🔐 ให้คู่กะตรวจทานและกดรหัส PIN 6 หลักยืนยันบนเครื่องนี้</button>
           {pinOpen ? (
             <div className="space-y-2">
-              <select className="h-10 w-full rounded-md border px-2" value={checkerId} onChange={(event) => setCheckerId(event.target.value)}>
+              <select className="h-10 w-full rounded-md border px-2" value={checkerId} onChange={(event) => { setCheckerId(event.target.value); setPin(""); }}>
                 <option value="">เลือกคู่กะผู้ตรวจทาน</option>
                 {checkers.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
               </select>
-              <input className="h-10 w-full rounded-md border px-2" inputMode="numeric" maxLength={6} placeholder="PIN 6 หลัก" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))} />
-              <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" onClick={() => { void verifyShiftByPinAction({ branchCode: props.branch, workDate: props.workDate, shiftType: props.shiftType, checkerEmployeeId: checkerId, pin }).then(async (saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "PIN ไม่ผ่าน"); else { toast.success("ยืนยันด้วย PIN แล้ว"); setDesk((await loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType)).data); } }); }}>ยืนยัน PIN</button>
+              <FnbPinInput value={pin} onChange={setPin} placeholder="รหัส PIN 6 หลัก" />
+              <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" onClick={() => { void verifyShiftByPinAction({ branchCode: props.branch, workDate: props.workDate, shiftType: props.shiftType, checkerEmployeeId: checkerId, pin }).then(async (saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "PIN ไม่ผ่าน"); else { toast.success("ยืนยันด้วย PIN แล้ว"); setPinOpen(false); setDesk((await loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType)).data); } }).finally(() => setPin("")); }}>ยืนยัน PIN</button>
             </div>
           ) : null}
         </div>

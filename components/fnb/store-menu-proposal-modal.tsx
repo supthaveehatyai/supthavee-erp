@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { FnbPinInput } from "@/components/fnb/fnb-pin-input";
 import { approveMenuProposalAction, listPendingMenuProposalsAction, listStoreMenuProposalContextAction, packagingPresetAction, reviewStoreMenuProposalAction, submitStoreMenuProposalAction } from "@/lib/actions/fnb-menu-proposals";
 import { bomItemBucket, packRole, standardPackCodes, utilityDisplay } from "@/lib/fnb/bom-picker";
 
@@ -32,12 +33,16 @@ export function MenuProposalBanner({ brand, branch, onChanged }: { brand: string
   const mine = book.myAssignments || [];
   if (rows.length === 0 && pendingBom.length === 0 && mine.length === 0) return null;
   async function approve(row: Proposal, method: "SESSION" | "PIN") {
-    const saved = await approveMenuProposalAction({ branchCode: row.branchCode || branch, proposalId: row.id, method, approverEmployeeId: approverId || row.approverEmployeeId, pin });
-    if (saved.error || !saved.data.ok) { toast.error(saved.error || "อนุมัติไม่สำเร็จ"); return; }
-    toast.success(saved.data.mode === "FINAL_APPROVED" ? "✅ อนุมัติสูตรขั้นสุดท้ายเรียบร้อยแล้ว" : "👍 ผู้จัดการตรวจผ่านขั้นที่ 1 แล้ว — ส่งต่อให้พี่มะเส็งอนุมัติขั้นสุดท้าย");
-    setPinFor("");
-    reload();
-    onChanged?.();
+    try {
+      const saved = await approveMenuProposalAction({ branchCode: row.branchCode || branch, proposalId: row.id, method, approverEmployeeId: approverId || row.approverEmployeeId, pin });
+      if (saved.error || !saved.data.ok) { toast.error(saved.error || "อนุมัติไม่สำเร็จ"); return; }
+      toast.success(saved.data.mode === "FINAL_APPROVED" ? "✅ อนุมัติสูตรขั้นสุดท้ายเรียบร้อยแล้ว" : "👍 ผู้จัดการตรวจผ่านขั้นที่ 1 แล้ว — ส่งต่อให้พี่มะเส็งอนุมัติขั้นสุดท้าย");
+      setPinFor("");
+      reload();
+      onChanged?.();
+    } finally {
+      if (method === "PIN") setPin("");
+    }
   }
   async function reject(row: Proposal) {
     const saved = await reviewStoreMenuProposalAction({ branchCode: row.branchCode || branch, proposalId: row.id, decision: "REJECT", note: "ตีกลับให้แก้สูตร" });
@@ -85,13 +90,13 @@ export function MenuProposalBanner({ brand, branch, onChanged }: { brand: string
                   <>
                     <button type="button" className="w-full rounded-md bg-emerald-700 px-3 py-2 text-white" onClick={() => void approve(row, "SESSION")}>👍 ผู้จัดการตรวจสูตรผ่าน -&gt; ส่งต่อพี่มะเส็ง</button>
                     <button type="button" className="w-full rounded-md border border-red-300 px-3 py-2 text-red-800" onClick={() => void reject(row)}>✕ ตีกลับให้แก้</button>
-                    <button type="button" className="w-full rounded-md border px-3 py-2" onClick={() => { setPinFor(row.id); setApproverId(row.approverEmployeeId); }}>🔐 ผู้จัดการกะกดรหัส PIN 6 หลักบนเครื่องนี้</button>
+                    <button type="button" className="w-full rounded-md border px-3 py-2" onClick={() => { setPinFor(row.id); setApproverId(row.approverEmployeeId); setPin(""); }}>🔐 ผู้จัดการกะกดรหัส PIN 6 หลักบนเครื่องนี้</button>
                     {pinFor === row.id ? (
                       <div className="space-y-2">
-                        <select className={field} value={approverId} onChange={(event) => setApproverId(event.target.value)}>
+                        <select className={field} value={approverId} onChange={(event) => { setApproverId(event.target.value); setPin(""); }}>
                           {approvers.map((person) => <option key={person.id} value={person.id}>{person.name} · {person.position}</option>)}
                         </select>
-                        <input className={field} inputMode="numeric" maxLength={6} placeholder="PIN 6 หลัก" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))} />
+                        <FnbPinInput value={pin} onChange={setPin} placeholder="รหัส PIN 6 หลัก" />
                         <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-white" onClick={() => void approve(row, "PIN")}>ยืนยัน PIN</button>
                       </div>
                     ) : null}
