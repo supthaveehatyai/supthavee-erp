@@ -499,7 +499,7 @@ function ExecutiveOverview(props: {
     if (pill === "promo" && !lotWithin(row, 60)) return false;
     if (pill === "missing" && !(row.total_count_qty > 0 && tracksExpiry(row) && row.expiry_lots.length === 0)) return false;
     if (pill === "low" && !low) return false;
-    if (pill === "audit" && !props.zoneRows.some((zone) => zone.itemId === row.item_id && (Math.abs(zone.variance) > 0 || zone.auditStatus === "PENDING_AUDIT"))) return false;
+    if (pill === "audit" && !props.zoneRows.some((zone) => zone.itemId === row.item_id && zone.needsAudit)) return false;
     const needle = query.trim().toLowerCase();
     return !needle || `${row.short_code} ${row.name_th}`.toLowerCase().includes(needle);
   });
@@ -635,7 +635,16 @@ function ExecutiveOverview(props: {
                                       {row.external_code ? <span className="ml-1 font-mono text-[10px] text-slate-400">{row.external_code}</span> : null}
                                       <span className="block text-xs leading-tight text-slate-500">{row.name_th}{row.spec_text ? ` · ${row.spec_text}` : ""}</span>
                                       {incompleteItems.has(row.item_id) ? <span className="mt-1 inline-block rounded bg-red-100 px-1.5 text-[11px] font-semibold text-red-800">🔴 วันหมดอายุไม่ครบ</span> : null}
-                                      {props.zoneRows.filter((zone) => zone.itemId === row.item_id).map((zone) => <span key={zone.zoneCode} className="block text-[11px] text-slate-500">{props.zones.find((item) => item.locationCode === zone.zoneCode)?.locationNameTh || zone.zoneCode}: {zone.cartons} ลัง + {zone.loose} · {zone.openG} g · {zone.countedBy || "-"}{props.canAudit && zone.auditStatus === "PASSED" ? ` · 🛡️ Audit ผ่านโดย ${zone.auditedBy}` : props.canAudit && (Math.abs(zone.variance) > 0 || zone.auditStatus === "PENDING_AUDIT") ? ` · ⏳ รอสุ่มตรวจ (ต่าง ${zone.variance > 0 ? "+" : ""}${zone.variance})` : ""}</span>)}
+                                      {props.zoneRows.filter((zone) => zone.itemId === row.item_id && countLineMatters(zone)).map((zone) => {
+                                        const place = resolveZoneLabel(zone, locations, props.zones);
+                                        const amount = countedAmountText(zone, row);
+                                        const who = zone.countedBy || "—";
+                                        const uom = zone.countUom || row.count_uom;
+                                        if (zone.countStage === "OPENING") return <span key={zone.zoneCountId || `${zone.locationCode}-${zone.countStage}`} className="block text-[11px] text-slate-400">☀️ เช็กเปิดร้าน · {place}: {amount} ({who})</span>;
+                                        if (zone.auditStatus === "PASSED") return <span key={zone.zoneCountId || `${zone.locationCode}-${zone.countStage}`} className="block text-[11px] text-slate-600">📋 นับวันนี้ · {place}: {amount} ({who}) · 🛡️ ตรวจผ่านโดย {zone.auditedBy}</span>;
+                                        if (zone.needsAudit) return <span key={zone.zoneCountId || `${zone.locationCode}-${zone.countStage}`} className="block text-[11px] font-semibold text-amber-800">📋 นับวันนี้ · {place}: {amount} ({who}) · ⏳ รอสุ่มตรวจ (ระบบ {wholeCount(zone.systemBefore)} → นับ {wholeCount(zone.total)} · ต่าง {zone.variance > 0 ? "+" : ""}{wholeCount(zone.variance)} {uom})</span>;
+                                        return <span key={zone.zoneCountId || `${zone.locationCode}-${zone.countStage}`} className="block text-[11px] text-slate-500">📋 นับวันนี้ · {place}: {amount} ({who} · ตรงยอดระบบ)</span>;
+                                      })}
                                     </span>
                                   </div>
                                 </td>
@@ -684,6 +693,7 @@ function ExecutiveOverview(props: {
           item={rows.find((row) => row.item_id === auditItem) ?? null}
           zones={props.zoneRows.filter((row) => row.itemId === auditItem)}
           names={props.zones}
+          locations={locations}
           onClose={() => setAuditItem("")}
           onDone={() => { setAuditItem(""); props.onAudited(); }}
         />
@@ -692,10 +702,43 @@ function ExecutiveOverview(props: {
   );
 }
 
+function resolveZoneLabel(zone: { locationCode?: string; zoneCode: string }, locations: { location_code: string; location_name_th: string; short_label: string }[], storage: FnbStorageZone[]) {
+  const codes = [zone.locationCode || "", zone.zoneCode].filter(Boolean);
+  const named = storage.find((item) => codes.includes(item.locationCode));
+  if (named?.shortLabel) return named.shortLabel;
+  if (named?.locationNameTh) return named.locationNameTh;
+  const place = locations.find((item) => codes.includes(item.location_code));
+  if (place?.short_label) return place.short_label;
+  if (place?.location_name_th) return place.location_name_th;
+  const raw = zone.locationCode || zone.zoneCode;
+  const short = locationShortLabel(raw, "", "");
+  if (short && !/^ZONE_/i.test(short)) return short;
+  const blob = `${zone.locationCode || ""} ${zone.zoneCode}`.toUpperCase();
+  if (blob.includes("FRONT") || blob.includes("BAR") || blob.includes("DISPLAY") || blob.includes("ZONE_1")) return "ตู้หน้า";
+  if (blob.includes("WAREHOUSE") || blob.includes("WH") || blob.includes("ZONE_3")) return "โกดัง";
+  if (blob.includes("BACK") || blob.includes("ZONE_2")) return "ด้านหลัง";
+  return "จุดจัดเก็บ";
+}
+
+function countedAmountText(zone: { cartons: number; loose: number; total: number; openG: number; countUom?: string }, row: { count_uom: string; carton_uom_label?: string }) {
+  const uom = zone.countUom || row.count_uom;
+  const packs = zone.cartons > 0
+    ? zone.loose > 0
+      ? `${zone.cartons} ${row.carton_uom_label || "ลัง"} + ${zone.loose} ${uom} (= ${wholeCount(zone.total)} ${uom})`
+      : `${zone.cartons} ${row.carton_uom_label || "ลัง"} (= ${wholeCount(zone.total)} ${uom})`
+    : `${wholeCount(zone.total)} ${uom}`;
+  return zone.openG > 0 ? `${packs} + เปิดค้าง ${Math.round(zone.openG)} g` : packs;
+}
+
+function countLineMatters(zone: { total: number; openG: number; needsAudit: boolean; auditStatus: string }) {
+  return !(zone.total === 0 && zone.openG === 0 && !zone.needsAudit && zone.auditStatus !== "PASSED");
+}
+
 function AuditModal(props: {
   item: FnbExecutiveInventoryItem | null;
   zones: Awaited<ReturnType<typeof listZoneCountBoardAction>>["data"];
   names: FnbStorageZone[];
+  locations: { location_code: string; location_name_th: string; short_label: string }[];
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -715,17 +758,21 @@ function AuditModal(props: {
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={props.onClose}>
       <div className="max-h-[80vh] w-full max-w-lg space-y-3 overflow-auto rounded-xl bg-white p-4" onClick={(event) => event.stopPropagation()}>
         <p className="font-semibold">🔍 สุ่มตรวจ {props.item.short_code} {props.item.name_th}</p>
-        {props.zones.length === 0 ? <p className="text-sm text-slate-500">ยังไม่มีใบนับของวันนี้</p> : props.zones.map((zone) => (
-          <div key={zone.zoneCountId || zone.zoneCode} className="space-y-2 rounded-lg border p-3 text-sm">
-            <p className="font-semibold">{props.names.find((item) => item.locationCode === zone.zoneCode)?.locationNameTh || zone.zoneCode}</p>
-            <p>ยอดระบบก่อนนับ {zone.systemBefore} → พนักงานนับ {zone.total}{zone.auditedBy ? ` · 🛡️ Audit ผ่านโดย ${zone.auditedBy}` : ""}</p>
+        {props.zones.length === 0 ? <p className="text-sm text-slate-500">ยังไม่มีใบนับของวันนี้</p> : props.zones.map((zone) => {
+          const place = resolveZoneLabel(zone, props.locations, props.names);
+          const uom = zone.countUom || props.item?.count_uom || "ชิ้น";
+          return (
+          <div key={zone.zoneCountId || `${zone.locationCode}-${zone.countStage}`} className="space-y-2 rounded-lg border p-3 text-sm">
+            <p className="font-semibold">{place}</p>
+            {zone.countStage === "OPENING" ? <p>ยอดเช็กตู้โชว์ตอนเปิดร้าน: {wholeCount(zone.total)} {uom}</p> : <p>ยอดระบบก่อนนับ {wholeCount(zone.systemBefore)} {uom} → พนักงานนับ {wholeCount(zone.total)} {uom}{zone.auditedBy ? ` · 🛡️ ตรวจผ่านโดย ${zone.auditedBy}` : ""}</p>}
             <input className="h-10 w-full rounded-md border px-2" placeholder="ยอดผู้จัดการนับซ้ำจริง" value={qty[zone.zoneCountId] ?? ""} onChange={(event) => setQty((current) => ({ ...current, [zone.zoneCountId]: event.target.value }))} />
             <div className="flex flex-wrap gap-2">
               <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-white" disabled={busy || !zone.zoneCountId} onClick={() => { void save(zone.zoneCountId, false); }}>✅ ยืนยันตรงจริง</button>
               <button type="button" className="rounded-md bg-amber-700 px-3 py-2 text-white" disabled={busy || !zone.zoneCountId} onClick={() => { void save(zone.zoneCountId, true); }}>⚖️ ปรับยอดตามผลตรวจ</button>
             </div>
           </div>
-        ))}
+          );
+        })}
         <input className="h-10 w-full rounded-md border px-2" placeholder="หมายเหตุ" value={note} onChange={(event) => setNote(event.target.value)} />
         <button type="button" className="text-sm underline" onClick={props.onClose}>ปิด</button>
       </div>

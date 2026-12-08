@@ -545,19 +545,38 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
   }
 }
 
-export async function listZoneCountBoardAction(branchCode: string, countDate: string): Promise<FnbActionResult<{ itemId: string; zoneCode: string; zoneCountId: string; cartons: number; loose: number; total: number; openG: number; incomplete: boolean; missing: number; specified: number; countedBy: string; systemBefore: number; variance: number; auditStatus: string; auditedQty: number | null; auditedBy: string; auditedAt: string; auditNote: string }[]>> {
+export async function listZoneCountBoardAction(branchCode: string, countDate: string): Promise<FnbActionResult<{ itemId: string; locationCode: string; zoneCode: string; zoneCountId: string; countStage: string; countUom: string; summaryText: string; cartons: number; loose: number; total: number; openG: number; incomplete: boolean; missing: number; specified: number; countedBy: string; countedAt: string; hasBaseline: boolean; needsAudit: boolean; systemBefore: number; variance: number; auditStatus: string; auditedQty: number | null; auditedBy: string; auditedAt: string; auditNote: string }[]>> {
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result([], access.error);
-    const listed = await schemaAdmin().schema("fnb").from("zone_stock_counts").select("id,item_id,zone_code,location_code,carton_qty,loose_pack_qty,total_full_packs_qty,counted_qty,expected_qty,shrinkage_diff_qty,open_pack_weight_g,has_incomplete_expiry_lots,missing_lot_packs_qty,lot_specified_packs_qty,counted_by_name,audit_status,audited_count_qty,audited_by_name,audited_at,audit_note").eq("branch_code", branchCode).eq("count_date", countDate).limit(800);
+    const listed = await schemaAdmin().schema("fnb").from("zone_stock_counts").select("id,item_id,zone_code,location_code,count_stage,count_uom,carton_qty,loose_pack_qty,total_full_packs_qty,counted_qty,breakdown_summary_text,expected_qty,shrinkage_diff_qty,system_count_qty_before,variance_count_qty,open_pack_weight_g,has_incomplete_expiry_lots,missing_lot_packs_qty,lot_specified_packs_qty,counted_by_name,staff_name,counted_at,updated_at,audit_status,audited_count_qty,audited_by_name,audited_at,audit_note").eq("branch_code", branchCode).eq("count_date", countDate).limit(800);
     if (listed.error) return fail([], listed.error, "อ่านยอดรายโซนไม่สำเร็จ");
-    return result(asRows(listed.data).map((row) => {
-      const counted = num(row.total_full_packs_qty) || num(row.counted_qty);
-      const systemBefore = num(row.expected_qty);
+    const chosen = new Map<string, Record<string, unknown>>();
+    for (const row of asRows(listed.data)) {
+      const key = `${text(row.item_id)}|${text(row.location_code) || text(row.zone_code)}`;
+      const current = chosen.get(key);
+      if (!current) { chosen.set(key, row); continue; }
+      const stock = (item: Record<string, unknown>) => { const stage = text(item.count_stage); return stage === "CLOSING" || stage === "CYCLE_COUNT"; };
+      const when = (item: Record<string, unknown>) => { const parsed = Date.parse(text(item.counted_at) || text(item.updated_at)); return Number.isFinite(parsed) ? parsed : 0; };
+      if (stock(row) && !stock(current)) { chosen.set(key, row); continue; }
+      if (stock(current) && !stock(row)) continue;
+      if (when(row) >= when(current)) chosen.set(key, row);
+    }
+    return result([...chosen.values()].map((row) => {
+      const stage = text(row.count_stage);
+      const counted = row.total_full_packs_qty != null && num(row.total_full_packs_qty) > 0 ? num(row.total_full_packs_qty) : num(row.counted_qty);
+      const hasBaseline = stage !== "OPENING" && (row.system_count_qty_before != null || row.expected_qty != null);
+      const systemBefore = row.system_count_qty_before != null ? num(row.system_count_qty_before) : num(row.expected_qty);
+      const variance = !hasBaseline ? 0 : row.variance_count_qty != null ? num(row.variance_count_qty) : row.shrinkage_diff_qty != null ? -num(row.shrinkage_diff_qty) : counted - systemBefore;
+      const needsAudit = stage !== "OPENING" && hasBaseline && Math.abs(variance) >= 0.01 && text(row.audit_status) !== "PASSED";
       return {
         itemId: text(row.item_id),
+        locationCode: text(row.location_code),
         zoneCode: text(row.zone_code) || text(row.location_code),
         zoneCountId: text(row.id),
+        countStage: stage,
+        countUom: text(row.count_uom),
+        summaryText: text(row.breakdown_summary_text),
         cartons: num(row.carton_qty),
         loose: num(row.loose_pack_qty),
         total: counted,
@@ -565,9 +584,12 @@ export async function listZoneCountBoardAction(branchCode: string, countDate: st
         incomplete: row.has_incomplete_expiry_lots === true,
         missing: num(row.missing_lot_packs_qty),
         specified: num(row.lot_specified_packs_qty),
-        countedBy: text(row.counted_by_name),
+        countedBy: text(row.counted_by_name) || text(row.staff_name),
+        countedAt: text(row.counted_at) || text(row.updated_at),
+        hasBaseline,
+        needsAudit,
         systemBefore,
-        variance: row.shrinkage_diff_qty == null ? counted - systemBefore : num(row.shrinkage_diff_qty),
+        variance,
         auditStatus: text(row.audit_status),
         auditedQty: row.audited_count_qty == null ? null : num(row.audited_count_qty),
         auditedBy: text(row.audited_by_name),
