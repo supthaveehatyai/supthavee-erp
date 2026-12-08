@@ -155,11 +155,12 @@ export async function saveZoneItemCountAction(input: {
     if (!access.ok) return result(blank, access.error);
     const total = input.rows.reduce((sum, row) => sum + (Number(row.qty) || 0) * (Number(row.multiplier) || 1), 0);
     const summary = input.rows.filter((row) => row.qty > 0).map((row) => `${row.qty} ${row.label}`).join(" + ");
-    const missing = Math.max(0, total - (Number(input.lotPacks) || 0));
-    const incomplete = total > 0 && (Number(input.lotPacks) || 0) < total;
     const db = schemaAdmin().schema("fnb");
-    const item = await db.from("items").select("recipe_per_count_uom,count_uom,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece").eq("id", input.itemId).limit(1);
+    const item = await db.from("items").select("recipe_per_count_uom,count_uom,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,requires_expiry_tracking,item_category").eq("id", input.itemId).limit(1);
     const itemRow = asRows(item.data)[0];
+    const tracksExpiry = itemRow?.requires_expiry_tracking !== false && !["MERCHANDISE", "EQUIPMENT_CAPEX", "CLEANING_SUPPLY"].includes(text(itemRow?.item_category));
+    const missing = tracksExpiry ? Math.max(0, total - (Number(input.lotPacks) || 0)) : 0;
+    const incomplete = tracksExpiry && total > 0 && (Number(input.lotPacks) || 0) < total;
     const catchWeight = itemRow?.is_catch_weight_produce === true;
     const per = catchWeight ? (num(itemRow?.avg_gross_grams_per_piece) || 110) : (num(itemRow?.recipe_per_count_uom) || 1);
     const countUom = catchWeight ? (text(itemRow?.piece_uom_label) || "ลูก") : (text(itemRow?.count_uom) || "ชิ้น");

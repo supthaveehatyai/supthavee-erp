@@ -477,6 +477,9 @@ export type FnbStockCardLot = {
   expiry_date: string;
   qty: number;
   uom: string;
+  recorded_by?: string;
+  recorded_date?: string;
+  lot_source?: string;
 };
 
 export type FnbStockCard = {
@@ -507,6 +510,9 @@ export type FnbExecutiveExpiryLot = {
   expiry_date: string;
   qty: number;
   uom: string;
+  recorded_by?: string;
+  recorded_date?: string;
+  lot_source?: string;
 };
 
 export type FnbExecutiveInventoryItem = {
@@ -540,6 +546,10 @@ export type FnbExecutiveInventoryItem = {
   external_code: string;
   spec_text: string;
   shelf_life_text: string;
+  requires_expiry_tracking: boolean;
+  opened_bar_expiry_date: string;
+  opened_bar_date: string;
+  opened_bar_by_name: string;
   is_reference_cost_fallback: boolean;
 };
 

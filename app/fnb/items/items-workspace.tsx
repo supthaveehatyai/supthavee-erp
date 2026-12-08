@@ -11,13 +11,13 @@ import { StoreItemProposalModal } from "@/components/fnb/store-item-proposal-mod
 import { UomLadderModal } from "@/components/fnb/uom-ladder-modal";
 import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
 import { QuickAddUomButton } from "@/components/fnb/quick-add-uom-button";
-import { commitFnbPriceExcelAction, listFnbMasterUomsAction, previewFnbPriceExcelAction, saveFnbItemAction, saveFnbVendorPackAction, toggleDirectFrontReceiveAction, uploadFnbItemPhotoAction } from "@/lib/actions/fnb-items";
+import { commitFnbPriceExcelAction, deleteFnbItemPermanentlyAction, inspectFnbItemLifecycleImpactAction, listFnbMasterUomsAction, previewFnbPriceExcelAction, saveFnbItemAction, saveFnbVendorPackAction, setFnbItemActiveStatusAction, toggleDirectFrontReceiveAction, uploadFnbItemPhotoAction } from "@/lib/actions/fnb-items";
 import { dateStampMode, shelfLifeLabel, shelfLifeUnit } from "@/lib/utils/fnb-expiry";
 import { itemMatches } from "@/lib/fnb/item-search";
 import { produceProfile } from "@/lib/utils/fnb-format";
 import { FNB_BACKROOM_SCHEDULE_LABEL, FNB_BACKROOM_SCHEDULES, FNB_CATEGORY_LABEL, FNB_DISPLAY_SUB_GROUPS, FNB_FRONT_GROUPS, FNB_ITEM_CATEGORIES, FNB_RECIPE_UOMS, FNB_VAT_MODES, FNB_WEEKDAY_OPTIONS, type FnbExcelPriceRow, type FnbItemRow, type FnbMasterUomRow, type FnbVendorPackRow } from "@/types/fnb";
 
-const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
+const field = "h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 shadow-2xs transition focus:border-red-600 focus:ring-2 focus:ring-red-100 focus:outline-none";
 
 function amount(value: number, digits = 2) {
   return value.toLocaleString("th-TH", { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -52,7 +52,8 @@ function UomCostTranslator(props: { recipeUom: string; countUom: string; recipeP
   );
 }
 
-type StatusFilter = "all" | "photo" | "nophoto" | "nocost" | "pending";
+type StatusFilter = "all" | "photo" | "nophoto" | "nocost" | "pending" | "inactive";
+type LifeAsk = { item: FnbItemRow; mode: "suspend" | "delete" };
 type EditorTab = "main" | "packs" | "ops";
 type ZoomState = { code: string; title: string; urls: string[]; captions: string[]; index: number };
 type ItemShot = { url: string; previewUrl: string; caption: string };
@@ -122,6 +123,8 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
   const [selected, setSelected] = useState("");
   const [zoom, setZoom] = useState<ZoomState | null>(null);
   const [query, setQuery] = useState("");
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const [life, setLife] = useState<LifeAsk | null>(null);
   const [preview, setPreview] = useState<FnbExcelPriceRow[]>([]);
   const [message, setMessage] = useState("");
   const [pending, start] = useTransition();
@@ -140,7 +143,11 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
     () => items.filter((item) => item.brand_scope === brand && itemMatches(query, item)),
     [items, brand, query],
   );
-  const statused = useMemo(() => searched.filter((item) => matchesStatus(item, status)), [searched, status]);
+  const activePool = useMemo(() => searched.filter((item) => item.is_active !== false), [searched]);
+  const statused = useMemo(
+    () => (status === "inactive" ? searched.filter((item) => item.is_active === false) : activePool.filter((item) => matchesStatus(item, status))),
+    [searched, activePool, status],
+  );
   const visible = useMemo(
     () => statused.filter((item) => category === "ALL" || item.item_category === category),
     [statused, category],
@@ -154,12 +161,21 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
   const item = items.find((row) => row.id === selected) ?? null;
   const itemPacks = packs.filter((pack) => pack.item_id === selected);
   const statusCounts: Record<StatusFilter, number> = {
-    all: searched.length,
-    photo: searched.filter((row) => hasPhoto(row)).length,
-    nophoto: searched.filter((row) => !hasPhoto(row)).length,
-    nocost: searched.filter((row) => !(row.reference_purchase_price > 0)).length,
-    pending: searched.filter((row) => row.approval_status === "PENDING_APPROVAL").length,
+    all: activePool.length,
+    photo: activePool.filter((row) => hasPhoto(row)).length,
+    nophoto: activePool.filter((row) => !hasPhoto(row)).length,
+    nocost: activePool.filter((row) => !(row.reference_purchase_price > 0)).length,
+    pending: activePool.filter((row) => row.approval_status === "PENDING_APPROVAL").length,
+    inactive: searched.filter((row) => row.is_active === false).length,
   };
+  const browseOpen = query.trim() !== "" || category !== "ALL" || status !== "all";
+  function activateItem(itemId: string) {
+    start(async () => {
+      const saved = await setFnbItemActiveStatusAction({ itemId, isActive: true });
+      if (saved.error || !saved.data.ok) toast.error(saved.error || "เปิดใช้งานไม่สำเร็จ");
+      else { toast.success("เปิดใช้งานสินค้าแล้ว"); router.refresh(); }
+    });
+  }
   useEffect(() => {
     const block = (event: DragEvent) => event.preventDefault();
     window.addEventListener("dragover", block);
@@ -198,16 +214,23 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
             return <button key={key} type="button" className={`rounded-full px-3 py-1 text-xs ${category === key ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`} onClick={() => setCategory(key)}>{FNB_CATEGORY_LABEL[key]} ({count})</button>;
           })}
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          {([
-            ["all", "ทั้งหมด"],
-            ["photo", "🖼️ มีรูปแล้ว"],
-            ["nophoto", "📷 ยังไม่มีรูป"],
-            ["nocost", "💰 ยังไม่ใส่ราคาทุน"],
-            ["pending", "⏳ รออนุมัติ"],
-          ] as const).map(([key, label]) => (
-            <button key={key} type="button" className={`rounded-full px-3 py-1 text-xs ${status === key ? "bg-red-800 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setStatus(key)}>[ {label} {statusCounts[key]} ]</button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {([
+              ["all", "ทั้งหมด"],
+              ["photo", "🖼️ มีรูปแล้ว"],
+              ["nophoto", "📷 ยังไม่มีรูป"],
+              ["nocost", "💰 ยังไม่ใส่ราคาทุน"],
+              ["pending", "⏳ รออนุมัติ"],
+            ] as const).map(([key, label]) => (
+              <button key={key} type="button" className={`rounded-full px-3 py-1 text-xs ${status === key ? "bg-red-800 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setStatus(key)}>[ {label} {statusCounts[key]} ]</button>
+            ))}
+            <button type="button" className={`rounded-full px-3 py-1 text-xs ${status === "inactive" ? "bg-amber-700 text-white" : "bg-white ring-1 ring-amber-300 text-amber-900"}`} onClick={() => setStatus("inactive")}>[ ⏸️ ระงับชั่วคราว {statusCounts.inactive} ]</button>
+          </div>
+          <div className="flex gap-1.5">
+            <button type="button" className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold" onClick={() => setOpenGroups(Object.fromEntries([...FNB_ITEM_CATEGORIES, "OTHER"].map((key) => [key, true])))}>[ ขยายทุกหมวด ]</button>
+            <button type="button" className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold" onClick={() => setOpenGroups(Object.fromEntries([...FNB_ITEM_CATEGORIES, "OTHER"].map((key) => [key, false])))}>[ ยุบทุกหมวด ]</button>
+          </div>
         </div>
         {excelOpen ? (
           <section
@@ -237,9 +260,16 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
         ) : null}
       </div>
       <div className="space-y-3">
-        {groups.map((group) => (
-          <details key={group.key} open className="overflow-hidden rounded-xl border bg-white">
-            <summary className="cursor-pointer bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-800">{group.label} ({group.rows.length})</summary>
+        {groups.map((group) => {
+          const open = browseOpen ? openGroups[group.key] !== false : openGroups[group.key] === true;
+          const withPhoto = group.rows.filter((row) => hasPhoto(row)).length;
+          return (
+          <article key={group.key} className="overflow-hidden rounded-xl border bg-white">
+            <button type="button" className="flex w-full items-center gap-3 bg-slate-50 px-3 py-2 text-left text-sm font-semibold text-slate-800" onClick={() => setOpenGroups((current) => ({ ...current, [group.key]: !open }))}>
+              <span className="min-w-0 flex-1">{group.label} · {group.rows.length} รายการ · มีรูปแล้ว {withPhoto}</span>
+              <span className="rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold">{open ? "[ หุบ ⌃ ]" : `[ กางดู ${group.rows.length} รายการ ⌄ ]`}</span>
+            </button>
+            {open ? (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[980px] text-left text-sm">
                 <thead className="text-xs text-slate-500">
@@ -292,15 +322,24 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
                           {sources > 0 ? <span className="mt-1 inline-block rounded bg-emerald-50 px-1.5 py-0.5 text-xs text-emerald-800">🏪 {sources} แหล่งซื้อ</span> : null}
                         </td>
                         <td className="px-3 py-2 whitespace-nowrap">{shelfText(row)}<p className="text-xs text-slate-500">{schedule}</p></td>
-                        <td className="px-3 py-2"><button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={(event) => { event.stopPropagation(); setSelected(row.id); }}>✏️ ดูรูป / แก้ไข</button></td>
+                        <td className="px-3 py-2">
+                          <div className="flex flex-wrap gap-1">
+                            <button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={(event) => { event.stopPropagation(); setSelected(row.id); }}>✏️ ดูรูป / แก้ไข</button>
+                            {admin && row.is_active === false ? <button type="button" className="rounded-md bg-emerald-700 px-2 py-1 text-xs font-semibold text-white" onClick={(event) => { event.stopPropagation(); activateItem(row.id); }}>[ ▶️ เปิดใช้งาน ]</button> : null}
+                            {admin && row.is_active !== false ? <button type="button" className="rounded-md bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-900" onClick={(event) => { event.stopPropagation(); setLife({ item: row, mode: "suspend" }); }}>⏸️ ระงับการใช้</button> : null}
+                            {admin ? <button type="button" className="rounded-md border border-red-300 px-2 py-1 text-xs font-semibold text-red-700" onClick={(event) => { event.stopPropagation(); setLife({ item: row, mode: "delete" }); }}>🗑️ ลบสินค้า</button> : null}
+                          </div>
+                        </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
             </div>
-          </details>
-        ))}
+            ) : null}
+          </article>
+          );
+        })}
         {groups.length === 0 ? <p className="rounded-xl border bg-white px-4 py-8 text-center text-sm text-slate-500">ไม่พบวัตถุดิบตามตัวกรองนี้</p> : null}
       </div>
       </> : null}
@@ -322,11 +361,14 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
               onClose={() => setSelected("")}
               onZoom={setZoom}
               onRefresh={() => router.refresh()}
+              onAsk={(mode) => setLife({ item, mode })}
+              onActivate={() => activateItem(item.id)}
             />
           ) : <SheetTitle className="sr-only">วัตถุดิบ</SheetTitle>}
         </SheetContent>
       </Sheet>
       {zoom ? <PhotoLightbox zoom={zoom} onClose={() => setZoom(null)} onIndex={(index) => setZoom((current) => current ? { ...current, index } : current)} /> : null}
+      {life ? <ItemLifecycleDialog item={life.item} mode={life.mode} onClose={() => setLife(null)} onDone={(removed) => { setLife(null); if (removed) setSelected(""); router.refresh(); }} /> : null}
     </div>
   );
 
@@ -357,6 +399,8 @@ function ItemEditor({
   onClose,
   onZoom,
   onRefresh,
+  onAsk,
+  onActivate,
 }: {
   item: FnbItemRow;
   packs: FnbVendorPackRow[];
@@ -371,6 +415,8 @@ function ItemEditor({
   onClose: () => void;
   onZoom: (zoom: ZoomState) => void;
   onRefresh: () => void;
+  onAsk: (mode: "suspend" | "delete") => void;
+  onActivate: () => void;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -460,6 +506,7 @@ function ItemEditor({
         </div>
         <div className="min-w-0 flex-1 space-y-1">
           <SheetTitle className="text-lg leading-tight">{item.name_th}</SheetTitle>
+          {item.is_active === false ? <p className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">⏸️ ระงับการใช้ชั่วคราว</p> : null}
           <p className="flex flex-wrap items-center gap-1 text-xs">
             <span className="font-semibold">{item.short_code}</span>
             {item.external_code ? <span className="rounded bg-slate-100 px-1.5 py-0.5">{item.external_code}</span> : null}
@@ -547,35 +594,49 @@ function ItemEditor({
           <select className={field} name="recipe_uom" value={recipeUom} onChange={(event) => setRecipeUom(event.target.value)}>{FNB_RECIPE_UOMS.map((uom) => <option key={uom} value={uom}>{uom === "g" ? "กรัม (g)" : uom === "ml" ? "มิลลิลิตร (ml)" : "ชิ้น (pcs)"}</option>)}</select>
         </label>
         <p className="text-xs font-semibold text-slate-600">ระดับย่อยที่ 1 (หน่วยนับสต็อกหน้าร้าน)</p>
-        <div className="grid gap-2 md:grid-cols-2">
-          <label className="text-sm">หน่วยนับสต็อกย่อย (Count UOM)
+        <div className="grid items-start gap-2 md:grid-cols-2">
+          <div className="flex flex-col">
+            <span className="mb-1.5 block truncate text-xs font-semibold text-slate-700">หน่วยนับสต็อกย่อย (Count UOM)</span>
             <select className={field} name="count_uom" value={countUom} onChange={(event) => setCountUom(event.target.value)}>
               {[...uoms.filter((row) => row.allowAsCountUom)].sort((left, right) => Number(right.compatibleRecipeUoms.includes(recipeUom)) - Number(left.compatibleRecipeUoms.includes(recipeUom)) || left.sortOrder - right.sortOrder).map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}
               {countUom && !uoms.some((row) => row.allowAsCountUom && row.uomNameTh === countUom) ? <option value={countUom}>⚠️ {countUom} (ค่าเดิม — แนะนำเปลี่ยนเป็นหน่วยย่อย เช่น แพ็ค/ห่อ/ถุง)</option> : null}
             </select>
-          </label>
-          <label className="text-sm">ปริมาณหน่วยย่อยสุดต่อ 1 หน่วยนับสต็อก (เช่น 1 ถุง = 1,000 g)<input className={field} name="recipe_per_count_uom" type="number" step="0.0001" value={recipePerCount} onChange={(event) => setRecipePerCount(event.target.value)} /></label>
+          </div>
+          <div className="flex flex-col">
+            <span className="mb-1.5 block truncate text-xs font-semibold text-slate-700">ปริมาณหน่วยสูตรต่อ 1 หน่วยนับสต็อก</span>
+            <input className={field} name="recipe_per_count_uom" type="number" step="0.0001" value={recipePerCount} onChange={(event) => setRecipePerCount(event.target.value)} />
+            <span className="mt-1 block text-[11px] text-slate-500">เช่น 1 ถุง = 1,000 g หรือ 1 ขวด = 1,000 ml</span>
+          </div>
         </div>
         <p className="text-xs font-semibold text-slate-600">ระดับหน่วยใหญ่ (หน่วยสั่งซื้อยกลัง/แพ็คใหญ่)</p>
-        <div className="grid gap-2 md:grid-cols-2">
-          <label className="text-sm">หน่วยสั่งซื้อใหญ่ (Purchase UOM)
+        <div className="grid items-start gap-2 md:grid-cols-2">
+          <div className="flex flex-col">
+            <span className="mb-1.5 block truncate text-xs font-semibold text-slate-700">หน่วยสั่งซื้อใหญ่ (Purchase UOM)</span>
             <select className={field} name="default_purchase_uom" value={purchaseUom} onChange={(event) => setPurchaseUom(event.target.value)}>
               {uoms.filter((row) => row.allowAsPurchaseUom).map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}
               {purchaseUom && !uoms.some((row) => row.allowAsPurchaseUom && row.uomNameTh === purchaseUom) ? <option value={purchaseUom}>{purchaseUom}</option> : null}
             </select>
-          </label>
-          <label className="text-sm">ปริมาณหน่วยย่อยสุดรวมต่อ 1 หน่วยซื้อใหญ่ (เช่น 1 ลังมี 20 ถุง = 20,000 g)<input className={field} name="recipe_per_purchase_uom" type="number" step="0.0001" value={recipePerPurchase} onChange={(event) => setRecipePerPurchase(event.target.value)} /></label>
+          </div>
+          <div className="flex flex-col">
+            <span className="mb-1.5 block truncate text-xs font-semibold text-slate-700">ปริมาณหน่วยสูตรรวมต่อ 1 หน่วยซื้อใหญ่</span>
+            <input className={field} name="recipe_per_purchase_uom" type="number" step="0.0001" value={recipePerPurchase} onChange={(event) => setRecipePerPurchase(event.target.value)} />
+            <span className="mt-1 block text-[11px] text-slate-500">เช่น 1 ลังมี 20 ถุง = 20,000 g</span>
+          </div>
         </div>
         <p className="text-xs font-semibold text-slate-600">ราคาต้นทุนอ้างอิง</p>
-        <div className="grid gap-2 md:grid-cols-2">
-          <label className="text-sm">ราคาต้นทุนซื้อต่อ 1 หน่วยซื้อใหญ่ (บาท)<input className={field} name="reference_purchase_price" type="number" step="0.01" value={purchasePrice} onChange={(event) => setPurchasePrice(event.target.value)} /></label>
-          <label className="text-sm">รูปแบบภาษีมูลค่าเพิ่ม (VAT Mode)
+        <div className="grid items-start gap-2 md:grid-cols-2">
+          <div className="flex flex-col">
+            <span className="mb-1.5 block truncate text-xs font-semibold text-slate-700">ราคาต้นทุนซื้อต่อ 1 หน่วยซื้อใหญ่ (บาท)</span>
+            <input className={field} name="reference_purchase_price" type="number" step="0.01" value={purchasePrice} onChange={(event) => setPurchasePrice(event.target.value)} />
+          </div>
+          <div className="flex flex-col">
+            <span className="mb-1.5 block truncate text-xs font-semibold text-slate-700">รูปแบบภาษีมูลค่าเพิ่ม (VAT Mode)</span>
             <select className={field} name="default_vat_mode" value={vatMode} onChange={(event) => setVatMode(event.target.value)}>
               <option value="EX_VAT">EX_VAT · ราคาไม่รวม VAT 7%</option>
               <option value="INC_VAT">INC_VAT · ราคารวม VAT 7% แล้ว</option>
               <option value="EXEMPT">EXEMPT · ยกเว้นภาษี/ไม่มี VAT</option>
             </select>
-          </label>
+          </div>
         </div>
         <UomCostTranslator recipeUom={recipeUom} countUom={countUom} recipePerCount={recipePerCount} purchaseUom={purchaseUom} recipePerPurchase={recipePerPurchase} purchasePrice={purchasePrice} vatMode={vatMode} />
       </div>
@@ -647,12 +708,80 @@ function ItemEditor({
       </div>
       <footer className="border-t bg-white px-4 py-3">
         {photosDirty ? <p className="mb-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">⚠️ มีการแก้ไขรูปภาพ — กดปุ่มบันทึกสีแดงด้านล่างเพื่อยืนยัน</p> : null}
-        <div className="flex items-center justify-end gap-2">
-          <button type="button" className="rounded-md border px-4 py-2 text-sm" onClick={onClose}>ปิด</button>
-          <button type="submit" form="fnb-item-master-form" className="rounded-md bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={pending}>💾 บันทึกการแก้ไขข้อมูลสินค้า</button>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-2">
+            {admin && item.is_active !== false ? <button type="button" className="rounded-md bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-900" onClick={() => onAsk("suspend")}>⏸️ ระงับการใช้</button> : null}
+            {admin && item.is_active === false ? <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm font-semibold text-white" onClick={onActivate}>▶️ เปิดใช้งานสินค้า</button> : null}
+            {admin ? <button type="button" className="rounded-md border border-red-300 px-3 py-2 text-sm font-semibold text-red-700" onClick={() => onAsk("delete")}>🗑️ ลบสินค้า</button> : null}
+          </div>
+          <div className="flex gap-2">
+            <button type="button" className="rounded-md border px-4 py-2 text-sm" onClick={onClose}>ปิด</button>
+            <button type="submit" form="fnb-item-master-form" className="rounded-md bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={pending}>💾 บันทึกการแก้ไขข้อมูลสินค้า</button>
+          </div>
         </div>
       </footer>
       {ladderOpen ? <UomLadderModal brand={brand} branch="" itemId={item.id} code={item.short_code} name={item.name_th} countUom={item.count_uom} recipeUom={item.recipe_uom} recipePer={item.recipe_per_count_uom} locked={item.is_uom_locked === true} admin={admin} onClose={() => setLadderOpen(false)} onSaved={() => { setLadderOpen(false); onRefresh(); }} /> : null}
+    </div>
+  );
+}
+
+function ItemLifecycleDialog({ item, mode, onClose, onDone }: { item: FnbItemRow; mode: "suspend" | "delete"; onClose: () => void; onDone: (removed: boolean) => void }) {
+  const [impact, setImpact] = useState<{ branchBalances: { branchCode: string; qty: number; uom: string }[]; activeMenus: string[]; activeBases: string[]; ledgerTxCount: number; canHardDelete: boolean } | null>(null);
+  const [note, setNote] = useState("");
+  const [pending, start] = useTransition();
+  useEffect(() => {
+    void inspectFnbItemLifecycleImpactAction(item.id).then((loaded) => {
+      setImpact(loaded.data);
+      if (loaded.error) setNote(loaded.error);
+    });
+  }, [item.id]);
+  const stock = impact?.branchBalances[0];
+  const preview = mode === "delete" && impact && !impact.canHardDelete
+    ? stock
+      ? `ลบไม่ได้: ยังมียอดสต็อกคงเหลือที่ ${stock.branchCode} (${Math.abs(stock.qty).toLocaleString("th-TH", { maximumFractionDigits: 3 })} ${stock.uom}) — กรุณาปรับสต็อกเป็น 0 ก่อน หรือใช้ปุ่ม 'ระงับการใช้ชั่วคราว'`
+      : impact.activeMenus.length + impact.activeBases.length > 0
+        ? `ลบไม่ได้: ยังผูกอยู่ในสูตรชง ${[...impact.activeMenus, ...impact.activeBases.map((name) => `เบส ${name}`)].join(", ")} — ถอดออกจากสูตรก่อน หรือระงับการใช้ชั่วคราว`
+        : `ลบถาวรไม่ได้: เคยมีประวัติเคลื่อนไหวในสมุดบัญชีคลัง ${impact.ledgerTxCount} รายการ แม้ยอดปัจจุบันเป็น 0 แล้ว แนะนำให้กดระงับเก็บเข้ากรุแทน`
+    : "";
+  function archive() {
+    start(async () => {
+      const saved = await setFnbItemActiveStatusAction({ itemId: item.id, isActive: false, reason: "ระงับการใช้ชั่วคราว (ยังไม่มีจำหน่าย)" });
+      if (saved.error || !saved.data.ok) { toast.error(saved.error || "ระงับไม่สำเร็จ"); return; }
+      toast.success("ระงับการใช้ชั่วคราวแล้ว");
+      onDone(false);
+    });
+  }
+  function remove() {
+    start(async () => {
+      const saved = await deleteFnbItemPermanentlyAction({ itemId: item.id });
+      if (!saved.data.ok) { setNote(saved.data.blockedReason || saved.error || "ลบสินค้าไม่สำเร็จ"); return; }
+      toast.success("ลบสินค้าแล้ว");
+      onDone(true);
+    });
+  }
+  const shown = note || preview;
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onClick={onClose}>
+      <div className="max-h-[80vh] w-full max-w-lg overflow-auto rounded-xl bg-white p-4 shadow-xl" onClick={(event) => event.stopPropagation()}>
+        <h2 className="text-base font-bold text-slate-900">{mode === "suspend" ? `ระงับการใช้ ${item.short_code}` : `ลบสินค้า ${item.short_code}`}</h2>
+        <p className="mt-1 text-sm text-slate-600">{item.name_th}</p>
+        {!impact ? <p className="mt-3 text-sm text-slate-500">กำลังตรวจสต็อกทุกสาขาและสูตรชง...</p> : (
+          <div className="mt-3 space-y-2 text-sm text-slate-800">
+            <p className="font-semibold">ยอดคงเหลือรายสาขา</p>
+            {impact.branchBalances.length === 0 ? <p className="text-slate-500">ไม่มีสต็อกคงเหลือ</p> : impact.branchBalances.map((row) => <p key={row.branchCode}>{row.branchCode}: {row.qty.toLocaleString("th-TH", { maximumFractionDigits: 3 })} {row.uom}</p>)}
+            <p className="font-semibold">สูตรชงที่ใช้อยู่</p>
+            {impact.activeMenus.length + impact.activeBases.length === 0 ? <p className="text-slate-500">ไม่ได้ผูกเมนูหรือเบสที่เปิดใช้งาน</p> : <p>{[...impact.activeMenus, ...impact.activeBases.map((name) => `เบส ${name}`)].join(", ")}</p>}
+            <p>ประวัติสมุดบัญชีคลัง {impact.ledgerTxCount.toLocaleString("th-TH")} รายการ</p>
+          </div>
+        )}
+        {shown ? <p className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-950">{shown}</p> : null}
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
+          <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={onClose}>ปิด</button>
+          {mode === "delete" && (Boolean(shown) || (impact != null && !impact.canHardDelete)) ? <button type="button" className="rounded-md bg-amber-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={pending} onClick={archive}>⏸️ ระงับการใช้แทน</button> : null}
+          {mode === "delete" && impact?.canHardDelete && !note ? <button type="button" className="rounded-md bg-red-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={pending} onClick={remove}>ยืนยันลบถาวร</button> : null}
+          {mode === "suspend" ? <button type="button" className="rounded-md bg-amber-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={pending} onClick={archive}>ยืนยันระงับการใช้</button> : null}
+        </div>
+      </div>
     </div>
   );
 }

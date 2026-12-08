@@ -20,7 +20,7 @@ import { branchForBrand } from "@/lib/fnb/brand-branch";
 import { hidesOpenPackWeight, openPackNetQty } from "@/lib/utils/fnb-expiry";
 import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
 import { cartonParts, wholeCount, zoneStockText } from "@/lib/utils/fnb-stock-pack";
-import { formatFnbQty, formatShortDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
+import { formatFnbDateTH, formatFnbQty, formatShortDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
 import { FNB_OVERVIEW_CATEGORIES, inventorySections } from "@/lib/utils/fnb-inventory-groups";
 import { locationShortLabel } from "@/lib/utils/fnb-location-label";
 import { FNB_BRAND_THEME, type FnbBranchOption, type FnbBrandCode, type FnbExecutiveInventory, type FnbExecutiveInventoryItem, type FnbStockBalanceRow, type FnbStorageZone } from "@/types/fnb";
@@ -411,15 +411,53 @@ function MovementButton(props: { onClick: () => void }) {
   );
 }
 
-type StockPill = "all" | "negative" | "positive" | "fefo" | "low" | "audit";
+type StockPill = "all" | "negative" | "positive" | "fefo" | "urgent" | "promo" | "missing" | "low" | "audit";
 
-function expiryTone(iso: string): string {
-  if (!iso) return "";
+function daysUntil(iso: string): number | null {
+  const day = iso.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}/.test(day)) return null;
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
-  const days = Math.round((Date.parse(iso.slice(0, 10)) - Date.parse(today)) / 86400000);
-  if (days <= 7) return "rounded bg-red-50 px-1.5 font-semibold text-red-700";
-  if (days <= 14) return "rounded bg-amber-50 px-1.5 font-semibold text-amber-800";
-  return "text-slate-700";
+  return Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
+}
+
+function tracksExpiry(row: FnbExecutiveInventoryItem): boolean {
+  return row.requires_expiry_tracking === true && !["MERCHANDISE", "EQUIPMENT_CAPEX", "CLEANING_SUPPLY"].includes(row.item_category);
+}
+
+function lotWithin(row: FnbExecutiveInventoryItem, days: number): boolean {
+  const fromLots = row.expiry_lots.some((lot) => {
+    const left = daysUntil(lot.expiry_date);
+    return left != null && left <= days;
+  });
+  const nearest = row.nearest_expiry_date ? daysUntil(row.nearest_expiry_date) : null;
+  return fromLots || (nearest != null && nearest <= days);
+}
+
+function FefoLots({ row, locations }: { row: FnbExecutiveInventoryItem; locations: { location_code: string; location_name_th: string; short_label: string }[] }) {
+  const [open, setOpen] = useState(false);
+  const lots = [...row.expiry_lots].filter((lot) => lot.expiry_date).sort((left, right) => left.expiry_date.localeCompare(right.expiry_date));
+  const nearest = lots[0];
+  const place = (code: string) => locations.find((zone) => zone.location_code === code)?.short_label || locationShortLabel(code, code, "") || code;
+  const opened = row.opened_bar_expiry_date ? daysUntil(row.opened_bar_expiry_date) : null;
+  const tone = nearest ? (daysUntil(nearest.expiry_date) ?? 99) <= 7 ? "rounded bg-red-50 px-1.5 font-semibold text-red-700" : (daysUntil(nearest.expiry_date) ?? 99) <= 30 ? "rounded bg-orange-50 px-1.5 font-semibold text-orange-800" : "rounded bg-emerald-50 px-1.5 font-semibold text-emerald-800" : "";
+  return (
+    <div className="min-w-40 space-y-1 whitespace-normal">
+      {nearest ? (
+        <>
+          <span className={tone}>{formatFnbDateTH(nearest.expiry_date)} · {wholeCount(nearest.qty)} {nearest.uom || row.count_uom} ({place(nearest.location_code)})</span>
+          {nearest.recorded_by ? <span className="block text-[11px] text-slate-500">บันทึกโดย {nearest.recorded_by}</span> : null}
+          <button type="button" className="text-[11px] font-semibold text-slate-700 underline" onClick={() => setOpen((value) => !value)}>{open ? "[ หุบ ⌃ ]" : `[ 📋 ดูรายละเอียด ${lots.length} ล็อต ⌄ ]`}</button>
+          {open ? <div className="space-y-1 rounded-md border border-slate-200 bg-slate-50 p-2 text-[11px] leading-5 text-slate-700">{lots.map((lot, index) => <p key={`${lot.location_code}-${lot.expiry_date}-${index}`}>หมดอายุ {formatFnbDateTH(lot.expiry_date)} · วันผลิต {lot.mfg_date ? formatFnbDateTH(lot.mfg_date) : "—"} · {wholeCount(lot.qty)} {lot.uom || row.count_uom} · {place(lot.location_code)} · {lot.recorded_by || "—"}</p>)}</div> : null}
+        </>
+      ) : tracksExpiry(row) && row.total_count_qty > 0 ? (
+        <>
+          <span className="rounded bg-amber-100 px-1.5 font-semibold text-amber-900">⚠️ ยังไม่ลงวันหมดอายุ</span>
+          {row.shelf_life_text && row.shelf_life_text !== "-" ? <span className="block text-[11px] text-slate-500">อายุมาตรฐาน {row.shelf_life_text}</span> : null}
+        </>
+      ) : <span>—</span>}
+      {row.opened_bar_expiry_date ? <span className={`block text-[11px] font-semibold ${opened != null && opened < 0 ? "text-red-700" : "text-slate-700"}`}>{opened != null && opened < 0 ? `🔴 ขวดเปิดหน้าบาร์เลยกำหนด: ${formatFnbDateTH(row.opened_bar_expiry_date)}` : `🥫 ขวดเปิดหน้าบาร์หมด: ${formatFnbDateTH(row.opened_bar_expiry_date)}`}{row.opened_bar_by_name ? ` (${row.opened_bar_by_name})` : ""}</span> : null}
+    </div>
+  );
 }
 
 function zoneNegative(row: FnbExecutiveInventoryItem): boolean {
@@ -442,7 +480,7 @@ function ExecutiveOverview(props: {
   const [query, setQuery] = useState("");
   const [pill, setPill] = useState<StockPill>("all");
   const [auditItem, setAuditItem] = useState("");
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(categoryOpen);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => Object.fromEntries(FNB_OVERVIEW_CATEGORIES.map((group) => [group.key, false])));
   const horizon = new Date();
   horizon.setDate(horizon.getDate() + 14);
   const horizonIso = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(horizon);
@@ -457,6 +495,9 @@ function ExecutiveOverview(props: {
     if (pill === "negative" && !(row.total_count_qty < 0 || zoneNegative(row))) return false;
     if (pill === "positive" && !(row.total_count_qty > 0)) return false;
     if (pill === "fefo" && !near) return false;
+    if (pill === "urgent" && !lotWithin(row, 14)) return false;
+    if (pill === "promo" && !lotWithin(row, 60)) return false;
+    if (pill === "missing" && !(row.total_count_qty > 0 && tracksExpiry(row) && row.expiry_lots.length === 0)) return false;
     if (pill === "low" && !low) return false;
     if (pill === "audit" && !props.zoneRows.some((zone) => zone.itemId === row.item_id && (Math.abs(zone.variance) > 0 || zone.auditStatus === "PENDING_AUDIT"))) return false;
     const needle = query.trim().toLowerCase();
@@ -487,10 +528,22 @@ function ExecutiveOverview(props: {
     ["negative", "🔴 เฉพาะสต็อกติดลบ (< 0)"],
     ["positive", "🟢 มีสินค้าคงเหลือ (> 0)"],
     ["fefo", "🟠 ใกล้หมดอายุ (≤ 14 วัน)"],
+    ["urgent", "🔴 ใกล้หมดด่วน (≤ 14 วัน)"],
+    ["promo", "🟠 แผนจัดโปรฯ ระบายของ (≤ 60 วัน)"],
+    ["missing", "⚠️ มีของแต่ยังไม่ลงวันหมดอายุ"],
     ["low", "⚠️ ต่ำกว่าจุดเตือน"],
     ...(props.canAudit ? [["audit", "🕵️ มีส่วนต่าง / รอสุ่มตรวจ (Audit)"] as [StockPill, string]] : []),
   ];
   const incompleteItems = new Set(props.zoneRows.filter((row) => row.incomplete).map((row) => row.itemId));
+  const matchKey = FNB_OVERVIEW_CATEGORIES.filter((group) => visible.some((row) => row.item_category === group.key)).map((group) => group.key).join("|");
+  useEffect(() => {
+    if (!query.trim() && pill === "all") return;
+    setOpenGroups((current) => {
+      const next = { ...current };
+      for (const key of matchKey.split("|").filter(Boolean)) next[key] = true;
+      return next;
+    });
+  }, [query, pill, matchKey]);
   return (
     <section className="flex flex-col gap-4">
       {incompleteItems.size > 0 ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-800">🔴 วันหมดอายุไม่ครบ {incompleteItems.size} รายการ — แจ้งพนักงานกลับมากรอกต่อ</p> : null}
@@ -532,11 +585,11 @@ function ExecutiveOverview(props: {
         {FNB_OVERVIEW_CATEGORIES.map((group) => {
           const section = visible.filter((row) => row.item_category === group.key);
           if (section.length === 0) return null;
-          const open = openGroups[group.key] !== false;
           const inStock = section.filter((row) => row.total_count_qty > 0).length;
           const negative = section.filter((row) => row.total_count_qty < 0 || zoneNegative(row)).length;
           const value = section.reduce((sum, row) => sum + (row.total_stock_value_thb ?? 0), 0);
           const sections = inventorySections(group.key, section);
+          const open = openGroups[group.key] === true;
           return (
             <article key={group.key} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <button type="button" className="flex w-full items-center gap-3 bg-slate-50/80 px-5 py-3.5 text-left" onClick={() => setOpenGroups((current) => ({ ...current, [group.key]: !open }))}>
@@ -566,7 +619,7 @@ function ExecutiveOverview(props: {
                               <th className="h-9 px-3 text-right">คงเหลือ</th>
                               {props.showCost ? <th className="h-9 px-3 text-right">Unit Cost</th> : null}
                               {props.showCost ? <th className="h-9 px-3 text-right">Value</th> : null}
-                              <th className="h-9 px-3">ใกล้หมดอายุ</th>
+                              <th className="h-9 px-3">ล็อตวันหมดอายุ (FEFO)</th>
                               <th className="h-9 px-3">นับล่าสุด</th>
                               <th className="h-9 px-3 text-right">การทำงาน</th>
                             </tr>
@@ -603,10 +656,7 @@ function ExecutiveOverview(props: {
                                 </td>
                                 {props.showCost ? <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">฿{(row.unit_cost_per_count_uom ?? 0).toFixed(2)}{row.is_reference_cost_fallback ? <span className="block text-[10px] font-normal text-slate-400">อ้างอิง</span> : null}</td> : null}
                                 {props.showCost ? <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900">฿{(row.total_stock_value_thb ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td> : null}
-                                <td className="px-3 py-2.5 whitespace-nowrap">
-                                  {row.nearest_expiry_date ? <span className={expiryTone(row.nearest_expiry_date)}>{formatFnbDateYYMMDD(row.nearest_expiry_date)}</span> : row.shelf_life_text && row.shelf_life_text !== "-" ? <span className="text-slate-400">อายุ {row.shelf_life_text}</span> : "—"}
-                                  {row.active_lot_count > 1 ? <span className="block text-[11px] text-slate-400">({row.active_lot_count} ล็อต)</span> : null}
-                                </td>
+                                <td className="px-3 py-2.5"><FefoLots row={row} locations={locations} /></td>
                                 <td className="px-3 py-2.5 whitespace-nowrap">
                                   {row.last_counted_at ? (
                                     <>

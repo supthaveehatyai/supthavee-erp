@@ -6,8 +6,7 @@ import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { getFnbItemStockCardAction } from "@/lib/actions/fnb-inventory";
-import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
-import { formatShortDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
+import { formatFnbDateTH, formatShortDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
 import { locationShortLabel } from "@/lib/utils/fnb-location-label";
 import { cartonParts, wholeCount } from "@/lib/utils/fnb-stock-pack";
 import type { FnbStockCard, FnbStockCardMovement, FnbStorageZone } from "@/types/fnb";
@@ -144,10 +143,34 @@ export function FnbStockCardSheet(props: {
           </div>
           {pending ? <p className="text-sm text-slate-500">กำลังอ่านความเคลื่อนไหว...</p> : null}
           {(card?.expiry_lots.length ?? 0) > 0 ? (
-            <div className="flex flex-wrap gap-2 text-xs">
-              {card?.expiry_lots.map((lot) => (
-                <span key={`${lot.location_code}-${lot.expiry_date}-${lot.qty}`} className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 whitespace-nowrap">{formatFnbDateYYMMDD(lot.expiry_date)} · {qty(lot.qty)} {lot.uom}</span>
-              ))}
+            <div className="overflow-hidden rounded-xl border border-amber-200">
+              <p className="bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950">ตารางสรุปล็อตวันหมดอายุคงเหลือ (FEFO Lots)</p>
+              <table className="min-w-full text-xs">
+                <thead>
+                  <tr className="text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                    <th className="h-8 px-3">จุดจัดเก็บ</th>
+                    <th className="h-8 px-3">วันผลิต MFD</th>
+                    <th className="h-8 px-3">วันหมดอายุ EXP</th>
+                    <th className="h-8 px-3 text-right">คงเหลือ</th>
+                    <th className="h-8 px-3">ผู้บันทึก</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-amber-100">
+                  {card?.expiry_lots.map((lot, index) => {
+                    const zone = props.zones.find((row) => row.locationCode === lot.location_code);
+                    const place = lot.location_code === "BAR" ? "หน้าบาร์" : lot.location_code === "DISPLAY" ? "ตู้โชว์" : zone ? locationShortLabel(zone.locationCode, zone.locationNameTh, zone.shortLabel) : locationShortLabel(lot.location_code, lot.location_code, "");
+                    return (
+                      <tr key={`${lot.location_code}-${lot.expiry_date}-${index}`}>
+                        <td className="px-3 py-1.5">{place}</td>
+                        <td className="px-3 py-1.5">{lot.mfg_date ? formatFnbDateTH(lot.mfg_date) : "—"}</td>
+                        <td className="px-3 py-1.5">{formatFnbDateTH(lot.expiry_date)}</td>
+                        <td className="px-3 py-1.5 text-right tabular-nums">{qty(lot.qty)} {lot.uom}</td>
+                        <td className="px-3 py-1.5">{lot.recorded_by || "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           ) : null}
           <div className="overflow-hidden rounded-xl border border-slate-200">

@@ -393,15 +393,46 @@ export async function getFnbItemStockCardAction(input: {
       return movement;
     });
     const packRow = asRows((await schemaAdmin().schema("fnb").from("items").select("has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty").eq("id", input.item_id).limit(1)).data)[0];
-    const lotRows = await schemaAdmin().schema("fnb").from("inventory_expiry_lots").select("location_code,entry_mode,mfg_date,expiry_date,lot_qty_in_count_uom,count_uom").eq("branch_code", input.branch_code).eq("item_id", input.item_id).gt("lot_qty_in_count_uom", 0).order("expiry_date", { ascending: true }).limit(40);
-    const expiryLots: FnbStockCardLot[] = asRows(lotRows.data).filter((row) => !input.location_code || input.location_code === "ALL" || text(row.location_code) === input.location_code).map((row) => ({
+    const [lotRows, chillerRows, barRows] = await Promise.all([
+      schemaAdmin().schema("fnb").from("inventory_expiry_lots").select("location_code,entry_mode,mfg_date,expiry_date,lot_qty_in_count_uom,count_uom,recorded_by_name,last_counted_date").eq("branch_code", input.branch_code).eq("item_id", input.item_id).gt("lot_qty_in_count_uom", 0).order("expiry_date", { ascending: true }).limit(40),
+      schemaAdmin().schema("fnb").from("display_chiller_lots").select("remaining_qty,display_expiry_date,placed_by_name,lot_status").eq("branch_code", input.branch_code).eq("item_id", input.item_id).limit(40),
+      schemaAdmin().schema("fnb").from("bar_wip_batches").select("expires_at,opened_at,opened_by_name,batch_status,is_voided_duplicate").eq("branch_code", input.branch_code).eq("item_id", input.item_id).limit(40),
+    ]);
+    const countUom = text(body.count_uom);
+    const warehouseLots: FnbStockCardLot[] = asRows(lotRows.error ? [] : lotRows.data).filter((row) => !input.location_code || input.location_code === "ALL" || text(row.location_code) === input.location_code).map((row) => ({
       location_code: text(row.location_code),
       entry_mode: text(row.entry_mode),
       mfg_date: text(row.mfg_date),
       expiry_date: text(row.expiry_date),
       qty: num(row.lot_qty_in_count_uom),
-      uom: text(row.count_uom),
+      uom: text(row.count_uom) || countUom,
+      recorded_by: text(row.recorded_by_name),
+      recorded_date: text(row.last_counted_date),
+      lot_source: "WAREHOUSE",
     }));
+    const displayLots: FnbStockCardLot[] = asRows(chillerRows.error ? [] : chillerRows.data).filter((row) => num(row.remaining_qty) > 0 && text(row.lot_status) !== "CLOSED").map((row) => ({
+      location_code: "DISPLAY",
+      entry_mode: "EXP",
+      mfg_date: "",
+      expiry_date: text(row.display_expiry_date).slice(0, 10),
+      qty: num(row.remaining_qty),
+      uom: countUom,
+      recorded_by: text(row.placed_by_name),
+      recorded_date: "",
+      lot_source: "DISPLAY",
+    }));
+    const barLots: FnbStockCardLot[] = asRows(barRows.error ? [] : barRows.data).filter((row) => row.is_voided_duplicate !== true && !["CLOSED", "VOID", "VOIDED", "CONSUMED"].includes(text(row.batch_status)) && text(row.expires_at)).map((row) => ({
+      location_code: "BAR",
+      entry_mode: "EXP",
+      mfg_date: text(row.opened_at).slice(0, 10),
+      expiry_date: text(row.expires_at).slice(0, 10),
+      qty: 1,
+      uom: countUom || "ขวด",
+      recorded_by: text(row.opened_by_name),
+      recorded_date: text(row.opened_at).slice(0, 10),
+      lot_source: "BAR_OPEN",
+    }));
+    const expiryLots = [...warehouseLots, ...displayLots, ...barLots].sort((left, right) => left.expiry_date.localeCompare(right.expiry_date));
     return result({
       ok: true,
       short_code: text(body.short_code),
@@ -442,7 +473,7 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
     const subgroupRows = await schemaAdmin().schema("fnb").from("items").select("id,display_sub_group,has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty").eq("is_active", true).limit(800);
     const subgroups = new Map(asRows(subgroupRows.data).map((row) => [text(row.id), text(row.display_sub_group)]));
     const packsByItem = new Map(asRows(subgroupRows.data).map((row) => [text(row.id), row]));
-    const hintRows = await schemaAdmin().schema("fnb").from("items").select("id,external_code,spec_text,shelf_life_text,is_reference_cost_fallback").eq("is_active", true).limit(800);
+    const hintRows = await schemaAdmin().schema("fnb").from("items").select("id,external_code,spec_text,shelf_life_text,is_reference_cost_fallback,requires_expiry_tracking,item_category").eq("is_active", true).limit(800);
     const hintSource = hintRows.error
       ? asRows((await schemaAdmin().schema("fnb").from("items").select("id,external_code,shelf_life_text").eq("is_active", true).limit(800)).data)
       : asRows(hintRows.data);
@@ -460,7 +491,7 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
       for (const [code, qty] of Object.entries(recipeByLocation)) byLocation[code] = Math.round((num(qty) / per) * 100) / 100;
       const lots = (Array.isArray(rec.expiry_lots) ? rec.expiry_lots : []).map((lot) => {
         const item = lot && typeof lot === "object" ? lot as Record<string, unknown> : {};
-        return { location_code: text(item.location_code), mfg_date: text(item.mfg_date), expiry_date: text(item.expiry_date), qty: num(item.qty), uom: text(item.uom) };
+        return { location_code: text(item.location_code), mfg_date: text(item.mfg_date), expiry_date: text(item.expiry_date), qty: num(item.qty), uom: text(item.uom), recorded_by: text(item.recorded_by) || text(item.recorded_by_name), recorded_date: text(item.recorded_date) || text(item.last_counted_date), lot_source: text(item.lot_source) };
       });
       const pack = packsByItem.get(text(rec.item_id));
       return {
@@ -494,6 +525,10 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
         external_code: text(hints.get(text(rec.item_id))?.external_code),
         spec_text: text(hints.get(text(rec.item_id))?.spec_text),
         shelf_life_text: text(hints.get(text(rec.item_id))?.shelf_life_text) || text(rec.shelf_life_text),
+        requires_expiry_tracking: typeof rec.requires_expiry_tracking === "boolean" ? rec.requires_expiry_tracking : hints.get(text(rec.item_id))?.requires_expiry_tracking === true,
+        opened_bar_expiry_date: text(rec.opened_bar_expiry_date),
+        opened_bar_date: text(rec.opened_bar_date),
+        opened_bar_by_name: text(rec.opened_bar_by_name),
         is_reference_cost_fallback: hints.get(text(rec.item_id))?.is_reference_cost_fallback === true || rec.is_reference_cost_fallback === true,
       };
     });

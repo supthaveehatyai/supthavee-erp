@@ -261,9 +261,14 @@ export async function saveFnbItemAction(input: {
     if (clashId && clashId !== input.id) return result({ ok: false }, `รหัสย่อ ${shortCode} ถูกใช้แล้ว`);
     const aliases = String(input.alias_codes ?? "").split(/[,|\s]+/).map((code) => code.trim().toUpperCase()).filter(Boolean);
     let previousPaths: string[] = [];
+    let keepActive = true;
     if (input.id) {
-      const existing = await schemaAdmin().schema("fnb").from("items").select("image_urls,image_url,image_storage_path").eq("id", input.id).maybeSingle();
-      if (existing.data) previousPaths = previousCatalogPaths(existing.data as Record<string, unknown>);
+      const existing = await schemaAdmin().schema("fnb").from("items").select("image_urls,image_url,image_storage_path,is_active").eq("id", input.id).maybeSingle();
+      if (existing.data) {
+        const current = existing.data as Record<string, unknown>;
+        previousPaths = previousCatalogPaths(current);
+        keepActive = current.is_active !== false;
+      }
     }
     const cleaned = cleanPhotoSet(input.image_urls ?? [], input.image_captions ?? []);
     const cleanUrls = cleaned.urls;
@@ -315,7 +320,7 @@ export async function saveFnbItemAction(input: {
       piece_uom_label: (input.piece_uom_label || "ลูก").trim() || "ลูก",
       avg_gross_grams_per_piece: Number(input.avg_gross_grams_per_piece) > 0 ? Number(input.avg_gross_grams_per_piece) : 110,
       prep_yield_pct: Number(input.prep_yield_pct) > 0 ? Number(input.prep_yield_pct) : 80,
-      is_active: true,
+      is_active: input.id ? keepActive : true,
     };
     const table = schemaAdmin().schema("fnb").from("items");
     const saved = input.id
@@ -458,6 +463,106 @@ export async function commitFnbPriceExcelAction(rows: FnbExcelPriceRow[]): Promi
     return result({ saved });
   } catch (error) {
     return caught({ saved: 0 }, error, "บันทึกราคาจาก Excel ไม่สำเร็จ");
+  }
+}
+
+async function countItemRows(table: string, itemId: string): Promise<number> {
+  const listed = await schemaAdmin().schema("fnb").from(table).select("id").eq("item_id", itemId).limit(500);
+  if (listed.error) return 0;
+  return asRows(listed.data).length;
+}
+
+async function itemLifecycle(itemId: string) {
+  const db = schemaAdmin().schema("fnb");
+  const item = asRows((await db.from("items").select("id,short_code,name_th,count_uom,recipe_per_count_uom,image_urls,image_url,image_storage_path").eq("id", itemId).limit(1)).data)[0];
+  const per = num(item?.recipe_per_count_uom) || 1;
+  const uom = text(item?.count_uom) || "หน่วย";
+  const ledger = asRows((await db.from("stock_ledger").select("branch_code,qty_delta").eq("item_id", itemId).limit(8000)).data);
+  const byBranch = new Map<string, number>();
+  for (const row of ledger) {
+    const branch = text(row.branch_code) || "—";
+    byBranch.set(branch, (byBranch.get(branch) ?? 0) + num(row.qty_delta));
+  }
+  const branchBalances = [...byBranch.entries()].map(([branchCode, recipe]) => ({ branchCode, qty: Math.round((recipe / per) * 1000) / 1000, uom })).filter((row) => Math.abs(row.qty) > 0.001);
+  const bom = asRows((await db.from("menu_bom_lines").select("menu_id").eq("item_id", itemId).limit(300)).data);
+  const menuIds = new Set(bom.map((row) => text(row.menu_id)).filter(Boolean));
+  const menus = asRows((await db.from("menus").select("id,menu_name_th,is_active").eq("is_active", true).limit(800)).data);
+  const activeMenus = [...new Set(menus.filter((row) => menuIds.has(text(row.id))).map((row) => text(row.menu_name_th)).filter(Boolean))];
+  const baseLines = asRows((await db.from("prep_base_lines").select("base_code").eq("item_id", itemId).limit(200)).data);
+  const baseCodes = new Set(baseLines.map((row) => text(row.base_code)).filter(Boolean));
+  const bases = asRows((await db.from("prep_bases").select("base_code,base_name_th,is_active").limit(200)).data);
+  const activeBases = [...new Set(bases.filter((row) => row.is_active !== false && baseCodes.has(text(row.base_code))).map((row) => text(row.base_name_th) || text(row.base_code)).filter(Boolean))];
+  const tables = ["stock_ledger", "goods_receipt_lines", "item_expiry_lots", "inventory_expiry_lots", "item_write_offs", "branch_stock_requests", "inter_branch_transfer_lines", "internal_zone_transfers", "bar_wip_batches"];
+  let ledgerTxCount = 0;
+  for (const table of tables) ledgerTxCount += await countItemRows(table, itemId);
+  return { item, branchBalances, activeMenus, activeBases, ledgerTxCount, canHardDelete: branchBalances.length === 0 && activeMenus.length === 0 && activeBases.length === 0 && ledgerTxCount === 0 };
+}
+
+export async function inspectFnbItemLifecycleImpactAction(itemId: string): Promise<FnbActionResult<{ branchBalances: { branchCode: string; qty: number; uom: string }[]; activeMenus: string[]; activeBases: string[]; ledgerTxCount: number; canHardDelete: boolean }>> {
+  const empty = { branchBalances: [], activeMenus: [], activeBases: [], ledgerTxCount: 0, canHardDelete: false };
+  try {
+    await requireFnbModuleAccess("master_items_bom");
+    if (!itemId) return result(empty, "ไม่พบวัตถุดิบ");
+    const impact = await itemLifecycle(itemId);
+    if (!impact.item) return result(empty, "ไม่พบวัตถุดิบ");
+    return result({ branchBalances: impact.branchBalances, activeMenus: impact.activeMenus, activeBases: impact.activeBases, ledgerTxCount: impact.ledgerTxCount, canHardDelete: impact.canHardDelete });
+  } catch (error) {
+    return caught(empty, error, "ตรวจความเชื่อมโยงวัตถุดิบไม่สำเร็จ");
+  }
+}
+
+export async function setFnbItemActiveStatusAction(input: { itemId: string; isActive: boolean; reason?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    await requireFnbModuleAccess("master_items_bom");
+    const saved = await schemaAdmin().schema("fnb").from("items").update({
+      is_active: input.isActive,
+      archived_at: input.isActive ? null : new Date().toISOString(),
+      archive_reason: input.isActive ? null : (input.reason?.trim() || "ระงับการใช้ชั่วคราว (ยังไม่มีจำหน่าย)"),
+      updated_at: new Date().toISOString(),
+    }).eq("id", input.itemId);
+    if (saved.error) return fail({ ok: false }, saved.error, "เปลี่ยนสถานะวัตถุดิบไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "เปลี่ยนสถานะวัตถุดิบไม่สำเร็จ");
+  }
+}
+
+export async function deleteFnbItemPermanentlyAction(input: { itemId: string }): Promise<FnbActionResult<{ ok: boolean; blockedReason?: string; suggestArchive?: boolean }>> {
+  const blocked = { ok: false, suggestArchive: true };
+  try {
+    await requireFnbModuleAccess("master_items_bom");
+    const impact = await itemLifecycle(input.itemId);
+    if (!impact.item) return result({ ok: false }, "ไม่พบวัตถุดิบ");
+    const stock = impact.branchBalances[0];
+    if (stock) {
+      const qty = Math.abs(stock.qty).toLocaleString("th-TH", { maximumFractionDigits: 3 });
+      return result({ ...blocked, blockedReason: `ลบไม่ได้: ยังมียอดสต็อกคงเหลือที่ ${stock.branchCode} (${qty} ${stock.uom}) — กรุณาปรับสต็อกเป็น 0 ก่อน หรือใช้ปุ่ม 'ระงับการใช้ชั่วคราว'` });
+    }
+    if (impact.activeMenus.length > 0 || impact.activeBases.length > 0) {
+      const names = [...impact.activeMenus, ...impact.activeBases.map((name) => `เบส ${name}`)].join(", ");
+      return result({ ...blocked, blockedReason: `ลบไม่ได้: ยังผูกอยู่ในสูตรชง ${names} — ถอดออกจากสูตรก่อน หรือระงับการใช้ชั่วคราว` });
+    }
+    if (impact.ledgerTxCount > 0) {
+      return result({ ...blocked, blockedReason: `ลบถาวรไม่ได้: เคยมีประวัติเคลื่อนไหวในสมุดบัญชีคลัง ${impact.ledgerTxCount} รายการ แม้ยอดปัจจุบันเป็น 0 แล้ว แนะนำให้กดระงับเก็บเข้ากรุแทน` });
+    }
+    const db = schemaAdmin().schema("fnb");
+    for (const [table, column] of [["zone_stock_counts", "counted_qty"], ["blind_stock_count_lines", "counted_recipe_qty"], ["daily_shelf_checks", "actual_closing_front_qty"]] as const) {
+      const listed = await db.from(table).select(`id,${column}`).eq("item_id", input.itemId).limit(400);
+      if (listed.error) continue;
+      for (const row of asRows(listed.data)) {
+        if (Math.abs(num(row[column])) > 0.001) continue;
+        await db.from(table).delete().eq("id", text(row.id));
+      }
+    }
+    const removed = await db.from("items").delete().eq("id", input.itemId);
+    if (removed.error) return result({ ...blocked, blockedReason: removed.error.message || "ลบวัตถุดิบไม่สำเร็จ เพราะยังมีข้อมูลเชื่อมอยู่ แนะนำให้ระงับการใช้ชั่วคราว" });
+    const paths = previousCatalogPaths(impact.item);
+    if (paths.length > 0) {
+      try { await schemaAdmin().storage.from("fnb_operations").remove(paths); } catch { /* ลบรูปไม่ย้อนการลบแถว */ }
+    }
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false, suggestArchive: true }, error, "ลบวัตถุดิบไม่สำเร็จ");
   }
 }
 
