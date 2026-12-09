@@ -322,6 +322,18 @@ function checkinSlot(code: string, start: string): "SHIFT_1" | "SHIFT_2" {
   return Number(start.slice(0, 2)) >= 12 ? "SHIFT_2" : "SHIFT_1";
 }
 
+function checkedSlotsOf(value: unknown): Array<"SHIFT_1" | "SHIFT_2"> {
+  const raw = Array.isArray(value) ? value : [];
+  const slots = raw.map((item) => {
+    const token = text(item).toUpperCase();
+    if (!token) return "";
+    if (token.includes("2") || token.includes("AFTER") || token.includes("NOON")) return "SHIFT_2" as const;
+    if (token.includes("1") || token.includes("MORN")) return "SHIFT_1" as const;
+    return "";
+  });
+  return slots.filter((slot): slot is "SHIFT_1" | "SHIFT_2" => slot === "SHIFT_1" || slot === "SHIFT_2");
+}
+
 function seatsFromRpc(body: Record<string, unknown>): FnbCheckinSeat[] {
   const lists = [body.branch_rosters, body.rosters, body.seats].filter(Array.isArray) as unknown[][];
   const seats: FnbCheckinSeat[] = [];
@@ -337,6 +349,7 @@ function seatsFromRpc(body: Record<string, unknown>): FnbCheckinSeat[] {
         assignmentId: text(row.assignment_id || row.id),
         branchCode: text(row.branch_code),
         shiftSlot: checkinSlot(text(row.shift_slot || row.shift_code), text(row.start_time)),
+        alreadyCheckedIn: row.already_checked_in === true || text(row.already_checked_in).toLowerCase() === "true",
       });
     }
   }
@@ -345,7 +358,7 @@ function seatsFromRpc(body: Record<string, unknown>): FnbCheckinSeat[] {
 
 export async function getEmployeeDailyCheckinContextAction(workDate: string): Promise<FnbActionResult<FnbDailyCheckinContext>> {
   noStore();
-  const empty: FnbDailyCheckinContext = { plannedBranchCode: "", plannedShiftSlot: "", plannedStart: "", plannedEnd: "", plannedLabel: "", seats: [] };
+  const empty: FnbDailyCheckinContext = { plannedBranchCode: "", plannedShiftSlot: "", plannedStart: "", plannedEnd: "", plannedLabel: "", seats: [], alreadyInOtherSlot: false };
   try {
     const ctx = await requireAnyFnbModule(["store_portal", "sop_shift_settings", "people_payroll"]);
     const saved = await callFnbRpc("get_employee_daily_checkin_context", { p_user_id: ctx.userId, p_work_date: workDate });
@@ -366,6 +379,7 @@ export async function getEmployeeDailyCheckinContextAction(workDate: string): Pr
     let plannedSlot = text(body.planned_shift_slot || body.planned_shift_code);
     let plannedStart = text(body.start_time || body.planned_start_time).slice(0, 5);
     let plannedEnd = text(body.end_time || body.planned_end_time).slice(0, 5);
+    const minePlans = new Map<"SHIFT_1" | "SHIFT_2", { branch: string; start: string; end: string }>();
     for (const row of asRows(roster.data)) {
       const status = text(row.assignment_status).toUpperCase();
       if (["CANCELLED", "VOID", "DELETED", "VACANT_RESIGNED"].includes(status)) continue;
@@ -376,15 +390,19 @@ export async function getEmployeeDailyCheckinContextAction(workDate: string): Pr
       const slot = checkinSlot(text(row.shift_code), text(row.start_time));
       const nickname = names.get(plannedId) || names.get(owner) || "เพื่อน";
       if (plannedId) {
-        seats.set(`${text(row.branch_code)}:${slot}:${plannedId}`, {
+        const key = `${text(row.branch_code)}:${slot}:${plannedId}`;
+        const previous = seats.get(key);
+        seats.set(key, {
           employeeId: plannedId,
           nickname,
           assignmentId: text(row.id),
           branchCode: text(row.branch_code),
           shiftSlot: slot,
+          alreadyCheckedIn: previous?.alreadyCheckedIn === true,
         });
       }
       const mineId = text(mine?.id);
+      if (mineId && (plannedId === mineId || actualId === mineId)) minePlans.set(slot, { branch: text(row.branch_code), start: text(row.start_time).slice(0, 5), end: text(row.end_time).slice(0, 5) });
       if (!plannedBranch && mineId && (plannedId === mineId || actualId === mineId)) {
         plannedBranch = text(row.branch_code);
         plannedSlot = slot;
@@ -392,7 +410,18 @@ export async function getEmployeeDailyCheckinContextAction(workDate: string): Pr
         plannedEnd = text(row.end_time).slice(0, 5);
       }
     }
+    const checked = checkedSlotsOf(body.my_checked_slots);
+    if (minePlans.has("SHIFT_1") && minePlans.has("SHIFT_2") && checked.includes("SHIFT_1") && !checked.includes("SHIFT_2")) {
+      const next = minePlans.get("SHIFT_2");
+      if (next) {
+        plannedBranch = next.branch;
+        plannedSlot = "SHIFT_2";
+        plannedStart = next.start;
+        plannedEnd = next.end;
+      }
+    }
     const plannedShiftSlot = plannedSlot === "SHIFT_1" || plannedSlot === "SHIFT_2" ? plannedSlot : plannedSlot ? checkinSlot(plannedSlot, plannedStart) : "";
+    const extraRaw = body.extra_authorized_branches ?? body.extraAuthorizedBranches;
     const label = plannedBranch
       ? `${plannedBranch} · ${plannedShiftSlot === "SHIFT_2" ? "🌤️ กะบ่าย" : "☀️ กะเช้า"}${plannedStart ? ` (${plannedStart}–${plannedEnd || ""})` : ""}`
       : "";
@@ -403,6 +432,8 @@ export async function getEmployeeDailyCheckinContextAction(workDate: string): Pr
       plannedEnd,
       plannedLabel: label,
       seats: [...seats.values()],
+      alreadyInOtherSlot: checked.some((slot) => slot !== plannedShiftSlot),
+      extraAuthorizedBranches: Array.isArray(extraRaw) ? extraRaw.map((item) => text(item)).filter(Boolean) : undefined,
     });
   } catch (error) {
     return caught(empty, error, "อ่านตารางกะวันนี้ไม่สำเร็จ");
@@ -475,7 +506,7 @@ export async function swapShiftCrewSeatAction(input: {
       p_branch_code: input.branchCode,
       p_work_date: input.workDate,
       p_shift_slot: input.shiftSlot,
-      p_remove_user_id: input.removeUserId,
+      p_remove_user_id: input.removeUserId.trim() ? input.removeUserId : null,
       p_new_user_id: input.newUserId,
       p_new_staff_name: input.newStaffName,
       p_reason: input.reason.trim(),

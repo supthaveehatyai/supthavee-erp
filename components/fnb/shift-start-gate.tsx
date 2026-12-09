@@ -285,7 +285,7 @@ function StartGate(props: {
           </div>
         </div>
       ) : null}
-      {deviation ? <RosterDeviationSheet branchCode={branchCode} shiftSlot={shiftSlot} seats={context?.seats ?? []} busy={busy} onCancel={() => setDeviation(false)} onConfirm={(input) => { void confirm(input); }} /> : null}
+      {deviation ? <RosterDeviationSheet branchCode={branchCode} shiftSlot={shiftSlot} seats={context?.seats ?? []} busy={busy} workDate={props.workDate} alreadyInOtherSlot={context?.alreadyInOtherSlot} extraAuthorizedBranches={context?.extraAuthorizedBranches} onCancel={() => setDeviation(false)} onConfirm={(input) => { void confirm(input); }} /> : null}
     </section>
   );
 }
@@ -303,6 +303,7 @@ function PinnedShiftCard(props: {
   const [snapshot, setSnapshot] = useState<FnbLiveSnapshot | null>(null);
   const [dialog, setDialog] = useState<"closed" | "menu" | "switch" | "switch-confirm" | "deviation">("closed");
   const [switchSeats, setSwitchSeats] = useState<FnbDailyCheckinContext["seats"]>([]);
+  const [switchContext, setSwitchContext] = useState<FnbDailyCheckinContext | null>(null);
   const [nextBranch, setNextBranch] = useState(props.lock.branchCode);
   const [nextSlot, setNextSlot] = useState<FnbShiftLock["shiftSlot"]>(props.lock.shiftSlot === "SHIFT_1" ? "SHIFT_2" : "SHIFT_1");
   const [busy, setBusy] = useState(false);
@@ -352,6 +353,7 @@ function PinnedShiftCard(props: {
     });
     if (saved.data.needsDeviationConfirm && !extra) {
       const loaded = await getEmployeeDailyCheckinContextAction(props.workDate);
+      setSwitchContext(loaded.data);
       setSwitchSeats(loaded.data.seats);
       setBusy(false);
       setDialog("deviation");
@@ -368,6 +370,10 @@ function PinnedShiftCard(props: {
   }
 
   const shiftName = props.lock.shiftSlot === "SHIFT_1" ? "☀️ กะเช้า" : "🌤️ กะบ่าย";
+  const bangkokHour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+  const viewerId = snapshot?.viewer.userId ?? "";
+  const plannedAfternoon = Boolean(snapshot?.rosters.find((item) => item.shiftSlot === "SHIFT_2")?.members.some((member) => member.userId && member.userId === viewerId));
+  const showStayOn = props.lock.shiftSlot === "SHIFT_1" && (bangkokHour >= 11 || plannedAfternoon);
   return (
     <section className="relative rounded-2xl bg-white p-3 shadow-sm" data-brand={props.brand}>
       <div className="flex items-start justify-between gap-2">
@@ -378,11 +384,12 @@ function PinnedShiftCard(props: {
           {props.lock.provisionalDeviation ? <p className="mt-1 text-xs font-semibold text-amber-800">⏳ เข้ากะนอกตาราง (รอน้องอัม/ผู้บริหารอนุมัติย้อนหลัง)</p> : null}
         </div>
         <div className="flex shrink-0 flex-col items-end gap-1">
+          {showStayOn ? <button type="button" className="rounded-lg bg-amber-500 px-2 py-1 text-xs font-bold text-white" onClick={() => { setNextBranch(props.lock.branchCode); setNextSlot("SHIFT_2"); setDialog("switch-confirm"); }}>⚡ อยู่ต่อกะบ่าย (ควบกะ)</button> : null}
           <button type="button" className="text-xs font-semibold text-slate-600 underline" onClick={() => setDialog("menu")}>⚙️ สลับกะ</button>
           <button type="button" className="rounded-lg bg-slate-900 px-2 py-1 text-xs font-semibold text-white" onClick={() => { void signOut(); }}>ออกจากระบบ</button>
         </div>
       </div>
-      {dialog === "deviation" ? <RosterDeviationSheet branchCode={nextBranch} shiftSlot={nextSlot} seats={switchSeats} busy={busy} onCancel={() => setDialog("switch-confirm")} onConfirm={(input) => { void switchSession(input); }} /> : null}
+      {dialog === "deviation" ? <RosterDeviationSheet branchCode={nextBranch} shiftSlot={nextSlot} seats={switchSeats} busy={busy} workDate={props.workDate} alreadyInOtherSlot={switchContext?.alreadyInOtherSlot} extraAuthorizedBranches={switchContext?.extraAuthorizedBranches} onCancel={() => setDialog("switch-confirm")} onConfirm={(input) => { void switchSession(input); }} /> : null}
       {dialog === "closed" || dialog === "deviation" ? null : (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center">
           <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-4">

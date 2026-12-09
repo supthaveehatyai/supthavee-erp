@@ -2,6 +2,23 @@ import type { FnbBrandCode } from "@/types/fnb";
 
 export type WfmEmploymentType = "FULL_TIME_MONTHLY" | "PART_TIME_HOURLY" | "DAILY_WAGE";
 
+export type WfmDayAvailability = "ALL" | "OFF" | "MORNING_ONLY" | "AFTERNOON_ONLY";
+
+export type WfmWeeklyAvailability = Record<"0" | "1" | "2" | "3" | "4" | "5" | "6", WfmDayAvailability>;
+
+const WEEK_KEYS = ["0", "1", "2", "3", "4", "5", "6"] as const;
+const DAY_MODES = new Set<WfmDayAvailability>(["ALL", "OFF", "MORNING_ONLY", "AFTERNOON_ONLY"]);
+
+export function normalizeWeeklyAvailability(raw: unknown): WfmWeeklyAvailability {
+  const source = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+  const next = {} as WfmWeeklyAvailability;
+  for (const key of WEEK_KEYS) {
+    const mode = String(source[key] ?? "ALL").trim().toUpperCase() as WfmDayAvailability;
+    next[key] = DAY_MODES.has(mode) ? mode : "ALL";
+  }
+  return next;
+}
+
 export type WfmRosterEmployee = {
   id: string;
   username: string;
@@ -24,6 +41,9 @@ export type WfmRosterEmployee = {
   pastel_border_hex: string;
   holds_active_color: boolean;
   scheduled_last_work_date: string | null;
+  weekly_availability: WfmWeeklyAvailability;
+  availability_note: string;
+  double_shift_hourly_rate: number | null;
 };
 
 export type WfmBrandPolicy = {
@@ -173,6 +193,7 @@ export type WfmEmployeeMonthSummary = {
   extra_shifts_over_weekly_rest: number;
   holiday_shifts: number;
   net_hours: number;
+  double_shift_hours: number;
   shift_count: number;
   leave_days: WfmLeaveTotals;
   warnings: string[];
@@ -242,6 +263,7 @@ export type FnbCheckinSeat = {
   assignmentId: string;
   branchCode: string;
   shiftSlot: "SHIFT_1" | "SHIFT_2";
+  alreadyCheckedIn?: boolean;
 };
 
 export type FnbDailyCheckinContext = {
@@ -251,6 +273,8 @@ export type FnbDailyCheckinContext = {
   plannedEnd: string;
   plannedLabel: string;
   seats: FnbCheckinSeat[];
+  alreadyInOtherSlot?: boolean;
+  extraAuthorizedBranches?: string[];
 };
 
 export type FnbRosterDeviationCard = {

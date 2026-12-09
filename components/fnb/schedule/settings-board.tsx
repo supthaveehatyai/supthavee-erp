@@ -5,7 +5,19 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { assignEmployeePastelAction, sendWfmPolicyTestLineAction, updateWfmBrandPolicyAction, updateWfmEmployeeSettingAction, upsertWfmShiftTemplateAction } from "@/app/actions/fnb/schedule-actions";
-import { wfmEmploymentLabel, type WfmScheduleWorkspace, type WfmShiftTemplate } from "@/types/fnb-wfm";
+import { wfmEmploymentLabel, type WfmDayAvailability, type WfmScheduleWorkspace, type WfmShiftTemplate, type WfmWeeklyAvailability } from "@/types/fnb-wfm";
+
+const WEEK_KEYS: { key: keyof WfmWeeklyAvailability; label: string }[] = [
+  { key: "1", label: "จ" },
+  { key: "2", label: "อ" },
+  { key: "3", label: "พ" },
+  { key: "4", label: "พฤ" },
+  { key: "5", label: "ศ" },
+  { key: "6", label: "ส" },
+  { key: "0", label: "อา" },
+];
+const NEXT_MODE: Record<WfmDayAvailability, WfmDayAvailability> = { ALL: "OFF", OFF: "MORNING_ONLY", MORNING_ONLY: "AFTERNOON_ONLY", AFTERNOON_ONLY: "ALL" };
+const MODE_MARK: Record<WfmDayAvailability, string> = { ALL: "🟢", OFF: "🔴", MORNING_ONLY: "☀️", AFTERNOON_ONLY: "🌤️" };
 
 const field = "mt-1 w-full rounded-lg border px-3 py-2 text-sm";
 
@@ -88,10 +100,7 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
             <thead className="text-xs text-slate-500"><tr><th className="px-2 py-2">พนักงาน</th><th>ลงกะหน้าร้าน</th><th>จัดตาราง</th><th>อนุมัติคำขอ</th><th>สีป้าย</th><th></th></tr></thead>
             <tbody>
               {payload.employees.map((person) => (
-                <tr key={person.id} className="border-t">
-                  <td className="px-2 py-2">{person.nickname} · {person.full_name}<div className="text-xs text-slate-500">{person.username} · {wfmEmploymentLabel(person.employment_type)}</div></td>
-                  <SettingCells key={`${person.id}-${person.is_rostered}-${person.can_manage_schedule}-${person.can_approve_requests}-${person.pastel_code}`} personId={person.id} brand={payload.brand} rostered={person.is_rostered} manage={person.can_manage_schedule} approve={person.can_approve_requests} color={person.badge_color_hex || "#DC2626"} pastelCode={person.pastel_code} palette={payload.palette} taken={new Set(payload.employees.filter((item) => item.id !== person.id && item.holds_active_color && item.pastel_code).map((item) => item.pastel_code || ""))} disabled={!payload.canManage} onSaved={() => router.refresh()} />
-                </tr>
+                <EmployeeSettingRow key={`${person.id}-${person.is_rostered}-${person.can_manage_schedule}-${person.can_approve_requests}-${person.pastel_code}-${person.availability_note}-${person.double_shift_hourly_rate ?? ""}`} person={person} payload={payload} onSaved={() => router.refresh()} />
               ))}
             </tbody>
           </table>
@@ -140,7 +149,31 @@ function TemplateRow({ item, brand, disabled, onSaved }: { item: WfmShiftTemplat
   );
 }
 
-function SettingCells({ personId, brand, rostered, manage, approve, color, pastelCode, palette, taken, disabled, onSaved }: {
+function EmployeeSettingRow({ person, payload, onSaved }: { person: WfmScheduleWorkspace["employees"][number]; payload: WfmScheduleWorkspace; onSaved: () => void }) {
+  const [week, setWeek] = useState<WfmWeeklyAvailability>(person.weekly_availability);
+  const [note, setNote] = useState(person.availability_note || "");
+  const [rate, setRate] = useState(person.double_shift_hourly_rate && person.double_shift_hourly_rate > 0 ? String(person.double_shift_hourly_rate) : "");
+  const showRate = payload.isSuperAdmin && person.employment_type === "FULL_TIME_MONTHLY";
+  return (
+    <tr className="border-t">
+      <td className="px-2 py-2">
+        {person.nickname} · {person.full_name}
+        <div className="text-xs text-slate-500">{person.username} · {wfmEmploymentLabel(person.employment_type)}</div>
+        <div className="mt-1 flex flex-wrap gap-1">
+          {WEEK_KEYS.map((day) => {
+            const mode = week[day.key];
+            return <button key={day.key} type="button" title={mode} className="rounded border bg-white px-1 py-0.5 text-[10px] leading-none" onClick={() => setWeek((current) => ({ ...current, [day.key]: NEXT_MODE[current[day.key]] }))}>{MODE_MARK[mode]} {day.label}</button>;
+          })}
+        </div>
+        <input className="mt-1 w-full rounded border px-1 py-1 text-xs" placeholder="หมายเหตุวันหยุด/ตารางเรียน" value={note} onChange={(event) => setNote(event.target.value)} />
+        {showRate ? <label className="mt-1 block text-[10px] text-slate-500">เรทควบกะ (บ./ชม.)<input className="mt-0.5 w-full rounded border px-1 py-1 text-xs" inputMode="decimal" placeholder="0 = เงินเดือน÷30÷8" value={rate} onChange={(event) => setRate(event.target.value)} /></label> : null}
+      </td>
+      <SettingCells personId={person.id} brand={payload.brand} rostered={person.is_rostered} manage={person.can_manage_schedule} approve={person.can_approve_requests} color={person.badge_color_hex || "#DC2626"} pastelCode={person.pastel_code} palette={payload.palette} taken={new Set(payload.employees.filter((item) => item.id !== person.id && item.holds_active_color && item.pastel_code).map((item) => item.pastel_code || ""))} disabled={!payload.canManage} weeklyAvailability={week} availabilityNote={note} doubleShiftHourlyRate={showRate ? Number(rate) || 0 : undefined} onSaved={onSaved} />
+    </tr>
+  );
+}
+
+function SettingCells({ personId, brand, rostered, manage, approve, color, pastelCode, palette, taken, disabled, weeklyAvailability, availabilityNote, doubleShiftHourlyRate, onSaved }: {
   personId: string;
   brand: string;
   rostered: boolean;
@@ -151,6 +184,9 @@ function SettingCells({ personId, brand, rostered, manage, approve, color, paste
   palette: WfmScheduleWorkspace["palette"];
   taken: Set<string>;
   disabled: boolean;
+  weeklyAvailability: WfmWeeklyAvailability;
+  availabilityNote: string;
+  doubleShiftHourlyRate?: number;
   onSaved: () => void;
 }) {
   const [isRostered, setRostered] = useState(rostered);
@@ -180,9 +216,10 @@ function SettingCells({ personId, brand, rostered, manage, approve, color, paste
         <input type="color" value={badge} onChange={(event) => setBadge(event.target.value)} />
       </td>
       <td><button type="button" disabled={disabled} className="text-xs text-[var(--fnb-brand)]" onClick={() => {
-        void updateWfmEmployeeSettingAction({ brand, employeeId: personId, isRostered, canManageSchedule: canManage, canApproveRequests: canApprove, badgeColorHex: badge }).then((saved) => {
+        void updateWfmEmployeeSettingAction({ brand, employeeId: personId, isRostered, canManageSchedule: canManage, canApproveRequests: canApprove, badgeColorHex: badge, weeklyAvailability, availabilityNote, doubleShiftHourlyRate }).then((saved) => {
           if (!saved.ok) toast.error(saved.error);
           else {
+            if (saved.warning) toast.message(saved.warning);
             toast.success("บันทึกสิทธิ์แล้ว");
             onSaved();
           }

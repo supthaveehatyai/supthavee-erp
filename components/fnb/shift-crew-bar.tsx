@@ -154,7 +154,15 @@ function ShiftCrewChrome(props: {
   return (
     <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">👥 ผู้ปฏิบัติงานประจำกะ — ล็อกสูงสุด {max} คน/กะ</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="font-semibold">👥 ผู้ปฏิบัติงานประจำกะ — ล็อกสูงสุด {max} คน/กะ</h2>
+          {!props.pinned ? (
+            <div className="flex gap-1">
+              <button type="button" className={`rounded-md px-2 py-1 text-xs font-semibold ${props.viewSlot === "SHIFT_1" ? "bg-amber-600 text-white" : "bg-amber-50 text-amber-950"}`} onClick={() => props.setViewSlot("SHIFT_1")}>☀️ กะเช้า</button>
+              <button type="button" className={`rounded-md px-2 py-1 text-xs font-semibold ${props.viewSlot === "SHIFT_2" ? "bg-sky-700 text-white" : "bg-sky-50 text-sky-950"}`} onClick={() => props.setViewSlot("SHIFT_2")}>🌤️ กะบ่าย</button>
+            </div>
+          ) : null}
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className="rounded-md bg-slate-900 px-3 py-1 text-sm text-white disabled:opacity-70" disabled={syncing} onClick={() => { setSyncing(true); void live.refresh().finally(() => setSyncing(false)); }}>{syncing ? "⏳ กำลังซิงก์..." : "🔄 ซิงก์ข้อมูลเพื่อนร่วมกะ"}</button>
           {live.lastSyncedAt ? <span className="text-xs font-medium text-emerald-800">🟢 ซิงก์ล่าสุด {new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(live.lastSyncedAt)} น.</span> : null}
@@ -168,7 +176,7 @@ function ShiftCrewChrome(props: {
         <button type="button" className="rounded-md bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950" onClick={() => props.setAskAssist(true)}>🛠️ โหมดผู้บริหาร/ผู้จัดการเข้าช่วยเหลือหรือแก้ไขข้อมูล (ต้องระบุเหตุผล)</button>
       ) : null}
       {viewer?.isSuperAdmin || viewer?.workspaceRole === "FNB_BRANCH_MANAGER" ? (
-        <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => setSwapOpen(true)}>🔄 เปลี่ยนตัวผู้ปฏิบัติงานในกะ (กรณีป่วย/สลับเวร)</button>
+        <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => { setRemoveId(members.length < max ? "" : (members[0]?.userId ?? "")); setSwapOpen(true); }}>🔄 เปลี่ยนตัวผู้ปฏิบัติงานในกะ (กรณีป่วย/สลับเวร)</button>
       ) : null}
       {props.askAssist ? (
         <div className="space-y-2 rounded-lg bg-amber-50 p-3">
@@ -186,6 +194,7 @@ function ShiftCrewChrome(props: {
       {swapOpen ? (
         <div className="grid gap-2 rounded-lg bg-slate-50 p-3 md:grid-cols-2">
           <select className="h-10 rounded-md border px-2 text-sm" value={removeId} onChange={(event) => setRemoveId(event.target.value)}>
+            {members.length < max ? <option value="">➕ เติมเข้าที่นั่งว่าง (ไม่ถอดคนเดิม)</option> : null}
             {members.map((member) => <option key={member.userId} value={member.userId}>{member.staffName}</option>)}
           </select>
           <select className="h-10 rounded-md border px-2 text-sm" value={nextId} onChange={(event) => setNextId(event.target.value)}>

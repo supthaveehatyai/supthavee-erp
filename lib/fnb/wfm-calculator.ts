@@ -6,6 +6,7 @@ import type {
   WfmRosterEmployee,
   WfmShiftRequest,
   WfmShiftTemplate,
+  WfmWeeklyAvailability,
 } from "@/types/fnb-wfm";
 
 export type WfmWeekBlock = {
@@ -101,6 +102,62 @@ export function monthWindow(year: number, month: number): WfmMonthWindow {
 function minutesOf(clock: string): number {
   const [hour, minute] = clockLabel(clock).split(":").map(Number);
   return (hour || 0) * 60 + (minute || 0);
+}
+
+function clockFromMinutes(total: number): string {
+  const normalized = ((Math.round(total) % (24 * 60)) + 24 * 60) % (24 * 60);
+  const hour = Math.floor(normalized / 60);
+  const minute = normalized % 60;
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+const THAI_WEEKDAY = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
+
+export function availabilityWarning(person: WfmRosterEmployee, workDate: string, start: string, shiftCode: string): string | null {
+  const dow = String(utcDate(workDate).getUTCDay()) as keyof WfmWeeklyAvailability;
+  const mode = person.weekly_availability?.[dow] ?? "ALL";
+  const isAfternoon = shiftCode.toUpperCase().includes("AFTERNOON") || shiftCode.toUpperCase().includes("NOON") || minutesOf(start) >= 11 * 60;
+  if (mode === "OFF") {
+    const day = THAI_WEEKDAY[Number(dow)] || "";
+    return person.employment_type === "FULL_TIME_MONTHLY" ? `จองหยุดประจำวัน${day}` : `ไม่สะดวกวัน${day}`;
+  }
+  if (mode === "MORNING_ONLY" && isAfternoon) return "สะดวกเฉพาะกะเช้า";
+  if (mode === "AFTERNOON_ONLY" && !isAfternoon) return "สะดวกเฉพาะกะบ่าย";
+  return null;
+}
+
+export function computeDoubleShiftWindow(existingStart: string, existingEnd: string, targetStart: string, targetEnd: string): { startTime: string; endTime: string; breakMinutes: number; netHours: number } {
+  const existing = openSpan(existingStart, existingEnd);
+  const target = openSpan(targetStart, targetEnd);
+  const overlapStart = Math.max(existing.start, target.start);
+  const overlapEnd = Math.min(existing.end, target.end);
+  let from = target.start;
+  let to = target.end;
+  if (overlapEnd > overlapStart) {
+    const prefix = overlapStart - target.start;
+    const suffix = target.end - overlapEnd;
+    if (suffix >= prefix && suffix > 0) {
+      from = overlapEnd;
+      to = target.end;
+    } else if (prefix > 0) {
+      from = target.start;
+      to = overlapStart;
+    }
+  }
+  const netMinutes = Math.max(0, to - from);
+  return {
+    startTime: clockFromMinutes(from),
+    endTime: clockFromMinutes(to),
+    breakMinutes: 0,
+    netHours: Math.round((netMinutes / 60) * 100) / 100,
+  };
+}
+
+function openSpan(start: string, end: string): { start: number; end: number } {
+  const opened = minutesOf(start);
+  let closed = minutesOf(end);
+  if (closed <= opened) closed += 24 * 60;
+  return { start: opened, end: closed };
 }
 
 export function shiftNetMinutes(start: string, end: string, breakMinutes: number): number {
@@ -200,6 +257,26 @@ export function summarizeWfmMonth(input: {
       if (holidays.has(date)) holidayShifts += 1;
       netMinutes += shiftNetMinutes(item.row.start_time, item.row.end_time, item.row.break_minutes);
     }
+    let doubleMinutes = 0;
+    if ((employee?.employment_type ?? "FULL_TIME_MONTHLY") === "FULL_TIME_MONTHLY") {
+      const byDate = new Map<string, WfmRosterAssignment[]>();
+      for (const item of mine) {
+        const date = item.row.work_date.slice(0, 10);
+        const list = byDate.get(date) ?? [];
+        list.push(item.row);
+        byDate.set(date, list);
+      }
+      for (const rows of byDate.values()) {
+        if (rows.length < 2) continue;
+        const orderedShifts = [...rows].sort((left, right) => minutesOf(left.start_time) - minutesOf(right.start_time));
+        const primary = orderedShifts[0];
+        if (!primary) continue;
+        for (const extra of orderedShifts.slice(1)) {
+          const window = computeDoubleShiftWindow(primary.start_time, primary.end_time, extra.start_time, extra.end_time);
+          doubleMinutes += Math.max(0, Math.round(window.netHours * 60) - Math.max(0, extra.break_minutes));
+        }
+      }
+    }
     const expected = Math.max(0, 7 - Math.max(0, input.weeklyRestDays));
     let extra = 0;
     if ((employee?.employment_type ?? "FULL_TIME_MONTHLY") === "FULL_TIME_MONTHLY") {
@@ -230,6 +307,7 @@ export function summarizeWfmMonth(input: {
       extra_shifts_over_weekly_rest: extra,
       holiday_shifts: holidayShifts,
       net_hours: Math.round((netMinutes / 60) * 100) / 100,
+      double_shift_hours: Math.round((doubleMinutes / 60) * 100) / 100,
       shift_count: mine.length,
       leave_days: leave,
       warnings,
@@ -273,6 +351,10 @@ export type ReplacementCandidate = {
   score: number;
   badges: string[];
   warning: string | null;
+  isDoubleShift?: boolean;
+  suggestedStart?: string;
+  suggestedEnd?: string;
+  suggestedBreak?: number;
 };
 
 function advanceBlocksCandidate(rows: WfmAdvanceRequest[], employeeId: string, workDate: string, start: string): boolean {
@@ -283,15 +365,6 @@ function advanceBlocksCandidate(rows: WfmAdvanceRequest[], employeeId: string, w
     if (row.unavailable_scope === "MORNING") return !afternoon;
     if (row.unavailable_scope === "AFTERNOON") return afternoon;
     return true;
-  });
-}
-
-function overlapsOwnShift(employeeId: string, workDate: string, start: string, end: string, assignments: WfmRosterAssignment[]): boolean {
-  const startAt = instant(workDate, start);
-  const endAt = shiftEndInstant(workDate, start, end);
-  return assignments.some((row) => {
-    if (row.work_date.slice(0, 10) !== workDate.slice(0, 10) || workedEmployeeId(row) !== employeeId) return false;
-    return rangesOverlap(startAt, endAt, instant(row.work_date, row.start_time), shiftEndInstant(row.work_date, row.start_time, row.end_time));
   });
 }
 
@@ -311,11 +384,16 @@ export function recommendReplacementCandidates(input: {
   const partner = input.assignments.find((row) => row.branch_code === input.branchCode && row.work_date === input.workDate && row.shift_code === input.shiftCode && row.slot_no !== input.slotNo && workedEmployeeId(row));
   const partnerPerson = input.employees.find((person) => person.id === (partner ? workedEmployeeId(partner) : ""));
   const partnerNeedsFullTime = partnerPerson?.employment_type === "PART_TIME_HOURLY" || partnerPerson?.employment_type === "DAILY_WAGE";
-  const ranked = input.employees.flatMap((person) => {
-    if (!person.is_rostered || person.status !== "ACTIVE") return [];
-    if (person.scheduled_last_work_date && input.workDate > person.scheduled_last_work_date) return [];
-    if (overlapsOwnShift(person.id, input.workDate, input.start, input.end, input.assignments)) return [];
-    if (advanceBlocksCandidate(input.advanceRequests, person.id, input.workDate, input.start)) return [];
+  const tier1: ReplacementCandidate[] = [];
+  const tier2: ReplacementCandidate[] = [];
+  const tier3: ReplacementCandidate[] = [];
+  for (const person of input.employees) {
+    if (!person.is_rostered || person.status !== "ACTIVE") continue;
+    if (person.scheduled_last_work_date && input.workDate > person.scheduled_last_work_date) continue;
+    if (advanceBlocksCandidate(input.advanceRequests, person.id, input.workDate, input.start)) continue;
+    const own = input.assignments.filter((row) => row.work_date.slice(0, 10) === input.workDate.slice(0, 10) && workedEmployeeId(row) === person.id);
+    if (own.some((row) => row.branch_code !== input.branchCode)) continue;
+    const mate = own.find((row) => row.branch_code === input.branchCode && !(row.shift_code === input.shiftCode && row.slot_no === input.slotNo)) ?? null;
     const badges: string[] = [];
     let score = person.primary_branch_code === input.branchCode ? 8 : 0;
     const monthShifts = input.monthShiftCounts[person.id] ?? 0;
@@ -340,7 +418,29 @@ export function recommendReplacementCandidates(input: {
       score += 35 - monthShifts;
       badges.push(`⚡ ประจำว่าง (กะเดือนนี้ ${monthShifts} -> ${monthShifts + 1})`);
     }
-    return [{ employeeId: person.id, nickname: person.nickname, score, badges, warning }];
-  });
-  return ranked.sort((left, right) => right.score - left.score || (input.monthShiftCounts[left.employeeId] ?? 0) - (input.monthShiftCounts[right.employeeId] ?? 0)).slice(0, 3);
+    if (mate) {
+      const window = computeDoubleShiftWindow(mate.start_time, mate.end_time, input.start, input.end);
+      tier3.push({
+        employeeId: person.id,
+        nickname: person.nickname,
+        score: score - 45,
+        badges: [...badges, "⚡ ควบกะต่อ"],
+        warning: null,
+        isDoubleShift: true,
+        suggestedStart: window.startTime,
+        suggestedEnd: window.endTime,
+        suggestedBreak: 0,
+      });
+      continue;
+    }
+    if (own.length > 0) continue;
+    const availWarn = availabilityWarning(person, input.workDate, input.start, input.shiftCode);
+    if (availWarn) {
+      tier2.push({ employeeId: person.id, nickname: person.nickname, score: score - 35, badges, warning: warning ? `${warning} · ⚠️ ${availWarn}` : `⚠️ ${availWarn}` });
+      continue;
+    }
+    tier1.push({ employeeId: person.id, nickname: person.nickname, score, badges, warning });
+  }
+  const pool = tier1.length > 0 ? [...tier1, ...tier2] : [...tier1, ...tier2, ...tier3];
+  return pool.sort((left, right) => right.score - left.score || (input.monthShiftCounts[left.employeeId] ?? 0) - (input.monthShiftCounts[right.employeeId] ?? 0)).slice(0, 3);
 }

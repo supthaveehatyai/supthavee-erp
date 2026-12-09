@@ -20,6 +20,7 @@ import {
 import type { FnbBrandCode } from "@/types/fnb";
 import type { UserAccessContext } from "@/types/holding";
 import {
+  normalizeWeeklyAvailability,
   wfmChannelCode,
   wfmRequestLabel,
   type WfmAdvanceRequest,
@@ -40,6 +41,7 @@ import {
   type WfmScheduleWorkspace,
   type WfmShiftRequest,
   type WfmShiftTemplate,
+  type WfmWeeklyAvailability,
 } from "@/types/fnb-wfm";
 
 type Ok = { ok: true; error?: undefined; warning?: string; requestNo?: string };
@@ -88,7 +90,8 @@ function rpcOk(data: unknown, error: { message?: string } | null, fallback: stri
   return { ok: true, error: null, body };
 }
 
-function mapEmployee(row: Record<string, unknown>, setting: Record<string, unknown> | undefined): WfmRosterEmployee {
+function mapEmployee(row: Record<string, unknown>, setting: Record<string, unknown> | undefined, seeRate: boolean): WfmRosterEmployee {
+  const hourly = num(setting?.double_shift_hourly_rate);
   return {
     id: text(row.id),
     username: text(row.username),
@@ -111,6 +114,9 @@ function mapEmployee(row: Record<string, unknown>, setting: Record<string, unkno
     pastel_border_hex: text(setting?.pastel_border_hex) || "#CBD5E1",
     holds_active_color: Boolean(text(setting?.pastel_code)) && setting?.holds_active_color !== false,
     scheduled_last_work_date: text(row.scheduled_last_work_date) || null,
+    weekly_availability: normalizeWeeklyAvailability(setting?.weekly_availability_json),
+    availability_note: text(setting?.availability_note),
+    double_shift_hourly_rate: seeRate && hourly > 0 ? Math.round(hourly * 100) / 100 : null,
   };
 }
 
@@ -313,14 +319,14 @@ function lockedBrand(ctx: UserAccessContext, requested: string): FnbBrandCode {
   return brandOf(requested);
 }
 
-async function loadPeople(brand: FnbBrandCode): Promise<{ employees: WfmRosterEmployee[]; error: string | null }> {
-  const [listed, settings] = await Promise.all([
-    schemaAdmin().schema("fnb").from("employees").select("id, emp_code, user_id, full_name_th, nickname, username, brand_code, primary_branch_code, allowed_branch_codes, employment_type, employment_status, line_user_id, scheduled_last_work_date").eq("brand_code", brand),
-    schemaAdmin().schema("fnb").from("wfm_employee_settings").select("employee_id, is_rostered, can_manage_schedule, can_approve_requests, badge_color_hex, comp_off_balance, sort_order, notes, pastel_code, pastel_bg_hex, pastel_text_hex, pastel_border_hex, holds_active_color"),
-  ]);
+async function loadPeople(brand: FnbBrandCode, seeRate = false): Promise<{ employees: WfmRosterEmployee[]; error: string | null }> {
+  const listed = await schemaAdmin().schema("fnb").from("employees").select("id, emp_code, user_id, full_name_th, nickname, username, brand_code, primary_branch_code, allowed_branch_codes, employment_type, employment_status, line_user_id, scheduled_last_work_date").eq("brand_code", brand);
+  const baseColumns = "employee_id, is_rostered, can_manage_schedule, can_approve_requests, badge_color_hex, comp_off_balance, sort_order, notes, pastel_code, pastel_bg_hex, pastel_text_hex, pastel_border_hex, holds_active_color";
+  let settings = await schemaAdmin().schema("fnb").from("wfm_employee_settings").select(`${baseColumns}, weekly_availability_json, availability_note, double_shift_hourly_rate`);
+  if (settings.error) settings = await schemaAdmin().schema("fnb").from("wfm_employee_settings").select(baseColumns);
   if (listed.error) return { employees: [], error: listed.error.message || "อ่านทะเบียนพนักงานไม่สำเร็จ" };
   const settingRows = rows(settings.data);
-  const employees = rows(listed.data).filter((row) => text(row.employment_status) === "ACTIVE" || text(row.scheduled_last_work_date)).map((row) => mapEmployee(row, settingRows.find((item) => text(item.employee_id) === text(row.id))));
+  const employees = rows(listed.data).filter((row) => text(row.employment_status) === "ACTIVE" || text(row.scheduled_last_work_date)).map((row) => mapEmployee(row, settingRows.find((item) => text(item.employee_id) === text(row.id)), seeRate));
   return { employees, error: settings.error?.message ?? null };
 }
 
@@ -387,7 +393,7 @@ export async function getFnbScheduleWorkspaceAction(input: {
     const alertMonth = viewingFuture ? month : calendarNext.month;
     const alertWindow = monthWindow(alertYear, alertMonth);
     const [people, branches, templates, holidays, campaigns, rosters, assignments, requests, policy, groups, advances, palette, alertAssignments, checkins] = await Promise.all([
-      loadPeople(brand),
+      loadPeople(brand, ctx.isSuperAdmin || ctx.hrCanViewExecPrivatePay),
       schemaAdmin().schema("fnb").from("branches").select("branch_code, branch_name_th, brand_code, branch_status").eq("brand_code", brand).neq("branch_status", "INACTIVE").order("sort_order", { ascending: true }),
       schemaAdmin().schema("fnb").from("wfm_shift_templates").select("id, branch_code, shift_code, shift_name_th, start_time, end_time, break_minutes, normal_slot_count, max_promo_slot_count, is_special_only, badge_color, sort_order, is_active").eq("is_active", true).order("sort_order", { ascending: true }),
       schemaAdmin().schema("fnb").from("wfm_brand_holidays").select("id, brand_code, holiday_date, holiday_name_th, compensation_policy, ft_extra_pay_multiplier, pt_pay_multiplier, pt_flat_bonus_thb, is_active, notes").eq("brand_code", brand).order("holiday_date", { ascending: true }),
@@ -502,6 +508,8 @@ export async function upsertWfmRosterSlotAction(input: {
   startTime: string;
   endTime: string;
   note?: string;
+  allowDoubleShift?: boolean;
+  breakMinutes?: number;
 }): Promise<Ok | Err> {
   try {
     const ctx = await gate();
@@ -541,6 +549,8 @@ export async function upsertWfmRosterSlotAction(input: {
       p_end_time: input.endTime,
       p_shift_weight: 1,
       p_note: input.note ?? "",
+      p_allow_same_branch_double_shift: Boolean(input.allowDoubleShift),
+      p_break_minutes: input.breakMinutes ?? null,
     });
     const parsed = rpcOk(saved.data, saved.error, "บันทึกช่องกะไม่สำเร็จ");
     if (!parsed.ok) return { ok: false, error: parsed.error || "บันทึกช่องกะไม่สำเร็จ" };
@@ -794,6 +804,9 @@ export async function updateWfmEmployeeSettingAction(input: {
   canManageSchedule: boolean;
   canApproveRequests: boolean;
   badgeColorHex: string;
+  weeklyAvailability?: WfmWeeklyAvailability;
+  availabilityNote?: string;
+  doubleShiftHourlyRate?: number;
 }): Promise<Ok | Err> {
   try {
     const ctx = await gate();
@@ -802,18 +815,33 @@ export async function updateWfmEmployeeSettingAction(input: {
     if (!access.ok) return access;
     if (!access.employees.some((item) => item.id === input.employeeId)) return { ok: false, error: "ไม่พบพนักงานในทะเบียนแบรนด์นี้" };
     const color = /^#[0-9A-Fa-f]{6}$/.test(input.badgeColorHex) ? input.badgeColorHex : "#DC2626";
-    const payload = {
+    const base = {
       employee_id: input.employeeId,
       is_rostered: input.isRostered,
       can_manage_schedule: input.canManageSchedule,
       can_approve_requests: input.canApproveRequests,
       badge_color_hex: color,
     };
+    const extra: Record<string, unknown> = {};
+    if (input.weeklyAvailability) extra.weekly_availability_json = normalizeWeeklyAvailability(input.weeklyAvailability);
+    if (typeof input.availabilityNote === "string") extra.availability_note = input.availabilityNote.trim().slice(0, 120);
+    if ((ctx.isSuperAdmin || ctx.hrCanViewExecPrivatePay) && input.doubleShiftHourlyRate !== undefined) {
+      const rate = Number(input.doubleShiftHourlyRate);
+      extra.double_shift_hourly_rate = Number.isFinite(rate) && rate > 0 ? Math.round(rate * 100) / 100 : null;
+    }
     const existing = await schemaAdmin().schema("fnb").from("wfm_employee_settings").select("employee_id").eq("employee_id", input.employeeId).maybeSingle();
     if (existing.error) return { ok: false, error: existing.error.message || "อ่านสิทธิ์จัดตารางไม่สำเร็จ" };
-    const saved = existing.data
-      ? await schemaAdmin().schema("fnb").from("wfm_employee_settings").update(payload).eq("employee_id", input.employeeId)
-      : await schemaAdmin().schema("fnb").from("wfm_employee_settings").insert(payload);
+    const write = async (payload: Record<string, unknown>) => existing.data
+      ? schemaAdmin().schema("fnb").from("wfm_employee_settings").update(payload).eq("employee_id", input.employeeId)
+      : schemaAdmin().schema("fnb").from("wfm_employee_settings").insert(payload);
+    let saved = await write({ ...base, ...extra });
+    if (saved.error && Object.keys(extra).length > 0) {
+      saved = await write(base);
+      if (!saved.error) {
+        refresh();
+        return { ok: true, warning: "บันทึกสิทธิ์แล้ว แต่คอลัมน์วันหยุดหรือเรทควบกะยังไม่พร้อม" };
+      }
+    }
     if (saved.error) return { ok: false, error: saved.error.message || "บันทึกสิทธิ์จัดตารางไม่สำเร็จ" };
     refresh();
     return { ok: true };

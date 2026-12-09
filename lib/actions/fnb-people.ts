@@ -6,6 +6,7 @@ import { findFnbIdentityMatches, usernameTaken } from "@/lib/fnb/employee-identi
 import { staffUsernameBase } from "@/lib/fnb/thai-national-id";
 import { enforceDueResignations } from "@/lib/fnb/due-resignations";
 import { payrollAmounts, standardMonthlyShifts } from "@/lib/fnb/payroll-math";
+import { computeDoubleShiftWindow } from "@/lib/fnb/wfm-calculator";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbPeopleAccess } from "@/lib/holding/workspace-access";
@@ -616,6 +617,47 @@ async function ownedEmployee(ctx: UserAccessContext, employeeId: string): Promis
   return { userId: text(row.user_id) || null, name: text(row.full_name_th), brand: text(row.brand_code), tier: text(row.compensation_tier) };
 }
 
+function clockToMin(clock: string): number {
+  const [hour, minute] = clock.slice(0, 5).split(":").map(Number);
+  return (hour || 0) * 60 + (minute || 0);
+}
+
+function hourText(minutes: number): string {
+  const hours = Math.round((minutes / 60) * 100) / 100;
+  return Number.isInteger(hours) ? String(hours) : String(hours);
+}
+
+function dayNetMinutes(rows: { start: string; end: string; breakMin: number }[]): number {
+  const slices = rows.map((row) => {
+    const startMin = clockToMin(row.start);
+    let endMin = clockToMin(row.end);
+    if (endMin <= startMin) endMin += 24 * 60;
+    return { startMin, endMin, breakMin: row.breakMin };
+  }).sort((left, right) => left.startMin - right.startMin);
+  const covered: { start: number; end: number }[] = [];
+  let total = 0;
+  for (const slice of slices) {
+    let open = slice.endMin - slice.startMin;
+    for (const block of covered) open -= Math.max(0, Math.min(slice.endMin, block.end) - Math.max(slice.startMin, block.start));
+    total += Math.max(0, open - slice.breakMin);
+    covered.push({ start: slice.startMin, end: slice.endMin });
+  }
+  return total;
+}
+
+function doubleShiftMinutes(rows: { start: string; end: string; breakMin: number }[]): number {
+  if (rows.length < 2) return 0;
+  const ordered = [...rows].sort((left, right) => clockToMin(left.start) - clockToMin(right.start));
+  const primary = ordered[0];
+  if (!primary) return 0;
+  let minutes = 0;
+  for (const extra of ordered.slice(1)) {
+    const trimmed = computeDoubleShiftWindow(primary.start, primary.end, extra.start, extra.end);
+    minutes += Math.max(0, Math.round(trimmed.netHours * 60) - extra.breakMin);
+  }
+  return minutes;
+}
+
 export async function loadFnbPayrollAction(year: number, month: number, brandCode: "LUCKY_CUP" | "CHATORN"): Promise<{ data: FnbPayrollBundle | null; error: string | null }> {
   try {
     const ctx = await requireFnbPeopleAccess();
@@ -640,26 +682,24 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
       : { data: [] };
     const saved = new Map((Array.isArray(items.data) ? items.data as Record<string, unknown>[] : []).map((row) => [text(row.employee_id), row]));
     const standard = standardMonthlyShifts(year, month, num((policy.data as { weekly_rest_days?: number } | null)?.weekly_rest_days) || 1);
-    const workedByEmployee = new Map<string, { shifts: number; minutes: number }>();
+    const workedByEmployee = new Map<string, { dates: Map<string, { start: string; end: string; breakMin: number }[]> }>();
     for (const row of Array.isArray(assignments.data) ? assignments.data as Record<string, unknown>[] : []) {
       const status = text(row.assignment_status).toUpperCase();
       if (["CANCELLED", "VOID", "DELETED", "VACANT_RESIGNED"].includes(status)) continue;
       const owner = text(row.actual_employee_id) || (status === "ON_LEAVE" ? "" : text(row.planned_employee_id));
       if (!owner) continue;
-      const current = workedByEmployee.get(owner) ?? { shifts: 0, minutes: 0 };
-      const [startHour, startMinute] = text(row.start_time).slice(0, 5).split(":").map(Number);
-      const [endHour, endMinute] = text(row.end_time).slice(0, 5).split(":").map(Number);
-      let minutes = ((endHour || 0) * 60 + (endMinute || 0)) - ((startHour || 0) * 60 + (startMinute || 0));
-      if (minutes <= 0) minutes += 24 * 60;
-      current.shifts += 1;
-      current.minutes += Math.max(0, minutes - num(row.break_minutes));
+      const current = workedByEmployee.get(owner) ?? { dates: new Map() };
+      const date = text(row.work_date).slice(0, 10);
+      const list = current.dates.get(date) ?? [];
+      list.push({ start: text(row.start_time).slice(0, 5), end: text(row.end_time).slice(0, 5), breakMin: num(row.break_minutes) });
+      current.dates.set(date, list);
       workedByEmployee.set(owner, current);
     }
     const requestRows = Array.isArray(covers.data) ? covers.data as Record<string, unknown>[] : [];
     const pendingShiftRequestsCount = requestRows.filter((row) => inMonth(text(row.target_date)) && ["PENDING", "PENDING_EXEC_APPROVAL", "PENDING_EXECUTIVE"].includes(text(row.status).toUpperCase())).length;
-    const settings = await schemaAdmin().schema("fnb").from("wfm_employee_settings").select("employee_id, extra_shift_flat_rate, extra_shift_calc_mode");
+    const settings = await schemaAdmin().schema("fnb").from("wfm_employee_settings").select("employee_id, extra_shift_flat_rate, extra_shift_calc_mode, double_shift_hourly_rate");
     const settingRows = settings.error
-      ? (await schemaAdmin().schema("fnb").from("wfm_employee_settings").select("employee_id, extra_shift_flat_rate")).data
+      ? (await schemaAdmin().schema("fnb").from("wfm_employee_settings").select("employee_id, extra_shift_flat_rate, extra_shift_calc_mode")).data
       : settings.data;
     const extraRule = new Map((Array.isArray(settingRows) ? settingRows as Record<string, unknown>[] : []).map((row) => [text(row.employee_id), row]));
     const nicknames = new Map((Array.isArray(employees.data) ? employees.data as Record<string, unknown>[] : []).map((row) => [text(row.id), text(row.nickname) || text(row.full_name_th)]));
@@ -707,28 +747,49 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
     const lines: FnbPayrollDraftLine[] = staff.map((row) => {
       const id = text(row.id);
       const prior = saved.get(id);
-      const worked = workedByEmployee.get(id) ?? { shifts: 0, minutes: 0 };
+      const worked = workedByEmployee.get(id) ?? { dates: new Map<string, { start: string; end: string; breakMin: number }[]>() };
       const fullTime = text(row.employment_type) === "FULL_TIME_MONTHLY";
       const exitDate = text(row.scheduled_last_work_date) || text(row.resigned_date);
       const partial = fullTime && (inMonth(text(row.resigned_date)) || inMonth(text(row.scheduled_last_work_date)) || inMonth(text(row.hire_date)));
-      const ratio = Number((worked.shifts / standard).toFixed(4));
       const daily = text(row.employment_type) === "DAILY_WAGE";
       const hourly = text(row.employment_type) === "PART_TIME_HOURLY";
-      const hoursOrDays = prior ? num(prior.hours_or_days_worked) : fullTime ? (partial ? ratio : 1) : hourly ? Math.round((worked.minutes / 60) * 100) / 100 : daily ? worked.shifts : worked.shifts;
+      let assignmentCount = 0;
+      let ptMinutes = 0;
+      let doubleMinutes = 0;
+      const doubleParts: string[] = [];
+      for (const [date, slices] of worked.dates) {
+        assignmentCount += slices.length;
+        ptMinutes += dayNetMinutes(slices);
+        if (fullTime && slices.length > 1) {
+          const extraMinutes = doubleShiftMinutes(slices);
+          if (extraMinutes > 0) {
+            doubleMinutes += extraMinutes;
+            doubleParts.push(`${date.slice(8, 10)}/${date.slice(5, 7)} ${hourText(extraMinutes)}ชม.`);
+          }
+        }
+      }
+      const workedDays = worked.dates.size;
+      const ratio = Number((workedDays / standard).toFixed(4));
+      const hoursOrDays = prior ? num(prior.hours_or_days_worked) : fullTime ? (partial ? ratio : 1) : hourly ? Math.round((ptMinutes / 60) * 100) / 100 : daily ? assignmentCount : assignmentCount;
       const adjust = adjustments.get(id) ?? { deduct: 0, otShifts: 0, notes: [] };
       const rule = extraRule.get(id);
       const flatRate = num(rule?.extra_shift_flat_rate);
       const flatMode = text(rule?.extra_shift_calc_mode) === "FLAT_EXTRA_RATE" || (!text(rule?.extra_shift_calc_mode) && flatRate > 0);
-      const overflow = Math.max(0, worked.shifts - standard);
+      const overflow = Math.max(0, workedDays - standard);
       const payableExtra = fullTime ? Math.min(overflow, adjust.otShifts) : 0;
       const extraUnit = flatMode ? flatRate : num(row.base_pay_rate) / standard;
       const coverDeduction = fullTime ? Math.round(((num(row.base_pay_rate) / standard) * adjust.deduct) * 100) / 100 : 0;
+      const storedRate = num(rule?.double_shift_hourly_rate);
+      const hourlyRate = storedRate > 0 ? storedRate : Math.round((num(row.base_pay_rate) / 30 / 8) * 100) / 100;
+      const doubleHours = Math.round((doubleMinutes / 60) * 100) / 100;
+      const doubleShiftPay = fullTime ? Math.round((doubleHours * hourlyRate) * 100) / 100 : 0;
       const lastLabel = exitDate ? `${Number(exitDate.slice(8, 10))}/${Number(exitDate.slice(5, 7))}` : "";
       const baseNote = partial && (inMonth(text(row.resigned_date)) || inMonth(text(row.scheduled_last_work_date)))
-        ? `📌 ลาออกกลางงวด (วันสุดท้าย ${lastLabel}) · เข้ากะจริง ${worked.shifts} / ${standard} กะ`
-        : partial ? `📌 เริ่มงานกลางงวด · เข้ากะจริง ${worked.shifts} / ${standard} กะ` : "";
+        ? `📌 ลาออกกลางงวด (วันสุดท้าย ${lastLabel}) · เข้ากะจริง ${workedDays} / ${standard} กะ`
+        : partial ? `📌 เริ่มงานกลางงวด · เข้ากะจริง ${workedDays} / ${standard} กะ` : "";
       const extraNote = payableExtra > 0 ? `⚡ ค่ากะพิเศษ ${payableExtra} กะจากแทนกะ/เสริมกะที่อนุมัติแล้ว` : "";
-      const payNote = [baseNote, ...adjust.notes, extraNote].filter(Boolean).join("\n");
+      const doubleNote = doubleParts.length > 0 ? `⚡ ควบกะ ${doubleParts.length} ครั้ง รวม ${hourText(doubleMinutes)} ชม. (${doubleParts.join(", ")}) × ${hourlyRate.toFixed(2)} บ./ชม. = ${doubleShiftPay.toFixed(2)} บ.` : "";
+      const payNote = [baseNote, ...adjust.notes, extraNote, doubleNote].filter(Boolean).join("\n");
       return {
         employeeId: id,
         name: `${text(row.nickname) || text(row.full_name_th)}`,
@@ -736,7 +797,7 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
         baseRate: num(row.base_pay_rate),
         isSso: row.is_sso_enrolled !== false,
         hoursOrDays,
-        otPay: prior ? num(prior.ot_pay) : Math.round(payableExtra * extraUnit * 100) / 100,
+        otPay: prior ? num(prior.ot_pay) : Math.round((payableExtra * extraUnit + doubleShiftPay) * 100) / 100,
         salesCommission: prior ? num(prior.sales_commission) : 0,
         diligenceBonus: prior ? num(prior.diligence_bonus) : num(row.diligence_allowance_default),
         positionAllowance: prior ? num(prior.position_allowance) : num(row.position_allowance),
