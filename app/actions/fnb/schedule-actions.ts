@@ -821,21 +821,27 @@ export async function updateWfmEmployeeSettingAction(input: {
       can_manage_schedule: input.canManageSchedule,
       can_approve_requests: input.canApproveRequests,
       badge_color_hex: color,
+      updated_at: new Date().toISOString(),
     };
     const extra: Record<string, unknown> = {};
     if (input.weeklyAvailability) extra.weekly_availability_json = normalizeWeeklyAvailability(input.weeklyAvailability);
     if (typeof input.availabilityNote === "string") extra.availability_note = input.availabilityNote.trim().slice(0, 120);
     if ((ctx.isSuperAdmin || ctx.hrCanViewExecPrivatePay) && input.doubleShiftHourlyRate !== undefined) {
       const rate = Number(input.doubleShiftHourlyRate);
-      extra.double_shift_hourly_rate = Number.isFinite(rate) && rate > 0 ? Math.round(rate * 100) / 100 : null;
+      extra.double_shift_hourly_rate = Number.isFinite(rate) && rate > 0 ? Math.round(rate * 100) / 100 : 0;
     }
     const existing = await schemaAdmin().schema("fnb").from("wfm_employee_settings").select("employee_id").eq("employee_id", input.employeeId).maybeSingle();
     if (existing.error) return { ok: false, error: existing.error.message || "อ่านสิทธิ์จัดตารางไม่สำเร็จ" };
     const write = async (payload: Record<string, unknown>) => existing.data
       ? schemaAdmin().schema("fnb").from("wfm_employee_settings").update(payload).eq("employee_id", input.employeeId)
-      : schemaAdmin().schema("fnb").from("wfm_employee_settings").insert(payload);
+      : schemaAdmin().schema("fnb").from("wfm_employee_settings").insert({ ...payload, brand_code: brand });
+    const columnNotReady = (error: { code?: string; message?: string }) => {
+      const code = String(error.code || "");
+      const message = String(error.message || "").toLowerCase();
+      return code === "42703" || code === "PGRST204" || message.includes("schema cache") || message.includes("missing column") || (message.includes("column") && (message.includes("does not exist") || message.includes("could not find")));
+    };
     let saved = await write({ ...base, ...extra });
-    if (saved.error && Object.keys(extra).length > 0) {
+    if (saved.error && Object.keys(extra).length > 0 && columnNotReady(saved.error)) {
       saved = await write(base);
       if (!saved.error) {
         refresh();

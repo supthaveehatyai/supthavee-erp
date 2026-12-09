@@ -18,6 +18,13 @@ const WEEK_KEYS: { key: keyof WfmWeeklyAvailability; label: string }[] = [
 ];
 const NEXT_MODE: Record<WfmDayAvailability, WfmDayAvailability> = { ALL: "OFF", OFF: "MORNING_ONLY", MORNING_ONLY: "AFTERNOON_ONLY", AFTERNOON_ONLY: "ALL" };
 const MODE_MARK: Record<WfmDayAvailability, string> = { ALL: "🟢", OFF: "🔴", MORNING_ONLY: "☀️", AFTERNOON_ONLY: "🌤️" };
+const MODE_TITLE: Record<WfmDayAvailability, string> = { ALL: "ว่างทั้งวัน", OFF: "หยุดประจำ/ไม่สะดวก", MORNING_ONLY: "เฉพาะกะเช้า", AFTERNOON_ONLY: "เฉพาะกะบ่าย" };
+const MODE_CLASS: Record<WfmDayAvailability, string> = {
+  ALL: "border-emerald-300 bg-emerald-50/60",
+  OFF: "border-rose-300 bg-rose-50 text-rose-900 font-semibold",
+  MORNING_ONLY: "border-sky-300 bg-sky-50 text-sky-900",
+  AFTERNOON_ONLY: "border-amber-300 bg-amber-50 text-amber-900",
+};
 
 const field = "mt-1 w-full rounded-lg border px-3 py-2 text-sm";
 
@@ -95,12 +102,13 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
           <h3 className="font-semibold">สิทธิ์จากทะเบียนพนักงาน</h3>
           <Link href={`/fnb/people?brand=${payload.brand}`} className="rounded-full bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white">ไปเพิ่มพนักงานที่ /fnb/people</Link>
         </div>
+        <p className="mt-1 text-xs text-slate-500">คลิกปุ่มวัน (จ–อา) เพื่อสลับสถานะ: 🟢 ว่างทั้งวัน → 🔴 หยุดประจำ/ไม่สะดวก → ☀️ เฉพาะกะเช้า → 🌤️ เฉพาะกะบ่าย (แก้ไขแล้วกดปุ่มบันทึกท้ายแถว)</p>
         <div className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[640px] text-left text-sm">
             <thead className="text-xs text-slate-500"><tr><th className="px-2 py-2">พนักงาน</th><th>ลงกะหน้าร้าน</th><th>จัดตาราง</th><th>อนุมัติคำขอ</th><th>สีป้าย</th><th></th></tr></thead>
             <tbody>
               {payload.employees.map((person) => (
-                <EmployeeSettingRow key={`${person.id}-${person.is_rostered}-${person.can_manage_schedule}-${person.can_approve_requests}-${person.pastel_code}-${person.availability_note}-${person.double_shift_hourly_rate ?? ""}`} person={person} payload={payload} onSaved={() => router.refresh()} />
+                <EmployeeSettingRow key={`${person.id}-${person.is_rostered}-${person.can_manage_schedule}-${person.can_approve_requests}-${person.pastel_code}-${person.availability_note}-${person.double_shift_hourly_rate ?? ""}-${WEEK_KEYS.map((day) => person.weekly_availability[day.key]).join("")}`} person={person} payload={payload} onSaved={() => router.refresh()} />
               ))}
             </tbody>
           </table>
@@ -162,19 +170,20 @@ function EmployeeSettingRow({ person, payload, onSaved }: { person: WfmScheduleW
         <div className="mt-1 flex flex-wrap gap-1">
           {WEEK_KEYS.map((day) => {
             const mode = week[day.key];
-            return <button key={day.key} type="button" title={mode} className="rounded border bg-white px-1 py-0.5 text-[10px] leading-none" onClick={() => setWeek((current) => ({ ...current, [day.key]: NEXT_MODE[current[day.key]] }))}>{MODE_MARK[mode]} {day.label}</button>;
+            return <button key={day.key} type="button" title={`${day.label}: ${MODE_TITLE[mode]}`} className={`rounded border px-1 py-0.5 text-[10px] leading-none ${MODE_CLASS[mode]}`} onClick={() => setWeek((current) => ({ ...current, [day.key]: NEXT_MODE[current[day.key]] }))}>{MODE_MARK[mode]} {day.label}</button>;
           })}
         </div>
         <input className="mt-1 w-full rounded border px-1 py-1 text-xs" placeholder="หมายเหตุวันหยุด/ตารางเรียน" value={note} onChange={(event) => setNote(event.target.value)} />
         {showRate ? <label className="mt-1 block text-[10px] text-slate-500">เรทควบกะ (บ./ชม.)<input className="mt-0.5 w-full rounded border px-1 py-1 text-xs" inputMode="decimal" placeholder="0 = เงินเดือน÷30÷8" value={rate} onChange={(event) => setRate(event.target.value)} /></label> : null}
       </td>
-      <SettingCells personId={person.id} brand={payload.brand} rostered={person.is_rostered} manage={person.can_manage_schedule} approve={person.can_approve_requests} color={person.badge_color_hex || "#DC2626"} pastelCode={person.pastel_code} palette={payload.palette} taken={new Set(payload.employees.filter((item) => item.id !== person.id && item.holds_active_color && item.pastel_code).map((item) => item.pastel_code || ""))} disabled={!payload.canManage} weeklyAvailability={week} availabilityNote={note} doubleShiftHourlyRate={showRate ? Number(rate) || 0 : undefined} onSaved={onSaved} />
+      <SettingCells personId={person.id} nickname={person.nickname} brand={payload.brand} rostered={person.is_rostered} manage={person.can_manage_schedule} approve={person.can_approve_requests} color={person.badge_color_hex || "#DC2626"} pastelCode={person.pastel_code} palette={payload.palette} taken={new Set(payload.employees.filter((item) => item.id !== person.id && item.holds_active_color && item.pastel_code).map((item) => item.pastel_code || ""))} disabled={!payload.canManage} initialWeek={person.weekly_availability} weeklyAvailability={week} initialNote={person.availability_note || ""} availabilityNote={note} showRate={showRate} initialRate={person.double_shift_hourly_rate} rateText={rate} doubleShiftHourlyRate={showRate ? Number(rate) || 0 : undefined} onSaved={onSaved} />
     </tr>
   );
 }
 
-function SettingCells({ personId, brand, rostered, manage, approve, color, pastelCode, palette, taken, disabled, weeklyAvailability, availabilityNote, doubleShiftHourlyRate, onSaved }: {
+function SettingCells({ personId, nickname, brand, rostered, manage, approve, color, pastelCode, palette, taken, disabled, initialWeek, weeklyAvailability, initialNote, availabilityNote, showRate, initialRate, rateText, doubleShiftHourlyRate, onSaved }: {
   personId: string;
+  nickname: string;
   brand: string;
   rostered: boolean;
   manage: boolean;
@@ -184,8 +193,13 @@ function SettingCells({ personId, brand, rostered, manage, approve, color, paste
   palette: WfmScheduleWorkspace["palette"];
   taken: Set<string>;
   disabled: boolean;
+  initialWeek: WfmWeeklyAvailability;
   weeklyAvailability: WfmWeeklyAvailability;
+  initialNote: string;
   availabilityNote: string;
+  showRate: boolean;
+  initialRate: number | null;
+  rateText: string;
   doubleShiftHourlyRate?: number;
   onSaved: () => void;
 }) {
@@ -193,6 +207,16 @@ function SettingCells({ personId, brand, rostered, manage, approve, color, paste
   const [canManage, setManage] = useState(manage);
   const [canApprove, setApprove] = useState(approve);
   const [badge, setBadge] = useState(color);
+  const [saving, setSaving] = useState(false);
+  const rateValue = Number(rateText) || 0;
+  const storedRate = initialRate && initialRate > 0 ? initialRate : 0;
+  const isDirty = WEEK_KEYS.some((day) => weeklyAvailability[day.key] !== initialWeek[day.key])
+    || availabilityNote !== initialNote
+    || (showRate && rateValue !== storedRate)
+    || isRostered !== rostered
+    || canManage !== manage
+    || canApprove !== approve
+    || badge !== color;
   return (
     <>
       <td><input type="checkbox" checked={isRostered} onChange={(event) => setRostered(event.target.checked)} /></td>
@@ -215,16 +239,17 @@ function SettingCells({ personId, brand, rostered, manage, approve, color, paste
         </div>
         <input type="color" value={badge} onChange={(event) => setBadge(event.target.value)} />
       </td>
-      <td><button type="button" disabled={disabled} className="text-xs text-[var(--fnb-brand)]" onClick={() => {
+      <td><button type="button" disabled={disabled || saving} className={isDirty ? "rounded-lg bg-[var(--fnb-brand)] px-2.5 py-1 text-xs font-semibold text-white" : "text-xs text-[var(--fnb-brand)]"} onClick={() => {
+        setSaving(true);
         void updateWfmEmployeeSettingAction({ brand, employeeId: personId, isRostered, canManageSchedule: canManage, canApproveRequests: canApprove, badgeColorHex: badge, weeklyAvailability, availabilityNote, doubleShiftHourlyRate }).then((saved) => {
           if (!saved.ok) toast.error(saved.error);
           else {
             if (saved.warning) toast.message(saved.warning);
-            toast.success("บันทึกสิทธิ์แล้ว");
+            else toast.success("บันทึกวันหยุดและสิทธิ์ของ " + nickname + " แล้ว");
             onSaved();
           }
-        });
-      }}>บันทึก</button></td>
+        }).finally(() => setSaving(false));
+      }}>{isDirty ? "💾 บันทึก*" : "บันทึก"}</button></td>
     </>
   );
 }

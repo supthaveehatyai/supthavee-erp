@@ -1,0 +1,2174 @@
+
+========================================
+FILE: types/fnb-wfm.ts
+========================================
+   1 | import type { FnbBrandCode } from "@/types/fnb";
+   2 | 
+   3 | export type WfmEmploymentType = "FULL_TIME_MONTHLY" | "PART_TIME_HOURLY" | "DAILY_WAGE";
+   4 | 
+   5 | export type WfmDayAvailability = "ALL" | "OFF" | "MORNING_ONLY" | "AFTERNOON_ONLY";
+   6 | 
+   7 | export type WfmWeeklyAvailability = Record<"0" | "1" | "2" | "3" | "4" | "5" | "6", WfmDayAvailability>;
+   8 | 
+   9 | const WEEK_KEYS = ["0", "1", "2", "3", "4", "5", "6"] as const;
+  10 | const DAY_MODES = new Set<WfmDayAvailability>(["ALL", "OFF", "MORNING_ONLY", "AFTERNOON_ONLY"]);
+  11 | 
+  12 | export function normalizeWeeklyAvailability(raw: unknown): WfmWeeklyAvailability {
+  13 |   const source = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
+  14 |   const next = {} as WfmWeeklyAvailability;
+  15 |   for (const key of WEEK_KEYS) {
+  16 |     const mode = String(source[key] ?? "ALL").trim().toUpperCase() as WfmDayAvailability;
+  17 |     next[key] = DAY_MODES.has(mode) ? mode : "ALL";
+  18 |   }
+  19 |   return next;
+  20 | }
+  21 | 
+  22 | export type WfmRosterEmployee = {
+  23 |   id: string;
+  24 |   username: string;
+  25 |   nickname: string;
+  26 |   full_name: string;
+  27 |   employment_type: WfmEmploymentType | string;
+  28 |   status: string;
+  29 |   branch_codes: string[];
+  30 |   primary_branch_code: string;
+  31 |   user_id: string | null;
+  32 |   is_rostered: boolean;
+  33 |   can_manage_schedule: boolean;
+  34 |   can_approve_requests: boolean;
+  35 |   badge_color_hex: string | null;
+  36 |   comp_off_balance: number;
+  37 |   line_user_id: string | null;
+  38 |   pastel_code: string | null;
+  39 |   pastel_bg_hex: string;
+  40 |   pastel_text_hex: string;
+  41 |   pastel_border_hex: string;
+  42 |   holds_active_color: boolean;
+  43 |   scheduled_last_work_date: string | null;
+  44 |   weekly_availability: WfmWeeklyAvailability;
+  45 |   availability_note: string;
+  46 |   double_shift_hourly_rate: number | null;
+  47 | };
+  48 | 
+  49 | export type WfmBrandPolicy = {
+  50 |   brand_code: string;
+  51 |   brand_display_name: string;
+  52 |   payroll_cutoff_day: number;
+  53 |   weekly_rest_days: number;
+  54 |   min_rest_hours_warning: number;
+  55 |   late_grace_minutes: number;
+  56 |   promo_alert_days_before: number;
+  57 |   pre_month_alert_days: number;
+  58 |   max_concurrent_off_per_branch: number;
+  59 |   default_shift_cover_pay_mode: string;
+  60 |   line_notify_target_id: string | null;
+  61 |   line_notify_target_label: string | null;
+  62 | };
+  63 | 
+  64 | export type WfmShiftTemplate = {
+  65 |   id: string;
+  66 |   branch_code: string;
+  67 |   shift_code: string;
+  68 |   shift_name_th: string;
+  69 |   start_time: string;
+  70 |   end_time: string;
+  71 |   break_minutes: number;
+  72 |   normal_slot_count: number;
+  73 |   max_promo_slot_count: number;
+  74 |   is_special_only: boolean;
+  75 |   badge_color: string | null;
+  76 |   sort_order: number;
+  77 |   is_active: boolean;
+  78 | };
+  79 | 
+  80 | export type WfmBrandHoliday = {
+  81 |   id: string;
+  82 |   brand_code: string;
+  83 |   holiday_date: string;
+  84 |   holiday_name_th: string;
+  85 |   compensation_policy: string;
+  86 |   ft_extra_pay_multiplier: number;
+  87 |   pt_pay_multiplier: number;
+  88 |   pt_flat_bonus_thb: number;
+  89 |   is_active: boolean;
+  90 |   notes: string;
+  91 | };
+  92 | 
+  93 | export type WfmMarketingCampaign = {
+  94 |   id: string;
+  95 |   brand_code: string;
+  96 |   branch_codes: string[];
+  97 |   campaign_title: string;
+  98 |   campaign_type: string;
+  99 |   start_date: string;
+ 100 |   end_date: string;
+ 101 |   banner_color: string;
+ 102 |   staff_prep_note: string;
+ 103 |   alert_days_before: number;
+ 104 |   requires_extra_staff: boolean;
+ 105 |   poster_image_url: string | null;
+ 106 |   poster_storage_path: string | null;
+ 107 |   customer_line_message: string;
+ 108 |   line_channel_code: string;
+ 109 |   line_broadcast_status: string;
+ 110 |   line_broadcast_sent_at: string | null;
+ 111 |   is_active: boolean;
+ 112 | };
+ 113 | 
+ 114 | export type WfmMonthlyRoster = {
+ 115 |   id: string;
+ 116 |   brand_code: string;
+ 117 |   branch_code: string;
+ 118 |   roster_year: number;
+ 119 |   roster_month: number;
+ 120 |   status: string;
+ 121 |   extra_slots_enabled_dates: string[];
+ 122 |   approval_note: string;
+ 123 |   approved_at: string | null;
+ 124 | };
+ 125 | 
+ 126 | export type WfmRosterAssignment = {
+ 127 |   id: string;
+ 128 |   roster_id: string;
+ 129 |   branch_code: string;
+ 130 |   work_date: string;
+ 131 |   shift_code: string;
+ 132 |   slot_no: number;
+ 133 |   start_time: string;
+ 134 |   end_time: string;
+ 135 |   break_minutes: number;
+ 136 |   shift_weight: number;
+ 137 |   planned_employee_id: string | null;
+ 138 |   vacated_from_employee_id: string | null;
+ 139 |   actual_employee_id: string | null;
+ 140 |   assignment_status: string;
+ 141 |   note: string;
+ 142 |   actual_check_in_at: string | null;
+ 143 | };
+ 144 | 
+ 145 | export type WfmShiftRequest = {
+ 146 |   id: string;
+ 147 |   request_no: string;
+ 148 |   brand_code: string;
+ 149 |   branch_code: string;
+ 150 |   request_type: string;
+ 151 |   requester_employee_id: string;
+ 152 |   source_assignment_id: string | null;
+ 153 |   target_date: string;
+ 154 |   target_end_date: string | null;
+ 155 |   source_shift_code: string | null;
+ 156 |   swap_with_employee_id: string | null;
+ 157 |   swap_target_assignment_id: string | null;
+ 158 |   leave_days_count: number;
+ 159 |   reason: string;
+ 160 |   status: string;
+ 161 |   reviewed_by_name: string;
+ 162 |   review_note: string;
+ 163 |   reviewed_at: string | null;
+ 164 |   cover_pay_mode: string;
+ 165 |   cover_deduction_mode: string;
+ 166 |   origin_source: string;
+ 167 |   partner_acknowledged_at: string | null;
+ 168 |   actual_check_in_at: string | null;
+ 169 | };
+ 170 | 
+ 171 | export type WfmLineGroup = {
+ 172 |   group_id: string;
+ 173 |   group_name: string;
+ 174 | };
+ 175 | 
+ 176 | export type WfmBranchOption = {
+ 177 |   code: string;
+ 178 |   name: string;
+ 179 | };
+ 180 | 
+ 181 | export type WfmLeaveTotals = {
+ 182 |   sick: number;
+ 183 |   personal: number;
+ 184 |   vacation: number;
+ 185 |   comp_off: number;
+ 186 |   absence: number;
+ 187 | };
+ 188 | 
+ 189 | export type WfmEmployeeMonthSummary = {
+ 190 |   employee_id: string;
+ 191 |   shifts_by_branch: Record<string, number>;
+ 192 |   normal_shifts: number;
+ 193 |   extra_shifts_over_weekly_rest: number;
+ 194 |   holiday_shifts: number;
+ 195 |   net_hours: number;
+ 196 |   double_shift_hours: number;
+ 197 |   shift_count: number;
+ 198 |   leave_days: WfmLeaveTotals;
+ 199 |   warnings: string[];
+ 200 | };
+ 201 | 
+ 202 | export type WfmAttendanceCheckin = {
+ 203 |   branch_code: string;
+ 204 |   work_date: string;
+ 205 |   shift_slot: string;
+ 206 |   employee_id: string;
+ 207 |   staff_name: string;
+ 208 |   checked_in_at: string | null;
+ 209 |   match_status: string;
+ 210 |   replaced_employee_id: string | null;
+ 211 |   deviation_type: string;
+ 212 |   linked_request_id: string | null;
+ 213 |   deviation_reason: string;
+ 214 |   approval_status: string;
+ 215 | };
+ 216 | 
+ 217 | export type WfmScheduleWorkspace = {
+ 218 |   brand: FnbBrandCode;
+ 219 |   year: number;
+ 220 |   month: number;
+ 221 |   branchCode: string;
+ 222 |   branches: WfmBranchOption[];
+ 223 |   employees: WfmRosterEmployee[];
+ 224 |   templates: WfmShiftTemplate[];
+ 225 |   holidays: WfmBrandHoliday[];
+ 226 |   campaigns: WfmMarketingCampaign[];
+ 227 |   rosters: WfmMonthlyRoster[];
+ 228 |   assignments: WfmRosterAssignment[];
+ 229 |   checkins: WfmAttendanceCheckin[];
+ 230 |   requests: WfmShiftRequest[];
+ 231 |   lineGroups: WfmLineGroup[];
+ 232 |   policy: WfmBrandPolicy | null;
+ 233 |   advanceRequests: WfmAdvanceRequest[];
+ 234 |   palette: WfmPastelSwatch[];
+ 235 |   rosterAlert: WfmRosterAlert | null;
+ 236 |   actorEmployeeId: string | null;
+ 237 |   canManage: boolean;
+ 238 |   canApprove: boolean;
+ 239 |   isSuperAdmin: boolean;
+ 240 |   pendingCount: number;
+ 241 | };
+ 242 | 
+ 243 | export type WfmMyScheduleWorkspace = {
+ 244 |   brand: FnbBrandCode;
+ 245 |   year: number;
+ 246 |   month: number;
+ 247 |   employee: WfmRosterEmployee | null;
+ 248 |   coworkers: WfmRosterEmployee[];
+ 249 |   templates: WfmShiftTemplate[];
+ 250 |   assignments: WfmRosterAssignment[];
+ 251 |   requests: WfmShiftRequest[];
+ 252 |   advanceRequests: WfmAdvanceRequest[];
+ 253 |   monthLabel: string;
+ 254 |   branches: WfmBranchOption[];
+ 255 |   allowedBranchCodes: string[];
+ 256 |   rosters: WfmMonthlyRoster[];
+ 257 |   partnerAcks: WfmShiftRequest[];
+ 258 | };
+ 259 | 
+ 260 | export type FnbCheckinSeat = {
+ 261 |   employeeId: string;
+ 262 |   nickname: string;
+ 263 |   assignmentId: string;
+ 264 |   branchCode: string;
+ 265 |   shiftSlot: "SHIFT_1" | "SHIFT_2";
+ 266 |   alreadyCheckedIn?: boolean;
+ 267 | };
+ 268 | 
+ 269 | export type FnbDailyCheckinContext = {
+ 270 |   plannedBranchCode: string;
+ 271 |   plannedShiftSlot: "SHIFT_1" | "SHIFT_2" | "";
+ 272 |   plannedStart: string;
+ 273 |   plannedEnd: string;
+ 274 |   plannedLabel: string;
+ 275 |   seats: FnbCheckinSeat[];
+ 276 |   alreadyInOtherSlot?: boolean;
+ 277 |   extraAuthorizedBranches?: string[];
+ 278 | };
+ 279 | 
+ 280 | export type FnbRosterDeviationCard = {
+ 281 |   id: string;
+ 282 |   requestNo: string;
+ 283 |   branchCode: string;
+ 284 |   targetDate: string;
+ 285 |   shiftCode: string;
+ 286 |   requestType: string;
+ 287 |   status: string;
+ 288 |   plannedName: string;
+ 289 |   actualName: string;
+ 290 |   checkInLabel: string;
+ 291 | };
+ 292 | 
+ 293 | export type WfmPastelSwatch = {
+ 294 |   pastel_code: string;
+ 295 |   pastel_name_th: string;
+ 296 |   bg_hex: string;
+ 297 |   text_hex: string;
+ 298 |   border_hex: string;
+ 299 |   sort_order: number;
+ 300 | };
+ 301 | 
+ 302 | export type WfmAdvanceRequest = {
+ 303 |   id: string;
+ 304 |   request_no: string;
+ 305 |   brand_code: string;
+ 306 |   primary_branch_code: string;
+ 307 |   employee_id: string;
+ 308 |   advance_type: string;
+ 309 |   leave_subtype: string;
+ 310 |   start_date: string;
+ 311 |   end_date: string;
+ 312 |   unavailable_scope: string;
+ 313 |   days_count: number;
+ 314 |   reason: string;
+ 315 |   status: string;
+ 316 |   reviewed_by_name: string;
+ 317 |   review_note: string;
+ 318 | };
+ 319 | 
+ 320 | export type WfmRosterGap = {
+ 321 |   branch_code: string;
+ 322 |   empty_slots: number;
+ 323 |   total_slots: number;
+ 324 | };
+ 325 | 
+ 326 | export type WfmRosterAlert = {
+ 327 |   year: number;
+ 328 |   month: number;
+ 329 |   visible: boolean;
+ 330 |   gaps: WfmRosterGap[];
+ 331 |   pending_advance: number;
+ 332 | };
+ 333 | 
+ 334 | export type WfmPromoAlert = {
+ 335 |   id: string;
+ 336 |   campaign_title: string;
+ 337 |   start_date: string;
+ 338 |   end_date: string;
+ 339 |   banner_color: string;
+ 340 |   staff_prep_note: string;
+ 341 |   poster_image_url: string | null;
+ 342 |   branch_codes: string[];
+ 343 | };
+ 344 | 
+ 345 | export type WfmLineQuota = {
+ 346 |   limited: boolean;
+ 347 |   quota: number | null;
+ 348 |   used: number | null;
+ 349 |   remaining: number | null;
+ 350 |   error: string | null;
+ 351 | };
+ 352 | 
+ 353 | export const WFM_REQUEST_TYPES = [
+ 354 |   { code: "SHIFT_SWAP", label: "แลกกะกัน 2 ทาง", needsPartner: true, isLeave: false },
+ 355 |   { code: "SHIFT_COVER", label: "ให้เพื่อนขึ้นกะแทน 1 ทาง", needsPartner: true, isLeave: false },
+ 356 |   { code: "DAY_OFF_SWAP", label: "สลับวันหยุด", needsPartner: true, isLeave: false },
+ 357 |   { code: "SICK_LEAVE", label: "ลาป่วย", needsPartner: false, isLeave: true },
+ 358 |   { code: "PERSONAL_LEAVE", label: "ลากิจ", needsPartner: false, isLeave: true },
+ 359 |   { code: "VACATION_LEAVE", label: "ลาพักร้อน", needsPartner: false, isLeave: true },
+ 360 |   { code: "COMP_OFF_LEAVE", label: "หยุดชดเชย", needsPartner: false, isLeave: true },
+ 361 |   { code: "ABSENCE", label: "ขาดงาน", needsPartner: false, isLeave: true },
+ 362 | ] as const;
+ 363 | 
+ 364 | export function wfmRequestLabel(code: string): string {
+ 365 |   return WFM_REQUEST_TYPES.find((item) => item.code === code)?.label ?? code;
+ 366 | }
+ 367 | 
+ 368 | export function wfmEmploymentLabel(type: string): string {
+ 369 |   if (type === "PART_TIME_HOURLY") return "PT ชม.";
+ 370 |   if (type === "DAILY_WAGE") return "รายวัน";
+ 371 |   return "ประจำ";
+ 372 | }
+ 373 | 
+ 374 | export const WFM_ADVANCE_TYPES = [
+ 375 |   { code: "PREFERRED_WEEKLY_OFF", label: "ขอล็อกวันหยุดประจำสัปดาห์ล่วงหน้า" },
+ 376 |   { code: "ADVANCE_LEAVE", label: "ขอใช้สิทธิ์ลาล่วงหน้า" },
+ 377 |   { code: "PT_UNAVAILABLE", label: "พาร์ทไทม์แจ้งติดเรียน/ติดสอบ" },
+ 378 | ] as const;
+ 379 | 
+ 380 | export const WFM_LEAVE_SUBTYPES = [
+ 381 |   { code: "PERSONAL", label: "ลากิจ" },
+ 382 |   { code: "VACATION", label: "พักร้อน" },
+ 383 |   { code: "COMP_OFF", label: "ใช้วันหยุดชดเชย" },
+ 384 |   { code: "MEDICAL", label: "นัดพบแพทย์" },
+ 385 |   { code: "UNPAID", label: "ลาไม่รับค่าจ้าง" },
+ 386 | ] as const;
+ 387 | 
+ 388 | export const WFM_UNAVAILABLE_SCOPES = [
+ 389 |   { code: "ALL_DAY", label: "ทั้งวัน" },
+ 390 |   { code: "MORNING", label: "เฉพาะกะเช้า" },
+ 391 |   { code: "AFTERNOON", label: "เฉพาะกะบ่าย" },
+ 392 | ] as const;
+ 393 | 
+ 394 | export function wfmAdvanceLabel(code: string): string {
+ 395 |   return WFM_ADVANCE_TYPES.find((item) => item.code === code)?.label ?? code;
+ 396 | }
+ 397 | 
+ 398 | export function wfmLeaveSubtypeLabel(code: string): string {
+ 399 |   return WFM_LEAVE_SUBTYPES.find((item) => item.code === code)?.label ?? "";
+ 400 | }
+ 401 | 
+ 402 | export function wfmChannelCode(brand: FnbBrandCode): string {
+ 403 |   return brand === "CHATORN" ? "FNB_CHATORN" : "FNB_LUCKY_CUP";
+ 404 | }
+ 405 | 
+
+========================================
+FILE: components/fnb/schedule/settings-board.tsx
+========================================
+   1 | "use client";
+   2 | 
+   3 | import Link from "next/link";
+   4 | import { useState, useTransition } from "react";
+   5 | import { useRouter } from "next/navigation";
+   6 | import { toast } from "sonner";
+   7 | import { assignEmployeePastelAction, sendWfmPolicyTestLineAction, updateWfmBrandPolicyAction, updateWfmEmployeeSettingAction, upsertWfmShiftTemplateAction } from "@/app/actions/fnb/schedule-actions";
+   8 | import { wfmEmploymentLabel, type WfmDayAvailability, type WfmScheduleWorkspace, type WfmShiftTemplate, type WfmWeeklyAvailability } from "@/types/fnb-wfm";
+   9 | 
+  10 | const WEEK_KEYS: { key: keyof WfmWeeklyAvailability; label: string }[] = [
+  11 |   { key: "1", label: "จ" },
+  12 |   { key: "2", label: "อ" },
+  13 |   { key: "3", label: "พ" },
+  14 |   { key: "4", label: "พฤ" },
+  15 |   { key: "5", label: "ศ" },
+  16 |   { key: "6", label: "ส" },
+  17 |   { key: "0", label: "อา" },
+  18 | ];
+  19 | const NEXT_MODE: Record<WfmDayAvailability, WfmDayAvailability> = { ALL: "OFF", OFF: "MORNING_ONLY", MORNING_ONLY: "AFTERNOON_ONLY", AFTERNOON_ONLY: "ALL" };
+  20 | const MODE_MARK: Record<WfmDayAvailability, string> = { ALL: "🟢", OFF: "🔴", MORNING_ONLY: "☀️", AFTERNOON_ONLY: "🌤️" };
+  21 | 
+  22 | const field = "mt-1 w-full rounded-lg border px-3 py-2 text-sm";
+  23 | 
+  24 | export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
+  25 |   const router = useRouter();
+  26 |   const [busy, start] = useTransition();
+  27 |   const [branch, setBranch] = useState(payload.branchCode);
+  28 |   const templates = payload.templates.filter((item) => item.branch_code === branch);
+  29 |   return (
+  30 |     <div className="space-y-4">
+  31 |       <section className="rounded-2xl border bg-white p-4">
+  32 |         <h3 className="font-semibold">กลุ่ม LINE แจ้งคำขอสลับกะ</h3>
+  33 |         <form className="mt-3 grid gap-3 md:grid-cols-2" onSubmit={(event) => {
+  34 |           event.preventDefault();
+  35 |           const body = new FormData(event.currentTarget);
+  36 |           const groupId = String(body.get("line_group") || "");
+  37 |           const group = payload.lineGroups.find((item) => item.group_id === groupId);
+  38 |           start(async () => {
+  39 |             const saved = await updateWfmBrandPolicyAction({
+  40 |               brand: payload.brand,
+  41 |               weeklyRestDays: Number(body.get("weekly_rest_days") || 1),
+  42 |               minRestHoursWarning: Number(body.get("min_rest_hours_warning") || 9),
+  43 |               promoAlertDaysBefore: Number(body.get("promo_alert_days_before") || 3),
+  44 |               lineNotifyTargetId: groupId || null,
+  45 |               lineNotifyTargetLabel: group?.group_name || null,
+  46 |               preMonthAlertDays: Number(body.get("pre_month_alert_days") || 7),
+  47 |               maxConcurrentOff: Number(body.get("max_concurrent_off_per_branch") || 2),
+  48 |               defaultShiftCoverPayMode: String(body.get("default_shift_cover_pay_mode") || "DEDUCT_PRO_RATA"),
+  49 |             });
+  50 |             if (!saved.ok) toast.error(saved.error);
+  51 |             else {
+  52 |               toast.success("บันทึกนโยบายกะแล้ว");
+  53 |               router.refresh();
+  54 |             }
+  55 |           });
+  56 |         }}>
+  57 |           <label className="text-sm">วันหยุดประจำสัปดาห์ของพนักงานประจำ<input type="number" min={0} max={6} name="weekly_rest_days" defaultValue={payload.policy?.weekly_rest_days ?? 1} className={field} /></label>
+  58 |           <label className="text-sm">เกณฑ์พักข้ามวัน (ชั่วโมง)<input type="number" step="0.5" name="min_rest_hours_warning" defaultValue={payload.policy?.min_rest_hours_warning ?? 9} className={field} /></label>
+  59 |           <label className="text-sm">เตือนโปรโมชั่นล่วงหน้า (วัน)<input type="number" name="promo_alert_days_before" defaultValue={payload.policy?.promo_alert_days_before ?? 3} className={field} /></label>
+  60 |           <label className="text-sm">เตือนตารางเดือนใหม่ล่วงหน้า (วัน)<input type="number" name="pre_month_alert_days" defaultValue={payload.policy?.pre_month_alert_days ?? 7} className={field} /></label>
+  61 |           <label className="text-sm">เพดานคนขอหยุดพร้อมกันต่อสาขา<input type="number" name="max_concurrent_off_per_branch" defaultValue={payload.policy?.max_concurrent_off_per_branch ?? 2} className={field} /></label>
+  62 |           <label className="text-sm">ค่าเริ่มต้นเมื่อประจำให้เพื่อนแทนกะ
+  63 |             <select name="default_shift_cover_pay_mode" className={field} defaultValue={payload.policy?.default_shift_cover_pay_mode || "DEDUCT_PRO_RATA"}>
+  64 |               <option value="DEDUCT_PRO_RATA">💸 หักตามสัดส่วนกะที่หยุด (นำงบไปจ่ายคนมาแทน)</option>
+  65 |               <option value="USE_LEAVE_QUOTA">🎟️ ใช้สิทธิ์วันลา/วันหยุดสะสม (ไม่หักเงิน)</option>
+  66 |               <option value="WAIVE_DEDUCTION">🛡️ ผู้บริหารอนุโลมพิเศษ (ไม่หักเงิน)</option>
+  67 |             </select>
+  68 |           </label>
+  69 |           <label className="text-sm">กลุ่ม LINE
+  70 |             <select name="line_group" className={field} defaultValue={payload.policy?.line_notify_target_id ?? ""}>
+  71 |               <option value="">ยังไม่ผูก</option>
+  72 |               {payload.lineGroups.map((item) => <option key={item.group_id} value={item.group_id}>{item.group_name}</option>)}
+  73 |             </select>
+  74 |           </label>
+  75 |           <div className="flex gap-2 md:col-span-2">
+  76 |             <button disabled={busy || !payload.canManage} className="rounded-xl bg-[var(--fnb-brand)] px-4 py-2 text-sm font-semibold text-white" type="submit">บันทึก</button>
+  77 |             <button type="button" className="rounded-xl border px-4 py-2 text-sm" onClick={() => start(async () => {
+  78 |               const saved = await sendWfmPolicyTestLineAction(payload.brand);
+  79 |               if (!saved.ok) toast.error(saved.error);
+  80 |               else toast.success("ส่งข้อความทดสอบเข้ากลุ่มแล้ว");
+  81 |             })}>ทดสอบ LINE</button>
+  82 |           </div>
+  83 |         </form>
+  84 |       </section>
+  85 |       <section className="rounded-2xl border bg-white p-4">
+  86 |         <div className="flex flex-wrap gap-2">
+  87 |           {payload.branches.map((item) => <button key={item.code} type="button" className={`rounded-full px-3 py-1 text-sm ${item.code === branch ? "bg-[var(--fnb-brand)] text-white" : "bg-slate-100"}`} onClick={() => setBranch(item.code)}>{item.code}</button>)}
+  88 |         </div>
+  89 |         <div className="mt-3 space-y-3">
+  90 |           {templates.map((item) => <TemplateRow key={item.id} item={item} brand={payload.brand} disabled={!payload.canManage || busy} onSaved={() => router.refresh()} />)}
+  91 |         </div>
+  92 |       </section>
+  93 |       <section className="rounded-2xl border bg-white p-4">
+  94 |         <div className="flex flex-wrap items-center justify-between gap-2">
+  95 |           <h3 className="font-semibold">สิทธิ์จากทะเบียนพนักงาน</h3>
+  96 |           <Link href={`/fnb/people?brand=${payload.brand}`} className="rounded-full bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white">ไปเพิ่มพนักงานที่ /fnb/people</Link>
+  97 |         </div>
+  98 |         <div className="mt-3 overflow-x-auto">
+  99 |           <table className="w-full min-w-[640px] text-left text-sm">
+ 100 |             <thead className="text-xs text-slate-500"><tr><th className="px-2 py-2">พนักงาน</th><th>ลงกะหน้าร้าน</th><th>จัดตาราง</th><th>อนุมัติคำขอ</th><th>สีป้าย</th><th></th></tr></thead>
+ 101 |             <tbody>
+ 102 |               {payload.employees.map((person) => (
+ 103 |                 <EmployeeSettingRow key={`${person.id}-${person.is_rostered}-${person.can_manage_schedule}-${person.can_approve_requests}-${person.pastel_code}-${person.availability_note}-${person.double_shift_hourly_rate ?? ""}`} person={person} payload={payload} onSaved={() => router.refresh()} />
+ 104 |               ))}
+ 105 |             </tbody>
+ 106 |           </table>
+ 107 |         </div>
+ 108 |       </section>
+ 109 |     </div>
+ 110 |   );
+ 111 | }
+ 112 | 
+ 113 | function TemplateRow({ item, brand, disabled, onSaved }: { item: WfmShiftTemplate; brand: string; disabled: boolean; onSaved: () => void }) {
+ 114 |   return (
+ 115 |     <form className="grid gap-2 rounded-xl bg-slate-50 p-3 md:grid-cols-6" onSubmit={(event) => {
+ 116 |       event.preventDefault();
+ 117 |       const body = new FormData(event.currentTarget);
+ 118 |       void upsertWfmShiftTemplateAction({
+ 119 |         brand,
+ 120 |         id: item.id,
+ 121 |         branchCode: item.branch_code,
+ 122 |         shiftCode: item.shift_code,
+ 123 |         shiftNameTh: String(body.get("shift_name_th") || item.shift_name_th),
+ 124 |         startTime: String(body.get("start_time") || item.start_time),
+ 125 |         endTime: String(body.get("end_time") || item.end_time),
+ 126 |         breakMinutes: Number(body.get("break_minutes") || 0),
+ 127 |         normalSlotCount: Number(body.get("normal_slot_count") || 0),
+ 128 |         maxPromoSlotCount: Number(body.get("max_promo_slot_count") || 0),
+ 129 |         isSpecialOnly: body.get("is_special_only") === "true",
+ 130 |         isActive: body.get("is_active") === "true",
+ 131 |       }).then((saved) => {
+ 132 |         if (!saved.ok) toast.error(saved.error);
+ 133 |         else {
+ 134 |           toast.success("บันทึกเวลากะแล้ว");
+ 135 |           onSaved();
+ 136 |         }
+ 137 |       });
+ 138 |     }}>
+ 139 |       <input name="shift_name_th" defaultValue={item.shift_name_th} className="rounded border px-2 py-1 text-sm" />
+ 140 |       <input name="start_time" type="time" defaultValue={item.start_time.slice(0, 5)} className="rounded border px-2 py-1 text-sm" />
+ 141 |       <input name="end_time" type="time" defaultValue={item.end_time.slice(0, 5)} className="rounded border px-2 py-1 text-sm" />
+ 142 |       <input name="break_minutes" type="number" defaultValue={item.break_minutes} className="rounded border px-2 py-1 text-sm" />
+ 143 |       <input name="normal_slot_count" type="number" defaultValue={item.normal_slot_count} className="rounded border px-2 py-1 text-sm" />
+ 144 |       <input name="max_promo_slot_count" type="number" defaultValue={item.max_promo_slot_count} className="rounded border px-2 py-1 text-sm" />
+ 145 |       <label className="text-xs"><input type="checkbox" name="is_special_only" value="true" defaultChecked={item.is_special_only} /> เฉพาะวันเสริม</label>
+ 146 |       <label className="text-xs"><input type="checkbox" name="is_active" value="true" defaultChecked={item.is_active} /> ใช้งาน</label>
+ 147 |       <button disabled={disabled} className="rounded bg-slate-900 px-3 py-1 text-xs text-white" type="submit">บันทึกกะ</button>
+ 148 |     </form>
+ 149 |   );
+ 150 | }
+ 151 | 
+ 152 | function EmployeeSettingRow({ person, payload, onSaved }: { person: WfmScheduleWorkspace["employees"][number]; payload: WfmScheduleWorkspace; onSaved: () => void }) {
+ 153 |   const [week, setWeek] = useState<WfmWeeklyAvailability>(person.weekly_availability);
+ 154 |   const [note, setNote] = useState(person.availability_note || "");
+ 155 |   const [rate, setRate] = useState(person.double_shift_hourly_rate && person.double_shift_hourly_rate > 0 ? String(person.double_shift_hourly_rate) : "");
+ 156 |   const showRate = payload.isSuperAdmin && person.employment_type === "FULL_TIME_MONTHLY";
+ 157 |   return (
+ 158 |     <tr className="border-t">
+ 159 |       <td className="px-2 py-2">
+ 160 |         {person.nickname} · {person.full_name}
+ 161 |         <div className="text-xs text-slate-500">{person.username} · {wfmEmploymentLabel(person.employment_type)}</div>
+ 162 |         <div className="mt-1 flex flex-wrap gap-1">
+ 163 |           {WEEK_KEYS.map((day) => {
+ 164 |             const mode = week[day.key];
+ 165 |             return <button key={day.key} type="button" title={mode} className="rounded border bg-white px-1 py-0.5 text-[10px] leading-none" onClick={() => setWeek((current) => ({ ...current, [day.key]: NEXT_MODE[current[day.key]] }))}>{MODE_MARK[mode]} {day.label}</button>;
+ 166 |           })}
+ 167 |         </div>
+ 168 |         <input className="mt-1 w-full rounded border px-1 py-1 text-xs" placeholder="หมายเหตุวันหยุด/ตารางเรียน" value={note} onChange={(event) => setNote(event.target.value)} />
+ 169 |         {showRate ? <label className="mt-1 block text-[10px] text-slate-500">เรทควบกะ (บ./ชม.)<input className="mt-0.5 w-full rounded border px-1 py-1 text-xs" inputMode="decimal" placeholder="0 = เงินเดือน÷30÷8" value={rate} onChange={(event) => setRate(event.target.value)} /></label> : null}
+ 170 |       </td>
+ 171 |       <SettingCells personId={person.id} brand={payload.brand} rostered={person.is_rostered} manage={person.can_manage_schedule} approve={person.can_approve_requests} color={person.badge_color_hex || "#DC2626"} pastelCode={person.pastel_code} palette={payload.palette} taken={new Set(payload.employees.filter((item) => item.id !== person.id && item.holds_active_color && item.pastel_code).map((item) => item.pastel_code || ""))} disabled={!payload.canManage} weeklyAvailability={week} availabilityNote={note} doubleShiftHourlyRate={showRate ? Number(rate) || 0 : undefined} onSaved={onSaved} />
+ 172 |     </tr>
+ 173 |   );
+ 174 | }
+ 175 | 
+ 176 | function SettingCells({ personId, brand, rostered, manage, approve, color, pastelCode, palette, taken, disabled, weeklyAvailability, availabilityNote, doubleShiftHourlyRate, onSaved }: {
+ 177 |   personId: string;
+ 178 |   brand: string;
+ 179 |   rostered: boolean;
+ 180 |   manage: boolean;
+ 181 |   approve: boolean;
+ 182 |   color: string;
+ 183 |   pastelCode: string | null;
+ 184 |   palette: WfmScheduleWorkspace["palette"];
+ 185 |   taken: Set<string>;
+ 186 |   disabled: boolean;
+ 187 |   weeklyAvailability: WfmWeeklyAvailability;
+ 188 |   availabilityNote: string;
+ 189 |   doubleShiftHourlyRate?: number;
+ 190 |   onSaved: () => void;
+ 191 | }) {
+ 192 |   const [isRostered, setRostered] = useState(rostered);
+ 193 |   const [canManage, setManage] = useState(manage);
+ 194 |   const [canApprove, setApprove] = useState(approve);
+ 195 |   const [badge, setBadge] = useState(color);
+ 196 |   return (
+ 197 |     <>
+ 198 |       <td><input type="checkbox" checked={isRostered} onChange={(event) => setRostered(event.target.checked)} /></td>
+ 199 |       <td><input type="checkbox" checked={canManage} onChange={(event) => setManage(event.target.checked)} /></td>
+ 200 |       <td><input type="checkbox" checked={canApprove} onChange={(event) => setApprove(event.target.checked)} /></td>
+ 201 |       <td>
+ 202 |         <div className="flex max-w-56 flex-wrap gap-1">
+ 203 |           {palette.map((swatch) => {
+ 204 |             const locked = taken.has(swatch.pastel_code);
+ 205 |             return <button key={swatch.pastel_code} type="button" title={locked ? `${swatch.pastel_name_th} ถูกใช้แล้ว` : swatch.pastel_name_th} disabled={disabled || locked} className={`h-5 w-5 rounded-full border ${pastelCode === swatch.pastel_code ? "ring-2 ring-slate-900" : ""} disabled:opacity-30`} style={{ background: swatch.bg_hex, borderColor: swatch.border_hex }} onClick={() => {
+ 206 |               void assignEmployeePastelAction({ brand, employeeId: personId, pastelCode: swatch.pastel_code }).then((saved) => {
+ 207 |                 if (!saved.ok) toast.error(saved.error);
+ 208 |                 else {
+ 209 |                   toast.success("เปลี่ยนสีพาสเทลแล้ว");
+ 210 |                   onSaved();
+ 211 |                 }
+ 212 |               });
+ 213 |             }} />;
+ 214 |           })}
+ 215 |         </div>
+ 216 |         <input type="color" value={badge} onChange={(event) => setBadge(event.target.value)} />
+ 217 |       </td>
+ 218 |       <td><button type="button" disabled={disabled} className="text-xs text-[var(--fnb-brand)]" onClick={() => {
+ 219 |         void updateWfmEmployeeSettingAction({ brand, employeeId: personId, isRostered, canManageSchedule: canManage, canApproveRequests: canApprove, badgeColorHex: badge, weeklyAvailability, availabilityNote, doubleShiftHourlyRate }).then((saved) => {
+ 220 |           if (!saved.ok) toast.error(saved.error);
+ 221 |           else {
+ 222 |             if (saved.warning) toast.message(saved.warning);
+ 223 |             toast.success("บันทึกสิทธิ์แล้ว");
+ 224 |             onSaved();
+ 225 |           }
+ 226 |         });
+ 227 |       }}>บันทึก</button></td>
+ 228 |     </>
+ 229 |   );
+ 230 | }
+ 231 | 
+
+========================================
+FILE: app/actions/fnb/schedule-actions.ts
+========================================
+   1 | "use server";
+   2 | 
+   3 | import { revalidatePath } from "next/cache";
+   4 | import { isRedirectError } from "next/dist/client/components/redirect-error";
+   5 | import { callFnbRpc } from "@/lib/fnb/rpc";
+   6 | import { addDays, countOpenRosterSlots, monthWindow } from "@/lib/fnb/wfm-calculator";
+   7 | import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
+   8 | import { schemaAdmin } from "@/lib/holding/schema-db";
+   9 | import { enforceDueResignations } from "@/lib/fnb/due-resignations";
+  10 | import { createClient } from "@/lib/supabase/server-admin";
+  11 | import { requireSessionUserId } from "@/lib/auth/current-user";
+  12 | import {
+  13 |   pushFnbRosterCard,
+  14 |   pushFnbWfmText,
+  15 |   readFnbLineQuota,
+  16 |   sendFnbCampaignFlex,
+  17 |   wfmDecisionNotice,
+  18 |   wfmRequestNotice,
+  19 | } from "@/lib/line/fnb-wfm-line";
+  20 | import type { FnbBrandCode } from "@/types/fnb";
+  21 | import type { UserAccessContext } from "@/types/holding";
+  22 | import {
+  23 |   normalizeWeeklyAvailability,
+  24 |   wfmChannelCode,
+  25 |   wfmRequestLabel,
+  26 |   type WfmAdvanceRequest,
+  27 |   type WfmBrandHoliday,
+  28 |   type WfmBrandPolicy,
+  29 |   type WfmLineGroup,
+  30 |   type WfmPastelSwatch,
+  31 |   type WfmRosterAlert,
+  32 |   type WfmLineQuota,
+  33 |   type WfmMarketingCampaign,
+  34 |   type WfmMonthlyRoster,
+  35 |   type FnbRosterDeviationCard,
+  36 |   type WfmMyScheduleWorkspace,
+  37 |   type WfmPromoAlert,
+  38 |   type WfmRosterAssignment,
+  39 |   type WfmRosterEmployee,
+  40 |   type WfmAttendanceCheckin,
+  41 |   type WfmScheduleWorkspace,
+  42 |   type WfmShiftRequest,
+  43 |   type WfmShiftTemplate,
+  44 |   type WfmWeeklyAvailability,
+  45 | } from "@/types/fnb-wfm";
+  46 | 
+  47 | type Ok = { ok: true; error?: undefined; warning?: string; requestNo?: string };
+  48 | type Err = { ok: false; error: string };
+  49 | 
+  50 | function text(value: unknown): string {
+  51 |   return String(value ?? "").trim();
+  52 | }
+  53 | 
+  54 | function num(value: unknown): number {
+  55 |   const parsed = Number(value ?? 0);
+  56 |   return Number.isFinite(parsed) ? parsed : 0;
+  57 | }
+  58 | 
+  59 | function rows(data: unknown): Record<string, unknown>[] {
+  60 |   return Array.isArray(data) ? data.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object") : [];
+  61 | }
+  62 | 
+  63 | function day(value: unknown): string {
+  64 |   return text(value).slice(0, 10);
+  65 | }
+  66 | 
+  67 | function clock(value: unknown): string {
+  68 |   return text(value).slice(0, 8);
+  69 | }
+  70 | 
+  71 | function asList(value: unknown): string[] {
+  72 |   return Array.isArray(value) ? value.map((item) => text(item)).filter(Boolean) : [];
+  73 | }
+  74 | 
+  75 | function brandOf(value: string): FnbBrandCode {
+  76 |   return value === "CHATORN" ? "CHATORN" : "LUCKY_CUP";
+  77 | }
+  78 | 
+  79 | function fail(error: unknown, fallback: string): Err {
+  80 |   if (isRedirectError(error)) throw error;
+  81 |   return { ok: false, error: error instanceof Error ? error.message : fallback };
+  82 | }
+  83 | 
+  84 | function rpcOk(data: unknown, error: { message?: string } | null, fallback: string): { ok: boolean; error: string | null; body: Record<string, unknown> } {
+  85 |   if (error) return { ok: false, error: error.message || fallback, body: {} };
+  86 |   const body = Array.isArray(data)
+  87 |     ? (data[0] && typeof data[0] === "object" ? data[0] as Record<string, unknown> : {})
+  88 |     : (data && typeof data === "object" ? data as Record<string, unknown> : {});
+  89 |   if (body.ok === false) return { ok: false, error: text(body.error) || fallback, body };
+  90 |   return { ok: true, error: null, body };
+  91 | }
+  92 | 
+  93 | function mapEmployee(row: Record<string, unknown>, setting: Record<string, unknown> | undefined, seeRate: boolean): WfmRosterEmployee {
+  94 |   const hourly = num(setting?.double_shift_hourly_rate);
+  95 |   return {
+  96 |     id: text(row.id),
+  97 |     username: text(row.username),
+  98 |     nickname: text(row.nickname),
+  99 |     full_name: text(row.full_name_th),
+ 100 |     employment_type: text(row.employment_type) || "FULL_TIME_MONTHLY",
+ 101 |     status: text(row.employment_status),
+ 102 |     branch_codes: asList(row.allowed_branch_codes),
+ 103 |     primary_branch_code: text(row.primary_branch_code),
+ 104 |     user_id: text(row.user_id) || null,
+ 105 |     is_rostered: setting ? setting.is_rostered !== false : true,
+ 106 |     can_manage_schedule: setting?.can_manage_schedule === true,
+ 107 |     can_approve_requests: setting?.can_approve_requests === true,
+ 108 |     badge_color_hex: text(setting?.badge_color_hex) || null,
+ 109 |     comp_off_balance: num(setting?.comp_off_balance),
+ 110 |     line_user_id: text(row.line_user_id) || null,
+ 111 |     pastel_code: text(setting?.pastel_code) || null,
+ 112 |     pastel_bg_hex: text(setting?.pastel_bg_hex) || "#E2E8F0",
+ 113 |     pastel_text_hex: text(setting?.pastel_text_hex) || "#0F172A",
+ 114 |     pastel_border_hex: text(setting?.pastel_border_hex) || "#CBD5E1",
+ 115 |     holds_active_color: Boolean(text(setting?.pastel_code)) && setting?.holds_active_color !== false,
+ 116 |     scheduled_last_work_date: text(row.scheduled_last_work_date) || null,
+ 117 |     weekly_availability: normalizeWeeklyAvailability(setting?.weekly_availability_json),
+ 118 |     availability_note: text(setting?.availability_note),
+ 119 |     double_shift_hourly_rate: seeRate && hourly > 0 ? Math.round(hourly * 100) / 100 : null,
+ 120 |   };
+ 121 | }
+ 122 | 
+ 123 | function mapTemplate(row: Record<string, unknown>): WfmShiftTemplate {
+ 124 |   return {
+ 125 |     id: text(row.id),
+ 126 |     branch_code: text(row.branch_code),
+ 127 |     shift_code: text(row.shift_code),
+ 128 |     shift_name_th: text(row.shift_name_th),
+ 129 |     start_time: clock(row.start_time),
+ 130 |     end_time: clock(row.end_time),
+ 131 |     break_minutes: num(row.break_minutes),
+ 132 |     normal_slot_count: num(row.normal_slot_count),
+ 133 |     max_promo_slot_count: num(row.max_promo_slot_count),
+ 134 |     is_special_only: row.is_special_only === true,
+ 135 |     badge_color: text(row.badge_color) || null,
+ 136 |     sort_order: num(row.sort_order),
+ 137 |     is_active: row.is_active !== false,
+ 138 |   };
+ 139 | }
+ 140 | 
+ 141 | function mapHoliday(row: Record<string, unknown>): WfmBrandHoliday {
+ 142 |   return {
+ 143 |     id: text(row.id),
+ 144 |     brand_code: text(row.brand_code),
+ 145 |     holiday_date: day(row.holiday_date),
+ 146 |     holiday_name_th: text(row.holiday_name_th),
+ 147 |     compensation_policy: text(row.compensation_policy) || "MULTIPLIER",
+ 148 |     ft_extra_pay_multiplier: num(row.ft_extra_pay_multiplier),
+ 149 |     pt_pay_multiplier: num(row.pt_pay_multiplier),
+ 150 |     pt_flat_bonus_thb: num(row.pt_flat_bonus_thb),
+ 151 |     is_active: row.is_active !== false,
+ 152 |     notes: text(row.notes),
+ 153 |   };
+ 154 | }
+ 155 | 
+ 156 | function mapCampaign(row: Record<string, unknown>): WfmMarketingCampaign {
+ 157 |   return {
+ 158 |     id: text(row.id),
+ 159 |     brand_code: text(row.brand_code),
+ 160 |     branch_codes: asList(row.branch_codes),
+ 161 |     campaign_title: text(row.campaign_title),
+ 162 |     campaign_type: text(row.campaign_type) || "PROMO",
+ 163 |     start_date: day(row.start_date),
+ 164 |     end_date: day(row.end_date),
+ 165 |     banner_color: text(row.banner_color) || "#F59E0B",
+ 166 |     staff_prep_note: text(row.staff_prep_note),
+ 167 |     alert_days_before: num(row.alert_days_before) || 3,
+ 168 |     requires_extra_staff: row.requires_extra_staff === true,
+ 169 |     poster_image_url: text(row.poster_image_url) || null,
+ 170 |     poster_storage_path: text(row.poster_storage_path) || null,
+ 171 |     customer_line_message: text(row.customer_line_message),
+ 172 |     line_channel_code: text(row.line_channel_code),
+ 173 |     line_broadcast_status: text(row.line_broadcast_status),
+ 174 |     line_broadcast_sent_at: text(row.line_broadcast_sent_at) || null,
+ 175 |     is_active: row.is_active !== false,
+ 176 |   };
+ 177 | }
+ 178 | 
+ 179 | function mapRoster(row: Record<string, unknown>): WfmMonthlyRoster {
+ 180 |   return {
+ 181 |     id: text(row.id),
+ 182 |     brand_code: text(row.brand_code),
+ 183 |     branch_code: text(row.branch_code),
+ 184 |     roster_year: num(row.roster_year),
+ 185 |     roster_month: num(row.roster_month),
+ 186 |     status: text(row.status) || "DRAFT",
+ 187 |     extra_slots_enabled_dates: asList(row.extra_slots_enabled_dates).map(day),
+ 188 |     approval_note: text(row.approval_note),
+ 189 |     approved_at: text(row.approved_at) || null,
+ 190 |   };
+ 191 | }
+ 192 | 
+ 193 | function mapCheckin(row: Record<string, unknown>): WfmAttendanceCheckin {
+ 194 |   return {
+ 195 |     branch_code: text(row.branch_code),
+ 196 |     work_date: day(row.work_date),
+ 197 |     shift_slot: text(row.shift_slot),
+ 198 |     employee_id: text(row.employee_id),
+ 199 |     staff_name: text(row.staff_name),
+ 200 |     checked_in_at: text(row.checked_in_at) || null,
+ 201 |     match_status: text(row.match_status),
+ 202 |     replaced_employee_id: text(row.replaced_employee_id) || null,
+ 203 |     deviation_type: text(row.deviation_type),
+ 204 |     linked_request_id: text(row.linked_request_id) || null,
+ 205 |     deviation_reason: text(row.deviation_reason),
+ 206 |     approval_status: text(row.approval_status),
+ 207 |   };
+ 208 | }
+ 209 | 
+ 210 | function mapAssignment(row: Record<string, unknown>): WfmRosterAssignment {
+ 211 |   return {
+ 212 |     id: text(row.id),
+ 213 |     roster_id: text(row.roster_id),
+ 214 |     branch_code: text(row.branch_code),
+ 215 |     work_date: day(row.work_date),
+ 216 |     shift_code: text(row.shift_code),
+ 217 |     slot_no: num(row.slot_no),
+ 218 |     start_time: clock(row.start_time),
+ 219 |     end_time: clock(row.end_time),
+ 220 |     break_minutes: num(row.break_minutes),
+ 221 |     shift_weight: num(row.shift_weight) || 1,
+ 222 |     planned_employee_id: text(row.planned_employee_id) || null,
+ 223 |     vacated_from_employee_id: text(row.vacated_from_employee_id) || null,
+ 224 |     actual_employee_id: text(row.actual_employee_id) || null,
+ 225 |     assignment_status: text(row.assignment_status) || "PLANNED",
+ 226 |     note: text(row.note),
+ 227 |     actual_check_in_at: text(row.actual_check_in_at) || null,
+ 228 |   };
+ 229 | }
+ 230 | 
+ 231 | function mapAdvance(row: Record<string, unknown>): WfmAdvanceRequest {
+ 232 |   return {
+ 233 |     id: text(row.id),
+ 234 |     request_no: text(row.request_no),
+ 235 |     brand_code: text(row.brand_code),
+ 236 |     primary_branch_code: text(row.primary_branch_code),
+ 237 |     employee_id: text(row.employee_id),
+ 238 |     advance_type: text(row.advance_type),
+ 239 |     leave_subtype: text(row.leave_subtype),
+ 240 |     start_date: day(row.start_date),
+ 241 |     end_date: day(row.end_date) || day(row.start_date),
+ 242 |     unavailable_scope: text(row.unavailable_scope) || "ALL_DAY",
+ 243 |     days_count: num(row.days_count),
+ 244 |     reason: text(row.reason),
+ 245 |     status: text(row.status) || "PENDING",
+ 246 |     reviewed_by_name: text(row.reviewed_by_name),
+ 247 |     review_note: text(row.review_note),
+ 248 |   };
+ 249 | }
+ 250 | 
+ 251 | function openAdvance(status: string): boolean {
+ 252 |   return !["APPROVED", "ACKNOWLEDGED", "REJECTED", "CANCELLED", "VOID"].includes(status.toUpperCase());
+ 253 | }
+ 254 | 
+ 255 | function advanceBlocksShift(row: WfmAdvanceRequest, workDate: string, startTime: string, shiftCode: string): boolean {
+ 256 |   if (workDate < row.start_date || workDate > (row.end_date || row.start_date)) return false;
+ 257 |   if (["REJECTED", "CANCELLED", "VOID"].includes(row.status.toUpperCase())) return false;
+ 258 |   const afternoon = shiftCode.toUpperCase().includes("AFTERNOON") || Number(startTime.slice(0, 2)) >= 11;
+ 259 |   const scope = row.unavailable_scope.toUpperCase();
+ 260 |   if (scope === "MORNING") return !afternoon;
+ 261 |   if (scope === "AFTERNOON") return afternoon;
+ 262 |   return true;
+ 263 | }
+ 264 | 
+ 265 | function mapRequest(row: Record<string, unknown>): WfmShiftRequest {
+ 266 |   return {
+ 267 |     id: text(row.id),
+ 268 |     request_no: text(row.request_no),
+ 269 |     brand_code: text(row.brand_code),
+ 270 |     branch_code: text(row.branch_code),
+ 271 |     request_type: text(row.request_type),
+ 272 |     requester_employee_id: text(row.requester_employee_id),
+ 273 |     source_assignment_id: text(row.source_assignment_id) || null,
+ 274 |     target_date: day(row.target_date),
+ 275 |     target_end_date: text(row.target_end_date) ? day(row.target_end_date) : null,
+ 276 |     source_shift_code: text(row.source_shift_code) || null,
+ 277 |     swap_with_employee_id: text(row.swap_with_employee_id) || null,
+ 278 |     swap_target_assignment_id: text(row.swap_target_assignment_id) || null,
+ 279 |     leave_days_count: num(row.leave_days_count),
+ 280 |     reason: text(row.reason),
+ 281 |     status: text(row.status),
+ 282 |     reviewed_by_name: text(row.reviewed_by_name),
+ 283 |     review_note: text(row.review_note),
+ 284 |     reviewed_at: text(row.reviewed_at) || null,
+ 285 |     cover_pay_mode: text(row.cover_pay_mode) || "DEDUCT_PRO_RATA",
+ 286 |     cover_deduction_mode: text(row.cover_deduction_mode) || text(row.cover_pay_mode) || "DEDUCT_PRO_RATA",
+ 287 |     origin_source: text(row.origin_source),
+ 288 |     partner_acknowledged_at: text(row.partner_acknowledged_at) || null,
+ 289 |     actual_check_in_at: text(row.actual_check_in_at) || null,
+ 290 |   };
+ 291 | }
+ 292 | 
+ 293 | function mapPolicy(row: Record<string, unknown> | null): WfmBrandPolicy | null {
+ 294 |   if (!row) return null;
+ 295 |   return {
+ 296 |     brand_code: text(row.brand_code),
+ 297 |     brand_display_name: text(row.brand_display_name),
+ 298 |     payroll_cutoff_day: num(row.payroll_cutoff_day),
+ 299 |     weekly_rest_days: num(row.weekly_rest_days) || 1,
+ 300 |     min_rest_hours_warning: num(row.min_rest_hours_warning) || 9,
+ 301 |     late_grace_minutes: num(row.late_grace_minutes),
+ 302 |     promo_alert_days_before: num(row.promo_alert_days_before) || 3,
+ 303 |     pre_month_alert_days: num(row.pre_month_alert_days) || 7,
+ 304 |     max_concurrent_off_per_branch: num(row.max_concurrent_off_per_branch) || 2,
+ 305 |     default_shift_cover_pay_mode: text(row.default_shift_cover_pay_mode) || "DEDUCT_PRO_RATA",
+ 306 |     line_notify_target_id: text(row.line_notify_target_id) || null,
+ 307 |     line_notify_target_label: text(row.line_notify_target_label) || null,
+ 308 |   };
+ 309 | }
+ 310 | 
+ 311 | async function gate(): Promise<UserAccessContext> {
+ 312 |   const session = await requireSessionUserId();
+ 313 |   if (!session.ok) throw new Error(session.error);
+ 314 |   return requireAnyFnbModule(["store_portal", "sop_shift_settings", "people_payroll"]);
+ 315 | }
+ 316 | 
+ 317 | function lockedBrand(ctx: UserAccessContext, requested: string): FnbBrandCode {
+ 318 |   if (!ctx.isSuperAdmin) return ctx.assignedBrandCode === "CHATORN" ? "CHATORN" : "LUCKY_CUP";
+ 319 |   return brandOf(requested);
+ 320 | }
+ 321 | 
+ 322 | async function loadPeople(brand: FnbBrandCode, seeRate = false): Promise<{ employees: WfmRosterEmployee[]; error: string | null }> {
+ 323 |   const listed = await schemaAdmin().schema("fnb").from("employees").select("id, emp_code, user_id, full_name_th, nickname, username, brand_code, primary_branch_code, allowed_branch_codes, employment_type, employment_status, line_user_id, scheduled_last_work_date").eq("brand_code", brand);
+ 324 |   const baseColumns = "employee_id, is_rostered, can_manage_schedule, can_approve_requests, badge_color_hex, comp_off_balance, sort_order, notes, pastel_code, pastel_bg_hex, pastel_text_hex, pastel_border_hex, holds_active_color";
+ 325 |   let settings = await schemaAdmin().schema("fnb").from("wfm_employee_settings").select(`${baseColumns}, weekly_availability_json, availability_note, double_shift_hourly_rate`);
+ 326 |   if (settings.error) settings = await schemaAdmin().schema("fnb").from("wfm_employee_settings").select(baseColumns);
+ 327 |   if (listed.error) return { employees: [], error: listed.error.message || "อ่านทะเบียนพนักงานไม่สำเร็จ" };
+ 328 |   const settingRows = rows(settings.data);
+ 329 |   const employees = rows(listed.data).filter((row) => text(row.employment_status) === "ACTIVE" || text(row.scheduled_last_work_date)).map((row) => mapEmployee(row, settingRows.find((item) => text(item.employee_id) === text(row.id)), seeRate));
+ 330 |   return { employees, error: settings.error?.message ?? null };
+ 331 | }
+ 332 | 
+ 333 | function actorFlags(ctx: UserAccessContext, employees: WfmRosterEmployee[]): { actorEmployeeId: string | null; canManage: boolean; canApprove: boolean } {
+ 334 |   const mine = employees.find((item) => item.user_id === ctx.userId) ?? null;
+ 335 |   return {
+ 336 |     actorEmployeeId: mine?.id ?? null,
+ 337 |     canManage: ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || mine?.can_manage_schedule === true || ctx.fnbModulePermissions.sop_shift_settings === true,
+ 338 |     canApprove: ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || mine?.can_approve_requests === true,
+ 339 |   };
+ 340 | }
+ 341 | 
+ 342 | async function requireManager(ctx: UserAccessContext, brand: FnbBrandCode): Promise<{ ok: true; employees: WfmRosterEmployee[] } | Err> {
+ 343 |   const loaded = await loadPeople(brand);
+ 344 |   if (loaded.error && loaded.employees.length === 0) return { ok: false, error: loaded.error };
+ 345 |   const flags = actorFlags(ctx, loaded.employees);
+ 346 |   if (!flags.canManage) return { ok: false, error: "บัญชีนี้จัดตารางกะไม่ได้" };
+ 347 |   return { ok: true, employees: loaded.employees };
+ 348 | }
+ 349 | 
+ 350 | function employeeLabel(employees: WfmRosterEmployee[], id: string | null): string {
+ 351 |   const row = employees.find((item) => item.id === id);
+ 352 |   if (!row) return "-";
+ 353 |   return `${row.nickname} · ${row.full_name}`;
+ 354 | }
+ 355 | 
+ 356 | function approveUrl(brand: FnbBrandCode): string {
+ 357 |   const host = text(process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL);
+ 358 |   const origin = host ? (host.startsWith("http") ? host : `https://${host}`) : "";
+ 359 |   const path = `/fnb/schedule?brand=${brand}&tab=requests`;
+ 360 |   return origin ? `${origin.replace(/\/$/, "")}${path}` : path;
+ 361 | }
+ 362 | 
+ 363 | function refresh() {
+ 364 |   revalidatePath("/fnb/schedule");
+ 365 |   revalidatePath("/liff/luckycup");
+ 366 |   revalidatePath("/liff/chatorn");
+ 367 | }
+ 368 | 
+ 369 | async function lineTarget(brand: FnbBrandCode): Promise<{ id: string; label: string }> {
+ 370 |   const listed = await schemaAdmin().schema("fnb").from("wfm_brand_policies").select("line_notify_target_id, line_notify_target_label").eq("brand_code", brand).maybeSingle();
+ 371 |   const row = listed.data && typeof listed.data === "object" ? listed.data as Record<string, unknown> : null;
+ 372 |   return { id: text(row?.line_notify_target_id), label: text(row?.line_notify_target_label) };
+ 373 | }
+ 374 | 
+ 375 | export async function getFnbScheduleWorkspaceAction(input: {
+ 376 |   brand: string;
+ 377 |   year: number;
+ 378 |   month: number;
+ 379 |   branchCode?: string;
+ 380 | }): Promise<{ data: WfmScheduleWorkspace | null; error: string | null }> {
+ 381 |   try {
+ 382 |     const ctx = await gate();
+ 383 |     await enforceDueResignations();
+ 384 |     const brand = lockedBrand(ctx, input.brand);
+ 385 |     const year = input.year;
+ 386 |     const month = input.month;
+ 387 |     const window = monthWindow(year, month);
+ 388 |     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+ 389 |     const [todayYear, todayMonth] = today.split("-").map(Number);
+ 390 |     const calendarNext = todayMonth === 12 ? { year: todayYear + 1, month: 1 } : { year: todayYear, month: todayMonth + 1 };
+ 391 |     const viewingFuture = year > todayYear || (year === todayYear && month > todayMonth);
+ 392 |     const alertYear = viewingFuture ? year : calendarNext.year;
+ 393 |     const alertMonth = viewingFuture ? month : calendarNext.month;
+ 394 |     const alertWindow = monthWindow(alertYear, alertMonth);
+ 395 |     const [people, branches, templates, holidays, campaigns, rosters, assignments, requests, policy, groups, advances, palette, alertAssignments, checkins] = await Promise.all([
+ 396 |       loadPeople(brand, ctx.isSuperAdmin || ctx.hrCanViewExecPrivatePay),
+ 397 |       schemaAdmin().schema("fnb").from("branches").select("branch_code, branch_name_th, brand_code, branch_status").eq("brand_code", brand).neq("branch_status", "INACTIVE").order("sort_order", { ascending: true }),
+ 398 |       schemaAdmin().schema("fnb").from("wfm_shift_templates").select("id, branch_code, shift_code, shift_name_th, start_time, end_time, break_minutes, normal_slot_count, max_promo_slot_count, is_special_only, badge_color, sort_order, is_active").eq("is_active", true).order("sort_order", { ascending: true }),
+ 399 |       schemaAdmin().schema("fnb").from("wfm_brand_holidays").select("id, brand_code, holiday_date, holiday_name_th, compensation_policy, ft_extra_pay_multiplier, pt_pay_multiplier, pt_flat_bonus_thb, is_active, notes").eq("brand_code", brand).order("holiday_date", { ascending: true }),
+ 400 |       schemaAdmin().schema("fnb").from("wfm_marketing_campaigns").select("id, brand_code, branch_codes, campaign_title, campaign_type, start_date, end_date, banner_color, staff_prep_note, alert_days_before, requires_extra_staff, poster_image_url, poster_storage_path, customer_line_message, line_channel_code, line_broadcast_status, line_broadcast_sent_at, is_active").eq("brand_code", brand).order("start_date", { ascending: true }),
+ 401 |       schemaAdmin().schema("fnb").from("wfm_monthly_rosters").select("id, brand_code, branch_code, roster_year, roster_month, status, extra_slots_enabled_dates, approval_note, approved_at").eq("brand_code", brand).eq("roster_year", year).eq("roster_month", month),
+ 402 |       schemaAdmin().schema("fnb").from("wfm_roster_assignments").select("id, roster_id, branch_code, work_date, shift_code, slot_no, start_time, end_time, break_minutes, shift_weight, planned_employee_id, vacated_from_employee_id, actual_employee_id, assignment_status, note, actual_check_in_at").gte("work_date", window.gridStart).lte("work_date", window.gridEnd),
+ 403 |       schemaAdmin().schema("fnb").from("wfm_shift_requests").select("id, request_no, brand_code, branch_code, request_type, requester_employee_id, source_assignment_id, target_date, target_end_date, source_shift_code, swap_with_employee_id, swap_target_assignment_id, leave_days_count, reason, status, reviewed_by_name, review_note, reviewed_at, cover_pay_mode, cover_deduction_mode, origin_source, partner_acknowledged_at, actual_check_in_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(300),
+ 404 |       schemaAdmin().schema("fnb").from("wfm_brand_policies").select("brand_code, brand_display_name, payroll_cutoff_day, weekly_rest_days, min_rest_hours_warning, late_grace_minutes, promo_alert_days_before, pre_month_alert_days, max_concurrent_off_per_branch, default_shift_cover_pay_mode, line_notify_target_id, line_notify_target_label").eq("brand_code", brand).maybeSingle(),
+ 405 |       (createClient() as unknown as {
+ 406 |         from: (table: "line_known_groups") => {
+ 407 |           select: (columns: string) => {
+ 408 |             order: (column: string, options?: { ascending?: boolean }) => {
+ 409 |               limit: (count: number) => Promise<{ data: unknown; error: { message?: string } | null }>;
+ 410 |             };
+ 411 |           };
+ 412 |         };
+ 413 |       }).from("line_known_groups").select("group_id, group_name").order("group_name", { ascending: true }).limit(80),
+ 414 |       schemaAdmin().schema("fnb").from("wfm_advance_requests").select("id, request_no, brand_code, primary_branch_code, employee_id, advance_type, leave_subtype, start_date, end_date, unavailable_scope, days_count, reason, status, reviewed_by_name, review_note").eq("brand_code", brand).order("created_at", { ascending: false }).limit(400),
+ 415 |       schemaAdmin().schema("fnb").from("wfm_pastel_palette").select("pastel_code, pastel_name_th, bg_hex, text_hex, border_hex, sort_order").order("sort_order", { ascending: true }),
+ 416 |       schemaAdmin().schema("fnb").from("wfm_roster_assignments").select("id, roster_id, branch_code, work_date, shift_code, slot_no, start_time, end_time, break_minutes, shift_weight, planned_employee_id, vacated_from_employee_id, actual_employee_id, assignment_status, note, actual_check_in_at").gte("work_date", alertWindow.monthStart).lte("work_date", alertWindow.monthEnd),
+ 417 |       schemaAdmin().schema("fnb").from("wfm_attendance_checkins").select("branch_code, work_date, shift_slot, employee_id, staff_name, checked_in_at, match_status, replaced_employee_id, deviation_type, linked_request_id, deviation_reason, approval_status").gte("work_date", window.gridStart).lte("work_date", window.gridEnd).limit(2000),
+ 418 |     ]);
+ 419 |     const firstError = people.error || branches.error?.message || templates.error?.message || holidays.error?.message || campaigns.error?.message || rosters.error?.message || assignments.error?.message || requests.error?.message || policy.error?.message;
+ 420 |     if (firstError && people.employees.length === 0 && rows(branches.data).length === 0) {
+ 421 |       return { data: null, error: firstError };
+ 422 |     }
+ 423 |     const allBranches = rows(branches.data).map((row) => ({ code: text(row.branch_code), name: text(row.branch_name_th) }));
+ 424 |     const flags = actorFlags(ctx, people.employees);
+ 425 |     const actor = people.employees.find((item) => item.id === flags.actorEmployeeId);
+ 426 |     const scoped = !ctx.isSuperAdmin && actor && actor.branch_codes.length > 0 ? allBranches.filter((item) => actor.branch_codes.includes(item.code)) : allBranches;
+ 427 |     const branchRows = scoped.length > 0 ? scoped : allBranches;
+ 428 |     const branchCode = branchRows.some((item) => item.code === input.branchCode) ? text(input.branchCode) : branchRows[0]?.code ?? "";
+ 429 |     const codes = new Set(branchRows.map((item) => item.code));
+ 430 |     const requestRows = rows(requests.data).map(mapRequest).filter((row) => {
+ 431 |       const end = row.target_end_date || row.target_date;
+ 432 |       return end >= window.monthStart && row.target_date <= window.monthEnd;
+ 433 |     });
+ 434 |     const lineGroups: WfmLineGroup[] = rows(groups.data).map((row) => ({ group_id: text(row.group_id), group_name: text(row.group_name) || text(row.group_id) }));
+ 435 |     const mappedPolicy = mapPolicy(policy.data && typeof policy.data === "object" ? policy.data as Record<string, unknown> : null);
+ 436 |     const templateRows = rows(templates.data).map(mapTemplate).filter((row) => codes.has(row.branch_code));
+ 437 |     const advanceRows = rows(advances.data).map(mapAdvance);
+ 438 |     const alertAssignmentRows = rows(alertAssignments.data).map(mapAssignment).filter((row) => codes.has(row.branch_code));
+ 439 |     const gaps = branchRows.map((branch) => {
+ 440 |       const counted = countOpenRosterSlots({ year: alertYear, month: alertMonth, branchCode: branch.code, templates: templateRows, assignments: alertAssignmentRows });
+ 441 |       return { branch_code: branch.code, empty_slots: counted.empty, total_slots: counted.total };
+ 442 |     });
+ 443 |     const alertStart = Date.parse(`${alertYear}-${String(alertMonth).padStart(2, "0")}-01T00:00:00Z`);
+ 444 |     const todayStamp = Date.parse(`${today}T00:00:00Z`);
+ 445 |     const daysUntil = Number.isFinite(alertStart) && Number.isFinite(todayStamp) ? Math.round((alertStart - todayStamp) / 86400000) : 99;
+ 446 |     const inWindow = daysUntil >= 0 && daysUntil <= (mappedPolicy?.pre_month_alert_days ?? 7);
+ 447 |     const rosterAlert: WfmRosterAlert = {
+ 448 |       year: alertYear,
+ 449 |       month: alertMonth,
+ 450 |       visible: (inWindow || viewingFuture) && gaps.some((item) => item.empty_slots > 0),
+ 451 |       gaps,
+ 452 |       pending_advance: advanceRows.filter((row) => openAdvance(row.status)).length,
+ 453 |     };
+ 454 |     const paletteRows: WfmPastelSwatch[] = rows(palette.data).map((row) => ({
+ 455 |       pastel_code: text(row.pastel_code),
+ 456 |       pastel_name_th: text(row.pastel_name_th),
+ 457 |       bg_hex: text(row.bg_hex) || "#E2E8F0",
+ 458 |       text_hex: text(row.text_hex) || "#0F172A",
+ 459 |       border_hex: text(row.border_hex) || "#CBD5E1",
+ 460 |       sort_order: num(row.sort_order),
+ 461 |     }));
+ 462 |     return {
+ 463 |       data: {
+ 464 |         brand,
+ 465 |         year,
+ 466 |         month,
+ 467 |         branchCode,
+ 468 |         branches: branchRows,
+ 469 |         employees: people.employees,
+ 470 |         templates: templateRows,
+ 471 |         holidays: rows(holidays.data).map(mapHoliday),
+ 472 |         campaigns: rows(campaigns.data).map(mapCampaign),
+ 473 |         rosters: rows(rosters.data).map(mapRoster),
+ 474 |         assignments: rows(assignments.data).map(mapAssignment).filter((row) => codes.has(row.branch_code)),
+ 475 |         checkins: checkins.error ? [] : rows(checkins.data).map(mapCheckin).filter((row) => codes.has(row.branch_code)),
+ 476 |         requests: requestRows,
+ 477 |         lineGroups,
+ 478 |         policy: mappedPolicy,
+ 479 |         advanceRequests: advanceRows,
+ 480 |         palette: paletteRows,
+ 481 |         rosterAlert,
+ 482 |         actorEmployeeId: flags.actorEmployeeId,
+ 483 |         canManage: flags.canManage,
+ 484 |         canApprove: flags.canApprove,
+ 485 |         isSuperAdmin: ctx.isSuperAdmin,
+ 486 |         pendingCount: requestRows.filter((row) => {
+ 487 |           const status = row.status.toUpperCase();
+ 488 |           if (["APPROVED", "REJECTED", "CANCELLED"].includes(status)) return false;
+ 489 |           if (status === "PENDING_EXEC_APPROVAL" || status === "PENDING_EXECUTIVE") return ctx.isSuperAdmin;
+ 490 |           return true;
+ 491 |         }).length,
+ 492 |       },
+ 493 |       error: firstError ?? null,
+ 494 |     };
+ 495 |   } catch (error) {
+ 496 |     if (isRedirectError(error)) throw error;
+ 497 |     return { data: null, error: error instanceof Error ? error.message : "อ่านตารางกะไม่สำเร็จ" };
+ 498 |   }
+ 499 | }
+ 500 | 
+ 501 | export async function upsertWfmRosterSlotAction(input: {
+ 502 |   brand: string;
+ 503 |   branchCode: string;
+ 504 |   workDate: string;
+ 505 |   shiftCode: string;
+ 506 |   slotNo: number;
+ 507 |   employeeId: string | null;
+ 508 |   startTime: string;
+ 509 |   endTime: string;
+ 510 |   note?: string;
+ 511 |   allowDoubleShift?: boolean;
+ 512 |   breakMinutes?: number;
+ 513 | }): Promise<Ok | Err> {
+ 514 |   try {
+ 515 |     const ctx = await gate();
+ 516 |     const brand = lockedBrand(ctx, input.brand);
+ 517 |     const access = await requireManager(ctx, brand);
+ 518 |     if (!access.ok) return access;
+ 519 |     const chosen = input.employeeId ? access.employees.find((item) => item.id === input.employeeId) : null;
+ 520 |     if (input.employeeId && (!chosen || chosen.status !== "ACTIVE" || !chosen.is_rostered)) {
+ 521 |       return { ok: false, error: "เลือกได้เฉพาะพนักงานที่เปิดแสดงในตารางกะของแบรนด์นี้" };
+ 522 |     }
+ 523 |     if (chosen?.scheduled_last_work_date && input.workDate > chosen.scheduled_last_work_date) {
+ 524 |       return { ok: false, error: `พนักงานคนนี้พ้นสภาพหลัง ${chosen.scheduled_last_work_date}` };
+ 525 |     }
+ 526 |     if (input.employeeId) {
+ 527 |       const listed = await schemaAdmin().schema("fnb").from("wfm_advance_requests").select("employee_id, start_date, end_date, unavailable_scope, status, reason").eq("employee_id", input.employeeId).limit(80);
+ 528 |       const blocked = rows(listed.data).map(mapAdvance).find((row) => advanceBlocksShift(row, input.workDate, input.startTime, input.shiftCode));
+ 529 |       if (blocked) return { ok: false, error: `พนักงานคนนี้แจ้งติดธุระล่วงหน้า: ${blocked.reason}` };
+ 530 |     }
+ 531 |     if (!input.employeeId) {
+ 532 |       const existing = await schemaAdmin().schema("fnb").from("wfm_roster_assignments").select("id, assignment_status").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_code", input.shiftCode).eq("slot_no", input.slotNo).maybeSingle();
+ 533 |       const row = existing.data && typeof existing.data === "object" ? existing.data as Record<string, unknown> : null;
+ 534 |       if (!row) return { ok: true };
+ 535 |       if (text(row.assignment_status).toUpperCase() === "ON_LEAVE") return { ok: false, error: "ช่องนี้อยู่ระหว่างลา ต้องจัดคนแทนจากรายชื่อพนักงาน" };
+ 536 |       const removed = await schemaAdmin().schema("fnb").from("wfm_roster_assignments").delete().eq("id", text(row.id));
+ 537 |       if (removed.error) return { ok: false, error: removed.error.message || "ล้างช่องกะไม่สำเร็จ" };
+ 538 |       refresh();
+ 539 |       return { ok: true };
+ 540 |     }
+ 541 |     const saved = await callFnbRpc("upsert_wfm_roster_slot", {
+ 542 |       p_actor_id: ctx.userId,
+ 543 |       p_branch_code: input.branchCode,
+ 544 |       p_work_date: input.workDate,
+ 545 |       p_shift_code: input.shiftCode,
+ 546 |       p_slot_no: input.slotNo,
+ 547 |       p_employee_id: input.employeeId,
+ 548 |       p_start_time: input.startTime,
+ 549 |       p_end_time: input.endTime,
+ 550 |       p_shift_weight: 1,
+ 551 |       p_note: input.note ?? "",
+ 552 |       p_allow_same_branch_double_shift: Boolean(input.allowDoubleShift),
+ 553 |       p_break_minutes: input.breakMinutes ?? null,
+ 554 |     });
+ 555 |     const parsed = rpcOk(saved.data, saved.error, "บันทึกช่องกะไม่สำเร็จ");
+ 556 |     if (!parsed.ok) return { ok: false, error: parsed.error || "บันทึกช่องกะไม่สำเร็จ" };
+ 557 |     refresh();
+ 558 |     return { ok: true };
+ 559 |   } catch (error) {
+ 560 |     return fail(error, "บันทึกช่องกะไม่สำเร็จ");
+ 561 |   }
+ 562 | }
+ 563 | 
+ 564 | export async function copyWfmWeekPatternAction(input: {
+ 565 |   brand: string;
+ 566 |   branchCode: string;
+ 567 |   year: number;
+ 568 |   month: number;
+ 569 |   sourceMonday: string;
+ 570 | }): Promise<Ok | Err> {
+ 571 |   try {
+ 572 |     const ctx = await gate();
+ 573 |     const brand = lockedBrand(ctx, input.brand);
+ 574 |     const access = await requireManager(ctx, brand);
+ 575 |     if (!access.ok) return access;
+ 576 |     const window = monthWindow(input.year, input.month);
+ 577 |     const targets = window.weeks.map((week) => week.monday).filter((monday) => monday !== input.sourceMonday.slice(0, 10));
+ 578 |     const saved = await callFnbRpc("copy_wfm_week_pattern", {
+ 579 |       p_actor_id: ctx.userId,
+ 580 |       p_branch_code: input.branchCode,
+ 581 |       p_source_monday: input.sourceMonday,
+ 582 |       p_target_mondays: targets,
+ 583 |       p_overwrite_existing: true,
+ 584 |     });
+ 585 |     const parsed = rpcOk(saved.data, saved.error, "คัดลอกแพตเทิร์นไม่สำเร็จ");
+ 586 |     if (!parsed.ok) return { ok: false, error: parsed.error || "คัดลอกแพตเทิร์นไม่สำเร็จ" };
+ 587 |     refresh();
+ 588 |     return { ok: true };
+ 589 |   } catch (error) {
+ 590 |     return fail(error, "คัดลอกแพตเทิร์นไม่สำเร็จ");
+ 591 |   }
+ 592 | }
+ 593 | 
+ 594 | export async function toggleExtraPromoDateAction(input: {
+ 595 |   brand: string;
+ 596 |   branchCode: string;
+ 597 |   year: number;
+ 598 |   month: number;
+ 599 |   workDate: string;
+ 600 |   enabled: boolean;
+ 601 | }): Promise<Ok | Err> {
+ 602 |   try {
+ 603 |     const ctx = await gate();
+ 604 |     const brand = lockedBrand(ctx, input.brand);
+ 605 |     const access = await requireManager(ctx, brand);
+ 606 |     if (!access.ok) return access;
+ 607 |     const listed = await schemaAdmin().schema("fnb").from("wfm_monthly_rosters").select("id, extra_slots_enabled_dates").eq("brand_code", brand).eq("branch_code", input.branchCode).eq("roster_year", input.year).eq("roster_month", input.month).maybeSingle();
+ 608 |     if (listed.error) return { ok: false, error: listed.error.message || "อ่านตารางเดือนไม่สำเร็จ" };
+ 609 |     const row = listed.data && typeof listed.data === "object" ? listed.data as Record<string, unknown> : null;
+ 610 |     const dates = new Set(asList(row?.extra_slots_enabled_dates).map(day));
+ 611 |     if (input.enabled) dates.add(input.workDate.slice(0, 10));
+ 612 |     else dates.delete(input.workDate.slice(0, 10));
+ 613 |     const next = [...dates].sort();
+ 614 |     if (!row) {
+ 615 |       const inserted = await schemaAdmin().schema("fnb").from("wfm_monthly_rosters").insert({
+ 616 |         brand_code: brand,
+ 617 |         branch_code: input.branchCode,
+ 618 |         roster_year: input.year,
+ 619 |         roster_month: input.month,
+ 620 |         status: "DRAFT",
+ 621 |         extra_slots_enabled_dates: next,
+ 622 |       });
+ 623 |       if (inserted.error) return { ok: false, error: inserted.error.message || "เปิดกะเสริมไม่สำเร็จ" };
+ 624 |     } else {
+ 625 |       const updated = await schemaAdmin().schema("fnb").from("wfm_monthly_rosters").update({ extra_slots_enabled_dates: next }).eq("id", text(row.id));
+ 626 |       if (updated.error) return { ok: false, error: updated.error.message || "เปิดกะเสริมไม่สำเร็จ" };
+ 627 |     }
+ 628 |     refresh();
+ 629 |     return { ok: true };
+ 630 |   } catch (error) {
+ 631 |     return fail(error, "เปิดกะเสริมไม่สำเร็จ");
+ 632 |   }
+ 633 | }
+ 634 | 
+ 635 | export async function transitionWfmRosterStatusAction(input: {
+ 636 |   brand: string;
+ 637 |   branchCode: string;
+ 638 |   year: number;
+ 639 |   month: number;
+ 640 |   targetStatus: "PENDING_APPROVAL" | "PUBLISHED";
+ 641 |   note?: string;
+ 642 | }): Promise<Ok | Err> {
+ 643 |   try {
+ 644 |     const ctx = await gate();
+ 645 |     const brand = lockedBrand(ctx, input.brand);
+ 646 |     const people = await loadPeople(brand);
+ 647 |     const flags = actorFlags(ctx, people.employees);
+ 648 |     if (input.targetStatus === "PUBLISHED" && !flags.canApprove) return { ok: false, error: "บัญชีนี้อนุมัติประกาศตารางกะไม่ได้" };
+ 649 |     if (input.targetStatus === "PENDING_APPROVAL" && !flags.canManage) return { ok: false, error: "บัญชีนี้ส่งอนุมัติตารางกะไม่ได้" };
+ 650 |     const saved = await callFnbRpc("transition_wfm_roster_status", {
+ 651 |       p_actor_id: ctx.userId,
+ 652 |       p_branch_code: input.branchCode,
+ 653 |       p_year: input.year,
+ 654 |       p_month: input.month,
+ 655 |       p_target_status: input.targetStatus,
+ 656 |       p_note: input.note ?? "",
+ 657 |     });
+ 658 |     const parsed = rpcOk(saved.data, saved.error, "เปลี่ยนสถานะตารางกะไม่สำเร็จ");
+ 659 |     if (!parsed.ok) return { ok: false, error: parsed.error || "เปลี่ยนสถานะตารางกะไม่สำเร็จ" };
+ 660 |     refresh();
+ 661 |     return { ok: true };
+ 662 |   } catch (error) {
+ 663 |     return fail(error, "เปลี่ยนสถานะตารางกะไม่สำเร็จ");
+ 664 |   }
+ 665 | }
+ 666 | 
+ 667 | export async function submitWfmShiftRequestAction(input: {
+ 668 |   brand: string;
+ 669 |   branchCode: string;
+ 670 |   requestType: string;
+ 671 |   requesterEmployeeId: string;
+ 672 |   targetDate: string;
+ 673 |   targetEndDate?: string | null;
+ 674 |   sourceShiftCode?: string | null;
+ 675 |   sourceAssignmentId?: string | null;
+ 676 |   swapWithEmployeeId?: string | null;
+ 677 |   leaveDaysCount?: number;
+ 678 |   reason: string;
+ 679 | }): Promise<Ok | Err> {
+ 680 |   try {
+ 681 |     const ctx = await gate();
+ 682 |     const brand = lockedBrand(ctx, input.brand);
+ 683 |     const people = await loadPeople(brand);
+ 684 |     const flags = actorFlags(ctx, people.employees);
+ 685 |     const requesterId = flags.canManage ? input.requesterEmployeeId : flags.actorEmployeeId;
+ 686 |     if (!requesterId) return { ok: false, error: "ไม่พบบัญชีนี้ในทะเบียนพนักงานของแบรนด์" };
+ 687 |     const requester = people.employees.find((item) => item.id === requesterId && item.is_rostered);
+ 688 |     if (!requester) return { ok: false, error: "ผู้ขอต้องเป็นพนักงานที่เปิดแสดงในตารางกะ" };
+ 689 |     const partnerId = text(input.swapWithEmployeeId) || null;
+ 690 |     const needsPartner = ["SHIFT_SWAP", "SHIFT_COVER", "DAY_OFF_SWAP"].includes(input.requestType);
+ 691 |     if (needsPartner && !people.employees.some((item) => item.id === partnerId && item.is_rostered)) {
+ 692 |       return { ok: false, error: "เลือกเพื่อนร่วมกะจากรายชื่อพนักงานเท่านั้น" };
+ 693 |     }
+ 694 |     const saved = await callFnbRpc("submit_wfm_shift_request", {
+ 695 |       p_actor_id: ctx.userId,
+ 696 |       p_branch_code: input.branchCode,
+ 697 |       p_request_type: input.requestType,
+ 698 |       p_requester_employee_id: requesterId,
+ 699 |       p_target_date: input.targetDate,
+ 700 |       p_target_end_date: input.targetEndDate || null,
+ 701 |       p_source_shift_code: input.sourceShiftCode || null,
+ 702 |       p_source_assignment_id: input.sourceAssignmentId || null,
+ 703 |       p_swap_with_employee_id: needsPartner ? partnerId : null,
+ 704 |       p_swap_target_assignment_id: null,
+ 705 |       p_leave_days_count: input.leaveDaysCount ?? 0,
+ 706 |       p_reason: input.reason,
+ 707 |       p_attachment_url: null,
+ 708 |     });
+ 709 |     const parsed = rpcOk(saved.data, saved.error, "ส่งคำขอไม่สำเร็จ");
+ 710 |     if (!parsed.ok) return { ok: false, error: parsed.error || "ส่งคำขอไม่สำเร็จ" };
+ 711 |     const latest = await schemaAdmin().schema("fnb").from("wfm_shift_requests").select("id, request_no, target_date, source_shift_code").eq("requester_employee_id", requesterId).order("created_at", { ascending: false }).limit(1);
+ 712 |     const request = rows(latest.data)[0];
+ 713 |     const requestNo = text(parsed.body.request_no) || text(request?.request_no) || "FSR";
+ 714 |     const target = await lineTarget(brand);
+ 715 |     let warning: string | undefined;
+ 716 |     if (target.id) {
+ 717 |       const sent = await pushFnbWfmText(brand, target.id, wfmRequestNotice({
+ 718 |         requestNo,
+ 719 |         branchCode: input.branchCode,
+ 720 |         requesterLabel: employeeLabel(people.employees, requesterId),
+ 721 |         requestType: input.requestType,
+ 722 |         whenLabel: `${input.targetDate}${input.sourceShiftCode ? ` กะ ${input.sourceShiftCode}` : ""}`,
+ 723 |         partnerLabel: partnerId ? employeeLabel(people.employees, partnerId) : null,
+ 724 |         reason: input.reason,
+ 725 |         approveUrl: approveUrl(brand),
+ 726 |       }));
+ 727 |       if (!sent.ok) warning = sent.error || "ส่ง LINE ไม่สำเร็จ";
+ 728 |       else if (request?.id) {
+ 729 |         await schemaAdmin().schema("fnb").from("wfm_shift_requests").update({ line_request_notified_at: new Date().toISOString() }).eq("id", text(request.id));
+ 730 |       }
+ 731 |     } else warning = "บันทึกคำขอแล้ว แต่ยังไม่ได้ผูกกลุ่ม LINE";
+ 732 |     refresh();
+ 733 |     return { ok: true, warning, requestNo };
+ 734 |   } catch (error) {
+ 735 |     return fail(error, "ส่งคำขอไม่สำเร็จ");
+ 736 |   }
+ 737 | }
+ 738 | 
+ 739 | export async function reviewWfmShiftRequestAction(input: {
+ 740 |   brand: string;
+ 741 |   requestId: string;
+ 742 |   decision: "APPROVED" | "REJECTED";
+ 743 |   reviewNote: string;
+ 744 |   coverPayMode?: string;
+ 745 |   overrideRequestType?: string;
+ 746 |   overrideSwapTargetId?: string | null;
+ 747 |   allowDoubleShift?: boolean;
+ 748 | }): Promise<Ok | Err> {
+ 749 |   try {
+ 750 |     const ctx = await gate();
+ 751 |     const brand = lockedBrand(ctx, input.brand);
+ 752 |     const people = await loadPeople(brand);
+ 753 |     const flags = actorFlags(ctx, people.employees);
+ 754 |     if (!flags.canApprove) return { ok: false, error: "บัญชีนี้อนุมัติคำขอสลับกะไม่ได้" };
+ 755 |     if (!text(input.reviewNote)) return { ok: false, error: "พิมพ์หมายเหตุประกอบการอนุมัติ" };
+ 756 |     const current = await schemaAdmin().schema("fnb").from("wfm_shift_requests").select("id, request_type, status").eq("id", input.requestId).maybeSingle();
+ 757 |     const currentRow = current.data && typeof current.data === "object" ? current.data as Record<string, unknown> : null;
+ 758 |     const requestType = text(input.overrideRequestType) || text(currentRow?.request_type);
+ 759 |     const coverMode = input.coverPayMode === "USE_LEAVE_QUOTA" || input.coverPayMode === "WAIVE_DEDUCTION" ? input.coverPayMode : "DEDUCT_PRO_RATA";
+ 760 |     if (requestType === "SHIFT_COVER" || text(currentRow?.request_type) === "SHIFT_COVER") {
+ 761 |       await schemaAdmin().schema("fnb").from("wfm_shift_requests").update({ cover_pay_mode: coverMode, cover_deduction_mode: coverMode }).eq("id", input.requestId);
+ 762 |     }
+ 763 |     const saved = await callFnbRpc("review_wfm_shift_request_v2", {
+ 764 |       p_request_id: input.requestId,
+ 765 |       p_decision: input.decision,
+ 766 |       p_review_note: input.reviewNote,
+ 767 |       p_reviewer_user_id: ctx.userId,
+ 768 |       p_reviewer_name: ctx.displayActorName,
+ 769 |       p_is_super_admin: ctx.isSuperAdmin,
+ 770 |       p_override_request_type: input.overrideRequestType || null,
+ 771 |       p_override_swap_target_id: input.overrideSwapTargetId || null,
+ 772 |       p_cover_deduction_mode: requestType === "SHIFT_COVER" ? coverMode : null,
+ 773 |       p_allow_double_shift: Boolean(input.allowDoubleShift),
+ 774 |     });
+ 775 |     const parsed = rpcOk(saved.data, saved.error, "บันทึกผลอนุมัติไม่สำเร็จ");
+ 776 |     if (!parsed.ok) return { ok: false, error: parsed.error || "บันทึกผลอนุมัติไม่สำเร็จ" };
+ 777 |     const listed = await schemaAdmin().schema("fnb").from("wfm_shift_requests").select("id, request_no, requester_employee_id, request_type, status").eq("id", input.requestId).maybeSingle();
+ 778 |     const request = listed.data && typeof listed.data === "object" ? listed.data as Record<string, unknown> : null;
+ 779 |     const forwarded = ["PENDING_EXEC_APPROVAL", "PENDING_EXECUTIVE"].includes(text(request?.status).toUpperCase());
+ 780 |     const target = await lineTarget(brand);
+ 781 |     let warning: string | undefined = forwarded ? "ส่งต่อพี่มะเส็งอนุมัติแล้ว" : undefined;
+ 782 |     if (target.id && request) {
+ 783 |       const sent = await pushFnbWfmText(brand, target.id, wfmDecisionNotice({
+ 784 |         requestNo: text(request.request_no),
+ 785 |         decisionLabel: forwarded ? "ส่งต่อผู้บริหาร" : input.decision === "APPROVED" ? "อนุมัติ" : "ไม่อนุมัติ",
+ 786 |         reviewerName: ctx.displayActorName,
+ 787 |         reviewNote: input.reviewNote,
+ 788 |         requesterLabel: `${employeeLabel(people.employees, text(request.requester_employee_id))} (${wfmRequestLabel(text(request.request_type))})`,
+ 789 |       }));
+ 790 |       if (!sent.ok) warning = sent.error || "ส่ง LINE ไม่สำเร็จ";
+ 791 |       else await schemaAdmin().schema("fnb").from("wfm_shift_requests").update({ line_decision_notified_at: new Date().toISOString() }).eq("id", input.requestId);
+ 792 |     } else if (!target.id) warning = "บันทึกผลแล้ว แต่ยังไม่ได้ผูกกลุ่ม LINE";
+ 793 |     refresh();
+ 794 |     return { ok: true, warning };
+ 795 |   } catch (error) {
+ 796 |     return fail(error, "บันทึกผลอนุมัติไม่สำเร็จ");
+ 797 |   }
+ 798 | }
+ 799 | 
+ 800 | export async function updateWfmEmployeeSettingAction(input: {
+ 801 |   brand: string;
+ 802 |   employeeId: string;
+ 803 |   isRostered: boolean;
+ 804 |   canManageSchedule: boolean;
+ 805 |   canApproveRequests: boolean;
+ 806 |   badgeColorHex: string;
+ 807 |   weeklyAvailability?: WfmWeeklyAvailability;
+ 808 |   availabilityNote?: string;
+ 809 |   doubleShiftHourlyRate?: number;
+ 810 | }): Promise<Ok | Err> {
+ 811 |   try {
+ 812 |     const ctx = await gate();
+ 813 |     const brand = lockedBrand(ctx, input.brand);
+ 814 |     const access = await requireManager(ctx, brand);
+ 815 |     if (!access.ok) return access;
+ 816 |     if (!access.employees.some((item) => item.id === input.employeeId)) return { ok: false, error: "ไม่พบพนักงานในทะเบียนแบรนด์นี้" };
+ 817 |     const color = /^#[0-9A-Fa-f]{6}$/.test(input.badgeColorHex) ? input.badgeColorHex : "#DC2626";
+ 818 |     const base = {
+ 819 |       employee_id: input.employeeId,
+ 820 |       is_rostered: input.isRostered,
+ 821 |       can_manage_schedule: input.canManageSchedule,
+ 822 |       can_approve_requests: input.canApproveRequests,
+ 823 |       badge_color_hex: color,
+ 824 |     };
+ 825 |     const extra: Record<string, unknown> = {};
+ 826 |     if (input.weeklyAvailability) extra.weekly_availability_json = normalizeWeeklyAvailability(input.weeklyAvailability);
+ 827 |     if (typeof input.availabilityNote === "string") extra.availability_note = input.availabilityNote.trim().slice(0, 120);
+ 828 |     if ((ctx.isSuperAdmin || ctx.hrCanViewExecPrivatePay) && input.doubleShiftHourlyRate !== undefined) {
+ 829 |       const rate = Number(input.doubleShiftHourlyRate);
+ 830 |       extra.double_shift_hourly_rate = Number.isFinite(rate) && rate > 0 ? Math.round(rate * 100) / 100 : null;
+ 831 |     }
+ 832 |     const existing = await schemaAdmin().schema("fnb").from("wfm_employee_settings").select("employee_id").eq("employee_id", input.employeeId).maybeSingle();
+ 833 |     if (existing.error) return { ok: false, error: existing.error.message || "อ่านสิทธิ์จัดตารางไม่สำเร็จ" };
+ 834 |     const write = async (payload: Record<string, unknown>) => existing.data
+ 835 |       ? schemaAdmin().schema("fnb").from("wfm_employee_settings").update(payload).eq("employee_id", input.employeeId)
+ 836 |       : schemaAdmin().schema("fnb").from("wfm_employee_settings").insert(payload);
+ 837 |     let saved = await write({ ...base, ...extra });
+ 838 |     if (saved.error && Object.keys(extra).length > 0) {
+ 839 |       saved = await write(base);
+ 840 |       if (!saved.error) {
+ 841 |         refresh();
+ 842 |         return { ok: true, warning: "บันทึกสิทธิ์แล้ว แต่คอลัมน์วันหยุดหรือเรทควบกะยังไม่พร้อม" };
+ 843 |       }
+ 844 |     }
+ 845 |     if (saved.error) return { ok: false, error: saved.error.message || "บันทึกสิทธิ์จัดตารางไม่สำเร็จ" };
+ 846 |     refresh();
+ 847 |     return { ok: true };
+ 848 |   } catch (error) {
+ 849 |     return fail(error, "บันทึกสิทธิ์จัดตารางไม่สำเร็จ");
+ 850 |   }
+ 851 | }
+ 852 | 
+ 853 | export async function upsertWfmShiftTemplateAction(input: {
+ 854 |   brand: string;
+ 855 |   id: string;
+ 856 |   branchCode: string;
+ 857 |   shiftCode: string;
+ 858 |   shiftNameTh: string;
+ 859 |   startTime: string;
+ 860 |   endTime: string;
+ 861 |   breakMinutes: number;
+ 862 |   normalSlotCount: number;
+ 863 |   maxPromoSlotCount: number;
+ 864 |   isSpecialOnly: boolean;
+ 865 |   isActive: boolean;
+ 866 | }): Promise<Ok | Err> {
+ 867 |   try {
+ 868 |     const ctx = await gate();
+ 869 |     const brand = lockedBrand(ctx, input.brand);
+ 870 |     const access = await requireManager(ctx, brand);
+ 871 |     if (!access.ok) return access;
+ 872 |     const payload = {
+ 873 |       shift_name_th: input.shiftNameTh,
+ 874 |       start_time: input.startTime,
+ 875 |       end_time: input.endTime,
+ 876 |       break_minutes: input.breakMinutes,
+ 877 |       normal_slot_count: input.normalSlotCount,
+ 878 |       max_promo_slot_count: input.maxPromoSlotCount,
+ 879 |       is_special_only: input.isSpecialOnly,
+ 880 |       is_active: input.isActive,
+ 881 |     };
+ 882 |     const saved = await schemaAdmin().schema("fnb").from("wfm_shift_templates").update(payload).eq("id", input.id).eq("branch_code", input.branchCode).eq("shift_code", input.shiftCode);
+ 883 |     if (saved.error) return { ok: false, error: saved.error.message || "บันทึกแม่แบบกะไม่สำเร็จ" };
+ 884 |     refresh();
+ 885 |     return { ok: true };
+ 886 |   } catch (error) {
+ 887 |     return fail(error, "บันทึกแม่แบบกะไม่สำเร็จ");
+ 888 |   }
+ 889 | }
+ 890 | 
+ 891 | export async function upsertWfmHolidayAction(input: {
+ 892 |   brand: string;
+ 893 |   id?: string | null;
+ 894 |   holidayDate: string;
+ 895 |   holidayNameTh: string;
+ 896 |   compensationPolicy: "MULTIPLIER" | "COMP_OFF";
+ 897 |   ftExtraPayMultiplier: number;
+ 898 |   ptPayMultiplier: number;
+ 899 |   ptFlatBonusThb: number;
+ 900 |   notes: string;
+ 901 |   isActive: boolean;
+ 902 | }): Promise<Ok | Err> {
+ 903 |   try {
+ 904 |     const ctx = await gate();
+ 905 |     const brand = lockedBrand(ctx, input.brand);
+ 906 |     const access = await requireManager(ctx, brand);
+ 907 |     if (!access.ok) return access;
+ 908 |     const payload = {
+ 909 |       brand_code: brand,
+ 910 |       holiday_date: input.holidayDate,
+ 911 |       holiday_name_th: input.holidayNameTh,
+ 912 |       compensation_policy: input.compensationPolicy,
+ 913 |       ft_extra_pay_multiplier: input.ftExtraPayMultiplier,
+ 914 |       pt_pay_multiplier: input.ptPayMultiplier,
+ 915 |       pt_flat_bonus_thb: input.ptFlatBonusThb,
+ 916 |       notes: input.notes,
+ 917 |       is_active: input.isActive,
+ 918 |     };
+ 919 |     const saved = input.id
+ 920 |       ? await schemaAdmin().schema("fnb").from("wfm_brand_holidays").update(payload).eq("id", input.id).eq("brand_code", brand)
+ 921 |       : await schemaAdmin().schema("fnb").from("wfm_brand_holidays").insert({ ...payload, created_by: ctx.userId });
+ 922 |     if (saved.error) return { ok: false, error: saved.error.message || "บันทึกวันนักขัตฤกษ์ไม่สำเร็จ" };
+ 923 |     refresh();
+ 924 |     return { ok: true };
+ 925 |   } catch (error) {
+ 926 |     return fail(error, "บันทึกวันนักขัตฤกษ์ไม่สำเร็จ");
+ 927 |   }
+ 928 | }
+ 929 | 
+ 930 | export async function deleteWfmHolidayAction(input: { brand: string; id: string }): Promise<Ok | Err> {
+ 931 |   try {
+ 932 |     const ctx = await gate();
+ 933 |     const brand = lockedBrand(ctx, input.brand);
+ 934 |     const access = await requireManager(ctx, brand);
+ 935 |     if (!access.ok) return access;
+ 936 |     const saved = await schemaAdmin().schema("fnb").from("wfm_brand_holidays").delete().eq("id", input.id).eq("brand_code", brand);
+ 937 |     if (saved.error) return { ok: false, error: saved.error.message || "ลบวันนักขัตฤกษ์ไม่สำเร็จ" };
+ 938 |     refresh();
+ 939 |     return { ok: true };
+ 940 |   } catch (error) {
+ 941 |     return fail(error, "ลบวันนักขัตฤกษ์ไม่สำเร็จ");
+ 942 |   }
+ 943 | }
+ 944 | 
+ 945 | export async function upsertWfmCampaignAction(input: {
+ 946 |   brand: string;
+ 947 |   id?: string | null;
+ 948 |   branchCodes: string[];
+ 949 |   campaignTitle: string;
+ 950 |   campaignType: string;
+ 951 |   startDate: string;
+ 952 |   endDate: string;
+ 953 |   bannerColor: string;
+ 954 |   staffPrepNote: string;
+ 955 |   alertDaysBefore: number;
+ 956 |   requiresExtraStaff: boolean;
+ 957 |   posterImageUrl?: string | null;
+ 958 |   posterStoragePath?: string | null;
+ 959 |   customerLineMessage: string;
+ 960 |   isActive: boolean;
+ 961 | }): Promise<Ok | Err> {
+ 962 |   try {
+ 963 |     const ctx = await gate();
+ 964 |     const brand = lockedBrand(ctx, input.brand);
+ 965 |     const access = await requireManager(ctx, brand);
+ 966 |     if (!access.ok) return access;
+ 967 |     const payload = {
+ 968 |       brand_code: brand,
+ 969 |       branch_codes: input.branchCodes,
+ 970 |       campaign_title: input.campaignTitle,
+ 971 |       campaign_type: input.campaignType || "PROMO",
+ 972 |       start_date: input.startDate,
+ 973 |       end_date: input.endDate,
+ 974 |       banner_color: /^#[0-9A-Fa-f]{6}$/.test(input.bannerColor) ? input.bannerColor : "#F59E0B",
+ 975 |       staff_prep_note: input.staffPrepNote,
+ 976 |       alert_days_before: input.alertDaysBefore || 3,
+ 977 |       requires_extra_staff: input.requiresExtraStaff,
+ 978 |       poster_image_url: input.posterImageUrl ?? null,
+ 979 |       poster_storage_path: input.posterStoragePath ?? null,
+ 980 |       customer_line_message: input.customerLineMessage,
+ 981 |       line_channel_code: wfmChannelCode(brand),
+ 982 |       is_active: input.isActive,
+ 983 |     };
+ 984 |     const saved = input.id
+ 985 |       ? await schemaAdmin().schema("fnb").from("wfm_marketing_campaigns").update(payload).eq("id", input.id).eq("brand_code", brand)
+ 986 |       : await schemaAdmin().schema("fnb").from("wfm_marketing_campaigns").insert({ ...payload, created_by: ctx.userId, line_broadcast_status: "DRAFT" });
+ 987 |     if (saved.error) return { ok: false, error: saved.error.message || "บันทึกแคมเปญไม่สำเร็จ" };
+ 988 |     refresh();
+ 989 |     return { ok: true };
+ 990 |   } catch (error) {
+ 991 |     return fail(error, "บันทึกแคมเปญไม่สำเร็จ");
+ 992 |   }
+ 993 | }
+ 994 | 
+ 995 | export async function getWfmLineQuotaAction(brand: string): Promise<{ data: WfmLineQuota | null; error: string | null }> {
+ 996 |   try {
+ 997 |     const ctx = await gate();
+ 998 |     const locked = lockedBrand(ctx, brand);
+ 999 |     const access = await requireManager(ctx, locked);
+1000 |     if (!access.ok) return { data: null, error: access.error };
+1001 |     return { data: await readFnbLineQuota(locked), error: null };
+1002 |   } catch (error) {
+1003 |     if (isRedirectError(error)) throw error;
+1004 |     return { data: null, error: error instanceof Error ? error.message : "อ่านโควตา LINE ไม่สำเร็จ" };
+1005 |   }
+1006 | }
+1007 | 
+1008 | async function campaignOf(brand: FnbBrandCode, id: string): Promise<Record<string, unknown> | null> {
+1009 |   const listed = await schemaAdmin().schema("fnb").from("wfm_marketing_campaigns").select("id, campaign_title, customer_line_message, poster_image_url, brand_code").eq("id", id).eq("brand_code", brand).maybeSingle();
+1010 |   return listed.data && typeof listed.data === "object" ? listed.data as Record<string, unknown> : null;
+1011 | }
+1012 | 
+1013 | export async function sendWfmCampaignTestLineAction(input: { brand: string; campaignId: string }): Promise<Ok | Err> {
+1014 |   try {
+1015 |     const ctx = await gate();
+1016 |     const brand = lockedBrand(ctx, input.brand);
+1017 |     const access = await requireManager(ctx, brand);
+1018 |     if (!access.ok) return access;
+1019 |     const campaign = await campaignOf(brand, input.campaignId);
+1020 |     if (!campaign) return { ok: false, error: "ไม่พบแคมเปญ" };
+1021 |     const target = await lineTarget(brand);
+1022 |     const sent = await sendFnbCampaignFlex({
+1023 |       brand,
+1024 |       title: text(campaign.campaign_title),
+1025 |       message: text(campaign.customer_line_message),
+1026 |       posterUrl: text(campaign.poster_image_url) || null,
+1027 |       mode: "test",
+1028 |       testTargetId: target.id || null,
+1029 |     });
+1030 |     if (!sent.ok) return { ok: false, error: sent.error || "ส่งทดสอบไม่สำเร็จ" };
+1031 |     return { ok: true };
+1032 |   } catch (error) {
+1033 |     return fail(error, "ส่งทดสอบไม่สำเร็จ");
+1034 |   }
+1035 | }
+1036 | 
+1037 | export async function broadcastWfmCampaignLineAction(input: { brand: string; campaignId: string }): Promise<Ok | Err> {
+1038 |   try {
+1039 |     const ctx = await gate();
+1040 |     const brand = lockedBrand(ctx, input.brand);
+1041 |     const access = await requireManager(ctx, brand);
+1042 |     if (!access.ok) return access;
+1043 |     const campaign = await campaignOf(brand, input.campaignId);
+1044 |     if (!campaign) return { ok: false, error: "ไม่พบแคมเปญ" };
+1045 |     const quota = await readFnbLineQuota(brand);
+1046 |     if (quota.limited && (quota.remaining ?? 0) <= 0) return { ok: false, error: "โควตาข้อความ LINE เดือนนี้หมดแล้ว" };
+1047 |     const sent = await sendFnbCampaignFlex({
+1048 |       brand,
+1049 |       title: text(campaign.campaign_title),
+1050 |       message: text(campaign.customer_line_message),
+1051 |       posterUrl: text(campaign.poster_image_url) || null,
+1052 |       mode: "broadcast",
+1053 |       testTargetId: null,
+1054 |     });
+1055 |     if (!sent.ok) return { ok: false, error: sent.error || "บรอดแคสต์ไม่สำเร็จ" };
+1056 |     await schemaAdmin().schema("fnb").from("wfm_marketing_campaigns").update({
+1057 |       line_broadcast_status: "SENT",
+1058 |       line_broadcast_sent_at: new Date().toISOString(),
+1059 |       line_broadcast_sent_by: ctx.userId,
+1060 |       line_quota_used: 1,
+1061 |     }).eq("id", input.campaignId);
+1062 |     refresh();
+1063 |     return { ok: true };
+1064 |   } catch (error) {
+1065 |     return fail(error, "บรอดแคสต์ไม่สำเร็จ");
+1066 |   }
+1067 | }
+1068 | 
+1069 | export async function updateWfmBrandPolicyAction(input: {
+1070 |   brand: string;
+1071 |   weeklyRestDays: number;
+1072 |   minRestHoursWarning: number;
+1073 |   promoAlertDaysBefore: number;
+1074 |       lineNotifyTargetId: string | null;
+1075 |       lineNotifyTargetLabel: string | null;
+1076 |       preMonthAlertDays?: number;
+1077 |       maxConcurrentOff?: number;
+1078 |       defaultShiftCoverPayMode?: string;
+1079 |     }): Promise<Ok | Err> {
+1080 |   try {
+1081 |     const ctx = await gate();
+1082 |     const brand = lockedBrand(ctx, input.brand);
+1083 |     const access = await requireManager(ctx, brand);
+1084 |     if (!access.ok) return access;
+1085 |     const saved = await schemaAdmin().schema("fnb").from("wfm_brand_policies").update({
+1086 |       weekly_rest_days: input.weeklyRestDays,
+1087 |       min_rest_hours_warning: input.minRestHoursWarning,
+1088 |       promo_alert_days_before: input.promoAlertDaysBefore,
+1089 |       line_notify_target_id: input.lineNotifyTargetId,
+1090 |       line_notify_target_label: input.lineNotifyTargetLabel,
+1091 |       pre_month_alert_days: input.preMonthAlertDays ?? 7,
+1092 |       max_concurrent_off_per_branch: input.maxConcurrentOff ?? 2,
+1093 |       default_shift_cover_pay_mode: input.defaultShiftCoverPayMode || "DEDUCT_PRO_RATA",
+1094 |       updated_by: ctx.userId,
+1095 |     }).eq("brand_code", brand);
+1096 |     if (saved.error) return { ok: false, error: saved.error.message || "บันทึกนโยบายกะไม่สำเร็จ" };
+1097 |     refresh();
+1098 |     return { ok: true };
+1099 |   } catch (error) {
+1100 |     return fail(error, "บันทึกนโยบายกะไม่สำเร็จ");
+1101 |   }
+1102 | }
+1103 | 
+1104 | export async function sendWfmPolicyTestLineAction(brand: string): Promise<Ok | Err> {
+1105 |   try {
+1106 |     const ctx = await gate();
+1107 |     const locked = lockedBrand(ctx, brand);
+1108 |     const access = await requireManager(ctx, locked);
+1109 |     if (!access.ok) return access;
+1110 |     const target = await lineTarget(locked);
+1111 |     const sent = await pushFnbWfmText(locked, target.id, `ทดสอบแจ้งเตือนตารางกะ ${locked === "CHATORN" ? "ชาทรตะโหมด" : "Lucky Cup"} จาก ${ctx.displayActorName}`);
+1112 |     if (!sent.ok) return { ok: false, error: sent.error || "ส่งทดสอบไม่สำเร็จ" };
+1113 |     return { ok: true };
+1114 |   } catch (error) {
+1115 |     return fail(error, "ส่งทดสอบไม่สำเร็จ");
+1116 |   }
+1117 | }
+1118 | 
+1119 | export async function getScheduleManageFlagAction(): Promise<{ canManage: boolean }> {
+1120 |   try {
+1121 |     const ctx = await gate();
+1122 |     const brand = lockedBrand(ctx, ctx.assignedBrandCode || "LUCKY_CUP");
+1123 |     const people = await loadPeople(brand);
+1124 |     return { canManage: actorFlags(ctx, people.employees).canManage };
+1125 |   } catch {
+1126 |     return { canManage: false };
+1127 |   }
+1128 | }
+1129 | 
+1130 | export async function getActiveStaffPromoAlertsAction(branchCode: string): Promise<{ data: WfmPromoAlert[]; error: string | null }> {
+1131 |   try {
+1132 |     const ctx = await gate();
+1133 |     const branch = await schemaAdmin().schema("fnb").from("branches").select("brand_code").eq("branch_code", branchCode).maybeSingle();
+1134 |     const brand = lockedBrand(ctx, text((branch.data as { brand_code?: string } | null)?.brand_code));
+1135 |     const [campaigns, policy] = await Promise.all([
+1136 |       schemaAdmin().schema("fnb").from("wfm_marketing_campaigns").select("id, brand_code, branch_codes, campaign_title, start_date, end_date, banner_color, staff_prep_note, alert_days_before, poster_image_url, is_active").eq("brand_code", brand).eq("is_active", true),
+1137 |       schemaAdmin().schema("fnb").from("wfm_brand_policies").select("promo_alert_days_before").eq("brand_code", brand).maybeSingle(),
+1138 |     ]);
+1139 |     if (campaigns.error) return { data: [], error: campaigns.error.message || "อ่านโปรโมชั่นไม่สำเร็จ" };
+1140 |     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+1141 |     const fallbackDays = num((policy.data as { promo_alert_days_before?: number } | null)?.promo_alert_days_before) || 3;
+1142 |     const alerts = rows(campaigns.data).map(mapCampaign).filter((row) => {
+1143 |       const branches = row.branch_codes;
+1144 |       if (branches.length > 0 && !branches.includes(branchCode)) return false;
+1145 |       const lead = row.alert_days_before || fallbackDays;
+1146 |       const horizon = new Date(`${today}T00:00:00Z`);
+1147 |       horizon.setUTCDate(horizon.getUTCDate() + lead);
+1148 |       const horizonIso = horizon.toISOString().slice(0, 10);
+1149 |       return row.start_date <= horizonIso && row.end_date >= today;
+1150 |     }).map((row) => ({
+1151 |       id: row.id,
+1152 |       campaign_title: row.campaign_title,
+1153 |       start_date: row.start_date,
+1154 |       end_date: row.end_date,
+1155 |       banner_color: row.banner_color,
+1156 |       staff_prep_note: row.staff_prep_note,
+1157 |       poster_image_url: row.poster_image_url,
+1158 |       branch_codes: row.branch_codes,
+1159 |     }));
+1160 |     return { data: alerts, error: null };
+1161 |   } catch (error) {
+1162 |     if (isRedirectError(error)) throw error;
+1163 |     return { data: [], error: error instanceof Error ? error.message : "อ่านโปรโมชั่นไม่สำเร็จ" };
+1164 |   }
+1165 | }
+1166 | 
+1167 | export async function getMyScheduleAndSwapWorkspaceAction(input?: { year?: number; month?: number }): Promise<{ data: WfmMyScheduleWorkspace | null; error: string | null }> {
+1168 |   try {
+1169 |     const ctx = await gate();
+1170 |     const brand = lockedBrand(ctx, ctx.assignedBrandCode || "LUCKY_CUP");
+1171 |     const [people, branches] = await Promise.all([
+1172 |       loadPeople(brand),
+1173 |       schemaAdmin().schema("fnb").from("branches").select("branch_code, branch_name_th, brand_code, branch_status").eq("brand_code", brand).neq("branch_status", "INACTIVE").order("sort_order", { ascending: true }),
+1174 |     ]);
+1175 |     const mine = people.employees.find((item) => item.user_id === ctx.userId) ?? null;
+1176 |     const now = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+1177 |     const [nowYear, nowMonth] = now.split("-").map(Number);
+1178 |     const year = input?.year || nowYear || 2026;
+1179 |     const month = input?.month || nowMonth || 1;
+1180 |     const window = monthWindow(year, month);
+1181 |     const branchRows = rows(branches.data).map((row) => ({ code: text(row.branch_code), name: text(row.branch_name_th) }));
+1182 |     const allowed = mine && mine.branch_codes.length > 0 ? branchRows.filter((item) => mine.branch_codes.includes(item.code)) : branchRows;
+1183 |     const allowedCodes = new Set((allowed.length > 0 ? allowed : branchRows).map((item) => item.code));
+1184 |     const [assignments, requests, templates, advances, rosters] = await Promise.all([
+1185 |       schemaAdmin().schema("fnb").from("wfm_roster_assignments").select("id, roster_id, branch_code, work_date, shift_code, slot_no, start_time, end_time, break_minutes, shift_weight, planned_employee_id, vacated_from_employee_id, actual_employee_id, assignment_status, note, actual_check_in_at").gte("work_date", window.monthStart).lte("work_date", window.monthEnd),
+1186 |       schemaAdmin().schema("fnb").from("wfm_shift_requests").select("id, request_no, brand_code, branch_code, request_type, requester_employee_id, source_assignment_id, target_date, target_end_date, source_shift_code, swap_with_employee_id, swap_target_assignment_id, leave_days_count, reason, status, reviewed_by_name, review_note, reviewed_at, cover_pay_mode, cover_deduction_mode, origin_source, partner_acknowledged_at, actual_check_in_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(400),
+1187 |       schemaAdmin().schema("fnb").from("wfm_shift_templates").select("id, branch_code, shift_code, shift_name_th, start_time, end_time, break_minutes, normal_slot_count, max_promo_slot_count, is_special_only, badge_color, sort_order, is_active").eq("is_active", true),
+1188 |       schemaAdmin().schema("fnb").from("wfm_advance_requests").select("id, request_no, brand_code, primary_branch_code, employee_id, advance_type, leave_subtype, start_date, end_date, unavailable_scope, days_count, reason, status, reviewed_by_name, review_note").eq("brand_code", brand).order("created_at", { ascending: false }).limit(200),
+1189 |       schemaAdmin().schema("fnb").from("wfm_monthly_rosters").select("id, brand_code, branch_code, roster_year, roster_month, status, extra_slots_enabled_dates, approval_note, approved_at").eq("brand_code", brand).eq("roster_year", year).eq("roster_month", month),
+1190 |     ]);
+1191 |     const assignmentRows = rows(assignments.data).map(mapAssignment).filter((row) => allowedCodes.has(row.branch_code));
+1192 |     const requestRows = rows(requests.data).map(mapRequest);
+1193 |     const visibleRequests = requestRows.filter((row) => row.requester_employee_id === mine?.id || row.swap_with_employee_id === mine?.id);
+1194 |     return {
+1195 |       data: {
+1196 |         brand,
+1197 |         year,
+1198 |         month,
+1199 |         employee: mine,
+1200 |         coworkers: people.employees.filter((item) => item.is_rostered && item.id !== mine?.id),
+1201 |         templates: rows(templates.data).map(mapTemplate).filter((row) => allowedCodes.has(row.branch_code)),
+1202 |         assignments: assignmentRows,
+1203 |         requests: visibleRequests,
+1204 |         advanceRequests: rows(advances.data).map(mapAdvance).filter((row) => row.employee_id === mine?.id),
+1205 |         monthLabel: `${month}/${year}`,
+1206 |         branches: allowed.length > 0 ? allowed : branchRows,
+1207 |         allowedBranchCodes: [...allowedCodes],
+1208 |         rosters: rows(rosters.data).map(mapRoster),
+1209 |         partnerAcks: requestRows.filter((row) => row.origin_source === "CHECKIN_DEVIATION" && row.requester_employee_id === mine?.id && !row.partner_acknowledged_at && !["REJECTED", "CANCELLED"].includes(row.status.toUpperCase())),
+1210 |       },
+1211 |       error: assignments.error?.message || requests.error?.message || null,
+1212 |     };
+1213 |   } catch (error) {
+1214 |     if (isRedirectError(error)) throw error;
+1215 |     return { data: null, error: error instanceof Error ? error.message : "อ่านตารางกะของฉันไม่สำเร็จ" };
+1216 |   }
+1217 | }
+1218 | 
+1219 | export async function acknowledgeCheckinPartnerAction(requestId: string): Promise<Ok | Err> {
+1220 |   try {
+1221 |     const ctx = await gate();
+1222 |     const brand = lockedBrand(ctx, ctx.assignedBrandCode || "LUCKY_CUP");
+1223 |     const people = await loadPeople(brand);
+1224 |     const mine = people.employees.find((item) => item.user_id === ctx.userId);
+1225 |     if (!mine) return { ok: false, error: "ไม่พบบัญชีนี้ในทะเบียนพนักงาน" };
+1226 |     const saved = await schemaAdmin().schema("fnb").from("wfm_shift_requests").update({
+1227 |       partner_acknowledged_at: new Date().toISOString(),
+1228 |     }).eq("id", requestId).eq("requester_employee_id", mine.id).eq("origin_source", "CHECKIN_DEVIATION");
+1229 |     if (saved.error) return { ok: false, error: saved.error.message || "บันทึกรับทราบไม่สำเร็จ" };
+1230 |     refresh();
+1231 |     return { ok: true };
+1232 |   } catch (error) {
+1233 |     return fail(error, "บันทึกรับทราบไม่สำเร็จ");
+1234 |   }
+1235 | }
+1236 | 
+1237 | export async function listRosterDeviationCardsAction(brandCode: string): Promise<{ data: FnbRosterDeviationCard[]; error: string | null }> {
+1238 |   try {
+1239 |     const ctx = await gate();
+1240 |     const brand = lockedBrand(ctx, brandCode);
+1241 |     const [people, requests] = await Promise.all([
+1242 |       loadPeople(brand),
+1243 |       schemaAdmin().schema("fnb").from("wfm_shift_requests").select("id, request_no, brand_code, branch_code, request_type, requester_employee_id, source_assignment_id, target_date, target_end_date, source_shift_code, swap_with_employee_id, swap_target_assignment_id, leave_days_count, reason, status, reviewed_by_name, review_note, reviewed_at, cover_pay_mode, cover_deduction_mode, origin_source, partner_acknowledged_at, actual_check_in_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(80),
+1244 |     ]);
+1245 |     const flags = actorFlags(ctx, people.employees);
+1246 |     if (!flags.canApprove && !ctx.isSuperAdmin) return { data: [], error: null };
+1247 |     const cards = rows(requests.data).map(mapRequest).filter((row) => {
+1248 |       const status = row.status.toUpperCase();
+1249 |       if (["APPROVED", "REJECTED", "CANCELLED"].includes(status)) return false;
+1250 |       if ((status === "PENDING_EXEC_APPROVAL" || status === "PENDING_EXECUTIVE") && !ctx.isSuperAdmin) return false;
+1251 |       return row.origin_source === "CHECKIN_DEVIATION" || ["SHIFT_SWAP", "DAY_OFF_SWAP", "SHIFT_COVER", "EXTRA_SHIFT_ADD"].includes(row.request_type);
+1252 |     }).slice(0, 8).map((row) => {
+1253 |       const planned = people.employees.find((item) => item.id === row.requester_employee_id);
+1254 |       const actual = people.employees.find((item) => item.id === row.swap_with_employee_id);
+1255 |       const when = row.actual_check_in_at ? new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(row.actual_check_in_at)) : "";
+1256 |       return {
+1257 |         id: row.id,
+1258 |         requestNo: row.request_no,
+1259 |         branchCode: row.branch_code,
+1260 |         targetDate: row.target_date,
+1261 |         shiftCode: row.source_shift_code || "",
+1262 |         requestType: row.request_type,
+1263 |         status: row.status,
+1264 |         plannedName: planned?.nickname || "-",
+1265 |         actualName: actual?.nickname || planned?.nickname || "-",
+1266 |         checkInLabel: when,
+1267 |       };
+1268 |     });
+1269 |     return { data: cards, error: requests.error?.message ?? null };
+1270 |   } catch (error) {
+1271 |     if (isRedirectError(error)) throw error;
+1272 |     return { data: [], error: error instanceof Error ? error.message : "อ่านรายการอนุมัติกะไม่สำเร็จ" };
+1273 |   }
+1274 | }
+1275 | 
+1276 | function inclusiveDays(start: string, end: string): number {
+1277 |   let count = 0;
+1278 |   let cursor = start;
+1279 |   while (cursor <= end && count < 62) {
+1280 |     count += 1;
+1281 |     cursor = addDays(cursor, 1);
+1282 |   }
+1283 |   return count || 1;
+1284 | }
+1285 | 
+1286 | async function logDispatch(row: Record<string, unknown>) {
+1287 |   await schemaAdmin().schema("fnb").from("wfm_roster_dispatch_logs").insert(row);
+1288 | }
+1289 | 
+1290 | export async function submitWfmAdvanceRequestAction(input: {
+1291 |   brand: string;
+1292 |   branchCode: string;
+1293 |   employeeId: string;
+1294 |   advanceType: string;
+1295 |   leaveSubtype: string;
+1296 |   startDate: string;
+1297 |   endDate: string;
+1298 |   unavailableScope: string;
+1299 |   reason: string;
+1300 | }): Promise<Ok | Err> {
+1301 |   try {
+1302 |     const ctx = await gate();
+1303 |     const brand = lockedBrand(ctx, input.brand);
+1304 |     const people = await loadPeople(brand);
+1305 |     const flags = actorFlags(ctx, people.employees);
+1306 |     if (!flags.canManage && input.employeeId !== flags.actorEmployeeId) return { ok: false, error: "ส่งได้เฉพาะรายการของตนเอง" };
+1307 |     const person = people.employees.find((item) => item.id === input.employeeId && item.status === "ACTIVE");
+1308 |     if (!person) return { ok: false, error: "เลือกชื่อจากทะเบียนพนักงานเท่านั้น" };
+1309 |     const reason = text(input.reason);
+1310 |     if (!reason) return { ok: false, error: "กรอกเหตุผลทุกครั้ง" };
+1311 |     if (!input.startDate) return { ok: false, error: "เลือกวันที่" };
+1312 |     const endDate = input.endDate || input.startDate;
+1313 |     const saved = await callFnbRpc("submit_wfm_advance_request", {
+1314 |       p_actor_id: ctx.userId,
+1315 |       p_brand_code: brand,
+1316 |       p_branch_code: input.branchCode || person.primary_branch_code,
+1317 |       p_employee_id: person.id,
+1318 |       p_advance_type: input.advanceType,
+1319 |       p_leave_subtype: input.leaveSubtype || "NONE",
+1320 |       p_start_date: input.startDate,
+1321 |       p_end_date: endDate,
+1322 |       p_unavailable_scope: input.unavailableScope || "ALL_DAY",
+1323 |       p_days_count: inclusiveDays(input.startDate, endDate),
+1324 |       p_reason: reason,
+1325 |       p_attachment_url: "",
+1326 |     });
+1327 |     const parsed = rpcOk(saved.data, saved.error, "ส่งคำขอลาล่วงหน้าไม่สำเร็จ");
+1328 |     if (!parsed.ok) return { ok: false, error: parsed.error || "ส่งคำขอลาล่วงหน้าไม่สำเร็จ" };
+1329 |     const target = await lineTarget(brand);
+1330 |     let warning: string | undefined;
+1331 |     if (target.id) {
+1332 |       const sent = await pushFnbWfmText(brand, target.id, [
+1333 |         `แจ้งลา/วันติดธุระล่วงหน้า ${text(parsed.body.request_no) || ""}`.trim(),
+1334 |         `พนักงาน ${person.nickname}`,
+1335 |         `สาขา ${input.branchCode || person.primary_branch_code}`,
+1336 |         `ช่วง ${input.startDate} ถึง ${endDate}`,
+1337 |         `เหตุผล ${reason}`,
+1338 |         `ตรวจที่ ${approveUrl(brand).replace("tab=requests", "tab=advance")}`,
+1339 |       ].join("\n"));
+1340 |       if (!sent.ok) warning = sent.error || "ส่ง LINE ไม่สำเร็จ";
+1341 |     } else warning = "บันทึกคำขอแล้ว แต่ยังไม่ได้ผูกกลุ่ม LINE";
+1342 |     refresh();
+1343 |     return { ok: true, warning, requestNo: text(parsed.body.request_no) };
+1344 |   } catch (error) {
+1345 |     return fail(error, "ส่งคำขอลาล่วงหน้าไม่สำเร็จ");
+1346 |   }
+1347 | }
+1348 | 
+1349 | export async function reviewWfmAdvanceRequestAction(input: {
+1350 |   brand: string;
+1351 |   requestId: string;
+1352 |   decision: "APPROVED" | "ACKNOWLEDGED" | "REJECTED";
+1353 |   reviewNote: string;
+1354 | }): Promise<Ok | Err> {
+1355 |   try {
+1356 |     const ctx = await gate();
+1357 |     const brand = lockedBrand(ctx, input.brand);
+1358 |     const people = await loadPeople(brand);
+1359 |     if (!actorFlags(ctx, people.employees).canApprove) return { ok: false, error: "บัญชีนี้อนุมัติคำขอไม่ได้" };
+1360 |     if (!text(input.reviewNote)) return { ok: false, error: "กรอกเหตุผลการพิจารณา" };
+1361 |     const saved = await callFnbRpc("review_wfm_advance_request", {
+1362 |       p_request_id: input.requestId,
+1363 |       p_decision: input.decision,
+1364 |       p_review_note: text(input.reviewNote),
+1365 |       p_reviewer_user_id: ctx.userId,
+1366 |       p_reviewer_name: ctx.displayActorName,
+1367 |     });
+1368 |     const parsed = rpcOk(saved.data, saved.error, "บันทึกผลการพิจารณาไม่สำเร็จ");
+1369 |     if (!parsed.ok) return { ok: false, error: parsed.error || "บันทึกผลการพิจารณาไม่สำเร็จ" };
+1370 |     const listed = await schemaAdmin().schema("fnb").from("wfm_advance_requests").select("request_no, employee_id, reason, start_date, end_date").eq("id", input.requestId).maybeSingle();
+1371 |     const row = listed.data && typeof listed.data === "object" ? listed.data as Record<string, unknown> : null;
+1372 |     const decisionLabel = input.decision === "REJECTED" ? "ไม่อนุมัติ" : input.decision === "ACKNOWLEDGED" ? "รับทราบ" : "อนุมัติ";
+1373 |     const target = await lineTarget(brand);
+1374 |     let warning: string | undefined;
+1375 |     if (target.id) {
+1376 |       const sent = await pushFnbWfmText(brand, target.id, [
+1377 |         `ผลแจ้งลาล่วงหน้า ${text(row?.request_no)}`,
+1378 |         `${decisionLabel} โดย ${ctx.displayActorName}`,
+1379 |         `พนักงาน ${employeeLabel(people.employees, text(row?.employee_id))}`,
+1380 |         `ช่วง ${day(row?.start_date)} ถึง ${day(row?.end_date)}`,
+1381 |         `เหตุผลผู้ขอ ${text(row?.reason)}`,
+1382 |         `หมายเหตุ ${text(input.reviewNote)}`,
+1383 |       ].join("\n"));
+1384 |       if (!sent.ok) warning = sent.error || "ส่ง LINE ไม่สำเร็จ";
+1385 |       else await schemaAdmin().schema("fnb").from("wfm_advance_requests").update({ line_decision_notified_at: new Date().toISOString() }).eq("id", input.requestId);
+1386 |     }
+1387 |     refresh();
+1388 |     return { ok: true, warning };
+1389 |   } catch (error) {
+1390 |     return fail(error, "บันทึกผลการพิจารณาไม่สำเร็จ");
+1391 |   }
+1392 | }
+1393 | 
+1394 | export async function assignEmployeePastelAction(input: { brand: string; employeeId: string; pastelCode: string }): Promise<Ok | Err> {
+1395 |   try {
+1396 |     const ctx = await gate();
+1397 |     const brand = lockedBrand(ctx, input.brand);
+1398 |     const access = await requireManager(ctx, brand);
+1399 |     if (!access.ok) return access;
+1400 |     if (!access.employees.some((item) => item.id === input.employeeId)) return { ok: false, error: "ไม่พบพนักงานในทะเบียนแบรนด์นี้" };
+1401 |     const saved = await callFnbRpc("assign_or_recycle_employee_pastel", {
+1402 |       p_employee_id: input.employeeId,
+1403 |       p_brand_code: brand,
+1404 |       p_is_active: true,
+1405 |       p_preferred_pastel_code: input.pastelCode,
+1406 |     });
+1407 |     const parsed = rpcOk(saved.data, saved.error, "เปลี่ยนสีพาสเทลไม่สำเร็จ");
+1408 |     if (!parsed.ok) return { ok: false, error: parsed.error || "เปลี่ยนสีพาสเทลไม่สำเร็จ" };
+1409 |     refresh();
+1410 |     return { ok: true };
+1411 |   } catch (error) {
+1412 |     return fail(error, "เปลี่ยนสีพาสเทลไม่สำเร็จ");
+1413 |   }
+1414 | }
+1415 | 
+1416 | export async function nudgeEmptyRosterAction(input: { brand: string; year: number; month: number; origin: string }): Promise<Ok | Err> {
+1417 |   try {
+1418 |     const ctx = await gate();
+1419 |     const brand = lockedBrand(ctx, input.brand);
+1420 |     const access = await requireManager(ctx, brand);
+1421 |     if (!access.ok) return access;
+1422 |     const window = monthWindow(input.year, input.month);
+1423 |     const [branchList, templates, assignments, advances] = await Promise.all([
+1424 |       schemaAdmin().schema("fnb").from("branches").select("branch_code, brand_code, branch_status").eq("brand_code", brand).neq("branch_status", "INACTIVE"),
+1425 |       schemaAdmin().schema("fnb").from("wfm_shift_templates").select("id, branch_code, shift_code, shift_name_th, start_time, end_time, break_minutes, normal_slot_count, max_promo_slot_count, is_special_only, badge_color, sort_order, is_active").eq("is_active", true),
+1426 |       schemaAdmin().schema("fnb").from("wfm_roster_assignments").select("id, roster_id, branch_code, work_date, shift_code, slot_no, start_time, end_time, break_minutes, shift_weight, planned_employee_id, vacated_from_employee_id, actual_employee_id, assignment_status, note, actual_check_in_at").gte("work_date", window.monthStart).lte("work_date", window.monthEnd),
+1427 |       schemaAdmin().schema("fnb").from("wfm_advance_requests").select("status").eq("brand_code", brand).limit(200),
+1428 |     ]);
+1429 |     const templateRows = rows(templates.data).map(mapTemplate);
+1430 |     const assignmentRows = rows(assignments.data).map(mapAssignment);
+1431 |     const gaps = rows(branchList.data).map((row) => {
+1432 |       const code = text(row.branch_code);
+1433 |       const counted = countOpenRosterSlots({ year: input.year, month: input.month, branchCode: code, templates: templateRows, assignments: assignmentRows });
+1434 |       return `${code} ว่าง ${counted.empty}/${counted.total} ช่อง`;
+1435 |     });
+1436 |     const pending = rows(advances.data).filter((row) => openAdvance(text(row.status))).length;
+1437 |     const link = input.origin.startsWith("http") ? `${input.origin.replace(/\/$/, "")}/fnb/schedule?brand=${brand}&year=${input.year}&month=${input.month}` : approveUrl(brand);
+1438 |     const message = [`⏰ เตรียมตารางงานเดือน ${input.month}/${input.year}`, ...gaps, `แจ้งลาล่วงหน้ารอตรวจ ${pending} รายการ`, `เปิดจัดตาราง ${link}`].join("\n");
+1439 |     const target = await lineTarget(brand);
+1440 |     let warning: string | undefined;
+1441 |     if (target.id) {
+1442 |       const sent = await pushFnbWfmText(brand, target.id, message);
+1443 |       await logDispatch({
+1444 |         brand_code: brand,
+1445 |         branch_code: text(rows(branchList.data)[0]?.branch_code),
+1446 |         roster_year: input.year,
+1447 |         roster_month: input.month,
+1448 |         dispatch_type: "NUDGE_EMPTY_ROSTER",
+1449 |         version_label: "EMPTY",
+1450 |         recipient_line_target: target.id,
+1451 |         delivery_status: sent.ok ? "SENT" : "FAILED",
+1452 |         error_message: sent.ok ? null : sent.error,
+1453 |         sent_by: ctx.userId,
+1454 |         sent_at: new Date().toISOString(),
+1455 |       });
+1456 |       if (!sent.ok) warning = sent.error || "ส่งกลุ่ม LINE ไม่สำเร็จ";
+1457 |     } else warning = "ยังไม่ได้ผูกกลุ่ม LINE";
+1458 |     for (const person of access.employees.filter((item) => item.can_manage_schedule && item.line_user_id)) {
+1459 |       const sent = await pushFnbWfmText(brand, person.line_user_id || "", message);
+1460 |       await logDispatch({
+1461 |         brand_code: brand,
+1462 |         branch_code: person.primary_branch_code,
+1463 |         roster_year: input.year,
+1464 |         roster_month: input.month,
+1465 |         dispatch_type: "NUDGE_EMPTY_ROSTER",
+1466 |         version_label: "EMPTY",
+1467 |         recipient_employee_id: person.id,
+1468 |         recipient_line_target: person.line_user_id,
+1469 |         delivery_status: sent.ok ? "SENT" : "FAILED",
+1470 |         error_message: sent.ok ? null : sent.error,
+1471 |         sent_by: ctx.userId,
+1472 |         sent_at: new Date().toISOString(),
+1473 |       });
+1474 |     }
+1475 |     return { ok: true, warning };
+1476 |   } catch (error) {
+1477 |     return fail(error, "ส่งแจ้งเตือนจัดตารางไม่สำเร็จ");
+1478 |   }
+1479 | }
+1480 | 
+1481 | export async function sendWfmRosterImagesAction(input: {
+1482 |   brand: string;
+1483 |   branchCode: string;
+1484 |   year: number;
+1485 |   month: number;
+1486 |   origin: string;
+1487 |   cards: { storagePath: string; employeeId: string | null; lineTarget: string; versionLabel: string; dispatchType: string; title: string }[];
+1488 | }): Promise<Ok | Err> {
+1489 |   try {
+1490 |     const ctx = await gate();
+1491 |     const brand = lockedBrand(ctx, input.brand);
+1492 |     const access = await requireManager(ctx, brand);
+1493 |     if (!access.ok) return access;
+1494 |     if (!input.origin.startsWith("http")) return { ok: false, error: "ไม่พบที่อยู่เว็บสำหรับปุ่มในข้อความ" };
+1495 |     const buttonUrl = `${input.origin.replace(/\/$/, "")}/fnb/schedule?brand=${brand}&year=${input.year}&month=${input.month}&view=mine`;
+1496 |     let failed = 0;
+1497 |     for (const card of input.cards) {
+1498 |       const path = card.storagePath.replace(/[^A-Za-z0-9/_.-]/g, "");
+1499 |       const signed = await schemaAdmin().storage.from("fnb_operations").createSignedUrl(path, 14 * 24 * 60 * 60);
+1500 |       const url = signed.data?.signedUrl || "";
+1501 |       const sent = url ? await pushFnbRosterCard(brand, card.lineTarget, url, card.title, buttonUrl) : { ok: false, error: signed.error?.message || "สร้างลิงก์รูปไม่สำเร็จ" };
+1502 |       if (!sent.ok) failed += 1;
+1503 |       await logDispatch({
+1504 |         brand_code: brand,
+1505 |         branch_code: input.branchCode,
+1506 |         roster_year: input.year,
+1507 |         roster_month: input.month,
+1508 |         dispatch_type: card.dispatchType === "BRANCH_MASTER_PNG" ? "BRANCH_MASTER_PNG" : "PERSONAL_ROSTER_CARD",
+1509 |         version_label: card.versionLabel,
+1510 |         recipient_employee_id: card.employeeId,
+1511 |         recipient_line_target: card.lineTarget,
+1512 |         image_storage_path: path,
+1513 |         delivery_status: sent.ok ? "SENT" : "FAILED",
+1514 |         error_message: sent.ok ? null : sent.error,
+1515 |         sent_by: ctx.userId,
+1516 |         sent_at: new Date().toISOString(),
+1517 |       });
+1518 |     }
+1519 |     refresh();
+1520 |     if (failed > 0) return { ok: false, error: `ส่งไม่สำเร็จ ${failed} รายการ` };
+1521 |     return { ok: true };
+1522 |   } catch (error) {
+1523 |     return fail(error, "ส่งรูปตารางไม่สำเร็จ");
+1524 |   }
+1525 | }
+1526 | 
