@@ -674,6 +674,13 @@ export async function listShiftCheckersAction(branchCode: string, makerEmployeeI
   }
 }
 
+async function frontSaleLocation(branchCode: string): Promise<string> {
+  const listed = await schemaAdmin().schema("fnb").from("storage_locations").select("location_code,is_pos_deduction_source,zone_type,is_active").eq("branch_code", branchCode).eq("is_active", true).limit(40);
+  const rows = asRows(listed.data).filter((row) => row.is_pos_deduction_source === true || text(row.zone_type) === "FRONT_DISPLAY");
+  rows.sort((left, right) => Number(right.is_pos_deduction_source === true) - Number(left.is_pos_deduction_source === true));
+  return text(rows[0]?.location_code) || `${branchCode}-FRONT`;
+}
+
 async function deductApprovedShift(closingId: string, actorName: string): Promise<string | null> {
   const db = schemaAdmin().schema("fnb");
   const sales = await db.from("shift_menu_sales").select("id,menu_id,item_id,qty_sold,bom_deducted_at").eq("shift_closing_id", closingId).limit(500);
@@ -687,19 +694,27 @@ async function deductApprovedShift(closingId: string, actorName: string): Promis
   const ready = openSales.filter((item) => !pending.has(text(item.menu_id)));
   const bom = menuIds.length > 0 ? await db.from("menu_bom_lines").select("menu_id,component_type,item_id,usage_qty").limit(2000) : null;
   const bomRows = asRows(bom?.data).filter((item) => menuIds.includes(text(item.menu_id)) && !pending.has(text(item.menu_id)));
+  const branchCode = text(row?.branch_code);
+  const frontLocationCode = await frontSaleLocation(branchCode);
   const movements: { branch_code: string; item_id: string; tx_date: string; tx_type: string; qty_delta: number; ref_table: string; ref_id: string; notes: string; actor_name: string }[] = [];
   for (const sale of ready) {
     const qty = num(sale.qty_sold);
     if (text(sale.menu_id)) {
       for (const part of bomRows.filter((item) => text(item.menu_id) === text(sale.menu_id) && text(item.component_type) !== "UTILITY" && text(item.item_id))) {
-        movements.push({ branch_code: text(row?.branch_code), item_id: text(part.item_id), tx_date: text(row?.work_date), tx_type: "POS_SALE_OUT", qty_delta: -num(part.usage_qty) * qty, ref_table: "shift_closings", ref_id: closingId, notes: text(sale.menu_id), actor_name: actorName });
+        movements.push({ branch_code: branchCode, item_id: text(part.item_id), tx_date: text(row?.work_date), tx_type: "POS_SALE_OUT", qty_delta: -num(part.usage_qty) * qty, ref_table: "shift_closings", ref_id: closingId, notes: text(sale.menu_id), actor_name: actorName });
       }
     } else if (text(sale.item_id) && qty > 0) {
-      movements.push({ branch_code: text(row?.branch_code), item_id: text(sale.item_id), tx_date: text(row?.work_date), tx_type: "POS_SALE_OUT", qty_delta: -qty, ref_table: "shift_closings", ref_id: closingId, notes: text(sale.item_id), actor_name: actorName });
+      movements.push({ branch_code: branchCode, item_id: text(sale.item_id), tx_date: text(row?.work_date), tx_type: "POS_SALE_OUT", qty_delta: -qty, ref_table: "shift_closings", ref_id: closingId, notes: text(sale.item_id), actor_name: actorName });
     }
   }
   if (movements.length > 0) {
-    const inserted = await db.from("stock_ledger").insert(movements);
+    const itemIds = [...new Set(movements.map((item) => item.item_id))];
+    const costs = await db.from("items").select("id,moving_avg_cost_per_recipe_unit").in("id", itemIds).limit(800);
+    const unitCost = new Map(asRows(costs.data).map((item) => [text(item.id), num(item.moving_avg_cost_per_recipe_unit)]));
+    const inserted = await db.from("stock_ledger").insert(movements.map((item) => {
+      const cost = unitCost.get(item.item_id) ?? 0;
+      return { ...item, location_code: frontLocationCode, unit_cost_ex_vat: cost, total_cost_ex_vat: Math.round(Math.abs(item.qty_delta) * cost * 100) / 100 };
+    }));
     if (inserted.error) return inserted.error.message || "ตัดสต็อกไม่สำเร็จ";
   }
   const stamped = new Date().toISOString();

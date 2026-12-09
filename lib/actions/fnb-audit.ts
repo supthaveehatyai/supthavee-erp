@@ -7,7 +7,7 @@ import { equipmentReadingLine, headWarning, isSyrupHead, photoIdentity, readings
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { addFnbCalendarDays, formatFnbDateYYMMDD, correctOpenedExpiry, positiveShelfDays } from "@/lib/fnb/date-format";
-import { compareDisplayFamily } from "@/lib/fnb/display-order";
+import { compareDisplayFamily, resolveDisplayFamily } from "@/lib/fnb/display-order";
 import { bangkokWeekday, sectionNumber } from "@/lib/fnb/stage-progress";
 import { formatFnbQty, formatPrepPortionPct } from "@/lib/utils/fnb-format";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -435,7 +435,10 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     const sec4Sorted = openingCountRows(sec4?.payload_json, zoneFallback(["BAKERY_FROZEN", "ICE_CREAM", "CONE"])).map((row) => ({ ...row, name: carryName(row) })).sort((left, right) => {
       const a = itemMeta.get(left.id);
       const b = itemMeta.get(right.id);
-      return compareDisplayFamily({ family: a?.subgroup || "", walk: a?.walk || 0, name: left.name }, { family: b?.subgroup || "", walk: b?.walk || 0, name: right.name });
+      return compareDisplayFamily(
+        { family: resolveDisplayFamily({ category: a?.category, subGroup: a?.subgroup, shortCode: a?.code }), walk: a?.walk || 0, name: left.name },
+        { family: resolveDisplayFamily({ category: b?.category, subGroup: b?.subgroup, shortCode: b?.code }), walk: b?.walk || 0, name: right.name },
+      );
     });
     const sec4Summary = countSummary(withCabinet(sec4Sorted), Boolean(sec4));
     const sec5Summary = countSummary(openingCountRows(sec5?.payload_json, zoneFallback(["MERCHANDISE"])).map((row) => ({ ...row, name: carryName(row) })), Boolean(sec5));
@@ -611,7 +614,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       at: text(row.checked_at),
     })).filter((row) => row.url.startsWith("http"));
     const displayCats = new Set(["BAKERY_FROZEN", "ICE_CREAM", "MERCHANDISE", "CONE"]);
-    const shrinkMap = new Map<string, { item: string; uom: string; group: "BAKERY" | "ICE" | "MERCH"; walkOrder: number; opening: number; replenished: number; sold: number; wasted: number; counted: number; hasCount: boolean; fromSheet: boolean; boxPar: boolean; reasonNote: string }>();
+    const shrinkMap = new Map<string, { item: string; uom: string; group: "BAKERY" | "ICE" | "MERCH"; family: string; walkOrder: number; opening: number; replenished: number; sold: number; wasted: number; counted: number; hasCount: boolean; fromSheet: boolean; boxPar: boolean; reasonNote: string }>();
     function shrinkGroup(category: string, subgroup: string): "BAKERY" | "ICE" | "MERCH" {
       if (category === "ICE_CREAM" || category === "CONE" || subgroup.includes("ไอศกรีม") || subgroup.includes("โคน")) return "ICE";
       if (category === "MERCHANDISE") return "MERCH";
@@ -620,7 +623,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     function shrinkRow(itemId: string) {
       const meta = itemMeta.get(itemId);
       if (!meta || !displayCats.has(meta.category)) return null;
-      const current = shrinkMap.get(itemId) ?? { item: meta.name, uom: meta.uom, group: shrinkGroup(meta.category, meta.subgroup), walkOrder: meta.walk, opening: 0, replenished: 0, sold: 0, wasted: 0, counted: 0, hasCount: false, fromSheet: false, boxPar: meta.boxPar, reasonNote: "" };
+      const current = shrinkMap.get(itemId) ?? { item: meta.name, uom: meta.boxPar ? "กล่อง" : meta.uom, group: shrinkGroup(meta.category, meta.subgroup), family: resolveDisplayFamily({ category: meta.category, subGroup: meta.subgroup, shortCode: meta.code }), walkOrder: meta.walk, opening: 0, replenished: 0, sold: 0, wasted: 0, counted: 0, hasCount: false, fromSheet: false, boxPar: meta.boxPar, reasonNote: "" };
       shrinkMap.set(itemId, current);
       return current;
     }
@@ -654,22 +657,32 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       if (!bucket) continue;
       bucket.counted = num(row.actual_closing_front_qty);
       bucket.hasCount = true;
-      const reasonLabel = text(row.variance_reason_code) === "FORGOT_MIDDAY_RESTOCK_LOG" ? "ลืมกดลงเบิกเติมตู้ระหว่างวัน" : text(row.variance_reason_code) === "FORGOT_WASTE_LOG" ? "ลืมแจ้งตัดของเสีย" : text(row.variance_reason_code) === "REMADE_OR_SAMPLE" ? "ทำผิด/ชิมเทสต์" : text(row.variance_reason_code) === "UNEXPLAINED_SHRINKAGE" ? "คลาดเคลื่อนจริง รอตรวจสอบ" : "";
+      const reasonCode = text(row.variance_reason_code);
+      const reasonLabel = reasonCode === "FORGOT_MIDDAY_RESTOCK_LOG" ? "ลืมกดลงเบิกเติมตู้ระหว่างวัน" : reasonCode === "FORGOT_WASTE_LOG" ? "ลืมแจ้งตัดของเสีย" : reasonCode === "REMADE_OR_SAMPLE" ? "ทำผิด/ชิมเทสต์" : reasonCode === "CONE_BROKEN" ? "โคนแตกหัก/บิ่นในหลอด" : reasonCode === "UNEXPLAINED_SHRINKAGE" ? "คลาดเคลื่อนจริง รอตรวจสอบ" : "";
       bucket.reasonNote = [reasonLabel, text(row.variance_note)].filter(Boolean).join(" · ");
+      if (bucket.reasonNote) anomalies.push({ branchCode: focus, kind: "ส่วนต่างปิดร้าน", detail: `${bucket.item}: ${bucket.reasonNote}` });
     }
     const soldFromPos = await posSoldQtyByItem(focus, workDate);
     for (const [itemId, qty] of soldFromPos) {
       const bucket = shrinkMap.get(itemId);
-      if (bucket && !bucket.boxPar) bucket.sold = qty;
-      if (bucket?.boxPar) bucket.sold = 0;
+      if (bucket) bucket.sold = qty;
+    }
+    for (const section of [sec4, sec5]) {
+      const raw = recordOf(section?.payload_json).overnight_variances;
+      if (!Array.isArray(raw)) continue;
+      for (const item of raw) {
+        const rec = recordOf(item);
+        const detail = [text(rec.name) || text(rec.code), `เมื่อคืน ${text(rec.nightQty)}`, `เช้า ${text(rec.morningQty)}`, text(rec.reason), text(rec.note)].filter(Boolean).join(" · ");
+        if (text(rec.reason) || text(rec.note)) anomalies.push({ branchCode: focus, kind: "รอยต่อเช้า", detail });
+      }
     }
     const shrinkage = [...shrinkMap.values()].map((row) => {
       const brought = row.opening + row.replenished;
-      const sold = row.boxPar ? 0 : row.sold;
-      const expected = Math.max(0, brought - row.wasted - sold);
+      const expectedSold = row.boxPar ? 0 : row.sold;
+      const expected = Math.max(0, brought - row.wasted - expectedSold);
       const missing = row.boxPar ? false : row.hasCount && row.counted + 0.001 < expected;
-      return { item: row.item, uom: row.uom, group: row.group, walkOrder: row.walkOrder, opening: row.opening, replenished: row.replenished, sold, wasted: row.wasted, expected, counted: row.hasCount ? row.counted : null, missing, boxPar: row.boxPar, reasonNote: row.reasonNote };
-    }).sort((left, right) => left.group.localeCompare(right.group) || left.walkOrder - right.walkOrder || left.item.localeCompare(right.item, "th"));
+      return { family: row.family, item: row.item, uom: row.uom, group: row.group, walkOrder: row.walkOrder, opening: row.opening, replenished: row.replenished, sold: row.sold, wasted: row.wasted, expected, counted: row.hasCount ? row.counted : null, missing, boxPar: row.boxPar, reasonNote: row.reasonNote };
+    }).sort((left, right) => compareDisplayFamily({ family: left.family, walk: left.walkOrder, name: left.item }, { family: right.family, walk: right.walkOrder, name: right.item })).map(({ family, ...row }) => row);
     const closingSpotTotal = asRows(cleaningSpots.data).filter((row) => text(row.branch_code) === focus && text(row.stage_code) === "CLOSING").length;
     const closingSpotDone = asRows(cleaningLogs.data).filter((row) => text(row.branch_code) === focus && text(row.stage_code) === "CLOSING").length;
     const voidedWip = asRows(batches.data).filter((row) => text(row.branch_code) === focus && row.is_voided_duplicate === true).map((row) => ({

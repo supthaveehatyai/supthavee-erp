@@ -450,6 +450,13 @@ export async function submitStoreMenuProposalAction(input: {
   }
 }
 
+async function frontSaleLocation(branchCode: string): Promise<string> {
+  const listed = await schemaAdmin().schema("fnb").from("storage_locations").select("location_code,is_pos_deduction_source,zone_type").eq("branch_code", branchCode).eq("is_active", true).limit(40);
+  const rows = asRows(listed.data).filter((row) => row.is_pos_deduction_source === true || text(row.zone_type) === "FRONT_DISPLAY");
+  rows.sort((left, right) => Number(right.is_pos_deduction_source === true) - Number(left.is_pos_deduction_source === true));
+  return text(rows[0]?.location_code) || `${branchCode}-FRONT`;
+}
+
 async function retroDeductMenu(menuId: string, actorName: string): Promise<string | null> {
   const db = schemaAdmin().schema("fnb");
   const sales = await db.from("shift_menu_sales").select("id,shift_closing_id,qty_sold,bom_deducted_at").eq("menu_id", menuId).limit(500);
@@ -459,7 +466,7 @@ async function retroDeductMenu(menuId: string, actorName: string): Promise<strin
   const closingIds = [...new Set(pending.map((row) => text(row.shift_closing_id)))];
   const closings = await db.from("shift_closings").select("id,branch_code,work_date,verification_status").limit(400);
     const verified = new Map(asRows(closings.data).filter((row) => closingIds.includes(text(row.id)) && ["VERIFIED_BY_CO_WORKER", "PENDING_MANAGER_SOLO"].includes(text(row.verification_status))).map((row) => [text(row.id), row]));
-  const movements: Record<string, unknown>[] = [];
+  const movements: { branch_code: string; item_id: string; tx_date: string; tx_type: string; qty_delta: number; ref_table: string; ref_id: string; notes: string; actor_name: string }[] = [];
   const doneIds: string[] = [];
   for (const sale of pending) {
     const closing = verified.get(text(sale.shift_closing_id));
@@ -481,7 +488,14 @@ async function retroDeductMenu(menuId: string, actorName: string): Promise<strin
     doneIds.push(text(sale.id));
   }
   if (movements.length > 0) {
-    const inserted = await db.from("stock_ledger").insert(movements);
+    const locations = new Map<string, string>();
+    for (const branchCode of [...new Set(movements.map((item) => item.branch_code))]) locations.set(branchCode, await frontSaleLocation(branchCode));
+    const costs = await db.from("items").select("id,moving_avg_cost_per_recipe_unit").in("id", [...new Set(movements.map((item) => item.item_id))]).limit(800);
+    const unitCost = new Map(asRows(costs.data).map((item) => [text(item.id), num(item.moving_avg_cost_per_recipe_unit)]));
+    const inserted = await db.from("stock_ledger").insert(movements.map((item) => {
+      const cost = unitCost.get(item.item_id) ?? 0;
+      return { ...item, location_code: locations.get(item.branch_code) || `${item.branch_code}-FRONT`, unit_cost_ex_vat: cost, total_cost_ex_vat: Math.round(Math.abs(item.qty_delta) * cost * 100) / 100 };
+    }));
     if (inserted.error) return inserted.error.message || "ตัดสต็อกย้อนหลังไม่สำเร็จ";
   }
   const stamped = new Date().toISOString();

@@ -549,6 +549,7 @@ export async function saveDisplaySectionCountsAction(input: {
   isEdit?: boolean;
   editReason?: string;
   clientShiftSlot?: "SHIFT_1" | "SHIFT_2" | null;
+  extraPayload?: Record<string, unknown>;
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const actor = await actorName(input.branchCode, input.actorSource, input.brandLock);
@@ -588,6 +589,14 @@ export async function saveDisplaySectionCountsAction(input: {
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกยอดนับไม่สำเร็จ");
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
     if (body.ok !== true) return result({ ok: false }, text(body.error) || "บันทึกยอดนับไม่สำเร็จ");
+    if (input.extraPayload) {
+      const db = schemaAdmin().schema("fnb");
+      const existing = await db.from("daily_stage_section_confirmations").select("payload_json").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("section_key", input.sectionKey).maybeSingle();
+      const current = existing.data && typeof (existing.data as { payload_json?: unknown }).payload_json === "object" && (existing.data as { payload_json?: unknown }).payload_json
+        ? (existing.data as { payload_json: Record<string, unknown> }).payload_json
+        : {};
+      await db.from("daily_stage_section_confirmations").update({ payload_json: { ...current, ...input.extraPayload } }).eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("section_key", input.sectionKey);
+    }
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกยอดนับไม่สำเร็จ");

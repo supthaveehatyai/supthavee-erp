@@ -630,6 +630,9 @@ export async function confirmSauceLotAction(input: {
   mfgDate?: string;
   wasteQty?: number;
   openNewAfterDump?: boolean;
+  fromLocationCode?: string;
+  previousBottleMode?: "CONSUMED_EMPTY" | "EXPIRED_DUMPED";
+  note?: string;
   actorSource: string;
   brandLock: string;
 }): Promise<FnbActionResult<{ ok: boolean; expiresDate: string }>> {
@@ -669,28 +672,25 @@ export async function confirmSauceLotAction(input: {
     }
     if (input.mode === "DUMP") {
       if (!lot) return result(blank, "ไม่พบขวดที่ต้องเททิ้ง");
-      const qty = Number(input.wasteQty) || 0;
-      if (qty <= 0) return result(blank, "ระบุปริมาณที่เหลือทิ้งโดยประมาณ");
-      await noteCalibrationWriteOff({
-        branchCode: input.branchCode,
-        brandCode: input.brandCode,
-        workDate: today,
-        itemId: input.itemId,
-        qty,
-        reason: "EXPIRED",
-        photos: [],
-        staffName: actor.actor.name,
-        userId: actor.actor.userId,
-        notes: "เททิ้งซอสหมดอายุหน้าบาร์",
-        observedExpiryDate: text(lot.bar_expires_date) || null,
-        destroyedVerified: true,
+      const qty = Math.max(0, Number(input.wasteQty) || 0);
+      const dumped = await callFnbRpc("record_sauce_lot_expired_dump", {
+        p_branch_code: input.branchCode,
+        p_work_date: today,
+        p_item_id: input.itemId,
+        p_lot_id: text(lot.id) || null,
+        p_waste_qty: qty,
+        p_staff_name: actor.actor.name,
+        p_note: input.note || "เททิ้งซอสหมดอายุหน้าบาร์",
       });
+      if (dumped.error) return fail(blank, dumped.error, "บันทึกเททิ้งซอสไม่สำเร็จ");
+      const dumpBody = dumped.data && typeof dumped.data === "object" ? dumped.data as Record<string, unknown> : {};
+      if (dumpBody.ok === false) return result(blank, text(dumpBody.error) || "บันทึกเททิ้งซอสไม่สำเร็จ");
       await db.from("bar_active_sauce_lots").update({
         lot_status: "EXPIRED_DUMPED",
         waste_discarded_base_qty: qty,
         closed_at: new Date().toISOString(),
         closed_by_name: actor.actor.name,
-        close_note: "เททิ้งของหมดอายุ",
+        close_note: qty > 0 ? "เททิ้งของหมดอายุ" : "ใช้หมดขวดพอดี",
       }).eq("id", text(lot.id));
       await db.from("bar_sauce_lot_logs").insert({
         branch_code: input.branchCode,
@@ -739,10 +739,22 @@ export async function confirmSauceLotAction(input: {
       return result({ ok: true, expiresDate: expires });
     }
     const mfg = input.mfgDate || "";
-    if (!mfg) return result(blank, "กรอกวันผลิตบนฉลาก");
-    const unopenedExpiry = addDays(mfg, unopenedDays);
-    const openedExpiry = addDays(today, openedDays);
-    const expires = unopenedExpiry < openedExpiry ? unopenedExpiry : openedExpiry;
+    const expires = input.stickerExpiry?.trim() ? input.stickerExpiry.trim() : addDays(today, openedDays);
+    const unopenedExpiry = mfg ? addDays(mfg, unopenedDays) : null;
+    if (input.previousBottleMode === "EXPIRED_DUMPED" && Number(input.wasteQty) > 0 && lot) {
+      const dumped = await callFnbRpc("record_sauce_lot_expired_dump", {
+        p_branch_code: input.branchCode,
+        p_work_date: today,
+        p_item_id: input.itemId,
+        p_lot_id: text(lot.id) || null,
+        p_waste_qty: Number(input.wasteQty) || 0,
+        p_staff_name: actor.actor.name,
+        p_note: input.note || "ขวดเดิมหมดอายุ",
+      });
+      if (dumped.error) return fail(blank, dumped.error, "บันทึกเททิ้งขวดเดิมไม่สำเร็จ");
+      const dumpBody = dumped.data && typeof dumped.data === "object" ? dumped.data as Record<string, unknown> : {};
+      if (dumpBody.ok === false) return result(blank, text(dumpBody.error) || "บันทึกเททิ้งขวดเดิมไม่สำเร็จ");
+    }
     const issued = await callFnbRpc("issue_bar_wip_batch", {
       p_branch_code: input.branchCode,
       p_work_date: today,
@@ -755,15 +767,23 @@ export async function confirmSauceLotAction(input: {
       p_staff_name: actor.actor.name,
       p_line_user_id: actor.actor.lineUserId,
       p_photo_urls: [],
-      p_notes: `วันผลิต ${mfg} หมดอายุ ${expires}`,
+      p_notes: input.note || `หมดอายุหลังเปิด ${expires}`,
       p_source_ref_type: "BAR_SAUCE_LOT",
       p_source_ref_id: null,
+      p_from_location_code: input.fromLocationCode || null,
+      p_prev_close_reason: input.previousBottleMode || "CONSUMED_EMPTY",
     });
     if (issued.error) return fail(blank, issued.error, "เบิกขวดใหม่ไม่สำเร็จ");
     const body = issued.data && typeof issued.data === "object" ? issued.data as Record<string, unknown> : {};
     if (body.ok === false) return result(blank, text(body.error) || "เบิกขวดใหม่ไม่สำเร็จ");
     if (lot && input.mode !== "DUMP") {
-      await db.from("bar_active_sauce_lots").update({ lot_status: "CONSUMED", closed_at: new Date().toISOString(), closed_by_name: actor.actor.name, close_note: "ขวดเดิมหมด" }).eq("id", text(lot.id));
+      const expired = input.previousBottleMode === "EXPIRED_DUMPED";
+      await db.from("bar_active_sauce_lots").update({
+        lot_status: expired ? "EXPIRED_DUMPED" : "CONSUMED",
+        closed_at: new Date().toISOString(),
+        closed_by_name: actor.actor.name,
+        close_note: expired ? "ขวดเดิมหมดอายุ" : "ขวดเดิมใช้หมดปกติ",
+      }).eq("id", text(lot.id));
     }
     const baseQty = num(config?.qty_base_per_container) || 1;
     const inserted = await db.from("bar_active_sauce_lots").insert({

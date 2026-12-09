@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { confirmSauceLotAction } from "@/lib/actions/fnb-opening-precision";
+import { listBranchZonesAction } from "@/lib/actions/fnb-store-day";
 import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
 import { FranchisePauseBanner, ShortagePicker } from "@/components/fnb/shortage-picker";
 import type { FnbSauceWatch } from "@/types/fnb";
@@ -61,16 +62,35 @@ export function OpeningSauceCards(props: {
   onDone: () => void;
 }) {
   const sauces = props.sauces.filter((sauce) => sauce.code !== "LEM" && !sauce.nameTh.includes("เลมอน"));
+  const [zones, setZones] = useState<{ back: string; warehouse: string }>({ back: "", warehouse: "" });
+  useEffect(() => {
+    void listBranchZonesAction(props.branch).then((loaded) => {
+      const rows = loaded.data ?? [];
+      setZones({
+        back: rows.find((row) => row.zoneType === "BACKROOM")?.locationCode || "",
+        warehouse: rows.find((row) => row.zoneType === "WAREHOUSE")?.locationCode || "",
+      });
+    });
+  }, [props.branch]);
   return (
-    <div className="grid gap-2 md:grid-cols-2">
-      {sauces.map((sauce) => (
-        <SauceLotCard key={sauce.code} sauce={sauce} {...props} />
-      ))}
+    <div className="space-y-2">
+      <p className="text-[11px] leading-snug text-slate-500">💡 เช็กป้ายวันหมดอายุขวดเปิดหน้าบาร์: กด &quot;พร้อมใช้&quot; สำหรับขวดเดิม (ไม่ตัดสต็อกซ้ำ) · หากแกะขวดใหม่ ระบบจะย้ายสต็อกจากคลังที่เลือกมาตั้งไว้ที่โซนหน้าบาร์เพื่อรอตัดตามสูตรขาย POS</p>
+      <div className="grid gap-2 md:grid-cols-2">
+        {sauces.map((sauce) => (
+          <SauceLotCard key={sauce.code} sauce={sauce} backroomCode={zones.back} warehouseCode={zones.warehouse} {...props} />
+        ))}
+      </div>
     </div>
   );
 }
 
-function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: string; actorSource: "desktop" | "liff"; brand: string; onDone: () => void }) {
+function addDays(iso: string, days: number): string {
+  const date = new Date(`${iso}T12:00:00+07:00`);
+  date.setUTCDate(date.getUTCDate() + Math.max(0, days));
+  return date.toISOString().slice(0, 10);
+}
+
+function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: string; actorSource: "desktop" | "liff"; brand: string; backroomCode: string; warehouseCode: string; onDone: () => void }) {
   const sauce = props.sauce;
   const lot = sauce.activeLot;
   const [mode, setMode] = useState<"VIEW" | "SEED" | "NEW" | "DUMP">(lot ? "VIEW" : "SEED");
@@ -78,6 +98,10 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
   const [sticker, setSticker] = useState("");
   const [mfg, setMfg] = useState("");
   const [waste, setWaste] = useState("");
+  const [previousMode, setPreviousMode] = useState<"CONSUMED_EMPTY" | "EXPIRED_DUMPED">("CONSUMED_EMPTY");
+  const [sourceCode, setSourceCode] = useState("");
+  const fromCode = sourceCode || props.backroomCode;
+  const autoExpiry = addDays(props.workDate, sauce.openDays || 1);
   const [busy, setBusy] = useState(false);
   const name = `${sauce.code} · ${sauce.nameTh}`;
   if (sauce.availabilityMode === "FRANCHISE_SHORTAGE_PAUSED") {
@@ -93,10 +117,12 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
       itemId: sauce.itemId,
       mode: next,
       openedDate,
-      stickerExpiry: sticker,
+      stickerExpiry: next === "NEW" ? (sticker || autoExpiry) : sticker,
       mfgDate: mfg,
-      wasteQty: Number(waste),
+      wasteQty: Number(waste) || 0,
       openNewAfterDump,
+      fromLocationCode: fromCode,
+      previousBottleMode: previousMode,
       actorSource: props.actorSource,
       brandLock: props.brand,
     });
@@ -120,12 +146,25 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
         </div>
       ) : null}
       {lot && !lot.expired ? <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void run("READY")}>✅ พร้อมใช้ (ขวดเดิม)</button> : null}
-      <button type="button" className="rounded-md border px-3 py-2" onClick={() => setMode("NEW")}>🔄 ขวดเดิมหมด → เบิกแกะขวดใหม่ 1 ขวด</button>
+      <button type="button" className="rounded-md border px-3 py-2" onClick={() => setMode("NEW")}>🔄 แกะขวด/ถุงใหม่ 1 หน่วย</button>
       {mode === "NEW" ? (
-        <label>วันผลิตบนฉลาก (วัน/เดือน/ปี)
-          <input className="mt-1 h-10 w-full rounded-md border px-2" type="date" value={mfg} onChange={(event) => setMfg(event.target.value)} />
-          <button type="button" className="mt-2 rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void run("NEW")}>เบิกและคำนวณวันหมดอายุ</button>
-        </label>
+        <div className="space-y-2">
+          {lot ? (
+            <div className="flex flex-wrap gap-1">
+              <button type="button" className={`rounded-full border px-2 py-1 ${previousMode === "CONSUMED_EMPTY" ? "bg-emerald-700 text-white" : ""}`} onClick={() => setPreviousMode("CONSUMED_EMPTY")}>✅ ขวดเดิมใช้หมดปกติ</button>
+              <button type="button" className={`rounded-full border px-2 py-1 ${previousMode === "EXPIRED_DUMPED" ? "bg-rose-700 text-white" : ""}`} onClick={() => setPreviousMode("EXPIRED_DUMPED")}>🗑️ ขวดเดิมหมดอายุ / เททิ้ง</button>
+            </div>
+          ) : null}
+          {lot && previousMode === "EXPIRED_DUMPED" ? <input className="h-10 w-full rounded-md border px-2" inputMode="decimal" placeholder={`กรัม/มล. ที่เททิ้ง (${sauce.countUom})`} value={waste} onChange={(event) => setWaste(event.target.value)} /> : null}
+          <div className="flex flex-wrap gap-1">
+            <button type="button" className={`rounded-full border px-2 py-1 ${fromCode === props.backroomCode ? "bg-slate-900 text-white" : ""}`} onClick={() => setSourceCode(props.backroomCode)}>📦 คลังหลังร้าน</button>
+            <button type="button" className={`rounded-full border px-2 py-1 ${fromCode === props.warehouseCode ? "bg-slate-900 text-white" : ""}`} disabled={!props.warehouseCode} onClick={() => setSourceCode(props.warehouseCode)}>🏢 ชั้น 2 / โกดัง</button>
+          </div>
+          <p className="text-sm">วันหมดอายุป้าย {formatFnbDateYYMMDD(autoExpiry)}</p>
+          <p className="text-[11px] leading-snug text-slate-500">คำนวณวันหมดอายุหลังเปิดให้อัตโนมัติ (แก้เฉพาะกรณีวันหมดอายุจริงบนฉลากสั้นกว่านี้)</p>
+          <label className="block text-[11px] text-slate-500">แก้เฉพาะกรณีฉลากสั้นกว่านี้<input className="mt-1 h-10 w-full rounded-md border px-2 text-sm" type="date" value={sticker} onChange={(event) => setSticker(event.target.value)} /></label>
+          <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void run("NEW")}>ยืนยันแกะขวดใหม่</button>
+        </div>
       ) : null}
       <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="SEC_3" targetKey={sauce.itemId || sauce.code} itemId={sauce.itemId || undefined} code={sauce.code} name={sauce.nameTh} />
       {lot?.expired ? (

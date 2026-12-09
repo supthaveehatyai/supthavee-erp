@@ -317,6 +317,7 @@ export async function issueWipBatchAction(formData: FormData): Promise<FnbAction
       p_notes: text(formData.get("notes")) || null,
       p_source_ref_type: "MANUAL_BAR_ISSUE",
       p_source_ref_id: null,
+      p_from_location_code: text(formData.get("from_location_code")) || null,
     });
     if (saved.error) return fail(blank, saved.error, "เบิกขึ้นบาร์ไม่สำเร็จ");
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};

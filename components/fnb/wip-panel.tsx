@@ -96,6 +96,7 @@ export function WipPanel({
       </section>
       <section className="space-y-2 rounded-xl border bg-white p-4">
         <h3 className="font-semibold">🥫 เบิกเปิดซอส · นม · เมล็ดกาแฟ · หั่นเลมอนขึ้นบาร์ (เฉพาะวัตถุดิบชงเครื่องดื่ม)</h3>
+        <p className="text-[11px] leading-snug text-slate-500">💡 ทุกครั้งที่หยิบซอส นมสด เมล็ดกาแฟ ผงมัทฉะ หรือแถวแก้ว/ฝา ออกจากคลังหลังร้านมาไว้หน้าบาร์ ให้กดเบิกที่นี่ ระบบจะตัดคลังต้นทางโอนเข้าโซนหน้าบาร์ทันที</p>
         <p className="text-sm text-slate-500">สำหรับยกไอศกรีม โคน เบเกอรี่ หรือของพรีเมียมมาเติมตู้หน้าร้าน ให้ใช้หมวดที่ 3 ด้านล่าง</p>
         <div className="space-y-2 rounded-lg bg-emerald-50 p-3">
           <p className="font-semibold text-emerald-950">✅ รายการเบิกเปิดขึ้นบาร์และหั่นผลไม้ที่บันทึกแล้ววันนี้ ({(board?.todayOpenedItems ?? []).length} รายการ)</p>
@@ -206,6 +207,18 @@ function OpenItemForm(props: {
   const [pieces, setPieces] = useState("1");
   const [grams, setGrams] = useState("");
   const [itemId, setItemId] = useState("");
+  const [zones, setZones] = useState<{ back: string; warehouse: string }>({ back: "", warehouse: "" });
+  const [sourceCode, setSourceCode] = useState("");
+  useEffect(() => {
+    void listBranchZonesAction(props.branch).then((loaded) => {
+      const rows = loaded.data ?? [];
+      setZones({
+        back: rows.find((row) => row.zoneType === "BACKROOM")?.locationCode || "",
+        warehouse: rows.find((row) => row.zoneType === "WAREHOUSE")?.locationCode || "",
+      });
+    });
+  }, [props.branch]);
+  const fromCode = sourceCode || zones.back;
   const visible = barOpenItems(props.items).filter((item) => itemMatches(query, item)).slice(0, 80);
   const selected = visible.find((item) => item.id === itemId) ?? visible[0];
   const profile = produceProfile(selected);
@@ -241,12 +254,17 @@ function OpenItemForm(props: {
       body.set("brew_portion_mode", "FULL_RECIPE");
       body.set("photo_urls", urls.join("|"));
       body.set("pack_qty", selected?.allow_decimal_count_qty ? qty : String(Math.trunc(Number(qty) || 0)));
+      body.set("from_location_code", fromCode);
       setSubmitting(true);
       void issueWipBatchAction(body).then((saved) => {
         if (saved.error || !saved.data.ok) props.onError(saved.error || saved.data.message || "เบิกเปิดของไม่สำเร็จ");
         else { setUrls([]); props.onDone(saved.data.sticker || "ติดป้ายวันหมดอายุ"); }
       }).finally(() => setSubmitting(false));
     }}>
+      <div className="flex flex-wrap gap-1">
+        <button type="button" className={`rounded-full border px-2 py-1 text-xs ${fromCode === zones.back ? "bg-slate-900 text-white" : ""}`} onClick={() => setSourceCode(zones.back)}>📦 คลังหลังร้าน</button>
+        <button type="button" className={`rounded-full border px-2 py-1 text-xs ${fromCode === zones.warehouse ? "bg-slate-900 text-white" : ""}`} disabled={!zones.warehouse} onClick={() => setSourceCode(zones.warehouse)}>🏢 ชั้น 2 / โกดัง</button>
+      </div>
       <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-12">
         <label className="text-sm md:col-span-5">วัตถุดิบที่เบิกเปิดขึ้นบาร์
           <input className="mt-1 h-10 w-full rounded-md border px-3 text-sm" value={query} placeholder="ค้นหา LEM MK CMK" onChange={(event) => setQuery(event.target.value)} />

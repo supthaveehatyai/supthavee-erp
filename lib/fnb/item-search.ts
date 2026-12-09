@@ -3,9 +3,12 @@ const BAR_OPEN_PRIORITY = ["SB", "MB", "CS", "BS", "PF", "X", "CJ", "WMK", "CW",
 export function barOpenItems<T extends { short_code: string; item_category?: string; has_open_shelf_rule?: boolean }>(items: T[]): T[] {
   const rank = new Map(BAR_OPEN_PRIORITY.map((code, index) => [code, index]));
   return items
-    .filter((item) => item.item_category === "RAW_MATERIAL")
+    .filter((item) => item.item_category === "RAW_MATERIAL" || item.item_category === "PACKAGING")
     .slice()
     .sort((left, right) => {
+      const leftPack = left.item_category === "PACKAGING" ? 1 : 0;
+      const rightPack = right.item_category === "PACKAGING" ? 1 : 0;
+      if (leftPack !== rightPack) return leftPack - rightPack;
       const leftPinned = left.has_open_shelf_rule === true || rank.has(left.short_code);
       const rightPinned = right.has_open_shelf_rule === true || rank.has(right.short_code);
       if (leftPinned !== rightPinned) return leftPinned ? -1 : 1;

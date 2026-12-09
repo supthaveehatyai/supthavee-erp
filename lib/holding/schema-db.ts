@@ -11,6 +11,7 @@ type FilterBuilder = Promise<{ data: unknown; error: QueryError }> & {
   gt: (column: string, value: string | number) => FilterBuilder;
   gte: (column: string, value: string | number) => FilterBuilder;
   lte: (column: string, value: string | number) => FilterBuilder;
+  in: (column: string, values: string[]) => FilterBuilder;
   order: (column: string, options?: { ascending?: boolean }) => FilterBuilder;
   range: (from: number, to: number) => FilterBuilder;
   limit: (count: number) => FilterBuilder;

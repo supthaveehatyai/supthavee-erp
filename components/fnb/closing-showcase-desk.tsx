@@ -15,8 +15,19 @@ const REASONS = [
   { code: "FORGOT_MIDDAY_RESTOCK_LOG", label: "ลืมกดลงเบิกเติมตู้ระหว่างวัน" },
   { code: "FORGOT_WASTE_LOG", label: "ลืมแจ้งตัดของเสีย" },
   { code: "REMADE_OR_SAMPLE", label: "ทำผิด/ชิมเทสต์" },
+  { code: "CONE_BROKEN", label: "🍦 โคนแตกหัก/บิ่นในหลอด" },
   { code: "UNEXPLAINED_SHRINKAGE", label: "คลาดเคลื่อนจริง รอตรวจสอบ" },
 ];
+
+function dormantItem(item: FnbClosingShowcaseItem): boolean {
+  return item.opening === 0 && item.restock === 0 && item.sold === 0 && item.waste === 0;
+}
+
+function boxStatus(count: number): string {
+  if (count <= 0) return "🚨 หมดตู้หน้า 0 กล่อง";
+  if (count === 1) return "⚠️ มีรวม 1 กล่อง: เปิดตัก 1 · สำรอง 0 · เตรียมเบิกเติม";
+  return `🟢 มีรวม ${count} กล่อง: เปิดตัก 1 · สำรอง ${count - 1} กล่อง`;
+}
 
 function draftKey(branch: string, date: string, itemId: string): string {
   return `fnb-close:${branch}:${date}:${itemId}`;
@@ -134,15 +145,16 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
   async function confirmCabinet(group: FnbClosingShowcaseGroup) {
     let blocked = false;
     for (const item of group.items) {
-      const raw = qty[item.itemId];
-      if (raw == null || raw === "") continue;
+      const typed = qty[item.itemId];
+      const raw = typed != null && typed !== "" ? typed : item.actual != null ? String(item.actual) : dormantItem(item) ? "0" : "";
+      if (raw === "") { toast.error("ยังมีรายการที่ยังไม่กรอกจำนวน"); return; }
       const chosen = pickedReasons[item.itemId] || item.reasonCode;
       const logged = item.actual != null && Number(raw) === item.actual && REASONS.some((reason) => reason.code === chosen) && marks[item.itemId] !== "NEED_REASON" && marks[item.itemId] !== "RECOUNT";
       if (logged) continue;
       const saved = await saveOne(item, raw, chosen, notes[item.itemId] ?? item.note);
       if (saved && !saved.error && saved.data.ok && (saved.data.status === "NEED_REASON" || saved.data.status === "RECOUNT")) blocked = true;
     }
-    if (blocked) { toast.warning("มีรายการที่ต้องนับทวนหรือเลือกสาเหตุก่อนยืนยันตู้"); return; }
+    if (blocked) { toast.warning("มีรายการที่ต้องเลือกสาเหตุหรือพิมพ์หมายเหตุก่อนยืนยันตู้"); return; }
     const next = { ...confirmed, [group.code]: true };
     setConfirmed(next);
     toast.success(`ยืนยันยอดนับ ${group.title} แล้ว`);
@@ -172,9 +184,9 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
           ? "LOGGED"
           : !board?.posFinalized
             ? "WAITING_POS"
-            : item.actual === item.expected
+              : item.actual === item.expected
               ? "MATCHED"
-              : "RECOUNT";
+              : "NEED_REASON";
     const chosenReason = pickedReasons[item.itemId] || item.reasonCode;
     const chosenNote = notes[item.itemId] ?? item.note;
     const reasonLabel = REASONS.find((reason) => reason.code === chosenReason)?.label || chosenReason;
@@ -186,7 +198,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
     return (
       <article key={item.itemId} className="space-y-2 rounded-xl border bg-white p-3 text-sm">
         <p className="text-xs font-semibold text-slate-700">จำนวนที่เหลือจริงในตู้</p>
-        <UnifiedCountRow name={item.name} code={item.code} imageUrl={item.imageUrl} unit={item.unitLabel} value={qty[item.itemId] ?? ""} mark={mark} onChange={(value) => remember(item, value)} />
+        <UnifiedCountRow name={item.name} code={item.code} imageUrl={item.imageUrl} unit={item.unitLabel} hint={item.mode === "FULL_BOX_PAR_CHECK" ? "📦 นับรวมทุกกล่องในตู้แช่หน้า (กล่องที่เปิดตักอยู่ 1 + กล่องสำรอง)" : item.code === "CONE" || item.name.includes("โคน") ? "🍦 นับจำนวนโคนดีที่พร้อมขายเป็นรายโคน" : undefined} value={qty[item.itemId] ?? ""} mark={mark} onChange={(value) => remember(item, value)} />
         <button type="button" className="rounded-md border border-red-200 px-2 py-1 text-xs font-semibold text-red-800" onClick={() => setRemoveItem(item)}>🚫 แจ้งไม่มีสินค้านี้ / เลิกขาย</button>
         {blind ? null : item.mode === "FULL_BOX_PAR_CHECK" ? (
           <p>เปิดเช้า {item.opening} + เบิกเติม {item.restock} = รวมเข้าตู้หน้า {item.opening + item.restock} กล่อง • ปิดร้านเหลือ {qty[item.itemId] || item.actual || 0} กล่องเต็ม</p>
@@ -197,14 +209,15 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
         {blind ? null : board?.posFinalized && item.mode === "PIECE_RECONCILE" && variance != null && variance !== 0 ? (
           <p className={`rounded-md px-2 py-1 text-xs font-semibold ${variance < 0 ? "bg-red-100 text-red-800" : "bg-orange-100 text-orange-900"}`}>{variance < 0 ? `ขาด ${variance} ชิ้น` : `เกิน +${variance} ชิ้น`}{item.recountAttempts > 0 ? ` · นับทวน ${item.recountAttempts} ครั้ง` : ""}{item.reasonCode ? ` · ${REASONS.find((reason) => reason.code === item.reasonCode)?.label}` : ""}</p>
         ) : null}
-        {item.mode === "FULL_BOX_PAR_CHECK" && typed === 0 ? <p className="rounded-md bg-orange-100 px-2 py-1 text-xs font-semibold text-orange-950">⚠️ เหลือ 0 กล่องเต็ม — เตรียมเบิกเติมพรุ่งนี้เช้า</p> : null}
+        {item.mode === "FULL_BOX_PAR_CHECK" && typed != null ? <p className="rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold">{boxStatus(typed)}</p> : null}
         {logged ? (
           <p className="flex flex-wrap items-center gap-2 rounded-md bg-amber-100 px-2 py-1 text-xs text-amber-950">✅ ยืนยันยอดนับ {qty[item.itemId] || item.actual} {item.unitLabel} แล้ว · สาเหตุ: {reasonLabel}{chosenNote ? ` (${chosenNote})` : ""} <button type="button" className="underline" onClick={() => setReasonFor(item.itemId)}>[แก้ไขสาเหตุ]</button></p>
         ) : null}
-        {badge && !logged && (marks[item.itemId] === "RECOUNT" || marks[item.itemId] === "NEED_REASON" || stored === "RECOUNT") ? <p className={`rounded-md px-2 py-1 text-xs ${badge.className}`}>{badge.text}</p> : null}
+        {badge && !logged && (marks[item.itemId] === "RECOUNT" || marks[item.itemId] === "NEED_REASON" || stored === "NEED_REASON") ? <p className={`rounded-md px-2 py-1 text-xs ${badge.className}`}>{badge.text}</p> : null}
         {reasonFor === item.itemId || marks[item.itemId] === "NEED_REASON" ? (
           <div className="space-y-2 rounded-lg bg-orange-50 p-2">
-            <p className="text-xs font-semibold text-orange-950">นับทวนแล้วยืนยันค่าเดิม — เลือกสาเหตุ</p>
+            <p className="text-xs font-semibold text-orange-950">ยอดไม่ตรงตั้งแต่รอบแรก — เลือกสาเหตุหรือพิมพ์หมายเหตุสั้นๆ แล้วยืนยันได้เลย</p>
+            <button type="button" className="rounded-full border bg-white px-2 py-1 text-xs" onClick={() => setPickedReasons((current) => ({ ...current, [item.itemId]: "FORGOT_MIDDAY_RESTOCK_LOG" }))}>➕ บันทึกเบิกเติมย้อนหลัง</button>
             <div className="flex flex-wrap gap-1">
               {REASONS.map((reason) => {
                 const picked = chosenReason === reason.code;
@@ -212,7 +225,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
               })}
             </div>
             <input className="h-10 w-full rounded-md border px-2 text-base" placeholder="หมายเหตุ เช่น ตรงหน้าร้าน" value={notes[item.itemId] ?? ""} onChange={(event) => setNotes((current) => ({ ...current, [item.itemId]: event.target.value }))} />
-            <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-60" disabled={pending[item.itemId] === true || !chosenReason} onClick={() => { void saveOne(item, qty[item.itemId] ?? "", chosenReason, notes[item.itemId] ?? ""); }}>✅ ยืนยันสาเหตุรายการนี้</button>
+            <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-60" disabled={pending[item.itemId] === true || (!chosenReason && !(notes[item.itemId] || "").trim())} onClick={() => { void saveOne(item, qty[item.itemId] ?? "", chosenReason, notes[item.itemId] ?? ""); }}>✅ ยืนยันสาเหตุรายการนี้</button>
           </div>
         ) : null}
       </article>
@@ -230,6 +243,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
   return (
     <section className="space-y-3">
       <h3 className="font-semibold">หมวดที่ 3 ปิดร้าน: ตรวจนับสินค้าตู้หน้าร้านประจำวัน</h3>
+      {!board?.posFinalized ? <p className="rounded-md bg-sky-50 px-3 py-2 text-[11px] leading-snug text-sky-900">💡 แนะนำให้ส่งสลิปปิดยอดกะบ่าย (แท็บ 3) ก่อนนับหมวดนี้ เพื่อให้ระบบเทียบยอดขาย POS อัตโนมัติ (หรือบันทึกยอดนับจริงไว้ก่อนได้)</p> : null}
       {showSummary ? (
         <article className="space-y-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-950">
           <p className="font-semibold">📋 สรุปยอดนับตู้หน้าร้านปิดร้านที่บันทึกแล้ว (ยืนยันโดย {savedRow?.confirmedByName || author.name || "พนักงานกะ"}{savedRow?.confirmedAt ? ` · ${hhmm(savedRow.confirmedAt)}` : ""})</p>
@@ -254,7 +268,11 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
             <button type="button" className="flex w-full items-center justify-between px-3 py-2 text-left font-semibold" onClick={() => setOpen((current) => ({ ...current, [group.code]: current[group.code] === false }))}>{group.title} ({saved}/{group.items.length})</button>
             {shown ? (
               <div className="space-y-2 border-t p-3">
-                {group.items.map(card)}
+                {group.items.filter((item) => !dormantItem(item)).map(card)}
+                <details className="rounded-lg bg-slate-50 p-2 text-sm">
+                  <summary className="cursor-pointer">📂 รายการที่ไม่มีของหน้าตู้ตลอดวันนี้ · ตั้งค่า 0 อัตโนมัติ — แตะเพื่อแก้ไขหากพบของจริง</summary>
+                  <div className="mt-2 space-y-2">{group.items.filter(dormantItem).map(card)}</div>
+                </details>
                 <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => void confirmCabinet(group)}>{confirmed[group.code] ? `ยืนยัน ${group.title} แล้ว` : `💾 บันทึกยืนยันยอดนับ ${group.title}`}</button>
               </div>
             ) : null}

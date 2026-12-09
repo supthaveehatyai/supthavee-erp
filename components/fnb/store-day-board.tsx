@@ -37,7 +37,8 @@ import { barItemLabel, barOpenItems, itemMatches, prepBaseLabel } from "@/lib/fn
 import { EquipmentHeadsForm, EquipLockedSummary } from "@/components/fnb/equipment-heads-form";
 import { FranchisePauseBanner, ShortageMenuBox, ShortagePicker } from "@/components/fnb/shortage-picker";
 import { OpeningSauceCards, SauceZebraList, sauceDeskRows } from "@/components/fnb/opening-sauce-cards";
-import type { FnbBrandCode, FnbShowcaseMove, FnbStageConfirmation, FnbStoreDayBoard, FnbZoneCountLine } from "@/types/fnb";
+import { confirmSauceLotAction } from "@/lib/actions/fnb-opening-precision";
+import type { FnbBrandCode, FnbSauceWatch, FnbShowcaseMove, FnbStageConfirmation, FnbStoreDayBoard, FnbZoneCountLine } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
 
@@ -769,8 +770,9 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
             <EodWasteBreakdown breakdown={live.snapshot?.eodWaste ?? null} showCost={props.actorSource !== "liff" && live.snapshot?.viewer.canViewCostPrice === true} />
             <BaseWasteList branch={props.branch} workDate={props.workDate} staffName={props.staffName} onProgress={setWasteProgress} onConfirm={() => { void confirmWasteSection(); }} />
             <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} locations={board?.locations ?? []} onDone={() => { void live.refresh(); setConfirmTick((value) => value + 1); reload(); }} />
-            {(board?.sauces ?? []).filter((sauce) => sauce.expiresAt && sauce.expiresAt.slice(0, 10) <= props.workDate).map((sauce) => (
-              <p key={sauce.code} className="text-sm text-red-700">{sauce.code} หมดอายุวันนี้ {sauce.sticker}</p>
+            <p className="text-[11px] leading-snug text-slate-500">ขวดซอสหน้าบาร์ที่ป้ายสติกเกอร์ครบกำหนดวันนี้: ใช้หมดพอดีจะไม่ตัดของเสีย หรือชั่งก้นขวดที่เททิ้งเป็นกรัม/มล.จริง</p>
+            {(board?.sauces ?? []).filter((sauce) => (sauce.expiresAt || "").slice(0, 10) === props.workDate).map((sauce) => (
+              <ExpiredSauceClear key={sauce.code} sauce={sauce} branch={props.branch} brand={brand || "LUCKY_CUP"} workDate={props.workDate} actorSource={props.actorSource} onDone={() => { void live.refresh(); reload(); }} />
             ))}
           </SectionFold>
         </>
@@ -914,5 +916,46 @@ function BaseWasteRow(props: { code: string; name: string; uom: string; branch: 
       <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" disabled={busy} onClick={() => { void commit(); }}>{busy ? "กำลังบันทึก..." : "💾 บันทึกรายการนี้"}</button>
       {saved && Number(qty) === 0 ? <p className="text-sm font-semibold text-emerald-800">✅ บันทึกแล้ว · ✨ ขายหมดเกลี้ยง (0 {props.uom}) พร้อมรูปภาชนะเปล่า</p> : saved ? <p className="text-sm font-semibold text-emerald-800">✅ บันทึกแล้ว · เททิ้ง {qty} {props.uom}</p> : null}
     </div>
+  );
+}
+
+function ExpiredSauceClear(props: { sauce: FnbSauceWatch; branch: string; brand: string; workDate: string; actorSource: "desktop" | "liff"; onDone: () => void }) {
+  const [waste, setWaste] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [weigh, setWeigh] = useState(false);
+  async function dump(qty: number) {
+    if (!props.sauce.itemId) { toast.error("ยังไม่พบวัตถุดิบของขวดนี้"); return; }
+    setBusy(true);
+    const saved = await confirmSauceLotAction({
+      branchCode: props.branch,
+      brandCode: props.brand,
+      workDate: props.workDate,
+      itemId: props.sauce.itemId,
+      mode: "DUMP",
+      wasteQty: qty,
+      note: qty > 0 ? "ชั่งของเหลือเททิ้ง" : "ใช้หมดขวดพอดี",
+      actorSource: props.actorSource,
+      brandLock: props.brand,
+    });
+    setBusy(false);
+    if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกขวดซอสไม่สำเร็จ"); return; }
+    toast.success(qty > 0 ? `เททิ้ง ${props.sauce.code} ${qty} ${props.sauce.countUom}` : `${props.sauce.code} ใช้หมดขวดพอดี`);
+    props.onDone();
+  }
+  return (
+    <article className="space-y-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm">
+      <p className="font-semibold">{props.sauce.code} · {props.sauce.nameTh}</p>
+      <p className="text-[11px] leading-snug text-slate-600">ป้ายสติกเกอร์ครบกำหนดวันนี้ เคลียร์ขวดหน้าบาร์: ใช้หมดพอดีไม่ตัดของเสีย หรือชั่งก้นขวดที่เททิ้งเป็นกรัม/มล.จริง</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void dump(0)}>✅ ใช้หมดขวดพอดี</button>
+        <button type="button" className="rounded-md border px-3 py-2" onClick={() => setWeigh(true)}>🗑️ ชั่งของเหลือเททิ้ง (กรัม/มล.)</button>
+      </div>
+      {weigh ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <input className="h-10 w-28 rounded-md border px-2" inputMode="decimal" placeholder={props.sauce.countUom || "กรัม"} value={waste} onChange={(event) => setWaste(event.target.value)} />
+          <button type="button" className="rounded-md bg-rose-700 px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void dump(Math.max(0, Number(waste) || 0))}>บันทึกเททิ้ง</button>
+        </div>
+      ) : null}
+    </article>
   );
 }

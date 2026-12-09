@@ -4,6 +4,7 @@ import { resolveFnbActor } from "@/lib/fnb/actor";
 import { verifyShiftWriteAccess } from "@/lib/fnb/shift-guard";
 import { addFnbCalendarDays } from "@/lib/fnb/date-format";
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
+import { compareDisplayFamily, resolveDisplayFamily } from "@/lib/fnb/display-order";
 import { posSoldQtyByItem } from "@/lib/fnb/pos-sold";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin, type SchemaTable } from "@/lib/holding/schema-db";
@@ -15,7 +16,7 @@ const GROUPS: { code: FnbClosingCabinet; title: string; mode: FnbClosingCountMod
   { code: "PREMIUM_SHELF", title: "🎁 ชั้นโชว์ของพรีเมียม", mode: "PIECE_RECONCILE" },
 ];
 
-const REASONS = new Set(["FORGOT_MIDDAY_RESTOCK_LOG", "FORGOT_WASTE_LOG", "REMADE_OR_SAMPLE", "UNEXPLAINED_SHRINKAGE"]);
+const REASONS = new Set(["FORGOT_MIDDAY_RESTOCK_LOG", "FORGOT_WASTE_LOG", "REMADE_OR_SAMPLE", "UNEXPLAINED_SHRINKAGE", "CONE_BROKEN"]);
 
 function blankBoard(): FnbClosingShowcaseBoard {
   return { posFinalized: false, groups: GROUPS.map((group) => ({ code: group.code, title: group.title, items: [] })) };
@@ -78,7 +79,7 @@ function itemOf(row: Record<string, unknown>, move: Awaited<ReturnType<typeof mo
     code: text(row.short_code),
     name: text(row.name_th),
     imageUrl: text(row.image_url) || (Array.isArray(row.image_urls) ? text(row.image_urls[0]) : ""),
-    unitLabel: mode === "FULL_BOX_PAR_CHECK" ? (text(row.carton_uom_label) || "กล่องเต็ม") : (text(row.count_uom) || "ชิ้น"),
+    unitLabel: mode === "FULL_BOX_PAR_CHECK" ? "กล่อง" : (text(row.count_uom) || "ชิ้น"),
     mode,
     opening,
     restock,
@@ -98,7 +99,7 @@ export async function listClosingShowcaseAction(branchCode: string, workDate: st
     if (!actor.ok) return result(blankBoard(), actor.error);
     const db = schemaAdmin().schema("fnb");
     const [items, checks, move] = await Promise.all([
-      db.from("items").select("id,short_code,name_th,count_uom,carton_uom_label,image_url,image_urls,closing_cabinet_group,closing_count_mode,brand_scope,display_walk_order,is_provisional_hidden").eq("is_active", true).limit(800),
+      db.from("items").select("id,short_code,name_th,count_uom,item_category,display_sub_group,carton_uom_label,image_url,image_urls,closing_cabinet_group,closing_count_mode,brand_scope,display_walk_order,is_provisional_hidden").eq("is_active", true).limit(800),
       db.from("daily_shelf_checks").select("item_id,actual_closing_front_qty,recount_attempts,variance_reason_code,variance_note").eq("branch_code", branchCode).eq("check_date", workDate).limit(500),
       movement(branchCode, workDate),
     ]);
@@ -119,7 +120,10 @@ export async function listClosingShowcaseAction(branchCode: string, workDate: st
         title: group.title,
         items: catalog
           .filter((row) => text(row.closing_cabinet_group) === group.code)
-          .sort((left, right) => num(left.display_walk_order) - num(right.display_walk_order) || text(left.short_code).localeCompare(text(right.short_code)))
+          .sort((left, right) => compareDisplayFamily(
+            { family: resolveDisplayFamily({ category: text(left.item_category), subGroup: text(left.display_sub_group), shortCode: text(left.short_code) }), walk: num(left.display_walk_order), name: text(left.name_th) },
+            { family: resolveDisplayFamily({ category: text(right.item_category), subGroup: text(right.display_sub_group), shortCode: text(right.short_code) }), walk: num(right.display_walk_order), name: text(right.name_th) },
+          ))
           .map((row) => itemOf(row, move, saved.get(text(row.id)))),
       })),
     });
@@ -165,7 +169,6 @@ export async function saveClosingShowcaseItemAction(input: {
     const current = found.data as Record<string, unknown> | null;
     const attempts = num(current?.recount_attempts);
     const mismatch = mode === "PIECE_RECONCILE" && move.posFinalized && actual !== expected;
-    const blind = input.actorSource === "liff";
     const incomingReason = text(input.reasonCode);
     const sameActual = current != null && num(current.actual_closing_front_qty) === actual;
     const storedReason = text(current?.variance_reason_code);
@@ -175,15 +178,11 @@ export async function saveClosingShowcaseItemAction(input: {
         ? storedReason
         : "";
     const effectiveNote = REASONS.has(incomingReason) ? text(input.note) : effectiveReason ? text(current?.variance_note) : text(input.note);
-    const zoneInput = { branchCode: input.branchCode, workDate: input.workDate, itemId: input.itemId, frontCode: move.frontCode, actual, expected, opening, restock, sold, actorName: actor.actor.name, countUom: text(item.count_uom) || "ชิ้น" };
-    if (mismatch && blind && attempts === 0 && !effectiveReason) {
-      const written = await writeCheck({ db, current, input, actorName: actor.actor.name, mode, group: text(item.closing_cabinet_group), opening, restock, sold, waste, expected, actual, attempts: 1, posFinalized: true, reason: "", note: "" });
-      if (written) return fail(blank, written, "บันทึกยอดนับไม่สำเร็จ");
-      const zoned = await syncClosingZone(db, zoneInput);
-      if (zoned) return fail(blank, zoned, "บันทึกยอดนับไม่สำเร็จ");
-      return result({ ok: true, status: "RECOUNT", recountAttempts: 1 });
-    }
-    if (mismatch && blind && !REASONS.has(effectiveReason)) {
+    const posSold = move.sold.get(input.itemId) ?? 0;
+    const boxNeedsReason = mode === "FULL_BOX_PAR_CHECK" && (actual > opening + restock || (actual < opening + restock && posSold <= 0));
+    const explained = REASONS.has(effectiveReason) || text(input.note).trim().length > 0;
+    const zoneInput = { branchCode: input.branchCode, workDate: input.workDate, itemId: input.itemId, frontCode: move.frontCode, actual, expected, opening, restock, sold, actorName: actor.actor.name, countUom: mode === "FULL_BOX_PAR_CHECK" ? "กล่อง" : (text(item.count_uom) || "ชิ้น") };
+    if ((mismatch || boxNeedsReason) && !explained) {
       return result({ ok: true, status: "NEED_REASON", recountAttempts: Math.max(attempts, 1) });
     }
     const nextAttempts = mismatch ? Math.max(attempts, 1) : attempts;
@@ -202,13 +201,13 @@ export async function saveClosingShowcaseItemAction(input: {
       actual,
       attempts: nextAttempts,
       posFinalized: move.posFinalized,
-      reason: mismatch ? effectiveReason : "",
-      note: mismatch ? effectiveNote : text(input.note),
+      reason: mismatch || boxNeedsReason ? effectiveReason : "",
+      note: mismatch || boxNeedsReason ? (effectiveNote || text(input.note)) : text(input.note),
     });
     if (written) return fail(blank, written, "บันทึกยอดนับไม่สำเร็จ");
     const zoned = await syncClosingZone(db, zoneInput);
     if (zoned) return fail(blank, zoned, "บันทึกยอดนับไม่สำเร็จ");
-    if (mode === "FULL_BOX_PAR_CHECK") return result({ ok: true, status: "BOX_SAVED", recountAttempts: nextAttempts });
+    if (mode === "FULL_BOX_PAR_CHECK") return result({ ok: true, status: boxNeedsReason ? "LOGGED" : "BOX_SAVED", recountAttempts: nextAttempts });
     if (!move.posFinalized) return result({ ok: true, status: "WAITING_POS", recountAttempts: nextAttempts });
     if (!mismatch) return result({ ok: true, status: "MATCHED", recountAttempts: nextAttempts });
     return result({ ok: true, status: "LOGGED", recountAttempts: nextAttempts });

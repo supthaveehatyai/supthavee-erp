@@ -9,6 +9,7 @@ export function UnifiedCountRow(props: {
   unit: string;
   value: string;
   mark?: string;
+  hint?: string;
   onChange: (value: string) => void;
 }) {
   return (
@@ -22,6 +23,7 @@ export function UnifiedCountRow(props: {
       <div className="min-w-0 flex-1">
         <p className="break-words text-[15px] font-bold leading-snug text-slate-900">{props.name}</p>
         <p className="text-xs font-mono text-slate-500">{props.code}{props.mark ? <span className="ml-2 font-sans">{props.mark}</span> : null}</p>
+        {props.hint ? <p className="mt-0.5 text-[11px] leading-snug text-slate-500">{props.hint}</p> : null}
       </div>
       <span className="flex shrink-0 items-center gap-1">
         <input className="h-10 w-16 rounded-lg border border-slate-300 px-2 text-right text-base font-semibold tabular-nums" type="text" inputMode="decimal" value={props.value} onChange={(event) => props.onChange(event.target.value)} />
