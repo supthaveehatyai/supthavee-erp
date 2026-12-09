@@ -3,7 +3,7 @@
 import { loadEodWasteBreakdown } from "@/lib/fnb/eod-waste-server";
 import { signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
 import { posSoldQtyByItem } from "@/lib/fnb/pos-sold";
-import { equipmentReadingLine, isSyrupHead, photoIdentity, readingsFromCalibration } from "@/lib/fnb/equipment-heads";
+import { equipmentReadingLine, headWarning, isSyrupHead, photoIdentity, readingsFromCalibration, standardEquipmentHeads } from "@/lib/fnb/equipment-heads";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { addFnbCalendarDays, formatFnbDateYYMMDD, correctOpenedExpiry, positiveShelfDays } from "@/lib/fnb/date-format";
@@ -20,6 +20,7 @@ import type {
   FnbAuditProfile,
   FnbBrandCode,
   FnbEodWasteBreakdown,
+  FnbEquipmentHead,
   FnbFullDaySlipAudit,
   FnbInspectorDetail,
   FnbInspectorMatrixRow,
@@ -163,7 +164,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     const showCost = ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price;
     const scope = brandOf(brand);
     const db = schemaAdmin().schema("fnb");
-    const [branches, confirms, batches, transfers, shifts, sales, equipment, writeOffs, counts, items, rosters, bases, cleaningLogs, cleaningSpots, menuSales, wasteLogs, remakeLogs] = await Promise.all([
+    const [branches, confirms, batches, transfers, shifts, sales, equipment, writeOffs, counts, items, rosters, bases, cleaningLogs, cleaningSpots, menuSales, wasteLogs, remakeLogs, headConfigs] = await Promise.all([
       db.from("branches").select("branch_code,branch_name_th,brand_code,branch_status,coffee_dose_min_g,coffee_dose_max_g,espresso_time_min_s,espresso_time_max_s,espresso_yield_min_g,espresso_yield_max_g").eq("brand_code", scope).neq("branch_status", "INACTIVE").limit(20),
       db.from("daily_stage_section_confirmations").select("id,branch_code,stage_code,section_key,section_title_th,status_flag,numeric_amount,expected_amount,confirmed_by_name,confirmed_at,photo_urls,payload_json").eq("work_date", workDate).limit(2000),
       db.from("bar_wip_batches").select("id,branch_code,batch_kind,prep_base_code,item_id,brew_portion_mode,packs_deducted,pack_uom,opened_at,opened_by_name,expires_at,sticker_label_text,open_photo_urls,batch_status,notes,is_voided_duplicate,sliced_piece_count,actual_usable_qty,is_estimated_net_weight,source_ref_type,voided_at,voided_by_name,void_reason,stock_reversed_summary").eq("work_date", workDate).limit(1000),
@@ -181,6 +182,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       db.from("shift_menu_sales").select("branch_code,shift_type,raw_menu_name,cup_size,qty_sold,sales_amount").eq("work_date", workDate).limit(2000),
       db.from("daily_waste_logs").select("branch_code,staff_name,total_waste_cost_thb,notes,photo_urls,yield_adjusted_loss_thb").eq("work_date", workDate).limit(40),
       db.from("shift_drink_remake_logs").select("id,branch_code,shift_type,menu_name_th,qty_cups,mistake_category,mistake_staff_name,total_bom_loss_thb,bom_deducted_summary_json,photo_urls,created_at").eq("work_date", workDate).limit(400),
+      db.from("equipment_head_configs").select("*").eq("brand_code", scope).eq("is_active", true).limit(200),
     ]);
     if (branches.error) return fail(empty, branches.error, "อ่านสาขาไม่สำเร็จ");
     const branchRows = asRows(branches.data);
@@ -193,6 +195,36 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     const itemMeta = new Map(itemRows.map((row) => [text(row.id), { name: text(row.name_th) || text(row.short_code), code: text(row.short_code), category: text(row.item_category), uom: text(row.count_uom) || "ชิ้น", walk: num(row.display_walk_order), subgroup: text(row.display_sub_group), boxPar: text(row.item_category) === "ICE_CREAM" && text(row.short_code) !== "CONE" && (text(row.closing_count_mode) === "FULL_BOX_PAR_CHECK" || text(row.closing_count_mode) === "") }]));
     const displayIds = new Set(asRows(items.data).filter((row) => ["BAKERY_FROZEN", "ICE_CREAM", "MERCHANDISE"].includes(text(row.item_category))).map((row) => text(row.id)));
     const anomalies: FnbAuditAnomaly[] = [];
+    const headConfigRows = headConfigs.error ? [] : asRows(headConfigs.data);
+    const headsForBranch = (code: string): FnbEquipmentHead[] => {
+      const visible = headConfigRows.filter((row) => !text(row.branch_code) || text(row.branch_code) === code);
+      const byCode = new Map<string, Record<string, unknown>>();
+      for (const row of [...visible].sort((left, right) => num(left.sort_order) - num(right.sort_order))) {
+        const headCode = text(row.head_code);
+        const current = byCode.get(headCode);
+        const mine = text(row.branch_code) === code;
+        if (!current || (mine && text(current.branch_code) !== code)) byCode.set(headCode, row);
+      }
+      const scoped = [...byCode.values()].sort((left, right) => num(left.sort_order) - num(right.sort_order)).map((row): FnbEquipmentHead => ({
+        id: text(row.id),
+        headCode: text(row.head_code),
+        headType: isSyrupHead({ headType: text(row.head_type), headCode: text(row.head_code) }) ? "SYRUP" : "COFFEE",
+        label: text(row.head_label_th),
+        linkedItemCode: text(row.linked_item_code),
+        linkedItemId: row.linked_item_id == null ? null : text(row.linked_item_id),
+        targetDoseG: num(row.target_dose_g),
+        minExtractSec: num(row.min_extract_sec),
+        maxExtractSec: num(row.max_extract_sec),
+        minYieldG: num(row.min_yield_g),
+        maxYieldG: num(row.max_yield_g),
+        syrupToleranceG: num(row.syrup_tolerance_g),
+        maxPhotos: num(row.max_photos_per_head) || 4,
+        isActive: row.is_active !== false,
+        archiveReason: text(row.archive_reason),
+      }));
+      return scoped.length > 0 ? scoped : standardEquipmentHeads(scope);
+    };
+    const calibrationWriteOff = (reason: string) => reason === "CALIBRATION_EXCESS_SHOTS" || reason === "SYRUP_CALIBRATION_DISCARD";
     const limits = new Map(branchRows.map((branch) => [text(branch.branch_code), {
       doseMin: num(branch.coffee_dose_min_g) || 19.8,
       doseMax: num(branch.coffee_dose_max_g) || 20,
@@ -203,16 +235,14 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     }]));
     for (const row of asRows(equipment.data).filter((item) => codes.has(text(item.branch_code)))) {
       const code = text(row.branch_code);
-      const band = limits.get(code) ?? { doseMin: 19.8, doseMax: 20, timeMin: 22, timeMax: 28, yieldMin: 38, yieldMax: 40 };
-      const dose = row.grinder_dose_g == null ? null : num(row.grinder_dose_g);
-      const seconds = row.espresso_time_sec == null ? null : num(row.espresso_time_sec);
-      const shot = row.espresso_yield_g == null ? null : num(row.espresso_yield_g);
-      const target = row.syrup_random_target_g == null ? null : num(row.syrup_random_target_g);
-      const actual = row.syrup_measured_actual_g == null ? null : num(row.syrup_measured_actual_g);
-      if (dose != null && (dose < band.doseMin || dose > band.doseMax)) anomalies.push({ branchCode: code, kind: "อุปกรณ์", detail: `โดสกาแฟนอก ${band.doseMin}–${band.doseMax}g (${dose} g)` });
-      if (seconds != null && (seconds < band.timeMin || seconds > band.timeMax)) anomalies.push({ branchCode: code, kind: "อุปกรณ์", detail: `ช็อตนอก ${band.timeMin}–${band.timeMax} วินาที (${seconds} s)` });
-      if (shot != null && (shot < band.yieldMin || shot > band.yieldMax)) anomalies.push({ branchCode: code, kind: "อุปกรณ์", detail: `น้ำหนักช็อตนอก ${band.yieldMin}–${band.yieldMax}g (${shot} g)` });
-      if (target != null && actual != null && Math.abs(actual - target) > 1) anomalies.push({ branchCode: code, kind: "อุปกรณ์", detail: `เครื่องน้ำเชื่อมคลาดเคลื่อน เป้า ${target} g จริง ${actual} g` });
+      const configs = headsForBranch(code);
+      for (const reading of readingsFromCalibration(row).heads) {
+        const matchedConfig = configs.find((head) => head.headCode === reading.headCode);
+        const warn = matchedConfig ? headWarning(matchedConfig, reading, code) : reading.warning;
+        if (!warn) continue;
+        const prefix = `⚠️ ${code} · `;
+        anomalies.push({ branchCode: code, kind: "มาตรฐานอุปกรณ์", detail: warn.startsWith(prefix) ? warn.slice(prefix.length) : warn });
+      }
     }
     for (const row of asRows(shifts.data).filter((item) => codes.has(text(item.branch_code)))) {
       const variance = num(row.cash_variance);
@@ -224,7 +254,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     for (const row of asRows(counts.data).filter((item) => codes.has(text(item.branch_code)) && displayIds.has(text(item.item_id)) && num(item.shrinkage_diff_qty) > 0 && itemMeta.get(text(item.item_id))?.boxPar !== true)) {
       anomalies.push({ branchCode: text(row.branch_code), kind: "ของหาย", detail: `${itemName.get(text(row.item_id)) || "สินค้าโชว์"} หาย ${num(row.shrinkage_diff_qty)}` });
     }
-    for (const row of asRows(writeOffs.data).filter((item) => codes.has(text(item.branch_code)))) {
+    for (const row of asRows(writeOffs.data).filter((item) => codes.has(text(item.branch_code)) && !calibrationWriteOff(text(item.write_off_reason)))) {
       anomalies.push({ branchCode: text(row.branch_code), kind: "ตัดเสีย", detail: `${itemName.get(text(row.item_id)) || "รายการ"} · ${writeOffReasonLabel(text(row.write_off_reason))} ${num(row.qty_in_count_uom)}` });
     }
     const matrix: FnbInspectorMatrixRow[] = branchRows.map((branch) => {
@@ -440,9 +470,25 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       return `${meta?.code || "ซอส"}\t${meta?.name || "ซอส"}\t${badge}\t${date}`;
     }) : openRows.length > 0 ? openRows.map((row) => `${row.label}\t${row.qtyLabel}\tพร้อมใช้\t${row.expiryLabel}`) : ["ยังไม่มีภาชนะเปิดใช้"];
     const headReadings = readingsFromCalibration(equip ?? null);
+    const focusHeads = headsForBranch(focus);
     const headLines = headReadings.heads.length > 0
-      ? headReadings.heads.map((head) => `${equipmentReadingLine(head)}${!isSyrupHead(head) && head.warning ? ` · ${head.warning}` : ""}`)
+      ? headReadings.heads.map((head) => {
+          const matchedConfig = focusHeads.find((item) => item.headCode === head.headCode);
+          const warn = matchedConfig ? headWarning(matchedConfig, head, focus) : head.warning;
+          return warn ? `${equipmentReadingLine(head)} · ${warn}` : equipmentReadingLine(head);
+        })
       : [metric(dose, band.doseMin, band.doseMax, "โดส", "g"), metric(seconds, band.timeMin, band.timeMax, "เวลาช็อต", "s"), metric(shot, band.yieldMin, band.yieldMax, "น้ำหนักช็อต", "g"), `เครื่องน้ำเชื่อม ${syrupTarget ?? "-"} g · ชั่งจริง ${syrupActual ?? "-"} g`];
+    const coffeeHeads = headReadings.heads.filter((head) => !isSyrupHead(head));
+    const totalCoffeeG = Math.round(coffeeHeads.reduce((sum, head) => sum + head.shots * head.doseG, 0) * 100) / 100;
+    const totalShots = coffeeHeads.reduce((sum, head) => sum + (head.shots || 0), 0);
+    const extraG = Math.round(coffeeHeads.reduce((sum, head) => {
+      const matchedConfig = focusHeads.find((item) => item.headCode === head.headCode);
+      const dose = head.doseG || matchedConfig?.targetDoseG || 20;
+      return sum + Math.max(0, (head.shots || 0) - 1) * dose;
+    }, 0) * 100) / 100;
+    const section2Lines = coffeeHeads.length > 0
+      ? [...headLines, `☕ ใช้เมล็ดกาแฟเทสต์รวม ${totalCoffeeG} g (${totalShots} ช็อต${extraG > 0 ? ` · เกินเกณฑ์ปกติ +${extraG} g` : " · ตามเกณฑ์มาตรฐาน"})`]
+      : headLines;
     const headPhotos = [...new Map(headReadings.heads.flatMap((head) => {
       const urls = (head.photoUrls?.length ? head.photoUrls : head.photoUrl ? [head.photoUrl] : []).filter((url) => url.startsWith("http"));
       return urls.map((url, index) => [photoIdentity(url), { url, caption: `${head.label}${urls.length > 1 ? ` #${index + 1}` : ""}` }] as const);
@@ -450,7 +496,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     const section2Photos = [...headPhotos, ...photoCards(sec2, "หมวด 2"), ...photoCards(equip, "หมวด 2")].filter((photo, index, list) => list.findIndex((item) => photoIdentity(item.url) === photoIdentity(photo.url)) === index);
     const openingCards: FnbInspectorOpeningCard[] = [
       { no: 1, title: "หมวดที่ 1: เตรียมวัตถุดิบเบสและหั่นเลมอน", staff: text(sec1?.confirmed_by_name), at: text(sec1?.confirmed_at), lines: prepLines.length ? prepLines : ["ยังไม่บันทึก"], zeroNote: "", photos: photoCards(sec1, "หมวด 1") },
-      { no: 2, title: "หมวดที่ 2: มาตรฐานอุปกรณ์", staff: text(sec2?.confirmed_by_name), at: text(sec2?.confirmed_at), lines: [...headLines, ...headReadings.warnings], zeroNote: "", photos: section2Photos },
+      { no: 2, title: "หมวดที่ 2: มาตรฐานอุปกรณ์", staff: text(sec2?.confirmed_by_name), at: text(sec2?.confirmed_at), lines: section2Lines, zeroNote: "", photos: section2Photos },
       { no: 3, title: "หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์", staff: text(sectionRow("SEC_3_SAUCE")?.confirmed_by_name), at: text(sectionRow("SEC_3_SAUCE")?.confirmed_at), lines: sauceLines, zeroNote: "", photos: photoCards(sectionRow("SEC_3_SAUCE"), "หมวด 3") },
       { no: 4, title: "หมวดที่ 4: ตู้แช่เบเกอรี่และไอศกรีม", staff: text(sec4?.confirmed_by_name), at: text(sec4?.confirmed_at), lines: sec4Summary.lines, zeroNote: sec4Summary.zeroNote, zeroNames: sec4Summary.zeroNames, photos: photoCards(sec4, "หมวด 4") },
       { no: 5, title: "หมวดที่ 5: ชั้นโชว์ของพรีเมียม", staff: text(sec5?.confirmed_by_name), at: text(sec5?.confirmed_at), lines: sec5Summary.lines, zeroNote: sec5Summary.zeroNote, zeroNames: sec5Summary.zeroNames, photos: photoCards(sec5, "หมวด 5") },
@@ -538,7 +584,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       fullDayPosUrls: await Promise.all((card.fullDayPosUrls || []).map((url) => signFnbOperationsPhoto(url))),
       fullDayMenuUrls: await Promise.all((card.fullDayMenuUrls || []).map((url) => signFnbOperationsPhoto(url))),
     })));
-    const focusWriteOffs = asRows(writeOffs.data).filter((row) => text(row.branch_code) === focus).map((row) => ({
+    const focusWriteOffs = asRows(writeOffs.data).filter((row) => text(row.branch_code) === focus && !calibrationWriteOff(text(row.write_off_reason))).map((row) => ({
       id: text(row.id),
       item: itemName.get(text(row.item_id)) || "รายการ",
       reason: writeOffReasonLabel(text(row.write_off_reason)),

@@ -150,10 +150,22 @@ export function readingsFromCalibration(row: Record<string, unknown> | null): { 
 export function headWarning(head: FnbEquipmentHead, reading: FnbEquipmentReading, branchCode: string): string {
   if (!isSyrupHead(head) && !isSyrupHead(reading)) {
     const bounds = espressoBounds(head);
-    const timeOff = reading.extractSec < bounds.minSec || reading.extractSec > bounds.maxSec;
-    const yieldOff = reading.yieldG < bounds.minYield || reading.yieldG > bounds.maxYield;
-    if (timeOff) return `⚠️ ${branchCode} · ${head.label}: เวลาสกัด ${reading.extractSec} วินาที (เกณฑ์ ${bounds.minSec}–${bounds.maxSec})`;
-    if (yieldOff) return `⚠️ ${branchCode} · ${head.label}: น้ำหนักช็อต ${reading.yieldG} g (เกณฑ์ ${bounds.minYield}–${bounds.maxYield} g)`;
+    const issues: string[] = [];
+    if (reading.extractSec < bounds.minSec || reading.extractSec > bounds.maxSec) {
+      issues.push(`เวลาสกัด ${reading.extractSec} วิ (เกณฑ์ ${bounds.minSec}–${bounds.maxSec})`);
+    }
+    if (reading.yieldG < bounds.minYield || reading.yieldG > bounds.maxYield) {
+      issues.push(`น้ำกาแฟ ${reading.yieldG} g (เกณฑ์ ${bounds.minYield}–${bounds.maxYield} g)`);
+    }
+    if (reading.shots > 1) {
+      const extraG = Math.round((reading.shots - 1) * (reading.doseG || head.targetDoseG || 20) * 100) / 100;
+      issues.push(`เทสต์ ${reading.shots} ช็อต (เกินเกณฑ์ปกติ +${extraG} g)`);
+    }
+    if (issues.length > 0) return `⚠️ ${branchCode} · ${head.label}: ${issues.join(" · ")}`;
+    return "";
+  }
+  if ((isSyrupHead(head) || isSyrupHead(reading)) && reading.disposition === "DISCARD" && reading.actualG > 0) {
+    return `⚠️ ${branchCode} · ${head.label}: เททิ้งน้ำเชื่อมจูนเครื่อง ${reading.actualG} g (${reading.discardNote || "ไม่เทกลับ"})`;
   }
   return "";
 }

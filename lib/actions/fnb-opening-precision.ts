@@ -325,12 +325,6 @@ async function noteCalibrationWriteOff(input: {
   }
 }
 
-async function itemByCode(code: string): Promise<string> {
-  if (!code) return "";
-  const found = await schemaAdmin().schema("fnb").from("items").select("id").eq("short_code", code).eq("is_active", true).limit(1);
-  return text((found.data as { id?: string }[] | null)?.[0]?.id);
-}
-
 export async function savePrecisionCalibrationAction(input: {
   branchCode: string;
   workDate: string;
@@ -369,50 +363,11 @@ export async function savePrecisionCalibrationAction(input: {
     const existing = await db.from("daily_equipment_calibrations").select("id,notes").eq("branch_code", input.branchCode).eq("work_date", input.workDate).maybeSingle();
     const previous = readingsFromCalibration((existing.data as Record<string, unknown> | null) ?? null);
     const coffee = input.readings.filter((row) => !isSyrupHead(row));
-    const nextCoffee = coffee.reduce((sum, row) => sum + row.shots * row.doseG, 0);
-    const coffeeDelta = Math.round((nextCoffee - previous.coffeeDeductedG) * 100) / 100;
+    const totalCoffeeG = Math.round(coffee.reduce((sum, row) => sum + row.shots * row.doseG, 0) * 100) / 100;
     const discarded = { ...previous.discarded };
-    if (coffeeDelta > 0) {
-      const itemId = await itemByCode("CF");
-      if (itemId) {
-        await noteCalibrationWriteOff({
-          branchCode: input.branchCode,
-          brandCode: input.brandCode,
-          workDate: input.workDate,
-          itemId,
-          qty: coffeeDelta,
-          reason: "CALIBRATION_EXCESS_SHOTS",
-          photos: coffee.flatMap((row) => row.photoUrls?.length ? row.photoUrls : row.photoUrl ? [row.photoUrl] : []),
-          staffName: actor.actor.name,
-          userId: actor.actor.userId,
-          notes: "ทดสอบหัวชงกาแฟ",
-          destroyedVerified: true,
-        });
-      }
-    }
-    for (const reading of input.readings.filter((row) => isSyrupHead(row) && row.disposition === "DISCARD")) {
-      const head = heads.find((row) => row.headCode === reading.headCode);
-      const already = Number(discarded[reading.headCode] || 0);
-      const delta = Math.round((reading.actualG - already) * 100) / 100;
-      if (delta > 0 && head) {
-        const itemId = head.linkedItemId || await itemByCode(head.linkedItemCode);
-        if (itemId) {
-          const noted = await noteCalibrationWriteOff({
-            branchCode: input.branchCode,
-            brandCode: input.brandCode,
-            workDate: input.workDate,
-            itemId,
-            qty: delta,
-            reason: "SYRUP_CALIBRATION_DISCARD",
-            photos: reading.photoUrls?.length ? reading.photoUrls : [reading.photoUrl].filter(Boolean),
-            staffName: actor.actor.name,
-            userId: actor.actor.userId,
-            notes: reading.discardNote || "เททิ้งน้ำเชื่อมจากการจูนเครื่องเปิดร้าน",
-            destroyedVerified: true,
-          });
-          if (noted) discarded[reading.headCode] = already + delta;
-        }
-      }
+    for (const reading of input.readings.filter((row) => isSyrupHead(row))) {
+      if (reading.disposition === "DISCARD" && reading.actualG > 0) discarded[reading.headCode] = reading.actualG;
+      else delete discarded[reading.headCode];
     }
     const leftCoffee = coffee[0];
     const leftSyrup = input.readings.find((row) => isSyrupHead(row));
@@ -431,7 +386,7 @@ export async function savePrecisionCalibrationAction(input: {
       notes: JSON.stringify({
         heads: input.readings.map((row) => ({ ...row, warning: warnings.find((warning) => warning.includes(row.label)) || "" })),
         warnings,
-        coffeeDeductedG: previous.coffeeDeductedG + Math.max(coffeeDelta, 0),
+        coffeeDeductedG: totalCoffeeG,
         discarded,
       }),
     };
@@ -440,6 +395,14 @@ export async function savePrecisionCalibrationAction(input: {
       ? await db.from("daily_equipment_calibrations").update(payload).eq("id", id)
       : await db.from("daily_equipment_calibrations").insert(payload);
     if (saved.error) return fail({ ok: false, warnings }, saved.error, "บันทึกมาตรฐานอุปกรณ์ไม่สำเร็จ");
+    const synced = await callFnbRpc("sync_daily_calibration_stock_ledger", {
+      p_branch_code: input.branchCode,
+      p_work_date: input.workDate,
+      p_actor_name: actor.actor.name,
+    });
+    if (synced.error) return fail({ ok: false, warnings }, synced.error, "บันทึกมาตรฐานอุปกรณ์แล้ว แต่ตัดสต็อกเทสต์ไม่สำเร็จ");
+    const syncBody = synced.data && typeof synced.data === "object" ? synced.data as Record<string, unknown> : {};
+    if (syncBody.ok === false) return result({ ok: false, warnings }, text(syncBody.error) || "บันทึกมาตรฐานอุปกรณ์แล้ว แต่ตัดสต็อกเทสต์ไม่สำเร็จ");
     return result({ ok: true, warnings });
   } catch (error) {
     return caught({ ok: false, warnings: [] }, error, "บันทึกมาตรฐานอุปกรณ์ไม่สำเร็จ");
@@ -498,52 +461,13 @@ export async function saveSingleEquipmentHeadAction(input: {
       ...previous.heads.filter((row) => row.headCode !== head.headCode),
       { ...reading, warning: warning || "", savedAt },
     ];
-    const priorCoffee = previous.heads.filter((row) => row.headCode === head.headCode && !isSyrupHead(row)).reduce((sum, row) => sum + row.shots * row.doseG, 0);
-    const nextCoffee = isSyrupHead(head) ? 0 : reading.shots * reading.doseG;
-    const coffeeDelta = Math.round((nextCoffee - priorCoffee) * 100) / 100;
-    if (coffeeDelta > 0) {
-      const itemId = await itemByCode("CF");
-      if (itemId) {
-        await noteCalibrationWriteOff({
-          branchCode: input.branchCode,
-          brandCode: input.brandCode,
-          workDate: input.workDate,
-          itemId,
-          qty: coffeeDelta,
-          reason: "CALIBRATION_EXCESS_SHOTS",
-          photos,
-          staffName: actor.actor.name,
-          userId: actor.actor.userId,
-          notes: "ทดสอบหัวชงกาแฟ",
-          destroyedVerified: true,
-        });
-      }
-    }
     const discarded = { ...previous.discarded };
-    if (isSyrupHead(head) && reading.disposition === "DISCARD") {
-      const already = Number(discarded[head.headCode] || 0);
-      const delta = Math.round((reading.actualG - already) * 100) / 100;
-      if (delta > 0) {
-        const itemId = head.linkedItemId || await itemByCode(head.linkedItemCode);
-        if (itemId) {
-          const noted = await noteCalibrationWriteOff({
-            branchCode: input.branchCode,
-            brandCode: input.brandCode,
-            workDate: input.workDate,
-            itemId,
-            qty: delta,
-            reason: "SYRUP_CALIBRATION_DISCARD",
-            photos,
-            staffName: actor.actor.name,
-            userId: actor.actor.userId,
-            notes: reading.discardNote || "เททิ้งน้ำเชื่อมจากการจูนเครื่องเปิดร้าน",
-            destroyedVerified: true,
-          });
-          if (noted) discarded[head.headCode] = already + delta;
-        }
-      }
+    if (isSyrupHead(head)) {
+      if (reading.disposition === "DISCARD" && reading.actualG > 0) discarded[head.headCode] = reading.actualG;
+      else delete discarded[head.headCode];
     }
     const coffee = merged.filter((row) => !isSyrupHead(row));
+    const totalCoffeeG = Math.round(coffee.reduce((sum, row) => sum + row.shots * row.doseG, 0) * 100) / 100;
     const leftCoffee = coffee[0];
     const leftSyrup = merged.find((row) => isSyrupHead(row));
     const warnings = [...previous.warnings.filter((item) => !item.includes(head.label)), ...(warning ? [warning] : [])];
@@ -562,7 +486,7 @@ export async function saveSingleEquipmentHeadAction(input: {
       notes: JSON.stringify({
         heads: merged,
         warnings,
-        coffeeDeductedG: previous.coffeeDeductedG + Math.max(coffeeDelta, 0),
+        coffeeDeductedG: totalCoffeeG,
         discarded,
       }),
     };
@@ -571,6 +495,14 @@ export async function saveSingleEquipmentHeadAction(input: {
       ? await db.from("daily_equipment_calibrations").update(payload).eq("id", id)
       : await db.from("daily_equipment_calibrations").insert(payload);
     if (saved.error) return fail(blank, saved.error, "บันทึกมาตรฐานอุปกรณ์ไม่สำเร็จ");
+    const synced = await callFnbRpc("sync_daily_calibration_stock_ledger", {
+      p_branch_code: input.branchCode,
+      p_work_date: input.workDate,
+      p_actor_name: actor.actor.name,
+    });
+    if (synced.error) return fail(blank, synced.error, "บันทึกมาตรฐานอุปกรณ์แล้ว แต่ตัดสต็อกเทสต์ไม่สำเร็จ");
+    const syncBody = synced.data && typeof synced.data === "object" ? synced.data as Record<string, unknown> : {};
+    if (syncBody.ok === false) return result(blank, text(syncBody.error) || "บันทึกมาตรฐานอุปกรณ์แล้ว แต่ตัดสต็อกเทสต์ไม่สำเร็จ");
     const confirmed = heads.length > 0 && heads.every((item) => readingComplete(item, merged.find((row) => row.headCode === item.headCode)));
     if (confirmed) {
       await confirmStageSectionAction({

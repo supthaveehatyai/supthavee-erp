@@ -579,7 +579,7 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
                   );
                 })}
               </ul>
-            ) : card.lines.map((line) => <p key={line} className={line.includes("นอกช่วง") ? "font-semibold text-red-700" : ""}>{line}</p>)}
+            ) : card.lines.map((line) => <p key={line} className={line.includes("⚠️") || line.includes("นอกช่วง") || line.includes("นอกเกณฑ์") ? "font-semibold text-amber-800" : ""}>{line}</p>)}
           </div>
           {card.zeroNote ? (
             <div className={`mt-1 text-xs ${card.zeroNames?.length ? "font-semibold text-orange-800" : "text-slate-500"}`}>
