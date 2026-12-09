@@ -1,0 +1,755 @@
+﻿=== FNB 3-TIER SUB-UOM ZONE COUNT VERIFY (2026-12-08 13:10) ===
+
+
+==================== FILE: components\fnb\zone-count-desk.tsx ====================
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { emptyExpiryLot, MfdExpiryLotEditor, resolvedExpiry, type ExpiryLotDraft } from "@/components/fnb/mfd-expiry-lot-editor";
+import { UomLadderModal } from "@/components/fnb/uom-ladder-modal";
+import { fileToWebp, blockWindowFileDrop } from "@/lib/fnb/client-webp";
+import { FnbApprovalBanner } from "@/app/fnb/approvals/fnb-approvals-workspace";
+import { StoreItemProposalModal } from "@/components/fnb/store-item-proposal-modal";
+import { WarehouseToBackroomButton } from "@/components/fnb/warehouse-to-backroom-modal";
+import { listZoneCountDeskAction, saveZoneItemCountAction, setItemCoverFromUploadAction } from "@/lib/actions/fnb-zone-uom";
+import { FNB_OVERVIEW_CATEGORIES } from "@/lib/utils/fnb-inventory-groups";
+
+type Desk = Awaited<ReturnType<typeof listZoneCountDeskAction>>["data"];
+type Line = { qty: string; label: string; multiplier: number };
+
+const pastel = ["bg-rose-100 text-rose-800", "bg-amber-100 text-amber-800", "bg-emerald-100 text-emerald-800", "bg-sky-100 text-sky-800", "bg-violet-100 text-violet-800"];
+
+function draftKey(branch: string, date: string, zone: string, itemId: string) {
+  return `fnb-count:${branch}:${date}:${zone}:${itemId}`;
+}
+
+function openKey(branch: string, date: string, zone: string, itemId: string) {
+  return `fnb-count-open:${branch}:${date}:${zone}:${itemId}`;
+}
+
+function lotsKey(branch: string, date: string, zone: string, itemId: string) {
+  return `fnb-count-lots:${branch}:${date}:${zone}:${itemId}`;
+}
+
+function clockOf(value: string) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value.slice(11, 16);
+  return new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" }).format(date);
+}
+
+export function ZoneCountDesk(props: { branch: string; workDate: string; brand: string; staffName: string; stage: string; admin?: boolean; actorSource?: "desktop" | "liff"; onDataChanged?: () => void }) {
+  const [desk, setDesk] = useState<Desk>({ zones: [], items: [], conversions: [], saved: [], todayMoves: [] });
+  const [itemProposal, setItemProposal] = useState(false);
+  const [zone, setZone] = useState("");
+  const [query, setQuery] = useState("");
+  const [openCat, setOpenCat] = useState<Record<string, boolean>>({});
+  const [lines, setLines] = useState<Record<string, Line[]>>({});
+  const [openG, setOpenG] = useState<Record<string, string>>({});
+  const [lots, setLots] = useState<Record<string, ExpiryLotDraft[]>>({});
+  const [lotOpen, setLotOpen] = useState<Record<string, boolean>>({});
+  const [savedAt, setSavedAt] = useState<Record<string, string>>({});
+  const [uomItem, setUomItem] = useState<string>("");
+  const [quickUom, setQuickUom] = useState(false);
+  const [skippedUom, setSkippedUom] = useState<Record<string, boolean>>({});
+  const [pulled, setPulled] = useState<Record<string, { qty: number; zone: string }>>({});
+  useEffect(() => blockWindowFileDrop(), []);
+  function releaseMoved(itemId: string, detail?: { qty: number; fromLocationCode: string; toLocationCode: string }) {
+    const zones = desk.zones;
+    const source = zones.find((row) => row.mapped === detail?.fromLocationCode);
+    setLines((current) => {
+      const next = { ...current };
+      for (const row of zones) delete next[`${row.code}:${itemId}`];
+      return next;
+    });
+    if (typeof window !== "undefined") {
+      for (const row of zones) window.localStorage.removeItem(draftKey(props.branch, props.workDate, row.code, itemId));
+    }
+    if (source && detail) setPulled((current) => ({ ...current, [`${source.code}:${itemId}`]: { qty: detail.qty, zone: source.code } }));
+    reload();
+    props.onDataChanged?.();
+  }
+  function reload() {
+    void listZoneCountDeskAction(props.branch, props.workDate).then((loaded) => {
+      setDesk(loaded.data);
+      setZone((current) => current || loaded.data.zones[0]?.code || "");
+    });
+  }
+  useEffect(() => { reload(); }, [props.branch, props.workDate]);
+  const currentZone = desk.zones.find((row) => row.code === zone);
+  const savedInZone = desk.saved.filter((row) => row.zone === zone);
+  function cellKey(itemId: string) { return `${zone}:${itemId}`; }
+  function savedRecord(itemId: string) { return savedInZone.find((row) => row.itemId === itemId); }
+  function rowsOf(itemId: string, countUom: string): Line[] {
+    const cached = lines[cellKey(itemId)];
+    if (cached) return cached;
+    const recorded = savedRecord(itemId);
+    if (recorded && recorded.rows.length > 0) return recorded.rows.map((row) => ({ qty: row.qty ? String(row.qty) : "", label: row.label || countUom, multiplier: row.multiplier || 1 }));
+    const raw = typeof window === "undefined" ? "" : window.localStorage.getItem(draftKey(props.branch, props.workDate, zone, itemId)) || "";
+    if (raw) {
+      try { return JSON.parse(raw) as Line[]; } catch { /* fresh row */ }
+    }
+    const units = desk.conversions.filter((row) => row.itemId === itemId);
+    const front = zone === "ZONE_1_BAR_DISPLAY" || currentZone?.allowOpen === true;
+    if (front) {
+      const zoned = units.find((row) => row.zones.includes("ZONE_1_BAR_DISPLAY"));
+      return [{ qty: "", label: zoned?.label || countUom, multiplier: zoned?.multiplier || 1 }];
+    }
+    const pack = units.find((row) => row.zones.includes(zone)) || units[0];
+    return [{ qty: "", label: pack?.label || countUom, multiplier: pack?.multiplier || 1 }];
+  }
+  function openOf(itemId: string): string {
+    const key = cellKey(itemId);
+    if (openG[key] != null) return openG[key];
+    const recorded = savedRecord(itemId);
+    if (recorded) return recorded.openWeight > 0 ? String(recorded.openWeight) : "";
+    return typeof window === "undefined" ? "" : window.localStorage.getItem(openKey(props.branch, props.workDate, zone, itemId)) || "";
+  }
+  function lotsOf(itemId: string): ExpiryLotDraft[] {
+    const key = cellKey(itemId);
+    if (lots[key]) return lots[key];
+    const recorded = savedRecord(itemId);
+    if (recorded && recorded.lots.length > 0) return recorded.lots as ExpiryLotDraft[];
+    const raw = typeof window === "undefined" ? "" : window.localStorage.getItem(lotsKey(props.branch, props.workDate, zone, itemId)) || "";
+    if (!raw) return [];
+    try { return JSON.parse(raw) as ExpiryLotDraft[]; } catch { return []; }
+  }
+  function setRows(itemId: string, next: Line[]) {
+    setLines((current) => ({ ...current, [cellKey(itemId)]: next }));
+    window.localStorage.setItem(draftKey(props.branch, props.workDate, zone, itemId), JSON.stringify(next));
+  }
+  const visible = useMemo(() => desk.items.filter((item) => `${item.code} ${item.name}`.toLowerCase().includes(query.trim().toLowerCase())).sort((left, right) => left.walk - right.walk || left.name.localeCompare(right.name, "th")), [desk.items, query]);
+  function needsPack(item: Desk["items"][number]): boolean {
+    const back = zone === "ZONE_2_BACKROOM" || zone === "ZONE_3_FLOOR2_WAREHOUSE";
+    if (!back || item.locked) return false;
+    const none = desk.conversions.every((row) => row.itemId !== item.id);
+    return item.category === "BAKERY_FROZEN" || none;
+  }
+  function openPack(itemId: string, quick: boolean) {
+    setQuickUom(quick);
+    setUomItem(itemId);
+  }
+  async function save(itemId: string) {
+    const item = desk.items.find((row) => row.id === itemId);
+    if (!item || !zone) return;
+    const saved = await saveZoneItemCountAction({
+      branchCode: props.branch,
+      countDate: props.workDate,
+      zoneCode: zone,
+      itemId,
+      rows: rowsOf(itemId, item.countUom).map((row) => ({ qty: Number(row.qty) || 0, label: row.label, multiplier: row.multiplier })),
+      openWeight: currentZone?.allowOpen && item.category === "RAW_MATERIAL" && (item.recipeUom === "g" || item.recipeUom === "ml") && !item.catchWeight ? Number(openOf(itemId)) || 0 : 0,
+      lotPacks: lotsOf(itemId).reduce((sum, lot) => sum + (Number(lot.qty) || 0), 0),
+      lots: lotsOf(itemId).map((lot) => ({ entry_mode: lot.entry_mode, mfg_date: lot.mfg_date, shelf_life_value: lot.shelf_life_value, shelf_life_unit: lot.shelf_life_unit, expiry_date: resolvedExpiry(lot) || "", qty: lot.qty })),
+      stage: props.stage,
+    });
+    if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกไม่สำเร็จ"); return; }
+    const clock = new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" }).format(new Date(saved.data.at));
+    setSavedAt((current) => ({ ...current, [`${zone}:${itemId}`]: clock }));
+    toast.success(`บันทึก ${item.code} แล้ว`);
+    reload();
+  }
+  async function cover(itemId: string, file: File) {
+    const webp = await fileToWebp(file);
+    const body = new FormData();
+    body.set("file", new File([webp.blob], "cover.jpg", { type: "image/jpeg" }));
+    body.set("branchCode", props.branch);
+    const response = await fetch("/api/fnb/upload-photo", { method: "POST", body });
+    const data = await response.json() as { publicUrl?: string; error?: string };
+    if (!data.publicUrl) { toast.error(data.error || "อัปโหลดรูปไม่สำเร็จ"); return; }
+    const path = data.publicUrl.split("/fnb_operations/")[1]?.split("?")[0] || "";
+    const saved = await setItemCoverFromUploadAction(itemId, data.publicUrl, path);
+    if (saved.error) toast.error(saved.error);
+    else { toast.success("บันทึกรูปปกแล้ว"); reload(); }
+  }
+  return (
+    <section className="space-y-3">
+      <FnbApprovalBanner brand={props.brand} />
+      <button type="button" className="rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setItemProposal(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button>
+      {itemProposal ? <StoreItemProposalModal brand={props.brand} branch={props.branch} onClose={() => setItemProposal(false)} /> : null}
+      <WarehouseToBackroomButton branch={props.branch} brand={props.brand} actorSource={props.actorSource || "desktop"} items={desk.items.map((item) => ({ id: item.id, code: item.code, name: item.name, uom: item.countUom, packsPerCarton: item.packsPerCarton, cartonLabel: item.cartonUomLabel }))} onMoved={releaseMoved} />
+      <article className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-950">
+        <p className="font-semibold">📋 ประวัติย้ายของระหว่างคลังในร้านวันนี้ ({desk.todayMoves.length} รายการ)</p>
+        {desk.todayMoves.length === 0 ? <p className="text-xs text-sky-800">ยังไม่มียอดย้ายในวันนี้</p> : desk.todayMoves.slice(0, 12).map((move) => (
+          <p key={move.id} className="mt-1 text-xs leading-5">{clockOf(move.at)} · {move.staffName || "พนักงาน"} · {move.itemCode} {move.itemName} {move.qty} {move.uom} · {move.fromZoneName} ➡️ {move.toZoneName}</p>
+        ))}
+      </article>
+      <div className="flex flex-wrap gap-2">
+        {desk.zones.map((row, index) => {
+          const done = desk.saved.filter((item) => item.zone === row.code).length;
+          const label = /^\d+\.\s/.test(row.name) ? row.name : `${index + 1}. ${row.name}`;
+          return <button key={row.code} type="button" className={`rounded-full px-3 py-1 text-sm ${zone === row.code ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setZone(row.code)}>{label} · บันทึกแล้ว {done}/{desk.items.length}</button>;
+        })}
+      </div>
+      <input className="h-10 w-full rounded-md border px-3 text-sm" placeholder="🔍 ค้นหาชื่อ/รหัสสินค้า" value={query} onChange={(event) => setQuery(event.target.value)} />
+      {FNB_OVERVIEW_CATEGORIES.map((group) => {
+        const rows = visible.filter((item) => item.category === group.key);
+        if (rows.length === 0) return null;
+        const done = rows.filter((item) => savedInZone.some((row) => row.itemId === item.id) || savedAt[`${zone}:${item.id}`]).length;
+        const opened = query.trim().length > 0 ? true : openCat[group.key] === true;
+        return (
+          <article key={group.key} className="overflow-hidden rounded-xl border bg-white">
+            <button type="button" className="flex w-full items-center justify-between px-3 py-2 text-left text-sm font-semibold" onClick={() => setOpenCat((current) => ({ ...current, [group.key]: !opened }))}>
+              <span>{group.label}</span><span>บันทึกแล้ว {done}/{rows.length}</span>
+            </button>
+            {opened ? rows.map((item) => {
+              const units = [{ label: item.countUom, multiplier: 1 }, ...desk.conversions.filter((row) => row.itemId === item.id).map((row) => ({ label: row.label, multiplier: row.multiplier }))].filter((unit, index, list) => list.findIndex((row) => row.label === unit.label) === index);
+              const entry = rowsOf(item.id, item.countUom);
+              const total = entry.reduce((sum, row) => sum + (Number(row.qty) || 0) * row.multiplier, 0);
+              const clock = savedAt[`${zone}:${item.id}`] || (savedInZone.find((row) => row.itemId === item.id)?.at ? new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" }).format(new Date(savedInZone.find((row) => row.itemId === item.id)?.at || "")) : "");
+              const lotQty = lotsOf(item.id).reduce((sum, lot) => sum + (Number(lot.qty) || 0), 0);
+              const showOpen = currentZone?.allowOpen === true && item.category === "RAW_MATERIAL" && (item.recipeUom === "g" || item.recipeUom === "ml") && !item.catchWeight;
+              return (
+                <div key={item.id} className="space-y-2 border-t p-3">
+                  <div className="flex items-center gap-2">
+                    {item.image ? <img src={item.image} alt="" className="h-11 w-11 rounded-lg object-cover" /> : <span className={`flex h-11 w-11 items-center justify-center rounded-lg text-xs font-bold ${pastel[item.code.length % pastel.length]}`}>{item.code.slice(0, 2)}</span>}
+                    <label className="text-xs text-slate-500">📷<input className="hidden" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void cover(item.id, file); }} /></label>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-base font-bold leading-snug text-slate-900">{item.name}</p>
+                      <p className="text-xs font-mono text-slate-500">{item.code}</p>
+                    </div>
+                    <span className={`rounded-full px-2 py-0.5 text-xs ${clock ? "bg-emerald-100 text-emerald-900" : "bg-slate-100 text-slate-600"}`}>{clock ? `✅ บันทึกแล้ว ${clock}` : "รอตรวจนับ"}</span>
+                    {desk.conversions.some((row) => row.itemId === item.id && row.pending) ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">⏳ รอผู้จัดการ/ผู้บริหารอนุมัติล็อก</span> : null}
+                  </div>
+                  {entry.map((line, index) => (
+                    <div key={index} className="flex flex-wrap items-center gap-2 text-sm">
+                      <span className="rounded bg-slate-100 px-2 py-1 text-xs">{currentZone?.name || zone}</span>
+                      <input className="h-10 w-20 rounded-md border px-2 text-base" type="text" inputMode="decimal" value={line.qty} onFocus={() => { if (needsPack(item) && !skippedUom[item.id]) openPack(item.id, true); }} onChange={(event) => setRows(item.id, entry.map((row, rowIndex) => rowIndex === index ? { ...row, qty: event.target.value } : row))} />
+                      <select className="h-10 rounded-md border px-2" value={line.label} onChange={(event) => {
+                        const unit = units.find((row) => row.label === event.target.value) || units[0];
+                        setRows(item.id, entry.map((row, rowIndex) => rowIndex === index ? { ...row, label: unit.label, multiplier: unit.multiplier } : row));
+                      }}>{units.map((unit) => <option key={unit.label}>{unit.label}</option>)}</select>
+                    </div>
+                  ))}
+                  <button type="button" className="text-sm text-[var(--fnb-brand)]" onClick={() => setRows(item.id, [...entry, { qty: "", label: item.countUom, multiplier: 1 }])}>+ เพิ่มหน่วยย่อย</button>
+                  {showOpen ? <label className="block text-xs">น้ำหนักแพ็คเปิดค้าง (g/ml)<input className="mt-1 h-10 w-28 rounded-md border px-2 text-base" type="text" inputMode="decimal" value={openOf(item.id)} onChange={(event) => { setOpenG((current) => ({ ...current, [cellKey(item.id)]: event.target.value })); window.localStorage.setItem(openKey(props.branch, props.workDate, zone, item.id), event.target.value); }} /></label> : null}
+                  <p className="rounded-md bg-sky-50 px-2 py-1 text-sm text-sky-950">รวมยอดในคลังนี้: {entry.filter((row) => Number(row.qty) > 0).map((row) => `${row.qty} ${row.label}`).join(" + ") || "0"} = {total} {item.countUom}</p>
+                  {desk.todayMoves.some((move) => move.itemCode === item.code) || pulled[`${zone}:${item.id}`] ? <p className="rounded-md bg-emerald-50 px-2 py-1 text-sm text-emerald-900">📦 อัปเดตยอดย้ายคลังทั้งต้นทางและปลายทางแล้ว</p> : null}
+                  <button type="button" className="text-xs underline" onClick={() => setLotOpen((current) => ({ ...current, [cellKey(item.id)]: !current[cellKey(item.id)] }))}>{lotOpen[cellKey(item.id)] ? "หุบวันหมดอายุ" : "📅 กางระบุวันผลิตจีน (MFD) / วันหมดอายุ (EXP)"}</button>
+                  {lotOpen[cellKey(item.id)] ? <MfdExpiryLotEditor lots={lotsOf(item.id).length ? lotsOf(item.id) : [emptyExpiryLot()]} countUom={item.countUom} expectedQty={["MERCHANDISE", "EQUIPMENT_CAPEX", "CLEANING_SUPPLY"].includes(item.category) ? undefined : total} onChange={(next) => { setLots((current) => ({ ...current, [cellKey(item.id)]: next })); window.localStorage.setItem(lotsKey(props.branch, props.workDate, zone, item.id), JSON.stringify(next)); }} /> : null}
+                  {!["MERCHANDISE", "EQUIPMENT_CAPEX", "CLEANING_SUPPLY"].includes(item.category) && total > 0 && lotQty < total ? <p className="text-sm font-semibold text-red-700">🔴 ข้อมูลวันหมดอายุยังไม่ครบ</p> : null}
+                  <div className="flex gap-2">
+                    <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => { void save(item.id); }}>💾 บันทึก</button>
+                    {needsPack(item) ? <button type="button" className="rounded-md bg-amber-500 px-3 py-2 text-sm font-semibold text-white" onClick={() => openPack(item.id, true)}>⚡ กำหนดหน่วยแพ็ค/กล่อง (ใช้ได้ทันที)</button> : null}
+                    <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => openPack(item.id, false)}>{item.locked && !props.admin ? "🔒 ล็อกหน่วยนับมาตรฐานแล้ว" : "⚙️ ตั้งค่า/แก้หน่วยนับ"}</button>
+                  </div>
+                </div>
+              );
+            }) : null}
+          </article>
+        );
+      })}
+      {uomItem ? (() => {
+        const item = desk.items.find((row) => row.id === uomItem);
+        if (!item) return null;
+        return <UomLadderModal key={`${item.id}-${quickUom ? "quick" : "edit"}`} brand={props.brand} branch={props.branch} itemId={item.id} code={item.code} name={item.name} countUom={item.countUom} recipeUom={item.recipeUom} recipePer={item.recipePer} locked={item.locked} admin={props.admin === true} quick={quickUom} onClose={() => setUomItem("")} onSkip={() => { setSkippedUom((current) => ({ ...current, [item.id]: true })); setUomItem(""); }} onSaved={() => { setLines((current) => { const next = { ...current }; delete next[cellKey(item.id)]; return next; }); window.localStorage.removeItem(draftKey(props.branch, props.workDate, zone, item.id)); reload(); }} />;
+      })() : null}
+    </section>
+  );
+}
+
+
+
+==================== FILE: components\fnb\uom-ladder-modal.tsx ====================
+"use client";
+
+import { useState } from "react";
+import { toast } from "sonner";
+import { saveItemUomLadderAction } from "@/lib/actions/fnb-zone-uom";
+
+export function UomLadderModal(props: {
+  brand: string;
+  branch: string;
+  itemId: string;
+  code: string;
+  name: string;
+  countUom: string;
+  recipeUom: string;
+  recipePer: number;
+  locked: boolean;
+  admin: boolean;
+  quick?: boolean;
+  onClose: () => void;
+  onSkip?: () => void;
+  onSaved: () => void;
+}) {
+  const suggestPack = /CROISSANT|PUFF|PIE|ครัวซอง|พัฟ|พาย/i.test(`${props.code} ${props.name}`);
+  const [rows, setRows] = useState(props.quick && suggestPack ? [{ name: "แพ็ค", qty: "4" }] : [{ name: "กล่อง", qty: "12" }, { name: "ลัง", qty: "" }]);
+  const [reason, setReason] = useState(props.quick ? "พนักงานกำหนดหน่วยนับหลังร้านครั้งแรก" : "");
+  const [confirmed, setConfirmed] = useState(props.quick === true);
+  const [busy, setBusy] = useState(false);
+  const readOnly = props.locked && !props.admin;
+  const preview = rows.filter((row) => row.name.trim() && Number(row.qty) > 0).map((row) => `${row.name.trim()} (${row.qty} ${props.countUom})`);
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center">
+      <form className="max-h-[90vh] w-full max-w-lg space-y-3 overflow-auto rounded-xl bg-white p-4" onSubmit={(event) => {
+        event.preventDefault();
+        if (readOnly) return;
+        if (!confirmed || reason.trim().length < 3) { toast.error("ติ๊กยืนยันและกรอกเหตุผลก่อนบันทึก"); return; }
+        setBusy(true);
+        void saveItemUomLadderAction({
+          brand: props.brand,
+          branchCode: props.branch,
+          itemId: props.itemId,
+          countUom: props.countUom,
+          recipeUom: props.recipeUom,
+          recipePer: props.recipePer,
+          rows: rows.map((row) => ({ name: row.name, qty: Number(row.qty) || 0 })),
+          reason,
+        }).then((saved) => {
+          setBusy(false);
+          if (saved.error || !saved.data.ok) toast.error(saved.error || "บันทึกหน่วยนับไม่สำเร็จ");
+          else { toast.success("บันทึกหน่วยนับแล้ว ใช้ต่อได้ทันที"); props.onSaved(); props.onClose(); }
+        });
+      }}>
+        <h2 className="font-semibold">{props.quick ? "กำหนดหน่วยแพ็ค/กล่องหลังร้าน" : "ตั้งค่าอัตราแปลงหน่วยนับ (UOM Conversion)"}: {props.code} · {props.name}</h2>
+        <p className="text-sm">หน่วยย่อยสุด {props.countUom} · หน่วยสูตร {props.recipeUom} · 1 {props.countUom} = {props.recipePer.toLocaleString()} {props.recipeUom}</p>
+        {readOnly ? <p className="rounded-md bg-slate-100 px-2 py-1 text-sm">🔒 ล็อกหน่วยนับมาตรฐานแล้ว ดูอัตราได้อย่างเดียว</p> : null}
+        {rows.map((row, index) => (
+          <div key={index} className="flex gap-2 text-sm">
+            <input className="h-10 flex-1 rounded-md border px-2" placeholder="กล่อง / แพ็ค / ลัง" value={row.name} disabled={readOnly} onChange={(event) => setRows((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, name: event.target.value } : line))} />
+            <span className="self-center">1 =</span>
+            <input className="h-10 w-20 rounded-md border px-2" type="number" min={1} value={row.qty} disabled={readOnly} onChange={(event) => setRows((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, qty: event.target.value } : line))} />
+            <span className="self-center">{props.countUom}</span>
+          </div>
+        ))}
+        {readOnly ? null : <button type="button" className="text-sm text-[var(--fnb-brand)]" onClick={() => setRows((current) => [...current, { name: "", qty: "" }])}>+ เพิ่มขนาดบรรจุ</button>}
+        <p className="text-sm">{preview.map((label) => <span key={label} className="mr-2 rounded-full bg-slate-100 px-2 py-1">{label}</span>)}</p>
+        {readOnly ? null : (
+          <>
+            <div className="rounded-md bg-orange-50 px-3 py-2 text-sm text-orange-950">ตรวจสอบการเปลี่ยนแปลง: ค่าที่กรอกตอนนี้จะเป็นค่าใหม่ {preview.join(" , ") || "ไม่มีหน่วยบรรจุ"}</div>
+            <label className="block text-sm">เหตุผลการตั้งค่า / แก้ไขหน่วยนับ
+              <input className="mt-1 h-10 w-full rounded-md border px-2" required minLength={3} value={reason} onChange={(event) => setReason(event.target.value)} placeholder="เช่น ตั้งค่าตามกล่องเค้กจริงหน้าร้าน 1 กล่องมี 12 ชิ้น" />
+            </label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />ยืนยันว่าตรวจเทียบค่าเดิมกับค่าใหม่แล้ว</label>
+            <button className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" disabled={busy}>{busy ? "กำลังบันทึก..." : props.quick ? "💾 บันทึกและใช้หน่วยนี้ทันที" : "บันทึกหน่วยนับ"}</button>
+            {props.quick ? <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => (props.onSkip || props.onClose)()}>นับเป็นชิ้นเดี่ยวไปก่อน</button> : null}
+          </>
+        )}
+        <button type="button" className="text-sm underline" onClick={props.onClose}>ปิด</button>
+      </form>
+    </div>
+  );
+}
+
+
+
+==================== FILE: lib\actions\fnb-zone-uom.ts ====================
+"use server";
+
+import { callFnbRpc } from "@/lib/fnb/rpc";
+import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
+import { schemaAdmin } from "@/lib/holding/schema-db";
+import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
+import type { FnbActionResult } from "@/types/fnb";
+
+function cartonPacks(row: Record<string, unknown>): number {
+  const stored = num(row.packs_per_carton);
+  if (row.has_carton_uom === true && stored >= 2) return Math.round(stored * 100) / 100;
+  const per = num(row.recipe_per_count_uom);
+  const purchase = num(row.recipe_per_purchase_uom);
+  if (per > 0 && purchase > per) {
+    const ratio = purchase / per;
+    if (ratio >= 2) return Math.round(ratio * 100) / 100;
+  }
+  return stored >= 2 ? Math.round(stored * 100) / 100 : 0;
+}
+
+export async function listZoneCountDeskAction(branchCode: string, countDate: string): Promise<FnbActionResult<{
+  zones: { code: string; name: string; allowOpen: boolean; mapped: string }[];
+  items: { id: string; code: string; name: string; category: string; image: string; countUom: string; recipeUom: string; recipePer: number; locked: boolean; walk: number; catchWeight: boolean; packsPerCarton: number; cartonUomLabel: string }[];
+  conversions: { id: string; itemId: string; label: string; shortName: string; multiplier: number; zones: string[]; pending: boolean }[];
+  saved: { itemId: string; zone: string; summary: string; total: number; at: string; rows: { qty: number; label: string; multiplier: number }[]; openWeight: number; lots: { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]; auditStatus: string; auditedBy: string; auditedAt: string }[];
+  todayMoves: { id: string; transferNo: string; itemCode: string; itemName: string; fromZoneName: string; toZoneName: string; qty: number; uom: string; staffName: string; at: string }[];
+}>> {
+  const empty = { zones: [], items: [], conversions: [], saved: [], todayMoves: [] };
+  try {
+    const access = await requireFnbStoreOperationAccess(branchCode);
+    if (!access.ok) return result(empty, access.error);
+    const db = schemaAdmin().schema("fnb");
+    const branch = await db.from("branches").select("brand_code").eq("branch_code", branchCode).maybeSingle();
+    const brand = text((branch.data as { brand_code?: string } | null)?.brand_code);
+    const [zones, items, conversions, saved, lotRows, moves, places] = await Promise.all([
+      db.from("branch_storage_zones").select("zone_code,zone_name_th,allow_open_pack_weight,mapped_location_code,sort_order,is_active").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
+      db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,recipe_per_count_uom,recipe_per_purchase_uom,default_purchase_uom,has_carton_uom,packs_per_carton,carton_uom_label,is_uom_locked,is_active,brand_scope,display_walk_order,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,display_sub_group").eq("brand_scope", brand).eq("is_active", true).order("display_walk_order", { ascending: true }).limit(800),
+      db.from("item_uom_conversions").select("id,item_id,uom_label,unit_short_name,multiplier_to_count_uom,default_zone_codes,is_active,approval_status").eq("is_active", true).limit(2000),
+      db.from("zone_stock_counts").select("id,item_id,zone_code,location_code,count_stage,uom_breakdown_json,open_pack_weight_g,total_full_packs_qty,breakdown_summary_text,counted_at,counted_by_name,audit_status,audited_by_name,audited_at").eq("branch_code", branchCode).eq("count_date", countDate).limit(800),
+      db.from("zone_stock_count_lots").select("zone_count_id,input_mode,mfg_date,shelf_life_value,shelf_life_unit,expiry_date,lot_pack_qty").limit(2000),
+      db.from("internal_zone_transfers").select("id,transfer_no,item_id,from_location_code,to_location_code,qty_in_count_uom,staff_name,created_at,notes").eq("branch_code", branchCode).eq("work_date", countDate).order("created_at", { ascending: false }).limit(200),
+      db.from("storage_locations").select("location_code,location_name_th,zone_type").eq("branch_code", branchCode).limit(20),
+    ]);
+    if (items.error) return fail(empty, items.error, "อ่านสินค้าไม่สำเร็จ");
+    const moveQuery = moves.error
+      ? await db.from("internal_zone_transfers").select("id,item_id,from_location_code,to_location_code,qty_in_count_uom,staff_name,created_at,notes").eq("branch_code", branchCode).eq("work_date", countDate).order("created_at", { ascending: false }).limit(200)
+      : moves;
+    const itemIds = new Set(asRows(items.data).map((row) => text(row.id)));
+    const zoneRows = asRows(zones.data).map((row) => ({ code: text(row.zone_code), name: text(row.zone_name_th), allowOpen: row.allow_open_pack_weight === true, mapped: text(row.mapped_location_code) }));
+    const countIds = new Set(asRows(saved.data).map((row) => text(row.id)));
+    const lotsByCount = new Map<string, { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]>();
+    for (const lot of asRows(lotRows.data)) {
+      const countId = text(lot.zone_count_id);
+      if (!countIds.has(countId)) continue;
+      const list = lotsByCount.get(countId) ?? [];
+      list.push({
+        entry_mode: text(lot.input_mode) || "EXP",
+        mfg_date: text(lot.mfg_date),
+        stamp_raw: "",
+        shelf_life_value: text(lot.shelf_life_value),
+        shelf_life_unit: text(lot.shelf_life_unit) || "MONTHS",
+        expiry_date: text(lot.expiry_date),
+        qty: String(num(lot.lot_pack_qty) || ""),
+      });
+      lotsByCount.set(countId, list);
+    }
+    return result({
+      zones: zoneRows,
+      items: asRows(items.data).map((row) => ({
+        id: text(row.id),
+        code: text(row.short_code),
+        name: text(row.name_th),
+        category: text(row.item_category),
+        image: text(row.image_url) || (Array.isArray(row.image_urls) ? text(row.image_urls[0]) : ""),
+        countUom: row.is_catch_weight_produce === true ? (text(row.piece_uom_label) || "ลูก") : (text(row.count_uom) || "ชิ้น"),
+        recipeUom: text(row.recipe_uom) || "g",
+        recipePer: num(row.recipe_per_count_uom) || 1,
+        locked: row.is_uom_locked === true,
+        walk: num(row.display_walk_order),
+        catchWeight: row.is_catch_weight_produce === true,
+        packsPerCarton: cartonPacks(row),
+        cartonUomLabel: text(row.carton_uom_label) || text(row.default_purchase_uom) || "ลัง",
+      })),
+      conversions: asRows(conversions.data).filter((row) => itemIds.has(text(row.item_id))).map((row) => ({
+        id: text(row.id),
+        itemId: text(row.item_id),
+        label: text(row.uom_label) || text(row.unit_short_name),
+        shortName: text(row.unit_short_name),
+        multiplier: num(row.multiplier_to_count_uom) || 1,
+        zones: Array.isArray(row.default_zone_codes) ? row.default_zone_codes.map((code) => text(code)) : [],
+        pending: text(row.approval_status) === "PENDING_APPROVAL",
+      })),
+      saved: asRows(saved.data).filter((row) => text(row.count_stage) !== "OPENING").flatMap((row) => {
+        const mapped = zoneRows.find((zone) => zone.mapped && zone.mapped === text(row.location_code));
+        if (!mapped) return [];
+        const zone = mapped.code;
+        const breakdown = Array.isArray(row.uom_breakdown_json) ? row.uom_breakdown_json : [];
+        return [{
+          itemId: text(row.item_id),
+          zone,
+          summary: text(row.breakdown_summary_text),
+          total: num(row.total_full_packs_qty),
+          at: text(row.counted_at),
+          rows: breakdown.map((line) => {
+            const rec = line && typeof line === "object" ? line as Record<string, unknown> : {};
+            return { qty: num(rec.qty), label: text(rec.label), multiplier: num(rec.multiplier) || 1 };
+          }),
+          openWeight: num(row.open_pack_weight_g),
+          lots: lotsByCount.get(text(row.id)) ?? [],
+          auditStatus: text(row.audit_status),
+          auditedBy: text(row.audited_by_name),
+          auditedAt: text(row.audited_at),
+        }];
+      }),
+      todayMoves: asRows(moveQuery.data).filter((row) => !text(row.notes).startsWith("CANCELLED|")).map((row) => {
+        const item = asRows(items.data).find((entry) => text(entry.id) === text(row.item_id));
+        const placeName = (code: string) => {
+          const place = asRows(places.data).find((entry) => text(entry.location_code) === code);
+          const zone = asRows(zones.data).find((entry) => text(entry.mapped_location_code) === code);
+          return text(place?.location_name_th) || text(zone?.zone_name_th) || code;
+        };
+        return {
+          id: text(row.id),
+          transferNo: text(row.transfer_no) || text(row.id).slice(0, 8),
+          itemCode: text(item?.short_code),
+          itemName: text(item?.name_th),
+          fromZoneName: placeName(text(row.from_location_code)),
+          toZoneName: placeName(text(row.to_location_code)),
+          qty: num(row.qty_in_count_uom),
+          uom: item?.is_catch_weight_produce === true ? (text(item?.piece_uom_label) || "ลูก") : (text(item?.count_uom) || "ชิ้น"),
+          staffName: text(row.staff_name),
+          at: text(row.created_at),
+        };
+      }),
+    });
+  } catch (error) {
+    return caught(empty, error, "อ่านหน้านับสต็อกไม่สำเร็จ");
+  }
+}
+
+export async function saveZoneItemCountAction(input: {
+  branchCode: string;
+  countDate: string;
+  zoneCode: string;
+  itemId: string;
+  rows: { qty: number; label: string; multiplier: number }[];
+  openWeight: number;
+  lotPacks: number;
+  stage: string;
+  lots?: { entry_mode: string; mfg_date: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[];
+}): Promise<FnbActionResult<{ ok: boolean; at: string; incomplete: boolean }>> {
+  const blank = { ok: false, at: "", incomplete: false };
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result(blank, access.error);
+    const total = input.rows.reduce((sum, row) => sum + (Number(row.qty) || 0) * (Number(row.multiplier) || 1), 0);
+    const summary = input.rows.filter((row) => row.qty > 0).map((row) => `${row.qty} ${row.label}`).join(" + ");
+    const db = schemaAdmin().schema("fnb");
+    const item = await db.from("items").select("recipe_per_count_uom,count_uom,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,requires_expiry_tracking,item_category").eq("id", input.itemId).limit(1);
+    const itemRow = asRows(item.data)[0];
+    const tracksExpiry = itemRow?.requires_expiry_tracking !== false && !["MERCHANDISE", "EQUIPMENT_CAPEX", "CLEANING_SUPPLY"].includes(text(itemRow?.item_category));
+    const missing = tracksExpiry ? Math.max(0, total - (Number(input.lotPacks) || 0)) : 0;
+    const incomplete = tracksExpiry && total > 0 && (Number(input.lotPacks) || 0) < total;
+    const catchWeight = itemRow?.is_catch_weight_produce === true;
+    const per = catchWeight ? (num(itemRow?.avg_gross_grams_per_piece) || 110) : (num(itemRow?.recipe_per_count_uom) || 1);
+    const countUom = catchWeight ? (text(itemRow?.piece_uom_label) || "ลูก") : (text(itemRow?.count_uom) || "ชิ้น");
+    const zone = await db.from("branch_storage_zones").select("mapped_location_code,zone_code").eq("branch_code", input.branchCode).eq("zone_code", input.zoneCode).limit(1);
+    const location = text(asRows(zone.data)[0]?.mapped_location_code);
+    if (!location) return result(blank, "ไม่พบรหัสคลังของโซนนี้");
+    const found = await db.from("zone_stock_counts").select("id,location_code,zone_code,count_stage").eq("branch_code", input.branchCode).eq("count_date", input.countDate).eq("item_id", input.itemId).limit(12);
+    const stage = input.stage || "CLOSING";
+    const existing = asRows(found.data).filter((row) => text(row.count_stage) !== "OPENING");
+    const match = existing.find((row) => text(row.location_code) === location && text(row.count_stage) === stage) || existing.find((row) => text(row.location_code) === location);
+    const payload = {
+      branch_code: input.branchCode,
+      location_code: location,
+      zone_code: input.zoneCode,
+      count_uom: countUom,
+      count_date: input.countDate || todayBangkok(),
+      count_stage: input.stage || "CLOSING",
+      item_id: input.itemId,
+      counted_qty: total,
+      sealed_pack_qty: total,
+      total_full_packs_qty: total,
+      total_recipe_qty: total * per,
+      open_pack_weight_g: Number(input.openWeight) || 0,
+      uom_breakdown_json: input.rows,
+      breakdown_summary_text: summary ? `${summary} = ${total}` : `${total}`,
+      lot_specified_packs_qty: Number(input.lotPacks) || 0,
+      missing_lot_packs_qty: missing,
+      has_incomplete_expiry_lots: incomplete,
+      counted_by_name: access.displayActorName,
+      counted_by_user_id: access.userId,
+      counted_at: new Date().toISOString(),
+      staff_name: access.displayActorName,
+    };
+    const id = text(match?.id);
+    const saved = id
+      ? await db.from("zone_stock_counts").update(payload).eq("id", id)
+      : await db.from("zone_stock_counts").insert(payload);
+    if (saved.error) return fail(blank, saved.error, "บันทึกรายการนับไม่สำเร็จ");
+    const created = id ? null : await db.from("zone_stock_counts").select("id").eq("branch_code", input.branchCode).eq("count_date", payload.count_date).eq("item_id", input.itemId).eq("location_code", location).limit(1);
+    const countId = id || text(asRows(created?.data)[0]?.id);
+    const lots = (input.lots ?? []).filter((lot) => Number(lot.qty) > 0 && lot.expiry_date);
+    if (countId && lots.length > 0) {
+      await db.from("zone_stock_count_lots").delete().eq("zone_count_id", countId);
+      await db.from("zone_stock_count_lots").insert(lots.map((lot) => ({
+        zone_count_id: countId,
+        input_mode: lot.entry_mode || "EXP",
+        mfg_date: lot.mfg_date || null,
+        shelf_life_value: Number(lot.shelf_life_value) || null,
+        shelf_life_unit: lot.shelf_life_unit || null,
+        expiry_date: lot.expiry_date,
+        lot_pack_qty: Number(lot.qty) || 0,
+        total_lot_packs_qty: Number(lot.qty) || 0,
+      })));
+      for (const lot of lots) {
+        const current = await db.from("inventory_expiry_lots").select("id").eq("branch_code", input.branchCode).eq("location_code", location).eq("item_id", input.itemId).eq("expiry_date", lot.expiry_date).limit(1);
+        const lotId = text(asRows(current.data)[0]?.id);
+        const lotPayload = {
+          entry_mode: lot.entry_mode || "EXP",
+          mfg_date: lot.mfg_date || null,
+          shelf_life_value: Number(lot.shelf_life_value) || null,
+          shelf_life_unit: lot.shelf_life_unit || null,
+          expiry_date: lot.expiry_date,
+          lot_qty_in_count_uom: Number(lot.qty) || 0,
+          count_uom: countUom,
+          last_counted_date: input.countDate || todayBangkok(),
+          recorded_by_name: access.displayActorName,
+          updated_at: new Date().toISOString(),
+        };
+        if (lotId) await db.from("inventory_expiry_lots").update(lotPayload).eq("id", lotId);
+        else await db.from("inventory_expiry_lots").insert({ ...lotPayload, branch_code: input.branchCode, location_code: location, item_id: input.itemId });
+      }
+    }
+    if (countId) {
+      const synced = await callFnbRpc("sync_zone_count_to_stock_ledger", { p_zone_count_id: countId, p_actor_name: access.displayActorName });
+      if (synced.error) return fail(blank, synced.error, "ซิงก์บัตรสต็อกไม่สำเร็จ");
+      const body = synced.data && typeof synced.data === "object" ? synced.data as Record<string, unknown> : {};
+      if (body.ok === false) return result(blank, text(body.error) || "ซิงก์บัตรสต็อกไม่สำเร็จ");
+    }
+    return result({ ok: true, at: payload.counted_at, incomplete });
+  } catch (error) {
+    return caught(blank, error, "บันทึกรายการนับไม่สำเร็จ");
+  }
+}
+
+export async function setItemCoverFromUploadAction(itemId: string, imageUrl: string, storagePath: string): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer"]);
+    const saved = await schemaAdmin().schema("fnb").from("items").update({ image_url: imageUrl, image_storage_path: storagePath }).eq("id", itemId);
+    if (saved.error) return fail({ ok: false }, saved.error, "บันทึกรูปสินค้าไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกรูปสินค้าไม่สำเร็จ");
+  }
+}
+
+export async function saveItemUomLadderAction(input: {
+  brand: string;
+  branchCode: string;
+  itemId: string;
+  countUom: string;
+  recipeUom: string;
+  recipePer: number;
+  rows: { name: string; qty: number }[];
+  reason: string;
+}): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const gate = input.branchCode ? await requireFnbStoreOperationAccess(input.branchCode) : null;
+    if (gate && !gate.ok) return result({ ok: false }, gate.error);
+    const ctx = gate?.ok ? gate.ctx : await requireFnbModuleAccess("master_items_bom");
+    const actorName = gate?.ok ? gate.displayActorName : ctx.displayActorName;
+    const actorId = gate?.ok ? gate.userId : ctx.userId;
+    const db = schemaAdmin().schema("fnb");
+    const item = await db.from("items").select("id,is_uom_locked,short_code,name_th").eq("id", input.itemId).limit(1);
+    const row = asRows(item.data)[0];
+    if (!row) return result({ ok: false }, "ไม่พบสินค้า");
+    if (row.is_uom_locked === true && !ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result({ ok: false }, "หน่วยนับนี้ถูกล็อกแล้ว");
+    const before = await db.from("item_uom_conversions").select("unit_short_name,uom_label,multiplier_to_count_uom,is_active").eq("item_id", input.itemId).limit(40);
+    const firstSetup = asRows(before.data).length === 0;
+    const reason = input.reason.trim() || (firstSetup ? "พนักงานกำหนดหน่วยนับหลังร้านครั้งแรก" : "");
+    if (reason.length < 3) return result({ ok: false }, "กรอกเหตุผลการตั้งค่าหน่วยนับ");
+    const reviewStatus = ctx.isSuperAdmin ? "REVIEWED_LOCKED" : ctx.workspaceRole === "FNB_BRANCH_MANAGER" ? "PENDING_ADMIN_REVIEW" : "PENDING_MANAGER_REVIEW";
+    const next = input.rows.filter((line) => line.name.trim() && line.qty > 0).map((line, index) => ({
+      item_id: input.itemId,
+      uom_code: `${text(row.short_code)}-${index + 1}`.slice(0, 40),
+      unit_short_name: line.name.trim(),
+      uom_label: `${line.name.trim()} (${line.qty} ${input.countUom})`,
+      qty_per_parent: line.qty,
+      multiplier_to_count_uom: line.qty,
+      recipe_qty_per_unit: line.qty * (input.recipePer || 1),
+      is_base_count_unit: false,
+      sort_order: index + 1,
+      is_active: true,
+      default_zone_codes: ["ZONE_2_BACKROOM", "ZONE_3_FLOOR2_WAREHOUSE"],
+      approval_status: ctx.isSuperAdmin ? "APPROVED" : "PENDING_APPROVAL",
+      created_by_name: actorName,
+      updated_by_name: actorName,
+    }));
+    const cleared = await db.from("item_uom_conversions").delete().eq("item_id", input.itemId);
+    if (cleared.error) return fail({ ok: false }, cleared.error, "ล้างหน่วยนับเดิมไม่สำเร็จ");
+    if (next.length > 0) {
+      const inserted = await db.from("item_uom_conversions").insert(next);
+      if (inserted.error) return fail({ ok: false }, inserted.error, "บันทึกหน่วยนับไม่สำเร็จ");
+    }
+    const logged = await db.from("item_uom_conversion_logs").insert({
+      brand_code: input.brand,
+      branch_code: input.branchCode,
+      item_id: input.itemId,
+      action_type: "UPSERT_LADDER",
+      before_json: asRows(before.data),
+      after_json: next,
+      change_summary_th: next.map((line) => line.uom_label).join(", ") || "ล้างหน่วยบรรจุ",
+      reason,
+      actor_user_id: actorId,
+      actor_name: actorName,
+      review_status: reviewStatus,
+    });
+    if (ctx.isSuperAdmin) {
+      await db.from("items").update({ is_uom_locked: true, uom_locked_by: actorId, uom_locked_by_name: actorName, uom_locked_at: new Date().toISOString() }).eq("id", input.itemId);
+    }
+    if (logged.error) return fail({ ok: false }, logged.error, "บันทึกประวัติหน่วยนับไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกหน่วยนับไม่สำเร็จ");
+  }
+}
+
+export async function listUomReviewQueueAction(brand: string): Promise<FnbActionResult<{ id: string; itemId: string; summary: string; reason: string; actor: string; branch: string; status: string }[]>> {
+  try {
+    const ctx = await requireAnyFnbModule(["store_portal", "master_items_bom", "branch_inventory_transfer"]);
+    if (!ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result([]);
+    const listed = await schemaAdmin().schema("fnb").from("item_uom_conversion_logs").select("id,item_id,change_summary_th,reason,actor_name,branch_code,review_status,brand_code").eq("brand_code", brand).order("created_at", { ascending: false }).limit(40);
+    if (listed.error) return fail([], listed.error, "อ่านประวัติหน่วยนับไม่สำเร็จ");
+    return result(asRows(listed.data).map((row) => ({
+      id: text(row.id),
+      itemId: text(row.item_id),
+      summary: text(row.change_summary_th),
+      reason: text(row.reason),
+      actor: text(row.actor_name),
+      branch: text(row.branch_code),
+      status: text(row.review_status),
+    })));
+  } catch (error) {
+    return caught([], error, "อ่านประวัติหน่วยนับไม่สำเร็จ");
+  }
+}
+
+export async function lockItemUomAction(input: { itemId: string; lock: boolean }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const ctx = await requireAnyFnbModule(["store_portal", "master_items_bom", "branch_inventory_transfer"]);
+    if (!ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result({ ok: false }, "เฉพาะผู้จัดการสาขาหรือผู้บริหารล็อกหน่วยนับได้");
+    const db = schemaAdmin().schema("fnb");
+    if (!ctx.isSuperAdmin) {
+      const forwarded = await db.from("item_uom_conversion_logs").update({
+        review_status: "PENDING_ADMIN_REVIEW",
+        reviewed_by: ctx.userId,
+        reviewed_by_name: ctx.displayActorName,
+        reviewed_at: new Date().toISOString(),
+      }).eq("item_id", input.itemId).eq("review_status", "PENDING_MANAGER_REVIEW");
+      if (forwarded.error) return fail({ ok: false }, forwarded.error, "ส่งต่อหน่วยแพ็คไม่สำเร็จ");
+      return result({ ok: true });
+    }
+    const saved = await db.from("items").update({
+      is_uom_locked: input.lock,
+      uom_locked_by: input.lock ? ctx.userId : null,
+      uom_locked_by_name: input.lock ? ctx.displayActorName : null,
+      uom_locked_at: input.lock ? new Date().toISOString() : null,
+    }).eq("id", input.itemId);
+    if (saved.error) return fail({ ok: false }, saved.error, "ล็อกหน่วยนับไม่สำเร็จ");
+    await db.from("item_uom_conversion_logs").update({
+      review_status: input.lock ? "REVIEWED_LOCKED" : "PENDING_ADMIN_REVIEW",
+      reviewed_by: ctx.userId,
+      reviewed_by_name: ctx.displayActorName,
+      reviewed_at: new Date().toISOString(),
+    }).eq("item_id", input.itemId).eq("review_status", input.lock ? "PENDING_ADMIN_REVIEW" : "REVIEWED_LOCKED");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "ล็อกหน่วยนับไม่สำเร็จ");
+  }
+}
+
+
+
+==================== FILE: lib\utils\fnb-stock-pack.ts ====================
+export function wholeCount(qty: number): number {
+  if (!Number.isFinite(qty)) return 0;
+  const rounded = Math.round(qty * 1000) / 1000;
+  return Math.trunc(rounded + Math.sign(rounded) * 0.0000001);
+}
+
+export function cartonParts(qty: number, packsPerCarton: number): { cartons: number; loose: number } | null {
+  const packs = Number(packsPerCarton) || 0;
+  const whole = Math.abs(wholeCount(qty));
+  if (packs < 2 || whole < packs) return null;
+  return { cartons: Math.floor(whole / packs), loose: whole % packs };
+}
+
+export function zoneStockText(qty: number, packsPerCarton: number, cartonLabel: string): string {
+  const whole = wholeCount(qty);
+  const parts = cartonParts(whole, packsPerCarton);
+  const carton = cartonLabel || "ลัง";
+  return parts ? `${whole} (${parts.cartons} ${carton})` : String(whole);
+}
+
+export function daysUntilBangkok(iso: string): number | null {
+  const match = iso.match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+  const todayMatch = today.match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (!todayMatch) return null;
+  const target = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const start = Date.UTC(Number(todayMatch[1]), Number(todayMatch[2]) - 1, Number(todayMatch[3]));
+  return Math.round((target - start) / 86400000);
+}
+

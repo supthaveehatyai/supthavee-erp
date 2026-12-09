@@ -11,10 +11,9 @@ function cartonPacks(row: Record<string, unknown>): number {
   if (row.has_carton_uom === true && stored >= 2) return Math.round(stored * 100) / 100;
   const per = num(row.recipe_per_count_uom);
   const purchase = num(row.recipe_per_purchase_uom);
-  if (per > 0 && purchase > per) {
-    const ratio = purchase / per;
-    if (ratio >= 2) return Math.round(ratio * 100) / 100;
-  }
+  const ratio = per > 0 ? purchase / per : 0;
+  if (row.has_carton_uom === false && ratio < 2) return 0;
+  if (per > 0 && purchase > per && ratio >= 2) return Math.round(ratio * 100) / 100;
   return stored >= 2 ? Math.round(stored * 100) / 100 : 0;
 }
 

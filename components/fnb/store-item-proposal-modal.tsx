@@ -61,6 +61,7 @@ export function StoreItemProposalModal({ brand, branch, onClose }: { brand: stri
     setCountUom(item.countUom);
     setRecipePer(String(item.recipePer || 1));
     setPurchaseUom(item.purchaseUom);
+    setPacks(item.packsPerCarton >= 2 ? String(item.packsPerCarton) : "");
     setShelfValue(item.shelfValue > 0 ? String(item.shelfValue) : "");
     setShelfUnit(item.shelfUnit || "MONTHS");
     setSchedule(item.schedule || "WEEKLY_2X");

@@ -1,0 +1,1649 @@
+
+========================================
+FILE: lib/actions/fnb-item-proposals.ts
+========================================
+   1 | "use server";
+   2 | 
+   3 | import { fnbOperationsStoragePath } from "@/lib/fnb/sign-operations-photo";
+   4 | import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
+   5 | import { schemaAdmin } from "@/lib/holding/schema-db";
+   6 | import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
+   7 | import type { FnbActionResult } from "@/types/fnb";
+   8 | 
+   9 | type ItemContext = {
+  10 |   isSuperAdmin: boolean;
+  11 |   workspaceRole: string;
+  12 |   userId: string;
+  13 |   displayActorName: string;
+  14 |   canApprove: boolean;
+  15 | };
+  16 | 
+  17 | function queueOf(ctx: { isSuperAdmin: boolean; workspaceRole: string }): "PENDING_EXEC" | "PENDING_MANAGER" {
+  18 |   return ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" ? "PENDING_EXEC" : "PENDING_MANAGER";
+  19 | }
+  20 | 
+  21 | function proposalNo(): string {
+  22 |   const stamp = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date()).slice(2).replaceAll("-", "");
+  23 |   const rand = Math.floor(Math.random() * 36 ** 4).toString(36).toUpperCase().padStart(4, "0");
+  24 |   return `IMP-${stamp}-${rand}`;
+  25 | }
+  26 | 
+  27 | function itemProposalRow(input: {
+  28 |   brand: string;
+  29 |   branchCode: string;
+  30 |   mode: string;
+  31 |   itemId: string;
+  32 |   shortCode: string;
+  33 |   name: string;
+  34 |   category: string;
+  35 |   before: Record<string, unknown>;
+  36 |   payload: Record<string, unknown>;
+  37 |   photoUrl: string;
+  38 |   reason: string;
+  39 |   userId: string;
+  40 |   actorName: string;
+  41 |   queue: string;
+  42 | }) {
+  43 |   return {
+  44 |     id: crypto.randomUUID(),
+  45 |     proposal_no: proposalNo(),
+  46 |     brand_code: input.brand,
+  47 |     branch_code: input.branchCode || null,
+  48 |     proposal_type: input.mode,
+  49 |     target_item_id: input.itemId,
+  50 |     short_code: input.shortCode,
+  51 |     item_short_code: input.shortCode,
+  52 |     item_name_th: input.name,
+  53 |     item_category: input.category,
+  54 |     before_snapshot_json: input.before,
+  55 |     proposed_payload_json: input.payload,
+  56 |     proposed_json: input.payload,
+  57 |     photo_urls: input.photoUrl ? [input.photoUrl] : [],
+  58 |     reason: input.reason,
+  59 |     change_reason: input.reason,
+  60 |     requested_by_user_id: input.userId,
+  61 |     requested_by_name: input.actorName,
+  62 |     status: input.queue,
+  63 |   };
+  64 | }
+  65 | 
+  66 | async function actorFor(branchCode: string): Promise<{ ok: true; ctx: ItemContext } | { ok: false; error: string }> {
+  67 |   if (branchCode) {
+  68 |     const access = await requireFnbStoreOperationAccess(branchCode);
+  69 |     if (!access.ok) return { ok: false, error: access.error };
+  70 |     return {
+  71 |       ok: true,
+  72 |       ctx: {
+  73 |         isSuperAdmin: access.ctx.isSuperAdmin,
+  74 |         workspaceRole: access.ctx.workspaceRole,
+  75 |         userId: access.userId,
+  76 |         displayActorName: access.displayActorName,
+  77 |         canApprove: access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits,
+  78 |       },
+  79 |     };
+  80 |   }
+  81 |   const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer"]);
+  82 |   return {
+  83 |     ok: true,
+  84 |     ctx: {
+  85 |       isSuperAdmin: ctx.isSuperAdmin,
+  86 |       workspaceRole: ctx.workspaceRole,
+  87 |       userId: ctx.userId,
+  88 |       displayActorName: ctx.displayActorName,
+  89 |       canApprove: ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits,
+  90 |     },
+  91 |   };
+  92 | }
+  93 | 
+  94 | function snapshotOf(row: Record<string, unknown>) {
+  95 |   return {
+  96 |     name_th: text(row.name_th),
+  97 |     item_category: text(row.item_category),
+  98 |     recipe_uom: text(row.recipe_uom),
+  99 |     count_uom: text(row.count_uom),
+ 100 |     recipe_per_count_uom: num(row.recipe_per_count_uom) || 1,
+ 101 |     default_purchase_uom: text(row.default_purchase_uom),
+ 102 |     shelf_life_value: num(row.shelf_life_value),
+ 103 |     shelf_life_unit: text(row.shelf_life_unit) || "MONTHS",
+ 104 |     shelf_life_months: row.shelf_life_months == null ? null : num(row.shelf_life_months),
+ 105 |     backroom_count_schedule: text(row.backroom_count_schedule) || "WEEKLY_2X",
+ 106 |     display_sub_group: row.display_sub_group == null ? null : text(row.display_sub_group),
+ 107 |     track_front_display_daily: row.track_front_display_daily === true,
+ 108 |     closing_cabinet_group: row.closing_cabinet_group == null ? null : text(row.closing_cabinet_group),
+ 109 |     is_active: row.is_active !== false,
+ 110 |     is_provisional_hidden: row.is_provisional_hidden === true,
+ 111 |     approval_status: text(row.approval_status),
+ 112 |   };
+ 113 | }
+ 114 | 
+ 115 | export async function listStoreItemProposalContextAction(brand: string): Promise<FnbActionResult<{ items: { id: string; code: string; name: string; category: string; countUom: string; recipeUom: string; baseUom: string; recipePer: number; purchaseUom: string; shelfValue: number; shelfUnit: string; schedule: string; displayGroup: string }[] }>> {
+ 116 |   try {
+ 117 |     await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer"]);
+ 118 |     const listed = await schemaAdmin().schema("fnb").from("items").select("id,short_code,name_th,item_category,count_uom,recipe_uom,base_uom_label,recipe_per_count_uom,default_purchase_uom,shelf_life_value,shelf_life_unit,backroom_count_schedule,display_sub_group,brand_scope,is_active").eq("brand_scope", brand).eq("is_active", true).order("short_code", { ascending: true }).limit(800);
+ 119 |     if (listed.error) return fail({ items: [] }, listed.error, "อ่านวัตถุดิบไม่สำเร็จ");
+ 120 |     return result({
+ 121 |       items: asRows(listed.data).map((row) => ({
+ 122 |         id: text(row.id),
+ 123 |         code: text(row.short_code),
+ 124 |         name: text(row.name_th),
+ 125 |         category: text(row.item_category),
+ 126 |         countUom: text(row.count_uom) || "ชิ้น",
+ 127 |         recipeUom: text(row.recipe_uom) || "g",
+ 128 |         baseUom: text(row.base_uom_label) || (text(row.recipe_uom) === "g" ? "g" : text(row.recipe_uom) === "ml" ? "ml" : "ชิ้น"),
+ 129 |         recipePer: num(row.recipe_per_count_uom) || 1,
+ 130 |         purchaseUom: text(row.default_purchase_uom) || text(row.count_uom) || "ชิ้น",
+ 131 |         shelfValue: num(row.shelf_life_value),
+ 132 |         shelfUnit: text(row.shelf_life_unit) || "MONTHS",
+ 133 |         schedule: text(row.backroom_count_schedule) || "WEEKLY_2X",
+ 134 |         displayGroup: text(row.display_sub_group),
+ 135 |       })),
+ 136 |     });
+ 137 |   } catch (error) {
+ 138 |     return caught({ items: [] }, error, "อ่านวัตถุดิบไม่สำเร็จ");
+ 139 |   }
+ 140 | }
+ 141 | 
+ 142 | export async function submitStoreItemProposalAction(input: {
+ 143 |   brand: string;
+ 144 |   branchCode: string;
+ 145 |   mode: "CREATE_ITEM" | "UPDATE_ITEM" | "REMOVE_NONEXISTENT" | "DEACTIVATE_DISCONTINUED";
+ 146 |   itemId?: string;
+ 147 |   shortCode?: string;
+ 148 |   name: string;
+ 149 |   category?: string;
+ 150 |   recipeUom?: string;
+ 151 |   baseUomLabel?: string;
+ 152 |   countUom?: string;
+ 153 |   recipePer?: number;
+ 154 |   purchaseUom?: string;
+ 155 |   externalCode?: string;
+ 156 |   packsPerCarton?: number;
+ 157 |   recipePerPurchase?: number;
+ 158 |   shelfValue?: number;
+ 159 |   shelfUnit?: string;
+ 160 |   schedule?: string;
+ 161 |   displayGroup?: string;
+ 162 |   photoUrl?: string;
+ 163 |   reason?: string;
+ 164 | }): Promise<FnbActionResult<{ ok: boolean; itemCode: string }>> {
+ 165 |   try {
+ 166 |     const actor = await actorFor(input.branchCode);
+ 167 |     if (!actor.ok) return result({ ok: false, itemCode: "" }, actor.error);
+ 168 |     if (input.brand !== "LUCKY_CUP" && input.brand !== "CHATORN") return result({ ok: false, itemCode: "" }, "เลือกแบรนด์ร้านน้ำ");
+ 169 |     const db = schemaAdmin().schema("fnb");
+ 170 |     const queue = queueOf(actor.ctx);
+ 171 |     const name = input.name.trim();
+ 172 |     if (input.mode === "CREATE_ITEM") {
+ 173 |       const typedShort = text(input.shortCode).trim().toUpperCase();
+ 174 |       const typedExternal = text(input.externalCode).trim().toUpperCase();
+ 175 |       const shortCode = typedShort || typedExternal;
+ 176 |       const externalCode = typedExternal || (/^X\d+/i.test(shortCode) ? shortCode : "");
+ 177 |       if (!shortCode || !name) return result({ ok: false, itemCode: "" }, "กรอกรหัสย่อและชื่อวัตถุดิบ");
+ 178 |       const clash = await db.from("items").select("id").eq("short_code", shortCode).eq("brand_scope", input.brand).limit(1);
+ 179 |       if (asRows(clash.data).length > 0) return result({ ok: false, itemCode: shortCode }, `รหัส ${shortCode} มีอยู่แล้ว`);
+ 180 |       const category = input.category || "RAW_MATERIAL";
+ 181 |       const countUom = input.countUom || "ชิ้น";
+ 182 |       const purchaseUom = input.purchaseUom || countUom;
+ 183 |       const recipePer = Number(input.recipePer) || 1;
+ 184 |       const samePack = purchaseUom === countUom;
+ 185 |       const packs = samePack ? 0 : Number(input.packsPerCarton) || 0;
+ 186 |       const perPurchase = samePack ? recipePer : Number(input.recipePerPurchase) || recipePer * (packs || 1);
+ 187 |       const shelf = Number(input.shelfValue);
+ 188 |       const hasShelf = shelf > 0;
+ 189 |       const shelfUnit = input.shelfUnit || "MONTHS";
+ 190 |       const durable = category === "EQUIPMENT_CAPEX" || category === "CLEANING_SUPPLY" || category === "MERCHANDISE";
+ 191 |       const itemId = crypto.randomUUID();
+ 192 |       const created = await db.from("items").insert({
+ 193 |         id: itemId,
+ 194 |         short_code: shortCode,
+ 195 |         external_code: externalCode || null,
+ 196 |         brand_scope: input.brand,
+ 197 |         item_category: category,
+ 198 |         name_th: name,
+ 199 |         recipe_uom: input.recipeUom === "g" || input.recipeUom === "ml" ? input.recipeUom : "pcs",
+ 200 |         base_uom_label: input.recipeUom === "g" ? "g" : input.recipeUom === "ml" ? "ml" : (text(input.baseUomLabel).trim() || "ชิ้น"),
+ 201 |         count_uom: countUom,
+ 202 |         recipe_per_count_uom: recipePer,
+ 203 |         default_purchase_uom: purchaseUom,
+ 204 |         recipe_per_purchase_uom: perPurchase,
+ 205 |         has_carton_uom: packs >= 2,
+ 206 |         packs_per_carton: packs >= 2 ? packs : null,
+ 207 |         carton_uom_label: samePack ? null : purchaseUom,
+ 208 |         reference_purchase_price: 0,
+ 209 |         default_vat_mode: "EX_VAT",
+ 210 |         is_active: true,
+ 211 |         approval_status: "PENDING_APPROVAL",
+ 212 |         shelf_life_value: hasShelf ? shelf : null,
+ 213 |         shelf_life_unit: shelfUnit,
+ 214 |         shelf_life_months: hasShelf && shelfUnit === "MONTHS" ? shelf : null,
+ 215 |         display_sub_group: input.displayGroup || null,
+ 216 |         track_front_display_daily: Boolean(input.displayGroup),
+ 217 |         image_urls: input.photoUrl ? [input.photoUrl] : [],
+ 218 |         image_url: input.photoUrl || null,
+ 219 |         image_storage_path: input.photoUrl ? (fnbOperationsStoragePath(input.photoUrl) || null) : null,
+ 220 |         requires_expiry_tracking: durable ? hasShelf : true,
+ 221 |         backroom_count_schedule: input.schedule || (durable && !hasShelf ? "MONTHLY_ONLY" : "WEEKLY_2X"),
+ 222 |       });
+ 223 |       if (created.error) return fail({ ok: false, itemCode: shortCode }, created.error, "เปิดใช้วัตถุดิบชั่วคราวไม่สำเร็จ");
+ 224 |       const saved = await db.from("item_master_proposals").insert(itemProposalRow({
+ 225 |         brand: input.brand,
+ 226 |         branchCode: input.branchCode,
+ 227 |         mode: "CREATE_ITEM",
+ 228 |         itemId,
+ 229 |         shortCode,
+ 230 |         name,
+ 231 |         category: input.category || "RAW_MATERIAL",
+ 232 |         before: {},
+ 233 |         payload: { name, category: input.category || "RAW_MATERIAL", countUom: input.countUom || "ชิ้น", recipePer: Number(input.recipePer) || 1, photoUrl: input.photoUrl || "" },
+ 234 |         photoUrl: input.photoUrl || "",
+ 235 |         reason: input.reason?.trim() || "เพิ่มวัตถุดิบใหม่",
+ 236 |         userId: actor.ctx.userId,
+ 237 |         actorName: actor.ctx.displayActorName,
+ 238 |         queue,
+ 239 |       }));
+ 240 |       if (saved.error) return fail({ ok: false, itemCode: shortCode }, saved.error, "บันทึกคำขอวัตถุดิบไม่สำเร็จ");
+ 241 |       if (actor.ctx.isSuperAdmin) {
+ 242 |         const problem = await finalizeItem(itemId, "CREATE_ITEM", actor.ctx, undefined);
+ 243 |         if (problem) return result({ ok: false, itemCode: shortCode }, problem);
+ 244 |         await db.from("item_master_proposals").update({ status: "APPROVED" }).eq("target_item_id", itemId).eq("status", queue);
+ 245 |       }
+ 246 |       return result({ ok: true, itemCode: shortCode });
+ 247 |     }
+ 248 |     const current = asRows((await db.from("items").select("*").eq("id", input.itemId || "").limit(1)).data)[0];
+ 249 |     if (!current) return result({ ok: false, itemCode: "" }, "ไม่พบวัตถุดิบเดิม");
+ 250 |     const before = snapshotOf(current);
+ 251 |     if (input.mode === "UPDATE_ITEM") {
+ 252 |       if (!name) return result({ ok: false, itemCode: text(current.short_code) }, "กรอกชื่อวัตถุดิบ");
+ 253 |       const shelf = Number(input.shelfValue);
+ 254 |       const hasShelf = shelf > 0;
+ 255 |       const shelfUnit = input.shelfUnit || before.shelf_life_unit;
+ 256 |       const ledgerRecipe = input.recipeUom === "g" || input.recipeUom === "ml" ? input.recipeUom : "pcs";
+ 257 |       const patch: Record<string, unknown> = {
+ 258 |         name_th: name,
+ 259 |         recipe_uom: ledgerRecipe,
+ 260 |         base_uom_label: ledgerRecipe === "g" ? "g" : ledgerRecipe === "ml" ? "ml" : (text(input.baseUomLabel).trim() || "ชิ้น"),
+ 261 |         count_uom: input.countUom || before.count_uom,
+ 262 |         recipe_per_count_uom: Number(input.recipePer) || before.recipe_per_count_uom,
+ 263 |         default_purchase_uom: input.purchaseUom || before.default_purchase_uom,
+ 264 |         recipe_per_purchase_uom: Number(input.recipePerPurchase) || (Number(input.recipePer) || before.recipe_per_count_uom),
+ 265 |         shelf_life_value: hasShelf ? shelf : null,
+ 266 |         shelf_life_unit: shelfUnit,
+ 267 |         shelf_life_months: hasShelf && shelfUnit === "MONTHS" ? shelf : null,
+ 268 |         backroom_count_schedule: input.schedule || before.backroom_count_schedule,
+ 269 |         display_sub_group: input.displayGroup || null,
+ 270 |         track_front_display_daily: Boolean(input.displayGroup),
+ 271 |         approval_status: "PENDING_APPROVAL",
+ 272 |       };
+ 273 |       if (input.photoUrl) {
+ 274 |         patch.image_urls = [input.photoUrl];
+ 275 |         patch.image_url = input.photoUrl;
+ 276 |         patch.image_storage_path = fnbOperationsStoragePath(input.photoUrl) || null;
+ 277 |       }
+ 278 |       const updated = await db.from("items").update(patch).eq("id", text(current.id));
+ 279 |       if (updated.error) return fail({ ok: false, itemCode: text(current.short_code) }, updated.error, "แก้ไขวัตถุดิบชั่วคราวไม่สำเร็จ");
+ 280 |     } else {
+ 281 |       const hidden = await db.from("items").update({ is_provisional_hidden: true, approval_status: "PENDING_APPROVAL" }).eq("id", text(current.id));
+ 282 |       if (hidden.error) return fail({ ok: false, itemCode: text(current.short_code) }, hidden.error, "ซ่อนวัตถุดิบชั่วคราวไม่สำเร็จ");
+ 283 |     }
+ 284 |     const saved = await db.from("item_master_proposals").insert(itemProposalRow({
+ 285 |       brand: input.brand,
+ 286 |       branchCode: input.branchCode,
+ 287 |       mode: input.mode,
+ 288 |       itemId: text(current.id),
+ 289 |       shortCode: text(current.short_code),
+ 290 |       name: name || text(current.name_th),
+ 291 |       category: text(current.item_category),
+ 292 |       before,
+ 293 |       payload: { name: name || text(current.name_th), countUom: input.countUom || before.count_uom, recipePer: Number(input.recipePer) || before.recipe_per_count_uom, photoUrl: input.photoUrl || "" },
+ 294 |       photoUrl: input.photoUrl || "",
+ 295 |       reason: input.reason?.trim() || input.mode,
+ 296 |       userId: actor.ctx.userId,
+ 297 |       actorName: actor.ctx.displayActorName,
+ 298 |       queue,
+ 299 |     }));
+ 300 |     if (saved.error) return fail({ ok: false, itemCode: text(current.short_code) }, saved.error, "บันทึกคำขอวัตถุดิบไม่สำเร็จ");
+ 301 |     if (actor.ctx.isSuperAdmin) {
+ 302 |       const problem = await finalizeItem(text(current.id), input.mode, actor.ctx, before);
+ 303 |       if (problem) return result({ ok: false, itemCode: text(current.short_code) }, problem);
+ 304 |       await db.from("item_master_proposals").update({ status: "APPROVED" }).eq("target_item_id", text(current.id)).eq("status", queue);
+ 305 |     }
+ 306 |     return result({ ok: true, itemCode: text(current.short_code) });
+ 307 |   } catch (error) {
+ 308 |     return caught({ ok: false, itemCode: "" }, error, "ส่งคำขอวัตถุดิบไม่สำเร็จ");
+ 309 |   }
+ 310 | }
+ 311 | 
+ 312 | async function finalizeItem(itemId: string, mode: string, actor: ItemContext, before: ReturnType<typeof snapshotOf> | undefined, price?: number, vatMode?: string): Promise<string | null> {
+ 313 |   const db = schemaAdmin().schema("fnb");
+ 314 |   if (mode === "CREATE_ITEM" || mode === "UPDATE_ITEM") {
+ 315 |     const patch: Record<string, unknown> = { approval_status: "APPROVED", is_provisional_hidden: false };
+ 316 |     if (actor.isSuperAdmin && price != null && price > 0) {
+ 317 |       patch.reference_purchase_price = price;
+ 318 |       patch.default_vat_mode = vatMode || "EX_VAT";
+ 319 |     }
+ 320 |     const saved = await db.from("items").update(patch).eq("id", itemId);
+ 321 |     return saved.error ? saved.error.message || "ล็อกวัตถุดิบไม่สำเร็จ" : null;
+ 322 |   }
+ 323 |   const [ledger, receipts, bom] = await Promise.all([
+ 324 |     db.from("stock_ledger").select("id").eq("item_id", itemId).limit(1),
+ 325 |     db.from("goods_receipt_lines").select("id").eq("item_id", itemId).limit(1),
+ 326 |     db.from("menu_bom_lines").select("id").eq("item_id", itemId).limit(1),
+ 327 |   ]);
+ 328 |   const history = asRows(ledger.data).length + asRows(receipts.data).length + asRows(bom.data).length > 0;
+ 329 |   if (!history) {
+ 330 |     const removed = await db.from("items").delete().eq("id", itemId);
+ 331 |     return removed.error ? removed.error.message || "ลบวัตถุดิบไม่สำเร็จ" : null;
+ 332 |   }
+ 333 |   const archived = await db.from("items").update({
+ 334 |     is_active: false,
+ 335 |     track_front_display_daily: false,
+ 336 |     closing_cabinet_group: null,
+ 337 |     is_provisional_hidden: false,
+ 338 |     approval_status: "APPROVED",
+ 339 |   }).eq("id", itemId);
+ 340 |   return archived.error ? archived.error.message || "ระงับวัตถุดิบไม่สำเร็จ" : null;
+ 341 | }
+ 342 | 
+ 343 | async function rejectItem(proposal: Record<string, unknown>): Promise<string | null> {
+ 344 |   const db = schemaAdmin().schema("fnb");
+ 345 |   const itemId = text(proposal.target_item_id);
+ 346 |   const mode = text(proposal.proposal_type);
+ 347 |   if (!itemId) return "คำขอไม่มีวัตถุดิบเป้าหมาย";
+ 348 |   if (mode === "CREATE_ITEM") {
+ 349 |     const ledger = await db.from("stock_ledger").select("id").eq("item_id", itemId).limit(1);
+ 350 |     if (asRows(ledger.data).length === 0) {
+ 351 |       const removed = await db.from("items").delete().eq("id", itemId);
+ 352 |       return removed.error ? removed.error.message || "ยกเลิกวัตถุดิบไม่สำเร็จ" : null;
+ 353 |     }
+ 354 |     const hidden = await db.from("items").update({ is_active: false, approval_status: "REJECTED" }).eq("id", itemId);
+ 355 |     return hidden.error ? hidden.error.message || "ปิดวัตถุดิบไม่สำเร็จ" : null;
+ 356 |   }
+ 357 |   if (mode === "UPDATE_ITEM") {
+ 358 |     const before = proposal.before_snapshot_json && typeof proposal.before_snapshot_json === "object" ? proposal.before_snapshot_json as Record<string, unknown> : null;
+ 359 |     if (!before) return "ไม่มีค่าเดิมให้ย้อนกลับ";
+ 360 |     const restored = await db.from("items").update({ ...snapshotOf(before), approval_status: text(before.approval_status) || "APPROVED" }).eq("id", itemId);
+ 361 |     return restored.error ? restored.error.message || "ย้อนค่าวัตถุดิบไม่สำเร็จ" : null;
+ 362 |   }
+ 363 |   const restored = await db.from("items").update({ is_provisional_hidden: false, approval_status: "APPROVED" }).eq("id", itemId);
+ 364 |   return restored.error ? restored.error.message || "เปิดวัตถุดิบกลับไม่สำเร็จ" : null;
+ 365 | }
+ 366 | 
+ 367 | export async function reviewStoreItemProposalAction(input: {
+ 368 |   proposalId: string;
+ 369 |   decision: "PASS" | "REJECT" | "FINAL" | "SKIP";
+ 370 |   note?: string;
+ 371 |   purchasePrice?: number;
+ 372 |   vatMode?: string;
+ 373 | }): Promise<FnbActionResult<{ ok: boolean }>> {
+ 374 |   try {
+ 375 |     const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer", "own_branch_menu_sales"]);
+ 376 |     const exec = ctx.isSuperAdmin;
+ 377 |     const manager = exec || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits;
+ 378 |     if (!manager) return result({ ok: false }, "เฉพาะผู้จัดการกะหรือพี่มะเส็งพิจารณาคำขอวัตถุดิบได้");
+ 379 |     const db = schemaAdmin().schema("fnb");
+ 380 |     const proposal = asRows((await db.from("item_master_proposals").select("*").eq("id", input.proposalId).limit(1)).data)[0];
+ 381 |     const status = text(proposal?.status);
+ 382 |     if (!proposal || !["PENDING_MANAGER", "PENDING_EXEC", "PENDING_APPROVAL"].includes(status)) return result({ ok: false }, "ไม่พบคำขอวัตถุดิบที่รออนุมัติ");
+ 383 |     if (!exec && status === "PENDING_EXEC") return result({ ok: false }, "รอพี่มะเส็งอนุมัติขั้นสุดท้าย");
+ 384 |     if (input.decision === "REJECT") {
+ 385 |       const problem = await rejectItem(proposal);
+ 386 |       if (problem) return result({ ok: false }, problem);
+ 387 |       const marked = await db.from("item_master_proposals").update({ status: "REJECTED" }).eq("id", input.proposalId);
+ 388 |       if (marked.error) return fail({ ok: false }, marked.error, "ปฏิเสธคำขอไม่สำเร็จ");
+ 389 |       return result({ ok: true });
+ 390 |     }
+ 391 |     if (!exec) {
+ 392 |       const forwarded = await db.from("item_master_proposals").update({ status: "PENDING_EXEC" }).eq("id", input.proposalId);
+ 393 |       if (forwarded.error) return fail({ ok: false }, forwarded.error, "ส่งต่อพี่มะเส็งไม่สำเร็จ");
+ 394 |       return result({ ok: true });
+ 395 |     }
+ 396 |     const problem = await finalizeItem(text(proposal.target_item_id), text(proposal.proposal_type), {
+ 397 |       isSuperAdmin: true,
+ 398 |       workspaceRole: ctx.workspaceRole,
+ 399 |       userId: ctx.userId,
+ 400 |       displayActorName: ctx.displayActorName,
+ 401 |       canApprove: true,
+ 402 |     }, undefined, Number(input.purchasePrice) || 0, input.vatMode);
+ 403 |     if (problem) return result({ ok: false }, problem);
+ 404 |     const marked = await db.from("item_master_proposals").update({ status: "APPROVED" }).eq("id", input.proposalId);
+ 405 |     if (marked.error) return fail({ ok: false }, marked.error, "ปิดคำขอวัตถุดิบไม่สำเร็จ");
+ 406 |     return result({ ok: true });
+ 407 |   } catch (error) {
+ 408 |     return caught({ ok: false }, error, "พิจารณาคำขอวัตถุดิบไม่สำเร็จ");
+ 409 |   }
+ 410 | }
+ 411 | 
+
+========================================
+FILE: components/fnb/store-item-proposal-modal.tsx
+========================================
+   1 | "use client";
+   2 | 
+   3 | import { useEffect, useState } from "react";
+   4 | import { useRouter } from "next/navigation";
+   5 | import { toast } from "sonner";
+   6 | import { QuickAddUomButton } from "@/components/fnb/quick-add-uom-button";
+   7 | import { listFnbMasterUomsAction } from "@/lib/actions/fnb-items";
+   8 | import { listStoreItemProposalContextAction, submitStoreItemProposalAction } from "@/lib/actions/fnb-item-proposals";
+   9 | import { FNB_CATEGORY_LABEL, FNB_DISPLAY_SUB_GROUPS, FNB_ITEM_CATEGORIES, type FnbMasterUomRow } from "@/types/fnb";
+  10 | 
+  11 | const field = "h-10 w-full rounded-md border px-2 text-sm";
+  12 | const BIG_PACKS = ["ลัง", "แพ็ค", "กล่อง", "ห่อ", "มัด", "กระสอบ"];
+  13 | type Mode = "CREATE_ITEM" | "UPDATE_ITEM" | "REMOVE_NONEXISTENT";
+  14 | 
+  15 | function presetOf(category: string) {
+  16 |   if (category === "EQUIPMENT_CAPEX" || category === "MERCHANDISE") return { recipeUom: "pcs", baseUom: "ชิ้น", countUom: "ชิ้น", purchaseUom: "ชิ้น" };
+  17 |   if (category === "CLEANING_SUPPLY") return { recipeUom: "pcs", baseUom: "ขวด", countUom: "ขวด", purchaseUom: "ขวด" };
+  18 |   if (category === "PACKAGING") return { recipeUom: "pcs", baseUom: "ใบ", countUom: "แถว", purchaseUom: "ลัง" };
+  19 |   if (category === "BAKERY_FROZEN") return { recipeUom: "pcs", baseUom: "ชิ้น", countUom: "ชิ้น", purchaseUom: "กล่อง" };
+  20 |   if (category === "ICE_CREAM") return { recipeUom: "g", baseUom: "g", countUom: "กล่อง", purchaseUom: "กล่อง" };
+  21 |   return { recipeUom: "g", baseUom: "g", countUom: "ถุง", purchaseUom: "ลัง" };
+  22 | }
+  23 | 
+  24 | export function StoreItemProposalModal({ brand, branch, onClose }: { brand: string; branch: string; onClose: () => void }) {
+  25 |   const router = useRouter();
+  26 |   const [mode, setMode] = useState<Mode>("CREATE_ITEM");
+  27 |   const [items, setItems] = useState<Awaited<ReturnType<typeof listStoreItemProposalContextAction>>["data"]["items"]>([]);
+  28 |   const [uoms, setUoms] = useState<FnbMasterUomRow[]>([]);
+  29 |   const [uomAdmin, setUomAdmin] = useState(false);
+  30 |   const [itemId, setItemId] = useState("");
+  31 |   const [code, setCode] = useState("");
+  32 |   const [external, setExternal] = useState("");
+  33 |   const [name, setName] = useState("");
+  34 |   const [category, setCategory] = useState("RAW_MATERIAL");
+  35 |   const [recipeUom, setRecipeUom] = useState("g");
+  36 |   const [baseUom, setBaseUom] = useState("g");
+  37 |   const [countUom, setCountUom] = useState("ถุง");
+  38 |   const [recipePer, setRecipePer] = useState("");
+  39 |   const [purchaseUom, setPurchaseUom] = useState("ลัง");
+  40 |   const [packs, setPacks] = useState("");
+  41 |   const [shelfValue, setShelfValue] = useState("");
+  42 |   const [shelfUnit, setShelfUnit] = useState("MONTHS");
+  43 |   const [schedule, setSchedule] = useState("");
+  44 |   const [displayGroup, setDisplayGroup] = useState("");
+  45 |   const [photoUrl, setPhotoUrl] = useState("");
+  46 |   const [reason, setReason] = useState("REMOVE_NONEXISTENT");
+  47 |   const [note, setNote] = useState("");
+  48 |   const [busy, setBusy] = useState(false);
+  49 |   useEffect(() => {
+  50 |     void listStoreItemProposalContextAction(brand).then((loaded) => setItems(loaded.data.items));
+  51 |     void listFnbMasterUomsAction().then((loaded) => { setUoms(loaded.data.uoms); setUomAdmin(loaded.data.isSuperAdmin); });
+  52 |   }, [brand]);
+  53 |   function take(id: string) {
+  54 |     setItemId(id);
+  55 |     const item = items.find((row) => row.id === id);
+  56 |     if (!item) return;
+  57 |     setName(item.name);
+  58 |     setCategory(item.category || "RAW_MATERIAL");
+  59 |     setRecipeUom(item.recipeUom === "ml" ? "ml" : item.recipeUom === "g" ? "g" : "pcs");
+  60 |     setBaseUom(item.baseUom || (item.recipeUom === "ml" ? "ml" : item.recipeUom === "g" ? "g" : "ชิ้น"));
+  61 |     setCountUom(item.countUom);
+  62 |     setRecipePer(String(item.recipePer || 1));
+  63 |     setPurchaseUom(item.purchaseUom);
+  64 |     setShelfValue(item.shelfValue > 0 ? String(item.shelfValue) : "");
+  65 |     setShelfUnit(item.shelfUnit || "MONTHS");
+  66 |     setSchedule(item.schedule || "WEEKLY_2X");
+  67 |     setDisplayGroup(item.displayGroup);
+  68 |   }
+  69 |   function applyCategory(next: string) {
+  70 |     const preset = presetOf(next);
+  71 |     setCategory(next);
+  72 |     setRecipeUom(preset.recipeUom);
+  73 |     setBaseUom(preset.baseUom);
+  74 |     setCountUom(preset.countUom);
+  75 |     setPurchaseUom(preset.purchaseUom);
+  76 |     setRecipePer(preset.recipeUom === "pcs" && preset.countUom === preset.baseUom ? "1" : "");
+  77 |     setPacks("");
+  78 |   }
+  79 |   const countChoices = uoms.filter((row) => row.allowAsCountUom && row.compatibleRecipeUoms.includes(recipeUom));
+  80 |   const countList = countChoices.length ? countChoices : uoms.filter((row) => row.allowAsCountUom);
+  81 |   const pieceUnits = uoms.filter((row) => row.allowAsBaseUom || row.uomGroup === "PIECE_SINGLE");
+  82 |   const baseValue = recipeUom === "g" || recipeUom === "ml" ? recipeUom : baseUom;
+  83 |   const baseDisplay = recipeUom === "g" ? "กรัม (g)" : recipeUom === "ml" ? "มิลลิลิตร (ml)" : (baseUom || "ชิ้น");
+  84 |   const sameCount = recipeUom === "pcs" && countUom === baseUom;
+  85 |   const purchaseChoices = [
+  86 |     { value: countUom, label: `${countUom} (ซื้อแยกเป็น${countUom} — ไม่ได้ยกแพ็กใหญ่)` },
+  87 |     ...uoms.filter((row) => row.allowAsPurchaseUom && row.uomNameTh !== countUom && (BIG_PACKS.includes(row.uomNameTh) || row.uomGroup === "MASTER_PURCHASE" || !row.allowAsCountUom)).map((row) => ({ value: row.uomNameTh, label: row.uomNameTh })),
+  88 |   ];
+  89 |   const samePurchase = purchaseUom === countUom;
+  90 |   async function upload(file: File) {
+  91 |     const body = new FormData();
+  92 |     body.set("file", file);
+  93 |     body.set("branchCode", branch || "HQ");
+  94 |     const controller = new AbortController();
+  95 |     const timer = window.setTimeout(() => controller.abort(), 12000);
+  96 |     const response = await fetch("/api/fnb/upload-photo", { method: "POST", body, signal: controller.signal });
+  97 |     window.clearTimeout(timer);
+  98 |     const data = await response.json() as { publicUrl?: string; error?: string };
+  99 |     if (!data.publicUrl) { toast.error(data.error || "อัปโหลดรูปไม่สำเร็จ"); return; }
+ 100 |     setPhotoUrl(data.publicUrl);
+ 101 |   }
+ 102 |   async function submit() {
+ 103 |     const shortCode = code.trim() || external.trim();
+ 104 |     const externalCode = external.trim() || (/^X\d+/i.test(shortCode) ? shortCode : "");
+ 105 |     const per = sameCount ? 1 : Number(recipePer) || 0;
+ 106 |     const packQty = samePurchase ? 0 : Number(packs) || 0;
+ 107 |     if (mode !== "REMOVE_NONEXISTENT" && per <= 0) { toast.error("กรอกปริมาณต่อหน่วยนับ"); return; }
+ 108 |     if (mode !== "REMOVE_NONEXISTENT" && !samePurchase && packQty < 2) { toast.error(`กรอกว่า 1 ${purchaseUom} มีกี่ ${countUom}`); return; }
+ 109 |     setBusy(true);
+ 110 |     const saved = await submitStoreItemProposalAction({
+ 111 |       brand,
+ 112 |       branchCode: branch,
+ 113 |       mode: mode === "REMOVE_NONEXISTENT" ? (reason === "DEACTIVATE_DISCONTINUED" ? "DEACTIVATE_DISCONTINUED" : "REMOVE_NONEXISTENT") : mode,
+ 114 |       itemId,
+ 115 |       shortCode,
+ 116 |       externalCode,
+ 117 |       name,
+ 118 |       category,
+ 119 |       recipeUom,
+ 120 |       baseUomLabel: recipeUom === "g" ? "g" : recipeUom === "ml" ? "ml" : baseUom,
+ 121 |       countUom,
+ 122 |       recipePer: per || 1,
+ 123 |       purchaseUom,
+ 124 |       packsPerCarton: packQty,
+ 125 |       recipePerPurchase: samePurchase ? per || 1 : (per || 1) * packQty,
+ 126 |       shelfValue: Number(shelfValue) || 0,
+ 127 |       shelfUnit,
+ 128 |       schedule,
+ 129 |       displayGroup,
+ 130 |       photoUrl,
+ 131 |       reason: mode === "REMOVE_NONEXISTENT" ? `${reason} ${note}`.trim() : note,
+ 132 |     });
+ 133 |     setBusy(false);
+ 134 |     if (saved.error || !saved.data.ok) { toast.error(saved.error || "ส่งคำขอไม่สำเร็จ"); return; }
+ 135 |     toast.success(mode === "REMOVE_NONEXISTENT" ? `ซ่อน ${saved.data.itemCode} ชั่วคราวแล้ว และส่งเข้าศูนย์อนุมัติร้านน้ำ` : `เปิดใช้ ${saved.data.itemCode} ชั่วคราวแล้ว รออนุมัติล็อก`);
+ 136 |     router.refresh();
+ 137 |     onClose();
+ 138 |   }
+ 139 |   function addUom(row: FnbMasterUomRow) {
+ 140 |     setUoms((current) => [...current, row].sort((left, right) => left.sortOrder - right.sortOrder || left.uomNameTh.localeCompare(right.uomNameTh, "th")));
+ 141 |     if (row.allowAsCountUom) setCountUom(row.uomNameTh);
+ 142 |     else setPurchaseUom(row.uomNameTh);
+ 143 |   }
+ 144 |   return (
+ 145 |     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 sm:items-center">
+ 146 |       <div className="max-h-[92vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-t-2xl bg-white p-4 sm:rounded-2xl">
+ 147 |         <div className="flex items-center justify-between"><h2 className="font-semibold">ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</h2><button type="button" onClick={onClose}>ปิด</button></div>
+ 148 |         <div className="grid gap-2">
+ 149 |           <button type="button" className={`rounded-md px-3 py-2 text-left text-sm ${mode === "CREATE_ITEM" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setMode("CREATE_ITEM")}>➕ เพิ่มวัตถุดิบใหม่</button>
+ 150 |           <button type="button" className={`rounded-md px-3 py-2 text-left text-sm ${mode === "UPDATE_ITEM" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setMode("UPDATE_ITEM")}>✏️ แก้ไขข้อมูลวัตถุดิบเดิม</button>
+ 151 |           <button type="button" className={`rounded-md px-3 py-2 text-left text-sm ${mode === "REMOVE_NONEXISTENT" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setMode("REMOVE_NONEXISTENT")}>🚫 ขอยกเลิก/ถอดวัตถุดิบที่เลิกใช้หรือไม่มีจริง</button>
+ 152 |         </div>
+ 153 |         {mode !== "CREATE_ITEM" ? <label className="text-sm">วัตถุดิบ<select className={field} value={itemId} onChange={(event) => take(event.target.value)}><option value="">เลือกวัตถุดิบ</option>{items.map((item) => <option key={item.id} value={item.id}>{item.code} {item.name}</option>)}</select></label> : null}
+ 154 |         {mode === "REMOVE_NONEXISTENT" ? (
+ 155 |           <div className="space-y-2 text-sm">
+ 156 |             <label className="flex gap-2"><input type="radio" checked={reason === "REMOVE_NONEXISTENT"} onChange={() => setReason("REMOVE_NONEXISTENT")} />🗑️ ไม่มีวัตถุดิบนี้จริงในร้าน</label>
+ 157 |             <label className="flex gap-2"><input type="radio" checked={reason === "DEACTIVATE_DISCONTINUED"} onChange={() => setReason("DEACTIVATE_DISCONTINUED")} />🚫 ซัพพลายเออร์เลิกขาย / เลิกใช้</label>
+ 158 |           </div>
+ 159 |         ) : (
+ 160 |           <>
+ 161 |             {mode === "CREATE_ITEM" ? <label className="text-sm">หมวดวัตถุดิบ / วัสดุ<select className={field} value={category} onChange={(event) => applyCategory(event.target.value)}>{FNB_ITEM_CATEGORIES.map((key) => <option key={key} value={key}>{FNB_CATEGORY_LABEL[key]}</option>)}</select></label> : null}
+ 162 |             {mode === "CREATE_ITEM" ? (
+ 163 |               <div className="grid grid-cols-2 gap-2">
+ 164 |                 <label className="text-sm">รหัสย่อเรียกในร้าน *<input className={field} value={code} placeholder="FT-WATER หรือ X380006" onChange={(event) => { const next = event.target.value.toUpperCase(); setCode(next); if (/^X\d+/.test(next) && !external.trim()) setExternal(next); }} /></label>
+ 165 |                 <label className="text-sm">รหัสคลังจีน / รหัสบิล (ไม่บังคับ)<input className={field} value={external} placeholder="X380006" onChange={(event) => { const next = event.target.value.toUpperCase(); setExternal(next); if (!code.trim()) setCode(next); }} /></label>
+ 166 |               </div>
+ 167 |             ) : null}
+ 168 |             <label className="text-sm">ชื่อวัตถุดิบ / วัสดุ (ภาษาไทย) *<input className={field} value={name} placeholder="ไส้กรองแบบผสมสำหรับเครื่องน้ำบริสุทธิ์" onChange={(event) => setName(event.target.value)} /></label>
+ 169 |             <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50/50 p-3">
+ 170 |               <div className="flex items-start justify-between gap-2"><p className="text-sm font-semibold">หน่วยนับ</p><QuickAddUomButton isSuperAdmin={uomAdmin} onCreated={addUom} /></div>
+ 171 |               <label className="text-sm">หน่วยย่อยที่สุด<select className={field} value={baseValue} onChange={(event) => {
+ 172 |                 const value = event.target.value;
+ 173 |                 if (value === "g" || value === "ml") { setRecipeUom(value); setBaseUom(value); return; }
+ 174 |                 setRecipeUom("pcs");
+ 175 |                 setBaseUom(value);
+ 176 |                 if (countUom === value) setRecipePer("1");
+ 177 |               }}>
+ 178 |                 <optgroup label="⚖️ ตวงตามน้ำหนัก / ปริมาตร">
+ 179 |                   <option value="g">กรัม (g)</option>
+ 180 |                   <option value="ml">มิลลิลิตร (ml)</option>
+ 181 |                 </optgroup>
+ 182 |                 <optgroup label="🔢 นับรายหน่วยย่อย (ลักษณะนาม)">
+ 183 |                   {pieceUnits.map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}
+ 184 |                   {baseUom && recipeUom === "pcs" && !pieceUnits.some((row) => row.uomNameTh === baseUom) ? <option value={baseUom}>{baseUom}</option> : null}
+ 185 |                 </optgroup>
+ 186 |               </select></label>
+ 187 |               <label className="text-sm">หน่วยนับสต็อกหน้าร้าน<select className={field} value={countUom} onChange={(event) => { setCountUom(event.target.value); if (recipeUom === "pcs" && event.target.value === baseUom) setRecipePer("1"); }}>{countList.map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}{countList.some((row) => row.uomNameTh === countUom) ? null : <option value={countUom}>{countUom}</option>}</select></label>
+ 188 |               {sameCount ? <p className="text-sm text-emerald-800">นับสต็อกราย{baseUom}โดยตรง (1 {countUom} = 1 {baseUom})</p> : <label className="text-sm">1 {countUom || "หน่วยนับ"} มีกี่ {baseDisplay}<input className={field} inputMode="decimal" value={recipePer} placeholder="25 หรือ 1000" onChange={(event) => setRecipePer(event.target.value)} /></label>}
+ 189 |               <label className="text-sm">หน่วยรับซื้อ<select className={field} value={purchaseUom} onChange={(event) => setPurchaseUom(event.target.value)}>{purchaseChoices.map((row) => <option key={row.value} value={row.value}>{row.label}</option>)}{purchaseChoices.some((row) => row.value === purchaseUom) ? null : <option value={purchaseUom}>{purchaseUom}</option>}</select></label>
+ 190 |               {samePurchase ? <p className="text-sm text-emerald-800">ซื้อแยกเป็นราย{countUom}ตรงกับหน่วยนับสต็อก (ไม่มียกลัง)</p> : <label className="text-sm">1 {purchaseUom} มีกี่ {countUom}<input className={field} inputMode="decimal" value={packs} placeholder="20" onChange={(event) => setPacks(event.target.value)} /></label>}
+ 191 |             </div>
+ 192 |             <label className="text-sm">รูปถ่ายฉลาก/สินค้าจริง (ไม่บังคับ)<input className="text-sm" type="file" accept="image/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file); }} /></label>
+ 193 |             {photoUrl ? <img src={photoUrl} alt="ฉลาก" className="h-20 w-20 rounded object-cover" /> : null}
+ 194 |             <details className="rounded-lg border bg-slate-50 p-3 text-sm">
+ 195 |               <summary className="cursor-pointer font-medium">⚙️ ตั้งค่าเพิ่มเติม (ไม่บังคับ — ค่อยไปกรอกเพิ่มทีหลังในหน้าทะเบียนหลักได้)</summary>
+ 196 |               <div className="mt-2 grid grid-cols-2 gap-2">
+ 197 |                 <label>อายุเก็บรักษา<input className={field} inputMode="numeric" value={shelfValue} onChange={(event) => setShelfValue(event.target.value)} /></label>
+ 198 |                 <label>หน่วยอายุ<select className={field} value={shelfUnit} onChange={(event) => setShelfUnit(event.target.value)}><option value="DAYS">วัน</option><option value="MONTHS">เดือน</option></select></label>
+ 199 |                 <label className="col-span-2">รอบนับสต็อก<select className={field} value={schedule} onChange={(event) => setSchedule(event.target.value)}><option value="">ค่าเริ่มต้นตามหมวด</option><option value="DAILY">ทุกวัน</option><option value="EVERY_3_DAYS">ทุก 3 วัน</option><option value="WEEKLY_2X">สัปดาห์ละ 2 ครั้ง</option><option value="WEEKLY_1X">สัปดาห์ละครั้ง</option><option value="MONTHLY_ONLY">เดือนละครั้ง</option></select></label>
+ 200 |                 <label className="col-span-2">กลุ่มตู้โชว์หน้าร้าน<select className={field} value={displayGroup} onChange={(event) => setDisplayGroup(event.target.value)}><option value="">ไม่มี</option>{FNB_DISPLAY_SUB_GROUPS.map((group) => <option key={group.code} value={group.code}>{group.label}</option>)}</select></label>
+ 201 |               </div>
+ 202 |             </details>
+ 203 |           </>
+ 204 |         )}
+ 205 |         <label className="text-sm">หมายเหตุสั้นๆ (ไม่บังคับ)<textarea className="min-h-16 w-full rounded-md border px-2 py-2" value={note} onChange={(event) => setNote(event.target.value)} /></label>
+ 206 |         <button type="button" className="w-full rounded-md bg-[#DC2626] px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void submit()}>{busy ? "กำลังส่ง..." : "ส่งคำขอและเปิดใช้ชั่วคราว"}</button>
+ 207 |       </div>
+ 208 |     </div>
+ 209 |   );
+ 210 | }
+ 211 | 
+
+========================================
+FILE: lib/actions/fnb-items.ts
+========================================
+   1 | "use server";
+   2 | 
+   3 | import { parseLuckyCupPriceWorkbook } from "@/lib/fnb/excel";
+   4 | import { fnbOperationsStoragePath, signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
+   5 | import { shelfLifeLabel, shelfLifeUnit, dateStampMode } from "@/lib/utils/fnb-expiry";
+   6 | import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
+   7 | import { schemaAdmin } from "@/lib/holding/schema-db";
+   8 | import { requireAnyFnbModule, requireFnbModuleAccess } from "@/lib/holding/workspace-access";
+   9 | import { FNB_DISPLAY_SUB_GROUPS, FNB_FRONT_DISPLAY_CATEGORIES, type FnbActionResult, type FnbExcelPriceRow, type FnbItemRow, type FnbMasterUomRow, type FnbVendorPackRow } from "@/types/fnb";
+  10 | 
+  11 | function canonicalFnbPhotoUrl(value: string): string {
+  12 |   const raw = value.trim();
+  13 |   if (!raw) return "";
+  14 |   const signed = raw.match(/\/storage\/v1\/object\/sign\/fnb_operations\/([^?]+)/);
+  15 |   if (signed) {
+  16 |     const path = decodeURIComponent(signed[1]);
+  17 |     const origin = raw.startsWith("http") ? raw.slice(0, raw.indexOf("/storage/")) : "";
+  18 |     const publicPath = `/storage/v1/object/public/fnb_operations/${path}`;
+  19 |     return origin ? `${origin}${publicPath}` : publicPath;
+  20 |   }
+  21 |   if (!raw.startsWith("http") && !raw.startsWith("/")) {
+  22 |     return schemaAdmin().storage.from("fnb_operations").getPublicUrl(raw.replace(/^\/+/, "")).data.publicUrl;
+  23 |   }
+  24 |   return raw;
+  25 | }
+  26 | 
+  27 | function cleanPhotoSet(urls: string[], captions: string[] = []): { urls: string[]; captions: string[] } {
+  28 |   const seen = new Set<string>();
+  29 |   const cleanUrls: string[] = [];
+  30 |   const cleanCaptions: string[] = [];
+  31 |   urls.forEach((value, index) => {
+  32 |     const url = canonicalFnbPhotoUrl(value);
+  33 |     if (!url) return;
+  34 |     const key = fnbOperationsStoragePath(url) || url;
+  35 |     if (seen.has(key)) return;
+  36 |     seen.add(key);
+  37 |     cleanUrls.push(url);
+  38 |     cleanCaptions.push(text(captions[index] ?? ""));
+  39 |   });
+  40 |   return { urls: cleanUrls, captions: cleanCaptions };
+  41 | }
+  42 | 
+  43 | function rawPhotoUrls(row: Record<string, unknown>): string[] {
+  44 |   const listed = Array.isArray(row.image_urls) ? row.image_urls.map((url) => text(url)).filter(Boolean) : [];
+  45 |   if (listed.length > 0) return cleanPhotoSet(listed).urls;
+  46 |   const single = text(row.image_url);
+  47 |   return single ? cleanPhotoSet([single]).urls : [];
+  48 | }
+  49 | 
+  50 | function previousCatalogPaths(row: Record<string, unknown>): string[] {
+  51 |   const listed = Array.isArray(row.image_urls) ? row.image_urls.map((url) => text(url)) : [];
+  52 |   const values = [...listed, text(row.image_url), text(row.image_storage_path)].filter(Boolean);
+  53 |   return [...new Set(values.map((value) => fnbOperationsStoragePath(canonicalFnbPhotoUrl(value) || value)).filter((path) => path.startsWith("items/")))];
+  54 | }
+  55 | 
+  56 | function mapItem(row: Record<string, unknown>): FnbItemRow {
+  57 |   return {
+  58 |     id: text(row.id),
+  59 |     short_code: text(row.short_code),
+  60 |     external_code: row.external_code == null ? null : text(row.external_code),
+  61 |     brand_scope: text(row.brand_scope),
+  62 |     item_category: text(row.item_category),
+  63 |     name_th: text(row.name_th),
+  64 |     name_cn: row.name_cn == null ? null : text(row.name_cn),
+  65 |     recipe_uom: text(row.recipe_uom),
+  66 |     base_uom_label: text(row.base_uom_label) || (text(row.recipe_uom) === "g" ? "g" : text(row.recipe_uom) === "ml" ? "ml" : "ชิ้น"),
+  67 |     count_uom: text(row.count_uom),
+  68 |     recipe_per_count_uom: num(row.recipe_per_count_uom),
+  69 |     default_purchase_uom: text(row.default_purchase_uom),
+  70 |     recipe_per_purchase_uom: num(row.recipe_per_purchase_uom),
+  71 |     specific_gravity: num(row.specific_gravity) || 1,
+  72 |     tare_weight_g: num(row.tare_weight_g),
+  73 |     reference_purchase_price: num(row.reference_purchase_price),
+  74 |     default_vat_mode: text(row.default_vat_mode),
+  75 |     moving_avg_cost_per_recipe_unit: num(row.moving_avg_cost_per_recipe_unit),
+  76 |     is_front_back_checked: row.is_front_back_checked === true,
+  77 |     front_back_group: row.front_back_group == null ? null : text(row.front_back_group),
+  78 |     is_active: row.is_active !== false,
+  79 |     is_uom_locked: row.is_uom_locked === true,
+  80 |     shelf_life_months: row.shelf_life_months == null ? null : num(row.shelf_life_months),
+  81 |     requires_expiry_tracking: row.requires_expiry_tracking !== false,
+  82 |     alias_codes: Array.isArray(row.alias_codes) ? row.alias_codes.map((code) => text(code)).filter(Boolean) : [],
+  83 |     track_front_display_daily: row.track_front_display_daily === true,
+  84 |     backroom_count_schedule: text(row.backroom_count_schedule) || "WEEKLY_2X",
+  85 |     backroom_count_weekdays: Array.isArray(row.backroom_count_weekdays) ? row.backroom_count_weekdays.map((day) => Number(day)).filter((day) => Number.isFinite(day)) : [],
+  86 |     allow_decimal_count_qty: row.allow_decimal_count_qty === true,
+  87 |     display_shelf_life_days: row.display_shelf_life_days == null ? null : num(row.display_shelf_life_days),
+  88 |     display_sub_group: row.display_sub_group == null ? null : text(row.display_sub_group),
+  89 |     display_walk_order: num(row.display_walk_order) || 100,
+  90 |     is_catch_weight_produce: row.is_catch_weight_produce === true,
+  91 |     piece_uom_label: text(row.piece_uom_label) || "ลูก",
+  92 |     avg_gross_grams_per_piece: num(row.avg_gross_grams_per_piece) || 110,
+  93 |     prep_yield_pct: num(row.prep_yield_pct) || 80,
+  94 |     default_date_stamp_mode: text(row.default_date_stamp_mode) || "MFD",
+  95 |     shelf_life_value: num(row.shelf_life_value) || num(row.shelf_life_months) || 0,
+  96 |     shelf_life_unit: text(row.shelf_life_unit) || "MONTHS",
+  97 |     shelf_life_text: text(row.shelf_life_text),
+  98 |     usage_tolerance_pct: num(row.usage_tolerance_pct) || 5,
+  99 |     image_urls: rawPhotoUrls(row),
+ 100 |     image_preview_urls: [],
+ 101 |     allow_direct_front_receive: row.allow_direct_front_receive === true,
+ 102 |     approval_status: text(row.approval_status),
+ 103 |     is_provisional_hidden: row.is_provisional_hidden === true,
+ 104 |     image_captions: Array.isArray(row.image_captions) ? row.image_captions.map((caption) => text(caption)) : [],
+ 105 |   };
+ 106 | }
+ 107 | 
+ 108 | function cartonSnapshot(perCount: number, perPurchase: number, purchaseUom: string): { has_carton_uom: boolean; packs_per_carton: number | null; carton_uom_label: string } {
+ 109 |   const ratio = perCount > 0 ? perPurchase / perCount : 0;
+ 110 |   if (!(perPurchase > perCount) || ratio < 2) {
+ 111 |     return { has_carton_uom: false, packs_per_carton: null, carton_uom_label: purchaseUom.trim() || "ลัง" };
+ 112 |   }
+ 113 |   return {
+ 114 |     has_carton_uom: true,
+ 115 |     packs_per_carton: Math.round(ratio * 100) / 100,
+ 116 |     carton_uom_label: purchaseUom.trim() || "ลัง",
+ 117 |   };
+ 118 | }
+ 119 | 
+ 120 | function mapMasterUom(row: Record<string, unknown>): FnbMasterUomRow {
+ 121 |   return {
+ 122 |     id: text(row.id),
+ 123 |     uomCode: text(row.uom_code),
+ 124 |     uomNameTh: text(row.uom_name_th),
+ 125 |     uomGroup: text(row.uom_group),
+ 126 |     allowAsCountUom: row.allow_as_count_uom === true,
+ 127 |     allowAsPurchaseUom: row.allow_as_purchase_uom !== false,
+ 128 |     allowAsBaseUom: row.allow_as_base_uom === true,
+ 129 |     compatibleRecipeUoms: Array.isArray(row.compatible_recipe_uoms) ? row.compatible_recipe_uoms.map((unit) => text(unit)).filter(Boolean) : [],
+ 130 |     defaultOneToOnePcs: row.default_one_to_one_pcs === true,
+ 131 |     isDiscrete: row.is_discrete !== false,
+ 132 |     sortOrder: num(row.sort_order),
+ 133 |   };
+ 134 | }
+ 135 | 
+ 136 | function mapPack(row: Record<string, unknown>): FnbVendorPackRow {
+ 137 |   return {
+ 138 |     id: text(row.id),
+ 139 |     item_id: text(row.item_id),
+ 140 |     vendor_name: text(row.vendor_name),
+ 141 |     pack_label: text(row.pack_label),
+ 142 |     purchase_uom: text(row.purchase_uom),
+ 143 |     recipe_qty_per_pack: num(row.recipe_qty_per_pack),
+ 144 |     unit_price: num(row.unit_price),
+ 145 |     vat_mode: text(row.vat_mode),
+ 146 |     moq_qty: row.moq_qty == null ? null : num(row.moq_qty),
+ 147 |     under_moq_surcharge_thb: num(row.under_moq_surcharge_thb),
+ 148 |     is_local_urgent_pack: row.is_local_urgent_pack === true,
+ 149 |     is_preferred: row.is_preferred === true,
+ 150 |     is_active: row.is_active !== false,
+ 151 |   };
+ 152 | }
+ 153 | 
+ 154 | export async function listFnbMasterUomsAction(): Promise<FnbActionResult<{ uoms: FnbMasterUomRow[]; isSuperAdmin: boolean }>> {
+ 155 |   try {
+ 156 |     const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer", "goods_receipt_expiry", "sop_shift_settings"]);
+ 157 |     const listed = await schemaAdmin().schema("fnb").from("mst_uoms").select("id,uom_code,uom_name_th,uom_group,allow_as_count_uom,allow_as_purchase_uom,allow_as_base_uom,compatible_recipe_uoms,default_one_to_one_pcs,is_discrete,sort_order").eq("is_active", true).order("sort_order", { ascending: true }).limit(200);
+ 158 |     if (listed.error) return fail({ uoms: [], isSuperAdmin: ctx.isSuperAdmin }, listed.error, "อ่านหน่วยนับมาตรฐานไม่สำเร็จ");
+ 159 |     const uoms = asRows(listed.data).map(mapMasterUom).sort((left, right) => left.sortOrder - right.sortOrder || left.uomNameTh.localeCompare(right.uomNameTh, "th"));
+ 160 |     return result({ uoms, isSuperAdmin: ctx.isSuperAdmin });
+ 161 |   } catch (error) {
+ 162 |     return caught({ uoms: [], isSuperAdmin: false }, error, "อ่านหน่วยนับมาตรฐานไม่สำเร็จ");
+ 163 |   }
+ 164 | }
+ 165 | 
+ 166 | export async function createFnbMasterUomAction(input: { uomNameTh: string; tierMode: "COUNT_AND_BUY" | "PURCHASE_ONLY" | "BASE_AND_COUNT"; compatibleRecipeUoms: string[]; defaultOneToOnePcs?: boolean }): Promise<FnbActionResult<{ ok: boolean; uom: FnbMasterUomRow | null }>> {
+ 167 |   try {
+ 168 |     const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal"]);
+ 169 |     if (!ctx.isSuperAdmin) return result({ ok: false, uom: null }, "เฉพาะผู้บริหารเพิ่มหน่วยนับมาตรฐานได้");
+ 170 |     const name = input.uomNameTh.trim();
+ 171 |     if (name.length < 1) return result({ ok: false, uom: null }, "กรอกชื่อหน่วยนับภาษาไทย");
+ 172 |     const db = schemaAdmin().schema("fnb");
+ 173 |     const existing = asRows((await db.from("mst_uoms").select("id,uom_name_th").eq("uom_name_th", name).limit(5)).data);
+ 174 |     if (existing.length > 0) return result({ ok: false, uom: null }, `มีหน่วย ${name} อยู่แล้ว`);
+ 175 |     const code = `UOM_${Date.now().toString(36).toUpperCase()}`;
+ 176 |     const recipes = [...new Set(input.compatibleRecipeUoms.map((unit) => unit.trim()).filter((unit) => unit === "pcs" || unit === "g" || unit === "ml"))];
+ 177 |     const baseTier = input.tierMode === "BASE_AND_COUNT";
+ 178 |     const created = await db.from("mst_uoms").insert({
+ 179 |       uom_code: code,
+ 180 |       uom_name_th: name,
+ 181 |       uom_group: input.tierMode === "PURCHASE_ONLY" ? "MASTER_PURCHASE" : (baseTier || input.defaultOneToOnePcs ? "PIECE_SINGLE" : "CONTAINER"),
+ 182 |       allow_as_base_uom: baseTier,
+ 183 |       allow_as_count_uom: input.tierMode !== "PURCHASE_ONLY",
+ 184 |       allow_as_purchase_uom: true,
+ 185 |       compatible_recipe_uoms: recipes.length ? recipes : ["pcs", "g", "ml"],
+ 186 |       default_one_to_one_pcs: baseTier || input.defaultOneToOnePcs === true,
+ 187 |       is_discrete: true,
+ 188 |       is_active: true,
+ 189 |       sort_order: 800,
+ 190 |     });
+ 191 |     if (created.error) return fail({ ok: false, uom: null }, created.error, "เพิ่มหน่วยนับมาตรฐานไม่สำเร็จ");
+ 192 |     const saved = asRows((await db.from("mst_uoms").select("id,uom_code,uom_name_th,uom_group,allow_as_count_uom,allow_as_purchase_uom,allow_as_base_uom,compatible_recipe_uoms,default_one_to_one_pcs,is_discrete,sort_order").eq("uom_code", code).limit(1)).data)[0];
+ 193 |     return result({ ok: true, uom: saved ? mapMasterUom(saved) : null });
+ 194 |   } catch (error) {
+ 195 |     return caught({ ok: false, uom: null }, error, "เพิ่มหน่วยนับมาตรฐานไม่สำเร็จ");
+ 196 |   }
+ 197 | }
+ 198 | 
+ 199 | export async function listFnbItemsAction(): Promise<FnbActionResult<{ items: FnbItemRow[]; packs: FnbVendorPackRow[] }>> {
+ 200 |   try {
+ 201 |     await requireAnyFnbModule(["master_items_bom", "sop_shift_settings"]);
+ 202 |     const db = schemaAdmin().schema("fnb");
+ 203 |     const [items, packs] = await Promise.all([
+ 204 |       db.from("items").select("*").order("short_code", { ascending: true }).limit(500),
+ 205 |       db.from("item_vendor_packs").select("*").order("vendor_name", { ascending: true }).limit(1000),
+ 206 |     ]);
+ 207 |     if (items.error) return fail({ items: [], packs: [] }, items.error, "อ่านวัตถุดิบไม่สำเร็จ");
+ 208 |     if (packs.error) return fail({ items: [], packs: [] }, packs.error, "อ่านแหล่งซื้อไม่สำเร็จ");
+ 209 |     const mapped = await Promise.all(asRows(items.data).map(async (row) => {
+ 210 |       const item = mapItem(row);
+ 211 |       item.image_preview_urls = await Promise.all(item.image_urls.map((url) => signFnbOperationsPhoto(url)));
+ 212 |       return item;
+ 213 |     }));
+ 214 |     return result({ items: mapped, packs: asRows(packs.data).map(mapPack) });
+ 215 |   } catch (error) {
+ 216 |     return caught({ items: [], packs: [] }, error, "อ่านวัตถุดิบไม่สำเร็จ");
+ 217 |   }
+ 218 | }
+ 219 | 
+ 220 | export async function saveFnbItemAction(input: {
+ 221 |   id?: string;
+ 222 |   short_code: string;
+ 223 |   external_code: string;
+ 224 |   brand_scope: string;
+ 225 |   item_category: string;
+ 226 |   name_th: string;
+ 227 |   recipe_uom: string;
+ 228 |   count_uom: string;
+ 229 |   recipe_per_count_uom: number;
+ 230 |   default_purchase_uom: string;
+ 231 |   recipe_per_purchase_uom: number;
+ 232 |   reference_purchase_price: number;
+ 233 |   default_vat_mode: string;
+ 234 |   is_front_back_checked: boolean;
+ 235 |   front_back_group: string;
+ 236 |   shelf_life_months: number;
+ 237 |   requires_expiry_tracking: boolean;
+ 238 |   alias_codes?: string;
+ 239 |   track_front_display_daily?: boolean;
+ 240 |   backroom_count_schedule?: string;
+ 241 |   backroom_count_weekdays?: number[];
+ 242 |   display_shelf_life_days?: number;
+ 243 |   display_sub_group?: string;
+ 244 |   display_walk_order?: number;
+ 245 |   is_catch_weight_produce?: boolean;
+ 246 |   piece_uom_label?: string;
+ 247 |   avg_gross_grams_per_piece?: number;
+ 248 |   prep_yield_pct?: number;
+ 249 |   default_date_stamp_mode?: string;
+ 250 |   shelf_life_value?: number;
+ 251 |   shelf_life_unit?: string;
+ 252 |   usage_tolerance_pct?: number;
+ 253 |   specific_gravity?: number;
+ 254 |   tare_weight_g?: number;
+ 255 |   image_urls?: string[];
+ 256 |   image_captions?: string[];
+ 257 |   base_uom_label?: string;
+ 258 | }): Promise<FnbActionResult<{ ok: boolean; image_urls?: string[]; image_preview_urls?: string[]; image_captions?: string[] }>> {
+ 259 |   try {
+ 260 |     await requireFnbModuleAccess("master_items_bom");
+ 261 |     if (input.brand_scope !== "LUCKY_CUP" && input.brand_scope !== "CHATORN") return result({ ok: false }, "วัตถุดิบต้องสังกัด Lucky Cup หรือชาทรตะโหมด");
+ 262 |     const shortCode = input.short_code.trim().toUpperCase();
+ 263 |     if (!shortCode) return result({ ok: false }, "กรอกรหัสย่อตามคู่มือ");
+ 264 |     const clash = await schemaAdmin().schema("fnb").from("items").select("id").eq("short_code", shortCode).eq("brand_scope", input.brand_scope).maybeSingle();
+ 265 |     const clashId = text((clash.data as { id?: string } | null)?.id);
+ 266 |     if (clashId && clashId !== input.id) return result({ ok: false }, `รหัสย่อ ${shortCode} ถูกใช้แล้ว`);
+ 267 |     const aliases = String(input.alias_codes ?? "").split(/[,|\s]+/).map((code) => code.trim().toUpperCase()).filter(Boolean);
+ 268 |     let previousPaths: string[] = [];
+ 269 |     let keepActive = true;
+ 270 |     if (input.id) {
+ 271 |       const existing = await schemaAdmin().schema("fnb").from("items").select("image_urls,image_url,image_storage_path,is_active").eq("id", input.id).maybeSingle();
+ 272 |       if (existing.data) {
+ 273 |         const current = existing.data as Record<string, unknown>;
+ 274 |         previousPaths = previousCatalogPaths(current);
+ 275 |         keepActive = current.is_active !== false;
+ 276 |       }
+ 277 |     }
+ 278 |     const cleaned = cleanPhotoSet(input.image_urls ?? [], input.image_captions ?? []);
+ 279 |     const cleanUrls = cleaned.urls;
+ 280 |     const cleanCaptions = cleaned.captions;
+ 281 |     const schedule = ["DAILY", "EVERY_3_DAYS", "WEEKLY_2X", "WEEKLY_1X", "MONTHLY_ONLY"].includes(String(input.backroom_count_schedule))
+ 282 |       ? String(input.backroom_count_schedule)
+ 283 |       : "WEEKLY_2X";
+ 284 |     const lifeUnit = shelfLifeUnit(input.shelf_life_unit);
+ 285 |     const lifeValue = Math.max(0, Math.trunc(Number(input.shelf_life_value) || Number(input.shelf_life_months) || 0));
+ 286 |     const autoFront = (FNB_FRONT_DISPLAY_CATEGORIES as readonly string[]).includes(input.item_category);
+ 287 |     const payload = {
+ 288 |       short_code: shortCode,
+ 289 |       external_code: input.external_code.trim() || null,
+ 290 |       brand_scope: input.brand_scope,
+ 291 |       item_category: input.item_category,
+ 292 |       name_th: input.name_th.trim(),
+ 293 |       recipe_uom: input.recipe_uom === "g" || input.recipe_uom === "ml" ? input.recipe_uom : "pcs",
+ 294 |       base_uom_label: input.recipe_uom === "g" ? "g" : input.recipe_uom === "ml" ? "ml" : (text(input.base_uom_label).trim() || "ชิ้น"),
+ 295 |       count_uom: input.count_uom.trim() || "ชิ้น",
+ 296 |       recipe_per_count_uom: Number(input.recipe_per_count_uom) || 1,
+ 297 |       default_purchase_uom: input.default_purchase_uom.trim() || input.count_uom.trim() || "ชิ้น",
+ 298 |       recipe_per_purchase_uom: Number(input.recipe_per_purchase_uom) || 1,
+ 299 |       ...cartonSnapshot(Number(input.recipe_per_count_uom) || 1, Number(input.recipe_per_purchase_uom) || 1, input.default_purchase_uom),
+ 300 |       reference_purchase_price: Number(input.reference_purchase_price) || 0,
+ 301 |       default_vat_mode: input.default_vat_mode,
+ 302 |       is_front_back_checked: Boolean(input.is_front_back_checked),
+ 303 |       front_back_group: input.is_front_back_checked ? input.front_back_group || null : null,
+ 304 |       shelf_life_months: lifeUnit === "MONTHS" ? lifeValue || null : lifeUnit === "YEARS" ? lifeValue * 12 || null : null,
+ 305 |       shelf_life_value: lifeValue || null,
+ 306 |       shelf_life_unit: lifeUnit,
+ 307 |       shelf_life_text: lifeValue > 0 ? shelfLifeLabel(lifeValue, lifeUnit) : null,
+ 308 |       default_date_stamp_mode: dateStampMode(input.default_date_stamp_mode),
+ 309 |       usage_tolerance_pct: Number(input.usage_tolerance_pct) >= 0 ? Number(input.usage_tolerance_pct) : 5,
+ 310 |       specific_gravity: Number(input.specific_gravity) > 0 ? Number(input.specific_gravity) : 1,
+ 311 |       tare_weight_g: Number(input.tare_weight_g) || 0,
+ 312 |       image_urls: cleanUrls,
+ 313 |       image_captions: cleanCaptions,
+ 314 |       image_url: cleanUrls[0] || null,
+ 315 |       image_storage_path: cleanUrls[0] ? (fnbOperationsStoragePath(cleanUrls[0]) || null) : null,
+ 316 |       updated_at: new Date().toISOString(),
+ 317 |       requires_expiry_tracking: Boolean(input.requires_expiry_tracking),
+ 318 |       alias_codes: aliases,
+ 319 |       track_front_display_daily: input.id ? Boolean(input.track_front_display_daily) : autoFront || Boolean(input.track_front_display_daily),
+ 320 |       backroom_count_schedule: schedule,
+ 321 |       backroom_count_weekdays: (input.backroom_count_weekdays ?? []).map(Number).filter((day) => day >= 0 && day <= 6),
+ 322 |       display_shelf_life_days: input.item_category === "BAKERY_FROZEN" ? Math.max(1, Number(input.display_shelf_life_days) || 4) : (Number(input.display_shelf_life_days) || null),
+ 323 |       display_sub_group: FNB_DISPLAY_SUB_GROUPS.some((group) => group.code === input.display_sub_group) ? input.display_sub_group : null,
+ 324 |       display_walk_order: Number(input.display_walk_order) || FNB_DISPLAY_SUB_GROUPS.find((group) => group.code === input.display_sub_group)?.walk || 100,
+ 325 |       is_catch_weight_produce: input.is_catch_weight_produce === true,
+ 326 |       piece_uom_label: (input.piece_uom_label || "ลูก").trim() || "ลูก",
+ 327 |       avg_gross_grams_per_piece: Number(input.avg_gross_grams_per_piece) > 0 ? Number(input.avg_gross_grams_per_piece) : 110,
+ 328 |       prep_yield_pct: Number(input.prep_yield_pct) > 0 ? Number(input.prep_yield_pct) : 80,
+ 329 |       is_active: input.id ? keepActive : true,
+ 330 |     };
+ 331 |     const table = schemaAdmin().schema("fnb").from("items");
+ 332 |     const saved = input.id
+ 333 |       ? await table.update(payload).eq("id", input.id)
+ 334 |       : await table.insert({ ...payload, moving_avg_cost_per_recipe_unit: 0 });
+ 335 |     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกวัตถุดิบไม่สำเร็จ");
+ 336 |     const nextPaths = new Set(cleanUrls.map((url) => fnbOperationsStoragePath(url)).filter(Boolean));
+ 337 |     const removed = previousPaths.filter((path) => !nextPaths.has(path));
+ 338 |     if (removed.length > 0) {
+ 339 |       try {
+ 340 |         await schemaAdmin().storage.from("fnb_operations").remove(removed);
+ 341 |       } catch {
+ 342 |         // ลบไฟล์เก่าไม่สำเร็จไม่ย้อนการบันทึกวัตถุดิบ
+ 343 |       }
+ 344 |     }
+ 345 |     const image_preview_urls = await Promise.all(cleanUrls.map((url) => signFnbOperationsPhoto(url)));
+ 346 |     return result({ ok: true, image_urls: cleanUrls, image_preview_urls, image_captions: cleanCaptions });
+ 347 |   } catch (error) {
+ 348 |     return caught({ ok: false }, error, "บันทึกวัตถุดิบไม่สำเร็จ");
+ 349 |   }
+ 350 | }
+ 351 | 
+ 352 | export async function saveFnbVendorPackAction(input: {
+ 353 |   id?: string;
+ 354 |   item_id: string;
+ 355 |   vendor_name: string;
+ 356 |   pack_label: string;
+ 357 |   purchase_uom: string;
+ 358 |   recipe_qty_per_pack: number;
+ 359 |   unit_price: number;
+ 360 |   vat_mode: string;
+ 361 |   moq_qty: number;
+ 362 |   under_moq_surcharge_thb: number;
+ 363 |   is_local_urgent_pack: boolean;
+ 364 | }): Promise<FnbActionResult<{ ok: boolean }>> {
+ 365 |   try {
+ 366 |     await requireFnbModuleAccess("master_items_bom");
+ 367 |     const payload = {
+ 368 |       item_id: input.item_id,
+ 369 |       vendor_name: input.vendor_name.trim(),
+ 370 |       pack_label: input.pack_label.trim() || "มาตรฐาน",
+ 371 |       purchase_uom: input.purchase_uom.trim() || "ชิ้น",
+ 372 |       recipe_qty_per_pack: Number(input.recipe_qty_per_pack) || 1,
+ 373 |       unit_price: Number(input.unit_price) || 0,
+ 374 |       vat_mode: input.vat_mode,
+ 375 |       moq_qty: Number(input.moq_qty) || 0,
+ 376 |       under_moq_surcharge_thb: Number(input.under_moq_surcharge_thb) || 0,
+ 377 |       is_local_urgent_pack: Boolean(input.is_local_urgent_pack),
+ 378 |       is_preferred: !input.is_local_urgent_pack,
+ 379 |       is_active: true,
+ 380 |     };
+ 381 |     const table = schemaAdmin().schema("fnb").from("item_vendor_packs");
+ 382 |     const saved = input.id
+ 383 |       ? await table.update(payload).eq("id", input.id)
+ 384 |       : await table.insert(payload);
+ 385 |     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกแหล่งซื้อไม่สำเร็จ");
+ 386 |     return result({ ok: true });
+ 387 |   } catch (error) {
+ 388 |     return caught({ ok: false }, error, "บันทึกแหล่งซื้อไม่สำเร็จ");
+ 389 |   }
+ 390 | }
+ 391 | 
+ 392 | export async function uploadFnbItemPhotoAction(formData: FormData): Promise<FnbActionResult<{ url: string; previewUrl: string }>> {
+ 393 |   try {
+ 394 |     await requireFnbModuleAccess("master_items_bom");
+ 395 |     const file = formData.get("file");
+ 396 |     if (!(file instanceof File) || file.size === 0) return result({ url: "", previewUrl: "" }, "ไม่พบรูปตัวอย่าง");
+ 397 |     const brand = text(formData.get("brand_code")).replace(/[^A-Za-z0-9]/g, "") || "BRAND";
+ 398 |     const code = text(formData.get("short_code")).replace(/[^A-Za-z0-9]/g, "").slice(0, 24) || "ITEM";
+ 399 |     const index = Math.max(0, Math.trunc(Number(formData.get("index")) || 0));
+ 400 |     const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+ 401 |     const path = `items/${brand}/${code}-${Date.now()}-${index}.${ext}`;
+ 402 |     const uploaded = await schemaAdmin().storage.from("fnb_operations").upload(path, Buffer.from(await file.arrayBuffer()), {
+ 403 |       contentType: file.type || "image/jpeg",
+ 404 |       upsert: false,
+ 405 |     });
+ 406 |     if (uploaded.error) return result({ url: "", previewUrl: "" }, uploaded.error.message || "อัปโหลดรูปไม่สำเร็จ");
+ 407 |     const publicUrl = schemaAdmin().storage.from("fnb_operations").getPublicUrl(path).data.publicUrl;
+ 408 |     return result({ url: publicUrl, previewUrl: await signFnbOperationsPhoto(publicUrl) });
+ 409 |   } catch (error) {
+ 410 |     return caught({ url: "", previewUrl: "" }, error, "อัปโหลดรูปไม่สำเร็จ");
+ 411 |   }
+ 412 | }
+ 413 | 
+ 414 | export async function previewFnbPriceExcelAction(formData: FormData): Promise<FnbActionResult<FnbExcelPriceRow[]>> {
+ 415 |   try {
+ 416 |     await requireFnbModuleAccess("master_items_bom");
+ 417 |     const file = formData.get("file");
+ 418 |     if (!(file instanceof File) || file.size === 0) return result([], "ไม่พบไฟล์ Excel");
+ 419 |     const listed = await schemaAdmin().schema("fnb").from("items").select("external_code,short_code,alias_codes").limit(1000);
+ 420 |     if (listed.error) return fail([], listed.error, "อ่านรหัสวัตถุดิบไม่สำเร็จ");
+ 421 |     const known = new Set(
+ 422 |       asRows(listed.data).flatMap((row) => [text(row.external_code), text(row.short_code), ...(Array.isArray(row.alias_codes) ? row.alias_codes.map((code) => text(code)) : [])].filter(Boolean).map((code) => code.toUpperCase())),
+ 423 |     );
+ 424 |     return result(parseLuckyCupPriceWorkbook(await file.arrayBuffer(), known));
+ 425 |   } catch (error) {
+ 426 |     return caught([], error, "อ่านไฟล์ราคาไม่สำเร็จ");
+ 427 |   }
+ 428 | }
+ 429 | 
+ 430 | export async function commitFnbPriceExcelAction(rows: FnbExcelPriceRow[]): Promise<FnbActionResult<{ saved: number }>> {
+ 431 |   try {
+ 432 |     await requireFnbModuleAccess("master_items_bom");
+ 433 |     const db = schemaAdmin().schema("fnb");
+ 434 |     const listed = await db.from("items").select("id,external_code,short_code,alias_codes").limit(1000);
+ 435 |     if (listed.error) return fail({ saved: 0 }, listed.error, "อ่านวัตถุดิบไม่สำเร็จ");
+ 436 |     const byCode = new Map<string, string>();
+ 437 |     for (const row of asRows(listed.data)) {
+ 438 |       if (text(row.external_code)) byCode.set(text(row.external_code).toUpperCase(), text(row.id));
+ 439 |       if (text(row.short_code)) byCode.set(text(row.short_code).toUpperCase(), text(row.id));
+ 440 |       for (const alias of Array.isArray(row.alias_codes) ? row.alias_codes : []) byCode.set(text(alias).toUpperCase(), text(row.id));
+ 441 |     }
+ 442 |     let saved = 0;
+ 443 |     for (const row of rows) {
+ 444 |       const code = row.external_code.trim().toUpperCase();
+ 445 |       const existing = byCode.get(code);
+ 446 |       const written = existing
+ 447 |         ? await db.from("items").update({ reference_purchase_price: row.unit_price, external_code: code }).eq("id", existing)
+ 448 |         : await db.from("items").insert({
+ 449 |             short_code: code.slice(0, 32),
+ 450 |             external_code: code,
+ 451 |             brand_scope: "LUCKY_CUP",
+ 452 |             item_category: "RAW_MATERIAL",
+ 453 |             name_th: row.name_th || code,
+ 454 |             recipe_uom: "g",
+ 455 |             count_uom: "ถุง",
+ 456 |             recipe_per_count_uom: 1,
+ 457 |             default_purchase_uom: "ถุง",
+ 458 |             recipe_per_purchase_uom: 1,
+ 459 |             specific_gravity: 1,
+ 460 |             tare_weight_g: 0,
+ 461 |             reference_purchase_price: row.unit_price,
+ 462 |             default_vat_mode: "EX_VAT",
+ 463 |             is_front_back_checked: false,
+ 464 |             is_active: true,
+ 465 |           });
+ 466 |       if (written.error) return fail({ saved }, written.error, "บันทึกราคาจาก Excel ไม่สำเร็จ");
+ 467 |       saved += 1;
+ 468 |     }
+ 469 |     return result({ saved });
+ 470 |   } catch (error) {
+ 471 |     return caught({ saved: 0 }, error, "บันทึกราคาจาก Excel ไม่สำเร็จ");
+ 472 |   }
+ 473 | }
+ 474 | 
+ 475 | async function countItemRows(table: string, itemId: string): Promise<number> {
+ 476 |   const listed = await schemaAdmin().schema("fnb").from(table).select("id").eq("item_id", itemId).limit(500);
+ 477 |   if (listed.error) return 0;
+ 478 |   return asRows(listed.data).length;
+ 479 | }
+ 480 | 
+ 481 | async function itemLifecycle(itemId: string) {
+ 482 |   const db = schemaAdmin().schema("fnb");
+ 483 |   const item = asRows((await db.from("items").select("id,short_code,name_th,count_uom,recipe_per_count_uom,image_urls,image_url,image_storage_path").eq("id", itemId).limit(1)).data)[0];
+ 484 |   const per = num(item?.recipe_per_count_uom) || 1;
+ 485 |   const uom = text(item?.count_uom) || "หน่วย";
+ 486 |   const ledger = asRows((await db.from("stock_ledger").select("branch_code,qty_delta").eq("item_id", itemId).limit(8000)).data);
+ 487 |   const byBranch = new Map<string, number>();
+ 488 |   for (const row of ledger) {
+ 489 |     const branch = text(row.branch_code) || "—";
+ 490 |     byBranch.set(branch, (byBranch.get(branch) ?? 0) + num(row.qty_delta));
+ 491 |   }
+ 492 |   const branchBalances = [...byBranch.entries()].map(([branchCode, recipe]) => ({ branchCode, qty: Math.round((recipe / per) * 1000) / 1000, uom })).filter((row) => Math.abs(row.qty) > 0.001);
+ 493 |   const bom = asRows((await db.from("menu_bom_lines").select("menu_id").eq("item_id", itemId).limit(300)).data);
+ 494 |   const menuIds = new Set(bom.map((row) => text(row.menu_id)).filter(Boolean));
+ 495 |   const menus = asRows((await db.from("menus").select("id,menu_name_th,is_active").eq("is_active", true).limit(800)).data);
+ 496 |   const activeMenus = [...new Set(menus.filter((row) => menuIds.has(text(row.id))).map((row) => text(row.menu_name_th)).filter(Boolean))];
+ 497 |   const baseLines = asRows((await db.from("prep_base_lines").select("base_code").eq("item_id", itemId).limit(200)).data);
+ 498 |   const baseCodes = new Set(baseLines.map((row) => text(row.base_code)).filter(Boolean));
+ 499 |   const bases = asRows((await db.from("prep_bases").select("base_code,base_name_th,is_active").limit(200)).data);
+ 500 |   const activeBases = [...new Set(bases.filter((row) => row.is_active !== false && baseCodes.has(text(row.base_code))).map((row) => text(row.base_name_th) || text(row.base_code)).filter(Boolean))];
+ 501 |   const tables = ["stock_ledger", "goods_receipt_lines", "item_expiry_lots", "inventory_expiry_lots", "item_write_offs", "branch_stock_requests", "inter_branch_transfer_lines", "internal_zone_transfers", "bar_wip_batches"];
+ 502 |   let ledgerTxCount = 0;
+ 503 |   for (const table of tables) ledgerTxCount += await countItemRows(table, itemId);
+ 504 |   return { item, branchBalances, activeMenus, activeBases, ledgerTxCount, canHardDelete: branchBalances.length === 0 && activeMenus.length === 0 && activeBases.length === 0 && ledgerTxCount === 0 };
+ 505 | }
+ 506 | 
+ 507 | export async function inspectFnbItemLifecycleImpactAction(itemId: string): Promise<FnbActionResult<{ branchBalances: { branchCode: string; qty: number; uom: string }[]; activeMenus: string[]; activeBases: string[]; ledgerTxCount: number; canHardDelete: boolean }>> {
+ 508 |   const empty = { branchBalances: [], activeMenus: [], activeBases: [], ledgerTxCount: 0, canHardDelete: false };
+ 509 |   try {
+ 510 |     await requireFnbModuleAccess("master_items_bom");
+ 511 |     if (!itemId) return result(empty, "ไม่พบวัตถุดิบ");
+ 512 |     const impact = await itemLifecycle(itemId);
+ 513 |     if (!impact.item) return result(empty, "ไม่พบวัตถุดิบ");
+ 514 |     return result({ branchBalances: impact.branchBalances, activeMenus: impact.activeMenus, activeBases: impact.activeBases, ledgerTxCount: impact.ledgerTxCount, canHardDelete: impact.canHardDelete });
+ 515 |   } catch (error) {
+ 516 |     return caught(empty, error, "ตรวจความเชื่อมโยงวัตถุดิบไม่สำเร็จ");
+ 517 |   }
+ 518 | }
+ 519 | 
+ 520 | export async function setFnbItemActiveStatusAction(input: { itemId: string; isActive: boolean; reason?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+ 521 |   try {
+ 522 |     await requireFnbModuleAccess("master_items_bom");
+ 523 |     const saved = await schemaAdmin().schema("fnb").from("items").update({
+ 524 |       is_active: input.isActive,
+ 525 |       archived_at: input.isActive ? null : new Date().toISOString(),
+ 526 |       archive_reason: input.isActive ? null : (input.reason?.trim() || "ระงับการใช้ชั่วคราว (ยังไม่มีจำหน่าย)"),
+ 527 |       updated_at: new Date().toISOString(),
+ 528 |     }).eq("id", input.itemId);
+ 529 |     if (saved.error) return fail({ ok: false }, saved.error, "เปลี่ยนสถานะวัตถุดิบไม่สำเร็จ");
+ 530 |     return result({ ok: true });
+ 531 |   } catch (error) {
+ 532 |     return caught({ ok: false }, error, "เปลี่ยนสถานะวัตถุดิบไม่สำเร็จ");
+ 533 |   }
+ 534 | }
+ 535 | 
+ 536 | export async function deleteFnbItemPermanentlyAction(input: { itemId: string }): Promise<FnbActionResult<{ ok: boolean; blockedReason?: string; suggestArchive?: boolean }>> {
+ 537 |   const blocked = { ok: false, suggestArchive: true };
+ 538 |   try {
+ 539 |     await requireFnbModuleAccess("master_items_bom");
+ 540 |     const impact = await itemLifecycle(input.itemId);
+ 541 |     if (!impact.item) return result({ ok: false }, "ไม่พบวัตถุดิบ");
+ 542 |     const stock = impact.branchBalances[0];
+ 543 |     if (stock) {
+ 544 |       const qty = Math.abs(stock.qty).toLocaleString("th-TH", { maximumFractionDigits: 3 });
+ 545 |       return result({ ...blocked, blockedReason: `ลบไม่ได้: ยังมียอดสต็อกคงเหลือที่ ${stock.branchCode} (${qty} ${stock.uom}) — กรุณาปรับสต็อกเป็น 0 ก่อน หรือใช้ปุ่ม 'ระงับการใช้ชั่วคราว'` });
+ 546 |     }
+ 547 |     if (impact.activeMenus.length > 0 || impact.activeBases.length > 0) {
+ 548 |       const names = [...impact.activeMenus, ...impact.activeBases.map((name) => `เบส ${name}`)].join(", ");
+ 549 |       return result({ ...blocked, blockedReason: `ลบไม่ได้: ยังผูกอยู่ในสูตรชง ${names} — ถอดออกจากสูตรก่อน หรือระงับการใช้ชั่วคราว` });
+ 550 |     }
+ 551 |     if (impact.ledgerTxCount > 0) {
+ 552 |       return result({ ...blocked, blockedReason: `ลบถาวรไม่ได้: เคยมีประวัติเคลื่อนไหวในสมุดบัญชีคลัง ${impact.ledgerTxCount} รายการ แม้ยอดปัจจุบันเป็น 0 แล้ว แนะนำให้กดระงับเก็บเข้ากรุแทน` });
+ 553 |     }
+ 554 |     const db = schemaAdmin().schema("fnb");
+ 555 |     for (const [table, column] of [["zone_stock_counts", "counted_qty"], ["blind_stock_count_lines", "counted_recipe_qty"], ["daily_shelf_checks", "actual_closing_front_qty"]] as const) {
+ 556 |       const listed = await db.from(table).select(`id,${column}`).eq("item_id", input.itemId).limit(400);
+ 557 |       if (listed.error) continue;
+ 558 |       for (const row of asRows(listed.data)) {
+ 559 |         if (Math.abs(num(row[column])) > 0.001) continue;
+ 560 |         await db.from(table).delete().eq("id", text(row.id));
+ 561 |       }
+ 562 |     }
+ 563 |     const removed = await db.from("items").delete().eq("id", input.itemId);
+ 564 |     if (removed.error) return result({ ...blocked, blockedReason: removed.error.message || "ลบวัตถุดิบไม่สำเร็จ เพราะยังมีข้อมูลเชื่อมอยู่ แนะนำให้ระงับการใช้ชั่วคราว" });
+ 565 |     const paths = previousCatalogPaths(impact.item);
+ 566 |     if (paths.length > 0) {
+ 567 |       try { await schemaAdmin().storage.from("fnb_operations").remove(paths); } catch { /* ลบรูปไม่ย้อนการลบแถว */ }
+ 568 |     }
+ 569 |     return result({ ok: true });
+ 570 |   } catch (error) {
+ 571 |     return caught({ ok: false, suggestArchive: true }, error, "ลบวัตถุดิบไม่สำเร็จ");
+ 572 |   }
+ 573 | }
+ 574 | 
+ 575 | export async function toggleDirectFrontReceiveAction(itemId: string, allow: boolean): Promise<FnbActionResult<{ ok: boolean }>> {
+ 576 |   try {
+ 577 |     const ctx = await requireFnbModuleAccess("master_items_bom");
+ 578 |     const allowed = ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER";
+ 579 |     if (!allowed) return result({ ok: false }, "เฉพาะผู้จัดการหรือผู้บริหารเปิดรับเข้าหน้าบาร์ได้");
+ 580 |     const saved = await schemaAdmin().schema("fnb").from("items").update({ allow_direct_front_receive: allow }).eq("id", itemId);
+ 581 |     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกสิทธิ์รับเข้าหน้าบาร์ไม่สำเร็จ");
+ 582 |     return result({ ok: true });
+ 583 |   } catch (error) {
+ 584 |     return caught({ ok: false }, error, "บันทึกสิทธิ์รับเข้าหน้าบาร์ไม่สำเร็จ");
+ 585 |   }
+ 586 | }
+ 587 | 
+
+========================================
+FILE: lib/actions/fnb-zone-uom.ts
+========================================
+   1 | "use server";
+   2 | 
+   3 | import { callFnbRpc } from "@/lib/fnb/rpc";
+   4 | import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
+   5 | import { schemaAdmin } from "@/lib/holding/schema-db";
+   6 | import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
+   7 | import type { FnbActionResult } from "@/types/fnb";
+   8 | 
+   9 | function cartonPacks(row: Record<string, unknown>): number {
+  10 |   const stored = num(row.packs_per_carton);
+  11 |   if (row.has_carton_uom === true && stored >= 2) return Math.round(stored * 100) / 100;
+  12 |   const per = num(row.recipe_per_count_uom);
+  13 |   const purchase = num(row.recipe_per_purchase_uom);
+  14 |   if (per > 0 && purchase > per) {
+  15 |     const ratio = purchase / per;
+  16 |     if (ratio >= 2) return Math.round(ratio * 100) / 100;
+  17 |   }
+  18 |   return stored >= 2 ? Math.round(stored * 100) / 100 : 0;
+  19 | }
+  20 | 
+  21 | function rowIsBaseUnit(row: { isBaseUnit?: boolean; multiplier?: number }): boolean {
+  22 |   const multiplier = Number(row.multiplier) || 0;
+  23 |   return row.isBaseUnit === true || (multiplier > 0 && multiplier < 1);
+  24 | }
+  25 | 
+  26 | function plainQty(qty: number): string {
+  27 |   const rounded = Math.round((Number(qty) || 0) * 10000) / 10000;
+  28 |   return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+  29 | }
+  30 | 
+  31 | function discreteCountSummary(rows: { qty: number; label: string; multiplier: number; isBaseUnit?: boolean }[], countUom: string, baseLabel: string, per: number): { exact: number; total: number; text: string } {
+  32 |   const exact = Math.round(rows.reduce((sum, row) => sum + (Number(row.qty) || 0) * (rowIsBaseUnit(row) ? 1 : (Number(row.multiplier) || 1) * per), 0));
+  33 |   const total = per > 0 ? Math.round((exact / per) * 10000) / 10000 : exact;
+  34 |   const active = rows.filter((row) => (Number(row.qty) || 0) > 0);
+  35 |   const packs = per > 0 ? Math.trunc(exact / per) : exact;
+  36 |   const rem = exact - packs * per;
+  37 |   const parts = active.map((row) => {
+  38 |     const base = rowIsBaseUnit(row);
+  39 |     const name = base ? baseLabel : (row.label.split("(")[0]?.trim() || row.label);
+  40 |     return `${plainQty(row.qty)} ${name}`;
+  41 |   });
+  42 |   if (exact <= 0) return { exact, total, text: "0" };
+  43 |   if (rem === 0) return { exact, total, text: parts.join(" + ") || `${packs} ${countUom}` };
+  44 |   if (packs === 0) return { exact, total, text: `${rem} ${baseLabel}` };
+  45 |   return { exact, total, text: `${parts.join(" + ")} = ${packs} ${countUom} ${rem} ${baseLabel} (${exact} ${baseLabel})` };
+  46 | }
+  47 | 
+  48 | export async function listZoneCountDeskAction(branchCode: string, countDate: string): Promise<FnbActionResult<{
+  49 |   zones: { code: string; name: string; allowOpen: boolean; mapped: string }[];
+  50 |   items: { id: string; code: string; name: string; category: string; image: string; countUom: string; recipeUom: string; recipePer: number; baseUomLabel: string; tracksExpiry: boolean; locked: boolean; walk: number; catchWeight: boolean; packsPerCarton: number; cartonUomLabel: string }[];
+  51 |   conversions: { id: string; itemId: string; label: string; shortName: string; multiplier: number; zones: string[]; pending: boolean }[];
+  52 |   saved: { itemId: string; zone: string; summary: string; total: number; at: string; rows: { qty: number; label: string; multiplier: number; isBaseUnit: boolean }[]; openWeight: number; lots: { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]; auditStatus: string; auditedBy: string; auditedAt: string }[];
+  53 |   todayMoves: { id: string; transferNo: string; itemCode: string; itemName: string; fromZoneName: string; toZoneName: string; qty: number; uom: string; staffName: string; at: string }[];
+  54 | }>> {
+  55 |   const empty = { zones: [], items: [], conversions: [], saved: [], todayMoves: [] };
+  56 |   try {
+  57 |     const access = await requireFnbStoreOperationAccess(branchCode);
+  58 |     if (!access.ok) return result(empty, access.error);
+  59 |     const db = schemaAdmin().schema("fnb");
+  60 |     const branch = await db.from("branches").select("brand_code").eq("branch_code", branchCode).maybeSingle();
+  61 |     const brand = text((branch.data as { brand_code?: string } | null)?.brand_code);
+  62 |     const [zones, items, conversions, saved, lotRows, moves, places] = await Promise.all([
+  63 |       db.from("branch_storage_zones").select("zone_code,zone_name_th,allow_open_pack_weight,mapped_location_code,sort_order,is_active").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
+  64 |       db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,base_uom_label,requires_expiry_tracking,recipe_per_count_uom,recipe_per_purchase_uom,default_purchase_uom,has_carton_uom,packs_per_carton,carton_uom_label,is_uom_locked,is_active,brand_scope,display_walk_order,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,display_sub_group").eq("brand_scope", brand).eq("is_active", true).order("display_walk_order", { ascending: true }).limit(800),
+  65 |       db.from("item_uom_conversions").select("id,item_id,uom_label,unit_short_name,multiplier_to_count_uom,default_zone_codes,is_active,approval_status").eq("is_active", true).limit(2000),
+  66 |       db.from("zone_stock_counts").select("id,item_id,zone_code,location_code,count_stage,uom_breakdown_json,open_pack_weight_g,total_full_packs_qty,breakdown_summary_text,counted_at,counted_by_name,audit_status,audited_by_name,audited_at").eq("branch_code", branchCode).eq("count_date", countDate).limit(800),
+  67 |       db.from("zone_stock_count_lots").select("zone_count_id,input_mode,mfg_date,shelf_life_value,shelf_life_unit,expiry_date,lot_pack_qty").limit(2000),
+  68 |       db.from("internal_zone_transfers").select("id,transfer_no,item_id,from_location_code,to_location_code,qty_in_count_uom,staff_name,created_at,notes").eq("branch_code", branchCode).eq("work_date", countDate).order("created_at", { ascending: false }).limit(200),
+  69 |       db.from("storage_locations").select("location_code,location_name_th,zone_type").eq("branch_code", branchCode).limit(20),
+  70 |     ]);
+  71 |     let itemResult = items;
+  72 |     if (items.error) {
+  73 |       itemResult = await db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,recipe_per_count_uom,recipe_per_purchase_uom,default_purchase_uom,has_carton_uom,packs_per_carton,carton_uom_label,is_uom_locked,is_active,brand_scope,display_walk_order,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,display_sub_group").eq("brand_scope", brand).eq("is_active", true).order("display_walk_order", { ascending: true }).limit(800);
+  74 |       if (itemResult.error) return fail(empty, itemResult.error, "อ่านสินค้าไม่สำเร็จ");
+  75 |     }
+  76 |     const itemRows = asRows(itemResult.data);
+  77 |     const moveQuery = moves.error
+  78 |       ? await db.from("internal_zone_transfers").select("id,item_id,from_location_code,to_location_code,qty_in_count_uom,staff_name,created_at,notes").eq("branch_code", branchCode).eq("work_date", countDate).order("created_at", { ascending: false }).limit(200)
+  79 |       : moves;
+  80 |     const itemIds = new Set(itemRows.map((row) => text(row.id)));
+  81 |     const zoneRows = asRows(zones.data).map((row) => ({ code: text(row.zone_code), name: text(row.zone_name_th), allowOpen: row.allow_open_pack_weight === true, mapped: text(row.mapped_location_code) }));
+  82 |     const countIds = new Set(asRows(saved.data).map((row) => text(row.id)));
+  83 |     const lotsByCount = new Map<string, { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]>();
+  84 |     for (const lot of asRows(lotRows.data)) {
+  85 |       const countId = text(lot.zone_count_id);
+  86 |       if (!countIds.has(countId)) continue;
+  87 |       const list = lotsByCount.get(countId) ?? [];
+  88 |       list.push({
+  89 |         entry_mode: text(lot.input_mode) || "EXP",
+  90 |         mfg_date: text(lot.mfg_date),
+  91 |         stamp_raw: "",
+  92 |         shelf_life_value: text(lot.shelf_life_value),
+  93 |         shelf_life_unit: text(lot.shelf_life_unit) || "MONTHS",
+  94 |         expiry_date: text(lot.expiry_date),
+  95 |         qty: String(num(lot.lot_pack_qty) || ""),
+  96 |       });
+  97 |       lotsByCount.set(countId, list);
+  98 |     }
+  99 |     return result({
+ 100 |       zones: zoneRows,
+ 101 |       items: itemRows.map((row) => ({
+ 102 |         id: text(row.id),
+ 103 |         code: text(row.short_code),
+ 104 |         name: text(row.name_th),
+ 105 |         category: text(row.item_category),
+ 106 |         image: text(row.image_url) || (Array.isArray(row.image_urls) ? text(row.image_urls[0]) : ""),
+ 107 |         countUom: row.is_catch_weight_produce === true ? (text(row.piece_uom_label) || "ลูก") : (text(row.count_uom) || "ชิ้น"),
+ 108 |         recipeUom: text(row.recipe_uom) || "g",
+ 109 |         recipePer: num(row.recipe_per_count_uom) || 1,
+ 110 |         baseUomLabel: text(row.base_uom_label) || (text(row.recipe_uom) === "pcs" ? "ชิ้น" : text(row.recipe_uom)),
+ 111 |         tracksExpiry: row.requires_expiry_tracking !== false && !["MERCHANDISE", "EQUIPMENT_CAPEX", "CLEANING_SUPPLY"].includes(text(row.item_category)),
+ 112 |         locked: row.is_uom_locked === true,
+ 113 |         walk: num(row.display_walk_order),
+ 114 |         catchWeight: row.is_catch_weight_produce === true,
+ 115 |         packsPerCarton: cartonPacks(row),
+ 116 |         cartonUomLabel: text(row.carton_uom_label) || text(row.default_purchase_uom) || "ลัง",
+ 117 |       })),
+ 118 |       conversions: asRows(conversions.data).filter((row) => itemIds.has(text(row.item_id))).map((row) => ({
+ 119 |         id: text(row.id),
+ 120 |         itemId: text(row.item_id),
+ 121 |         label: text(row.uom_label) || text(row.unit_short_name),
+ 122 |         shortName: text(row.unit_short_name),
+ 123 |         multiplier: num(row.multiplier_to_count_uom) || 1,
+ 124 |         zones: Array.isArray(row.default_zone_codes) ? row.default_zone_codes.map((code) => text(code)) : [],
+ 125 |         pending: text(row.approval_status) === "PENDING_APPROVAL",
+ 126 |       })),
+ 127 |       saved: asRows(saved.data).filter((row) => text(row.count_stage) !== "OPENING").flatMap((row) => {
+ 128 |         const mapped = zoneRows.find((zone) => zone.mapped && zone.mapped === text(row.location_code));
+ 129 |         if (!mapped) return [];
+ 130 |         const zone = mapped.code;
+ 131 |         const breakdown = Array.isArray(row.uom_breakdown_json) ? row.uom_breakdown_json : [];
+ 132 |         return [{
+ 133 |           itemId: text(row.item_id),
+ 134 |           zone,
+ 135 |           summary: text(row.breakdown_summary_text),
+ 136 |           total: num(row.total_full_packs_qty),
+ 137 |           at: text(row.counted_at),
+ 138 |           rows: breakdown.map((line) => {
+ 139 |             const rec = line && typeof line === "object" ? line as Record<string, unknown> : {};
+ 140 |             const multiplier = num(rec.multiplier) || 1;
+ 141 |             return { qty: num(rec.qty), label: text(rec.label), multiplier, isBaseUnit: rec.isBaseUnit === true || (multiplier > 0 && multiplier < 1) };
+ 142 |           }),
+ 143 |           openWeight: num(row.open_pack_weight_g),
+ 144 |           lots: lotsByCount.get(text(row.id)) ?? [],
+ 145 |           auditStatus: text(row.audit_status),
+ 146 |           auditedBy: text(row.audited_by_name),
+ 147 |           auditedAt: text(row.audited_at),
+ 148 |         }];
+ 149 |       }),
+ 150 |       todayMoves: asRows(moveQuery.data).filter((row) => !text(row.notes).startsWith("CANCELLED|")).map((row) => {
+ 151 |         const item = itemRows.find((entry) => text(entry.id) === text(row.item_id));
+ 152 |         const placeName = (code: string) => {
+ 153 |           const place = asRows(places.data).find((entry) => text(entry.location_code) === code);
+ 154 |           const zone = asRows(zones.data).find((entry) => text(entry.mapped_location_code) === code);
+ 155 |           return text(place?.location_name_th) || text(zone?.zone_name_th) || code;
+ 156 |         };
+ 157 |         return {
+ 158 |           id: text(row.id),
+ 159 |           transferNo: text(row.transfer_no) || text(row.id).slice(0, 8),
+ 160 |           itemCode: text(item?.short_code),
+ 161 |           itemName: text(item?.name_th),
+ 162 |           fromZoneName: placeName(text(row.from_location_code)),
+ 163 |           toZoneName: placeName(text(row.to_location_code)),
+ 164 |           qty: num(row.qty_in_count_uom),
+ 165 |           uom: item?.is_catch_weight_produce === true ? (text(item?.piece_uom_label) || "ลูก") : (text(item?.count_uom) || "ชิ้น"),
+ 166 |           staffName: text(row.staff_name),
+ 167 |           at: text(row.created_at),
+ 168 |         };
+ 169 |       }),
+ 170 |     });
+ 171 |   } catch (error) {
+ 172 |     return caught(empty, error, "อ่านหน้านับสต็อกไม่สำเร็จ");
+ 173 |   }
+ 174 | }
+ 175 | 
+ 176 | export async function saveZoneItemCountAction(input: {
+ 177 |   branchCode: string;
+ 178 |   countDate: string;
+ 179 |   zoneCode: string;
+ 180 |   itemId: string;
+ 181 |   rows: { qty: number; label: string; multiplier: number; isBaseUnit?: boolean }[];
+ 182 |   openWeight: number;
+ 183 |   lotPacks: number;
+ 184 |   stage: string;
+ 185 |   lots?: { entry_mode: string; mfg_date: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[];
+ 186 | }): Promise<FnbActionResult<{ ok: boolean; at: string; incomplete: boolean }>> {
+ 187 |   const blank = { ok: false, at: "", incomplete: false };
+ 188 |   try {
+ 189 |     const access = await requireFnbStoreOperationAccess(input.branchCode);
+ 190 |     if (!access.ok) return result(blank, access.error);
+ 191 |     const db = schemaAdmin().schema("fnb");
+ 192 |     let item = await db.from("items").select("recipe_per_count_uom,count_uom,recipe_uom,base_uom_label,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,requires_expiry_tracking,item_category").eq("id", input.itemId).limit(1);
+ 193 |     if (item.error) item = await db.from("items").select("recipe_per_count_uom,count_uom,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,requires_expiry_tracking,item_category").eq("id", input.itemId).limit(1);
+ 194 |     const itemRow = asRows(item.data)[0];
+ 195 |     const tracksExpiry = itemRow?.requires_expiry_tracking !== false && !["MERCHANDISE", "EQUIPMENT_CAPEX", "CLEANING_SUPPLY"].includes(text(itemRow?.item_category));
+ 196 |     const catchWeight = itemRow?.is_catch_weight_produce === true;
+ 197 |     const recipeUom = text(itemRow?.recipe_uom) || "g";
+ 198 |     const per = catchWeight ? (num(itemRow?.avg_gross_grams_per_piece) || 110) : (num(itemRow?.recipe_per_count_uom) || 1);
+ 199 |     const countUom = catchWeight ? (text(itemRow?.piece_uom_label) || "ลูก") : (text(itemRow?.count_uom) || "ชิ้น");
+ 200 |     const baseLabel = text(itemRow?.base_uom_label) || (recipeUom === "pcs" ? "ชิ้น" : recipeUom);
+ 201 |     const discrete = recipeUom === "pcs" && !catchWeight;
+ 202 |     const counted = discrete ? discreteCountSummary(input.rows, countUom, baseLabel, per) : null;
+ 203 |     const total = counted ? counted.total : input.rows.reduce((sum, row) => sum + (Number(row.qty) || 0) * (Number(row.multiplier) || 1), 0);
+ 204 |     const exactRecipeQty = counted ? counted.exact : total * per;
+ 205 |     const summary = counted ? counted.text : input.rows.filter((row) => row.qty > 0).map((row) => `${plainQty(row.qty)} ${row.label.split("(")[0]?.trim() || row.label}`).join(" + ");
+ 206 |     const missing = tracksExpiry ? Math.max(0, total - (Number(input.lotPacks) || 0)) : 0;
+ 207 |     const incomplete = tracksExpiry && total > 0 && (Number(input.lotPacks) || 0) < total;
+ 208 |     const zone = await db.from("branch_storage_zones").select("mapped_location_code,zone_code").eq("branch_code", input.branchCode).eq("zone_code", input.zoneCode).limit(1);
+ 209 |     const location = text(asRows(zone.data)[0]?.mapped_location_code);
+ 210 |     if (!location) return result(blank, "ไม่พบรหัสคลังของโซนนี้");
+ 211 |     const found = await db.from("zone_stock_counts").select("id,location_code,zone_code,count_stage").eq("branch_code", input.branchCode).eq("count_date", input.countDate).eq("item_id", input.itemId).limit(12);
+ 212 |     const stage = input.stage || "CLOSING";
+ 213 |     const existing = asRows(found.data).filter((row) => text(row.count_stage) !== "OPENING");
+ 214 |     const match = existing.find((row) => text(row.location_code) === location && text(row.count_stage) === stage) || existing.find((row) => text(row.location_code) === location);
+ 215 |     const payload = {
+ 216 |       branch_code: input.branchCode,
+ 217 |       location_code: location,
+ 218 |       zone_code: input.zoneCode,
+ 219 |       count_uom: countUom,
+ 220 |       count_date: input.countDate || todayBangkok(),
+ 221 |       count_stage: input.stage || "CLOSING",
+ 222 |       item_id: input.itemId,
+ 223 |       counted_qty: total,
+ 224 |       sealed_pack_qty: total,
+ 225 |       total_full_packs_qty: total,
+ 226 |       total_recipe_qty: exactRecipeQty,
+ 227 |       open_pack_weight_g: Number(input.openWeight) || 0,
+ 228 |       uom_breakdown_json: input.rows,
+ 229 |       breakdown_summary_text: summary || plainQty(total),
+ 230 |       lot_specified_packs_qty: Number(input.lotPacks) || 0,
+ 231 |       missing_lot_packs_qty: missing,
+ 232 |       has_incomplete_expiry_lots: incomplete,
+ 233 |       counted_by_name: access.displayActorName,
+ 234 |       counted_by_user_id: access.userId,
+ 235 |       counted_at: new Date().toISOString(),
+ 236 |       staff_name: access.displayActorName,
+ 237 |     };
+ 238 |     const id = text(match?.id);
+ 239 |     const saved = id
+ 240 |       ? await db.from("zone_stock_counts").update(payload).eq("id", id)
+ 241 |       : await db.from("zone_stock_counts").insert(payload);
+ 242 |     if (saved.error) return fail(blank, saved.error, "บันทึกรายการนับไม่สำเร็จ");
+ 243 |     const created = id ? null : await db.from("zone_stock_counts").select("id").eq("branch_code", input.branchCode).eq("count_date", payload.count_date).eq("item_id", input.itemId).eq("location_code", location).limit(1);
+ 244 |     const countId = id || text(asRows(created?.data)[0]?.id);
+ 245 |     const lots = (input.lots ?? []).filter((lot) => Number(lot.qty) > 0 && lot.expiry_date);
+ 246 |     if (countId && lots.length > 0) {
+ 247 |       await db.from("zone_stock_count_lots").delete().eq("zone_count_id", countId);
+ 248 |       await db.from("zone_stock_count_lots").insert(lots.map((lot) => ({
+ 249 |         zone_count_id: countId,
+ 250 |         input_mode: lot.entry_mode || "EXP",
+ 251 |         mfg_date: lot.mfg_date || null,
+ 252 |         shelf_life_value: Number(lot.shelf_life_value) || null,
+ 253 |         shelf_life_unit: lot.shelf_life_unit || null,
+ 254 |         expiry_date: lot.expiry_date,
+ 255 |         lot_pack_qty: Number(lot.qty) || 0,
+ 256 |         total_lot_packs_qty: Number(lot.qty) || 0,
+ 257 |       })));
+ 258 |       for (const lot of lots) {
+ 259 |         const current = await db.from("inventory_expiry_lots").select("id").eq("branch_code", input.branchCode).eq("location_code", location).eq("item_id", input.itemId).eq("expiry_date", lot.expiry_date).limit(1);
+ 260 |         const lotId = text(asRows(current.data)[0]?.id);
+ 261 |         const lotPayload = {
+ 262 |           entry_mode: lot.entry_mode || "EXP",
+ 263 |           mfg_date: lot.mfg_date || null,
+ 264 |           shelf_life_value: Number(lot.shelf_life_value) || null,
+ 265 |           shelf_life_unit: lot.shelf_life_unit || null,
+ 266 |           expiry_date: lot.expiry_date,
+ 267 |           lot_qty_in_count_uom: Number(lot.qty) || 0,
+ 268 |           count_uom: countUom,
+ 269 |           last_counted_date: input.countDate || todayBangkok(),
+ 270 |           recorded_by_name: access.displayActorName,
+ 271 |           updated_at: new Date().toISOString(),
+ 272 |         };
+ 273 |         if (lotId) await db.from("inventory_expiry_lots").update(lotPayload).eq("id", lotId);
+ 274 |         else await db.from("inventory_expiry_lots").insert({ ...lotPayload, branch_code: input.branchCode, location_code: location, item_id: input.itemId });
+ 275 |       }
+ 276 |     }
+ 277 |     if (countId) {
+ 278 |       const synced = await callFnbRpc("sync_zone_count_to_stock_ledger", { p_zone_count_id: countId, p_actor_name: access.displayActorName });
+ 279 |       if (synced.error) return fail(blank, synced.error, "ซิงก์บัตรสต็อกไม่สำเร็จ");
+ 280 |       const body = synced.data && typeof synced.data === "object" ? synced.data as Record<string, unknown> : {};
+ 281 |       if (body.ok === false) return result(blank, text(body.error) || "ซิงก์บัตรสต็อกไม่สำเร็จ");
+ 282 |     }
+ 283 |     return result({ ok: true, at: payload.counted_at, incomplete });
+ 284 |   } catch (error) {
+ 285 |     return caught(blank, error, "บันทึกรายการนับไม่สำเร็จ");
+ 286 |   }
+ 287 | }
+ 288 | 
+ 289 | export async function setItemCoverFromUploadAction(itemId: string, imageUrl: string, storagePath: string): Promise<FnbActionResult<{ ok: boolean }>> {
+ 290 |   try {
+ 291 |     await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer"]);
+ 292 |     const saved = await schemaAdmin().schema("fnb").from("items").update({ image_url: imageUrl, image_storage_path: storagePath }).eq("id", itemId);
+ 293 |     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกรูปสินค้าไม่สำเร็จ");
+ 294 |     return result({ ok: true });
+ 295 |   } catch (error) {
+ 296 |     return caught({ ok: false }, error, "บันทึกรูปสินค้าไม่สำเร็จ");
+ 297 |   }
+ 298 | }
+ 299 | 
+ 300 | export async function saveItemUomLadderAction(input: {
+ 301 |   brand: string;
+ 302 |   branchCode: string;
+ 303 |   itemId: string;
+ 304 |   countUom: string;
+ 305 |   recipeUom: string;
+ 306 |   recipePer: number;
+ 307 |   rows: { name: string; qty: number }[];
+ 308 |   reason: string;
+ 309 | }): Promise<FnbActionResult<{ ok: boolean }>> {
+ 310 |   try {
+ 311 |     const gate = input.branchCode ? await requireFnbStoreOperationAccess(input.branchCode) : null;
+ 312 |     if (gate && !gate.ok) return result({ ok: false }, gate.error);
+ 313 |     const ctx = gate?.ok ? gate.ctx : await requireFnbModuleAccess("master_items_bom");
+ 314 |     const actorName = gate?.ok ? gate.displayActorName : ctx.displayActorName;
+ 315 |     const actorId = gate?.ok ? gate.userId : ctx.userId;
+ 316 |     const db = schemaAdmin().schema("fnb");
+ 317 |     const item = await db.from("items").select("id,is_uom_locked,short_code,name_th").eq("id", input.itemId).limit(1);
+ 318 |     const row = asRows(item.data)[0];
+ 319 |     if (!row) return result({ ok: false }, "ไม่พบสินค้า");
+ 320 |     if (row.is_uom_locked === true && !ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result({ ok: false }, "หน่วยนับนี้ถูกล็อกแล้ว");
+ 321 |     const before = await db.from("item_uom_conversions").select("unit_short_name,uom_label,multiplier_to_count_uom,is_active").eq("item_id", input.itemId).limit(40);
+ 322 |     const firstSetup = asRows(before.data).length === 0;
+ 323 |     const reason = input.reason.trim() || (firstSetup ? "พนักงานกำหนดหน่วยนับหลังร้านครั้งแรก" : "");
+ 324 |     if (reason.length < 3) return result({ ok: false }, "กรอกเหตุผลการตั้งค่าหน่วยนับ");
+ 325 |     const reviewStatus = ctx.isSuperAdmin ? "REVIEWED_LOCKED" : ctx.workspaceRole === "FNB_BRANCH_MANAGER" ? "PENDING_ADMIN_REVIEW" : "PENDING_MANAGER_REVIEW";
+ 326 |     const next = input.rows.filter((line) => line.name.trim() && line.qty > 0).map((line, index) => ({
+ 327 |       item_id: input.itemId,
+ 328 |       uom_code: `${text(row.short_code)}-${index + 1}`.slice(0, 40),
+ 329 |       unit_short_name: line.name.trim(),
+ 330 |       uom_label: `${line.name.trim()} (${line.qty} ${input.countUom})`,
+ 331 |       qty_per_parent: line.qty,
+ 332 |       multiplier_to_count_uom: line.qty,
+ 333 |       recipe_qty_per_unit: line.qty * (input.recipePer || 1),
+ 334 |       is_base_count_unit: false,
+ 335 |       sort_order: index + 1,
+ 336 |       is_active: true,
+ 337 |       default_zone_codes: ["ZONE_2_BACKROOM", "ZONE_3_FLOOR2_WAREHOUSE"],
+ 338 |       approval_status: ctx.isSuperAdmin ? "APPROVED" : "PENDING_APPROVAL",
+ 339 |       created_by_name: actorName,
+ 340 |       updated_by_name: actorName,
+ 341 |     }));
+ 342 |     const cleared = await db.from("item_uom_conversions").delete().eq("item_id", input.itemId);
+ 343 |     if (cleared.error) return fail({ ok: false }, cleared.error, "ล้างหน่วยนับเดิมไม่สำเร็จ");
+ 344 |     if (next.length > 0) {
+ 345 |       const inserted = await db.from("item_uom_conversions").insert(next);
+ 346 |       if (inserted.error) return fail({ ok: false }, inserted.error, "บันทึกหน่วยนับไม่สำเร็จ");
+ 347 |     }
+ 348 |     const logged = await db.from("item_uom_conversion_logs").insert({
+ 349 |       brand_code: input.brand,
+ 350 |       branch_code: input.branchCode,
+ 351 |       item_id: input.itemId,
+ 352 |       action_type: "UPSERT_LADDER",
+ 353 |       before_json: asRows(before.data),
+ 354 |       after_json: next,
+ 355 |       change_summary_th: next.map((line) => line.uom_label).join(", ") || "ล้างหน่วยบรรจุ",
+ 356 |       reason,
+ 357 |       actor_user_id: actorId,
+ 358 |       actor_name: actorName,
+ 359 |       review_status: reviewStatus,
+ 360 |     });
+ 361 |     if (ctx.isSuperAdmin) {
+ 362 |       await db.from("items").update({ is_uom_locked: true, uom_locked_by: actorId, uom_locked_by_name: actorName, uom_locked_at: new Date().toISOString() }).eq("id", input.itemId);
+ 363 |     }
+ 364 |     if (logged.error) return fail({ ok: false }, logged.error, "บันทึกประวัติหน่วยนับไม่สำเร็จ");
+ 365 |     return result({ ok: true });
+ 366 |   } catch (error) {
+ 367 |     return caught({ ok: false }, error, "บันทึกหน่วยนับไม่สำเร็จ");
+ 368 |   }
+ 369 | }
+ 370 | 
+ 371 | export async function listUomReviewQueueAction(brand: string): Promise<FnbActionResult<{ id: string; itemId: string; summary: string; reason: string; actor: string; branch: string; status: string }[]>> {
+ 372 |   try {
+ 373 |     const ctx = await requireAnyFnbModule(["store_portal", "master_items_bom", "branch_inventory_transfer"]);
+ 374 |     if (!ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result([]);
+ 375 |     const listed = await schemaAdmin().schema("fnb").from("item_uom_conversion_logs").select("id,item_id,change_summary_th,reason,actor_name,branch_code,review_status,brand_code").eq("brand_code", brand).order("created_at", { ascending: false }).limit(40);
+ 376 |     if (listed.error) return fail([], listed.error, "อ่านประวัติหน่วยนับไม่สำเร็จ");
+ 377 |     return result(asRows(listed.data).map((row) => ({
+ 378 |       id: text(row.id),
+ 379 |       itemId: text(row.item_id),
+ 380 |       summary: text(row.change_summary_th),
+ 381 |       reason: text(row.reason),
+ 382 |       actor: text(row.actor_name),
+ 383 |       branch: text(row.branch_code),
+ 384 |       status: text(row.review_status),
+ 385 |     })));
+ 386 |   } catch (error) {
+ 387 |     return caught([], error, "อ่านประวัติหน่วยนับไม่สำเร็จ");
+ 388 |   }
+ 389 | }
+ 390 | 
+ 391 | export async function lockItemUomAction(input: { itemId: string; lock: boolean }): Promise<FnbActionResult<{ ok: boolean }>> {
+ 392 |   try {
+ 393 |     const ctx = await requireAnyFnbModule(["store_portal", "master_items_bom", "branch_inventory_transfer"]);
+ 394 |     if (!ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result({ ok: false }, "เฉพาะผู้จัดการสาขาหรือผู้บริหารล็อกหน่วยนับได้");
+ 395 |     const db = schemaAdmin().schema("fnb");
+ 396 |     if (!ctx.isSuperAdmin) {
+ 397 |       const forwarded = await db.from("item_uom_conversion_logs").update({
+ 398 |         review_status: "PENDING_ADMIN_REVIEW",
+ 399 |         reviewed_by: ctx.userId,
+ 400 |         reviewed_by_name: ctx.displayActorName,
+ 401 |         reviewed_at: new Date().toISOString(),
+ 402 |       }).eq("item_id", input.itemId).eq("review_status", "PENDING_MANAGER_REVIEW");
+ 403 |       if (forwarded.error) return fail({ ok: false }, forwarded.error, "ส่งต่อหน่วยแพ็คไม่สำเร็จ");
+ 404 |       return result({ ok: true });
+ 405 |     }
+ 406 |     const saved = await db.from("items").update({
+ 407 |       is_uom_locked: input.lock,
+ 408 |       uom_locked_by: input.lock ? ctx.userId : null,
+ 409 |       uom_locked_by_name: input.lock ? ctx.displayActorName : null,
+ 410 |       uom_locked_at: input.lock ? new Date().toISOString() : null,
+ 411 |     }).eq("id", input.itemId);
+ 412 |     if (saved.error) return fail({ ok: false }, saved.error, "ล็อกหน่วยนับไม่สำเร็จ");
+ 413 |     await db.from("item_uom_conversion_logs").update({
+ 414 |       review_status: input.lock ? "REVIEWED_LOCKED" : "PENDING_ADMIN_REVIEW",
+ 415 |       reviewed_by: ctx.userId,
+ 416 |       reviewed_by_name: ctx.displayActorName,
+ 417 |       reviewed_at: new Date().toISOString(),
+ 418 |     }).eq("item_id", input.itemId).eq("review_status", input.lock ? "PENDING_ADMIN_REVIEW" : "REVIEWED_LOCKED");
+ 419 |     return result({ ok: true });
+ 420 |   } catch (error) {
+ 421 |     return caught({ ok: false }, error, "ล็อกหน่วยนับไม่สำเร็จ");
+ 422 |   }
+ 423 | }
+ 424 | 

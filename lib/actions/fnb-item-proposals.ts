@@ -91,6 +91,19 @@ async function actorFor(branchCode: string): Promise<{ ok: true; ctx: ItemContex
   };
 }
 
+function buildCartonFields(perCount: number, perPurchase: number, purchaseUom: string) {
+  const ratio = perCount > 0 ? perPurchase / perCount : 0;
+  const hasCarton = purchaseUom !== "" && perPurchase > perCount && ratio >= 2;
+  if (hasCarton) {
+    return {
+      has_carton_uom: true,
+      packs_per_carton: Math.round(ratio * 100) / 100,
+      carton_uom_label: (purchaseUom.trim() || "ลัง").slice(0, 20),
+    };
+  }
+  return { has_carton_uom: false, packs_per_carton: null, carton_uom_label: "ลัง" };
+}
+
 function snapshotOf(row: Record<string, unknown>) {
   return {
     name_th: text(row.name_th),
@@ -99,6 +112,11 @@ function snapshotOf(row: Record<string, unknown>) {
     count_uom: text(row.count_uom),
     recipe_per_count_uom: num(row.recipe_per_count_uom) || 1,
     default_purchase_uom: text(row.default_purchase_uom),
+    base_uom_label: text(row.base_uom_label),
+    recipe_per_purchase_uom: num(row.recipe_per_purchase_uom),
+    has_carton_uom: row.has_carton_uom === true,
+    packs_per_carton: row.packs_per_carton == null ? null : num(row.packs_per_carton),
+    carton_uom_label: text(row.carton_uom_label) || "ลัง",
     shelf_life_value: num(row.shelf_life_value),
     shelf_life_unit: text(row.shelf_life_unit) || "MONTHS",
     shelf_life_months: row.shelf_life_months == null ? null : num(row.shelf_life_months),
@@ -112,27 +130,39 @@ function snapshotOf(row: Record<string, unknown>) {
   };
 }
 
-export async function listStoreItemProposalContextAction(brand: string): Promise<FnbActionResult<{ items: { id: string; code: string; name: string; category: string; countUom: string; recipeUom: string; baseUom: string; recipePer: number; purchaseUom: string; shelfValue: number; shelfUnit: string; schedule: string; displayGroup: string }[] }>> {
+export async function listStoreItemProposalContextAction(brand: string): Promise<FnbActionResult<{ items: { id: string; code: string; name: string; category: string; countUom: string; recipeUom: string; baseUom: string; recipePer: number; purchaseUom: string; packsPerCarton: number; shelfValue: number; shelfUnit: string; schedule: string; displayGroup: string }[] }>> {
   try {
     await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer"]);
-    const listed = await schemaAdmin().schema("fnb").from("items").select("id,short_code,name_th,item_category,count_uom,recipe_uom,base_uom_label,recipe_per_count_uom,default_purchase_uom,shelf_life_value,shelf_life_unit,backroom_count_schedule,display_sub_group,brand_scope,is_active").eq("brand_scope", brand).eq("is_active", true).order("short_code", { ascending: true }).limit(800);
+    const listed = await schemaAdmin().schema("fnb").from("items").select("id,short_code,name_th,item_category,count_uom,recipe_uom,base_uom_label,recipe_per_count_uom,default_purchase_uom,recipe_per_purchase_uom,has_carton_uom,packs_per_carton,shelf_life_value,shelf_life_unit,backroom_count_schedule,display_sub_group,brand_scope,is_active").eq("brand_scope", brand).eq("is_active", true).order("short_code", { ascending: true }).limit(800);
     if (listed.error) return fail({ items: [] }, listed.error, "อ่านวัตถุดิบไม่สำเร็จ");
     return result({
-      items: asRows(listed.data).map((row) => ({
-        id: text(row.id),
-        code: text(row.short_code),
-        name: text(row.name_th),
-        category: text(row.item_category),
-        countUom: text(row.count_uom) || "ชิ้น",
-        recipeUom: text(row.recipe_uom) || "g",
-        baseUom: text(row.base_uom_label) || (text(row.recipe_uom) === "g" ? "g" : text(row.recipe_uom) === "ml" ? "ml" : "ชิ้น"),
-        recipePer: num(row.recipe_per_count_uom) || 1,
-        purchaseUom: text(row.default_purchase_uom) || text(row.count_uom) || "ชิ้น",
-        shelfValue: num(row.shelf_life_value),
-        shelfUnit: text(row.shelf_life_unit) || "MONTHS",
-        schedule: text(row.backroom_count_schedule) || "WEEKLY_2X",
-        displayGroup: text(row.display_sub_group),
-      })),
+      items: asRows(listed.data).map((row) => {
+        const storedPacks = num(row.packs_per_carton);
+        const perCount = num(row.recipe_per_count_uom);
+        const perPurchase = num(row.recipe_per_purchase_uom);
+        const purchaseRatio = perCount > 0 ? perPurchase / perCount : 0;
+        const packsPerCarton = row.has_carton_uom === true && storedPacks >= 2
+          ? storedPacks
+          : purchaseRatio >= 2
+            ? Math.round(purchaseRatio * 100) / 100
+            : 0;
+        return {
+          id: text(row.id),
+          code: text(row.short_code),
+          name: text(row.name_th),
+          category: text(row.item_category),
+          countUom: text(row.count_uom) || "ชิ้น",
+          recipeUom: text(row.recipe_uom) || "g",
+          baseUom: text(row.base_uom_label) || (text(row.recipe_uom) === "g" ? "g" : text(row.recipe_uom) === "ml" ? "ml" : "ชิ้น"),
+          recipePer: perCount || 1,
+          purchaseUom: text(row.default_purchase_uom) || text(row.count_uom) || "ชิ้น",
+          packsPerCarton,
+          shelfValue: num(row.shelf_life_value),
+          shelfUnit: text(row.shelf_life_unit) || "MONTHS",
+          schedule: text(row.backroom_count_schedule) || "WEEKLY_2X",
+          displayGroup: text(row.display_sub_group),
+        };
+      }),
     });
   } catch (error) {
     return caught({ items: [] }, error, "อ่านวัตถุดิบไม่สำเร็จ");
@@ -178,8 +208,8 @@ export async function submitStoreItemProposalAction(input: {
       const clash = await db.from("items").select("id").eq("short_code", shortCode).eq("brand_scope", input.brand).limit(1);
       if (asRows(clash.data).length > 0) return result({ ok: false, itemCode: shortCode }, `รหัส ${shortCode} มีอยู่แล้ว`);
       const category = input.category || "RAW_MATERIAL";
-      const countUom = input.countUom || "ชิ้น";
-      const purchaseUom = input.purchaseUom || countUom;
+      const countUom = (input.countUom || "ชิ้น").slice(0, 20);
+      const purchaseUom = (input.purchaseUom || countUom).slice(0, 20);
       const recipePer = Number(input.recipePer) || 1;
       const samePack = purchaseUom === countUom;
       const packs = samePack ? 0 : Number(input.packsPerCarton) || 0;
@@ -188,6 +218,7 @@ export async function submitStoreItemProposalAction(input: {
       const hasShelf = shelf > 0;
       const shelfUnit = input.shelfUnit || "MONTHS";
       const durable = category === "EQUIPMENT_CAPEX" || category === "CLEANING_SUPPLY" || category === "MERCHANDISE";
+      const optionalExpiry = durable || category === "PACKAGING";
       const itemId = crypto.randomUUID();
       const created = await db.from("items").insert({
         id: itemId,
@@ -202,9 +233,7 @@ export async function submitStoreItemProposalAction(input: {
         recipe_per_count_uom: recipePer,
         default_purchase_uom: purchaseUom,
         recipe_per_purchase_uom: perPurchase,
-        has_carton_uom: packs >= 2,
-        packs_per_carton: packs >= 2 ? packs : null,
-        carton_uom_label: samePack ? null : purchaseUom,
+        ...buildCartonFields(recipePer, perPurchase, purchaseUom),
         reference_purchase_price: 0,
         default_vat_mode: "EX_VAT",
         is_active: true,
@@ -217,7 +246,7 @@ export async function submitStoreItemProposalAction(input: {
         image_urls: input.photoUrl ? [input.photoUrl] : [],
         image_url: input.photoUrl || null,
         image_storage_path: input.photoUrl ? (fnbOperationsStoragePath(input.photoUrl) || null) : null,
-        requires_expiry_tracking: durable ? hasShelf : true,
+        requires_expiry_tracking: optionalExpiry ? hasShelf : true,
         backroom_count_schedule: input.schedule || (durable && !hasShelf ? "MONTHLY_ONLY" : "WEEKLY_2X"),
       });
       if (created.error) return fail({ ok: false, itemCode: shortCode }, created.error, "เปิดใช้วัตถุดิบชั่วคราวไม่สำเร็จ");
@@ -254,14 +283,21 @@ export async function submitStoreItemProposalAction(input: {
       const hasShelf = shelf > 0;
       const shelfUnit = input.shelfUnit || before.shelf_life_unit;
       const ledgerRecipe = input.recipeUom === "g" || input.recipeUom === "ml" ? input.recipeUom : "pcs";
+      const nextCountUom = (input.countUom || before.count_uom).slice(0, 20);
+      const nextRecipePer = Number(input.recipePer) || before.recipe_per_count_uom;
+      const nextPurchaseUom = (input.purchaseUom || before.default_purchase_uom).slice(0, 20);
+      const nextPerPurchase = nextPurchaseUom === nextCountUom
+        ? nextRecipePer
+        : Number(input.recipePerPurchase) || (Number(input.packsPerCarton) >= 2 ? nextRecipePer * Number(input.packsPerCarton) : before.recipe_per_purchase_uom);
       const patch: Record<string, unknown> = {
         name_th: name,
         recipe_uom: ledgerRecipe,
         base_uom_label: ledgerRecipe === "g" ? "g" : ledgerRecipe === "ml" ? "ml" : (text(input.baseUomLabel).trim() || "ชิ้น"),
-        count_uom: input.countUom || before.count_uom,
-        recipe_per_count_uom: Number(input.recipePer) || before.recipe_per_count_uom,
-        default_purchase_uom: input.purchaseUom || before.default_purchase_uom,
-        recipe_per_purchase_uom: Number(input.recipePerPurchase) || (Number(input.recipePer) || before.recipe_per_count_uom),
+        count_uom: nextCountUom,
+        recipe_per_count_uom: nextRecipePer,
+        default_purchase_uom: nextPurchaseUom,
+        recipe_per_purchase_uom: nextPerPurchase,
+        ...buildCartonFields(nextRecipePer, nextPerPurchase, nextPurchaseUom),
         shelf_life_value: hasShelf ? shelf : null,
         shelf_life_unit: shelfUnit,
         shelf_life_months: hasShelf && shelfUnit === "MONTHS" ? shelf : null,
