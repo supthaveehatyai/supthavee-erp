@@ -720,7 +720,10 @@ export async function packagingPresetAction(branchCode: string, size: string, te
     const byCode = new Map(asRows(items.data).filter((row) => text(row.item_category) === "PACKAGING" || isPackCode(text(row.short_code))).map((row) => [text(row.short_code), row]));
     return result(codes.map((code) => {
       const prefix = code.split("-")[0] || code;
-      const item = byCode.get(code) || [...byCode.values()].find((row) => text(row.short_code).startsWith(`${prefix}-`));
+      const rows = [...byCode.values()];
+      const item = byCode.get(code) || (prefix === "SLEEVE"
+        ? rows.find((row) => text(row.short_code) === "SLEEVE-R") || rows.find((row) => text(row.short_code).startsWith("SLEEVE-") && !text(row.short_code).includes("ICECREAM"))
+        : rows.find((row) => text(row.short_code).startsWith(`${prefix}-`) && !text(row.short_code).includes("ICECREAM")));
       return {
         componentType: "RAW_ITEM" as const,
         itemId: text(item?.id),

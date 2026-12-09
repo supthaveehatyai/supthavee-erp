@@ -542,8 +542,34 @@ export async function quickCreateMenuFromSlipLineAction(input: { brand: string; 
       return blob.includes(input.posCategoryName) || input.posCategoryName.includes(text(row.display_name_th));
     });
     const size = input.cupSize === "L" || input.cupSize === "16A" || input.cupSize === "SINGLE" || input.cupSize === "R" ? input.cupSize : (pieceCategory(input.posCategoryName, false) ? "SINGLE" : "R");
-    const temp = size === "16A" ? "HOT" : (/สมูทตี้|ปั่น|สโนว์บอล/.test(name) ? "FRAPPE" : size === "SINGLE" ? "READY" : "ICE");
+    const temp = size === "16A" || /ร้อน|สูตรนมพรีเมียม/.test(name) ? "HOT" : (/สมูทตี้|ปั่น|สโนว์บอล/.test(name) ? "FRAPPE" : size === "SINGLE" ? "READY" : "ICE");
     const price = input.qtySold > 0 ? Math.round((input.salesAmount / input.qtySold) * 100) / 100 : 0;
+    const paused = await db.from("menus").select("id,menu_code,menu_name_th,pos_menu_name,cup_size").eq("brand_code", input.brand).eq("cup_size", size).eq("is_active", false).limit(400);
+    const folded = foldName(name, false);
+    const foldedLoose = foldName(name, true);
+    const seasonal = asRows(paused.data).find((row) => [text(row.menu_name_th), text(row.pos_menu_name)].filter(Boolean).some((item) => foldName(item, false) === folded || foldName(item, true) === foldedLoose));
+    if (seasonal) {
+      const reopened = await db.from("menus").update({
+        is_active: true,
+        is_provisional_hidden: false,
+        archive_reason: null,
+        archived_at: null,
+      }).eq("id", text(seasonal.id));
+      if (reopened.error) return result(blank, reopened.error.message || "เปิดเมนูตามฤดูกาลไม่สำเร็จ");
+      const menuId = text(seasonal.id);
+      const menuCode = text(seasonal.menu_code);
+      const menuName = text(seasonal.menu_name_th) || name;
+      await rememberPosSlipAliasAction({
+        brand: input.brand,
+        branchCode: input.branchCode,
+        slipRawText: name,
+        cupSize: size,
+        posCatCode: text(category?.pos_cat_code),
+        menuId,
+        unitPrice: price,
+      });
+      return result({ menuId, menuCode, menuName });
+    }
     const slug = foldName(name, true).replace(/[^a-z0-9]/g, "").slice(0, 10).toUpperCase() || "SLIP";
     const menuCode = `${input.brand === "CHATORN" ? "CT" : "LC"}-${slug}-${size}-${Date.now().toString().slice(-4)}`.slice(0, 40);
     const menuId = crypto.randomUUID();

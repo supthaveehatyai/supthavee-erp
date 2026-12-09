@@ -1,14 +1,15 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
-import { archivePrepBaseAction, copyBrandStarterAction, copyMenuToChatornAction, getBomUsageForecastAction, restorePrepBaseAction, saveMenuAction, saveMenuBomAction, savePrepBaseAction, updateMenuChannelPricesAction } from "@/lib/actions/fnb-menus";
+import { archivePrepBaseAction, copyBrandStarterAction, copyMenuToChatornAction, deleteFnbMenuPermanentlyAction, getBomUsageForecastAction, restorePrepBaseAction, saveMenuAction, saveMenuBomAction, savePrepBaseAction, setFnbMenuActiveStatusAction, updateMenuChannelPricesAction, updateMenuCoreAttributesAction } from "@/lib/actions/fnb-menus";
 import { setPrepBaseAvailabilityAction } from "@/lib/actions/fnb-shortage";
 import { PosAliasPanel } from "@/components/fnb/pos-shift-desk";
 import { MenuProposalBanner, StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { listPendingMenuProposalsAction } from "@/lib/actions/fnb-menu-proposals";
+import { listPendingMenuProposalsAction, packagingPresetAction } from "@/lib/actions/fnb-menu-proposals";
 import { listPosAliasDeskAction } from "@/lib/actions/fnb-pos-shift";
 import { bomItemBucket, utilityDisplay } from "@/lib/fnb/bom-picker";
 import { FNB_SCOOP_HINTS, type FnbBomCatalogItem, type FnbBomVarianceRow, type FnbBranchOption, type FnbMenuBomLineRow, type FnbMenuRow, type FnbPosCategoryOption, type FnbPrepBaseCost, type FnbPrepBaseRow } from "@/types/fnb";
@@ -194,16 +195,17 @@ function MenuDirectory(props: {
       setRequested(new Set((loaded.data.proposals || []).map((row) => row.menuId).filter(Boolean)));
     });
   }, [props.brand, props.branchCode, proposal]);
-  const visible = props.menus.filter((menu) => menu.brand_code === props.brand && menu.is_active);
-  const pendingCount = visible.filter((menu) => menu.is_bom_pending).length;
+  const activeMenus = props.menus.filter((menu) => menu.brand_code === props.brand && menu.is_active);
+  const inactiveMenus = props.menus.filter((menu) => menu.brand_code === props.brand && !menu.is_active);
+  const pendingCount = activeMenus.filter((menu) => menu.is_bom_pending).length;
   const visibleBases = props.bases.filter((base) => base.brand_code === props.brand && base.is_active).sort((left, right) => left.base_code.localeCompare(right.base_code, "en"));
   const archivedBases = props.bases.filter((base) => base.brand_code === props.brand && !base.is_active);
   const categories = [...props.posCategories].sort((left, right) => left.sortOrder - right.sortOrder || left.label.localeCompare(right.label, "th"));
   const needle = query.trim().toLowerCase();
-  const filtered = visible.filter((menu) => {
+  const filtered = (cat === "PAUSED" ? inactiveMenus : activeMenus).filter((menu) => {
     if (cat === "PENDING" && !menu.is_bom_pending) return false;
-    if (cat !== "ALL" && cat !== "PENDING" && menu.pos_cat_code !== cat) return false;
-    return !needle || `${menu.menu_code} ${menu.menu_name_th}`.toLowerCase().includes(needle);
+    if (cat !== "ALL" && cat !== "PENDING" && cat !== "PAUSED" && menu.pos_cat_code !== cat) return false;
+    return !needle || `${menu.menu_code} ${menu.menu_name_th} ${menu.archive_reason || ""}`.toLowerCase().includes(needle);
   });
   const groups = useMemo(() => {
     const map = new Map<string, { key: string; label: string; sort: number; rows: FnbMenuRow[] }>();
@@ -215,8 +217,9 @@ function MenuDirectory(props: {
     }
     return [...map.values()].sort((left, right) => left.sort - right.sort || left.label.localeCompare(right.label, "th"));
   }, [filtered]);
-  const selected = visible.find((menu) => menu.id === selectedId) || null;
-  const siblings = selected ? visible.filter((menu) => menu.menu_name_th === selected.menu_name_th && (menu.pos_cat_code || "") === (selected.pos_cat_code || "")).sort((left, right) => cupRank(left.cup_size) - cupRank(right.cup_size) || left.temperature.localeCompare(right.temperature, "en")) : [];
+  const brandMenus = [...activeMenus, ...inactiveMenus];
+  const selected = brandMenus.find((menu) => menu.id === selectedId) || null;
+  const siblings = selected ? brandMenus.filter((menu) => menu.menu_name_th === selected.menu_name_th && (menu.pos_cat_code || "") === (selected.pos_cat_code || "")).sort((left, right) => cupRank(left.cup_size) - cupRank(right.cup_size) || left.temperature.localeCompare(right.temperature, "en")) : [];
   function toggleFold() {
     if (folded) { setCollapsed(new Set()); setFolded(false); return; }
     setCollapsed(new Set(groups.map((group) => group.key)));
@@ -238,12 +241,13 @@ function MenuDirectory(props: {
           {query ? <button type="button" className="absolute top-1/2 right-3 -translate-y-1/2 text-sm text-slate-500" onClick={() => setQuery("")}>[×]</button> : null}
         </div>
         <div className="flex gap-2 overflow-x-auto pb-1">
-          <button type="button" className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${cat === "ALL" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setCat("ALL")}>ทั้งหมด ({visible.length})</button>
+          <button type="button" className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${cat === "ALL" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setCat("ALL")}>ทั้งหมด ({activeMenus.length})</button>
           <button type="button" className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${cat === "PENDING" ? "bg-amber-500 text-white" : pendingCount > 0 ? "bg-amber-100 text-amber-950 ring-1 ring-amber-300" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setCat("PENDING")}>🆕 รอผูกสูตร ({pendingCount})</button>
           {categories.map((item) => {
-            const count = visible.filter((menu) => menu.pos_cat_code === item.code).length;
+            const count = activeMenus.filter((menu) => menu.pos_cat_code === item.code).length;
             return <button key={item.code} type="button" className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${cat === item.code ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setCat(item.code)}>{item.label} ({count})</button>;
           })}
+          <button type="button" className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${cat === "PAUSED" ? "bg-amber-700 text-white" : "bg-amber-50 text-amber-950 ring-1 ring-amber-200"}`} onClick={() => setCat("PAUSED")}>⏸️ พักขาย / ตามฤดูกาล ({inactiveMenus.length})</button>
           <button type="button" className="shrink-0 rounded-full bg-slate-100 px-3 py-1.5 text-sm" onClick={toggleFold}>{folded ? "ขยายทุกหมวด" : "ยุบทุกหมวด"}</button>
         </div>
       </div>
@@ -269,6 +273,7 @@ function MenuDirectory(props: {
                       <span className="font-mono text-xs text-slate-400">{menu.menu_code}</span>
                       <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${badge.className}`}>{badge.label}</span>
                       {menu.is_bom_pending ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">🆕 รอผูกสูตร</span> : null}
+                      {!menu.is_active ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">⏸️ พักขาย: {menu.archive_reason || "เมนูตามฤดูกาล"}</span> : null}
                       {requested.has(menu.id) ? <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs text-sky-900">⏳ รอตรวจสูตร</span> : null}
                     </span>
                   </span>
@@ -279,7 +284,7 @@ function MenuDirectory(props: {
                     <span className={`block text-sm ${expanded ? "font-semibold text-slate-900" : menu.is_bom_pending ? "text-orange-700" : "text-slate-500"}`}>{cue}</span>
                   </span>
                 </button>
-                {expanded && selected ? <MobileRecipeCard menu={selected} siblings={siblings} lines={props.lines} catalog={props.catalog} bases={props.bases} categories={categories} brand={props.brand} isSuperAdmin={props.isSuperAdmin} showCost={props.showCost} requested={requested.has(selected.id)} bomOpen={bomOpen} setBomOpen={setBomOpen} channelPrices={channelPrices} setChannelPrices={setChannelPrices} pending={pending} start={start} onPick={setSelectedId} onPropose={setProposal} onCopied={setMessage} onCollapse={() => setSelectedId(null)} /> : null}
+                {expanded && selected ? <MobileRecipeCard menu={selected} siblings={siblings} lines={props.lines} catalog={props.catalog} bases={props.bases} categories={categories} brand={props.brand} branchCode={props.branchCode} isSuperAdmin={props.isSuperAdmin} showCost={props.showCost} requested={requested.has(selected.id)} bomOpen={bomOpen} setBomOpen={setBomOpen} channelPrices={channelPrices} setChannelPrices={setChannelPrices} pending={pending} start={start} onPick={setSelectedId} onPropose={setProposal} onCopied={setMessage} onCollapse={() => setSelectedId(null)} /> : null}
               </div>
             );
           })}
@@ -387,6 +392,93 @@ function MenuDirectory(props: {
   );
 }
 
+function MenuAdminTools(props: { menu: FnbMenuRow; categories: FnbPosCategoryOption[]; pending: boolean; start: (callback: () => Promise<void>) => void; onRemoved: () => void }) {
+  const router = useRouter();
+  const menu = props.menu;
+  const [name, setName] = useState(menu.menu_name_th);
+  const [temp, setTemp] = useState<"ICE" | "HOT" | "FRAPPE" | "READY">(menu.temperature === "HOT" || menu.temperature === "FRAPPE" || menu.temperature === "READY" ? menu.temperature : "ICE");
+  const [size, setSize] = useState<"R" | "L" | "16A" | "SINGLE">(menu.cup_size === "L" || menu.cup_size === "16A" || menu.cup_size === "SINGLE" ? menu.cup_size : "R");
+  const [posCat, setPosCat] = useState(menu.pos_cat_code || "");
+  const [pauseOpen, setPauseOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [pauseKind, setPauseKind] = useState<"season" | "stop">("season");
+  const brandCategories = props.categories.filter((item) => item.brandCode === menu.brand_code || !item.brandCode);
+  return (
+    <div className="space-y-2">
+      <details className="rounded-xl border bg-slate-50 p-3">
+        <summary className="cursor-pointer text-sm font-semibold">⚙️ แก้ไขตั้งต้นเมนู (อุณหภูมิ · ขนาดแก้ว · หมวด · ชื่อ)</summary>
+        <div className="mt-2 grid gap-2">
+          <input className={field} value={name} onChange={(event) => setName(event.target.value)} />
+          <div className="grid grid-cols-2 gap-2">
+            <select className={field} value={temp} onChange={(event) => setTemp(event.target.value as "ICE" | "HOT" | "FRAPPE" | "READY")}>
+              <option value="HOT">ร้อน (HOT)</option>
+              <option value="ICE">เย็น (ICE)</option>
+              <option value="FRAPPE">ปั่น (FRAPPE)</option>
+              <option value="READY">พร้อมเสิร์ฟ (READY)</option>
+            </select>
+            <select className={field} value={size} onChange={(event) => setSize(event.target.value as "R" | "L" | "16A" | "SINGLE")}>
+              <option value="R">R</option>
+              <option value="L">L</option>
+              <option value="16A">16A</option>
+              <option value="SINGLE">SINGLE</option>
+            </select>
+          </div>
+          <select className={field} value={posCat} onChange={(event) => setPosCat(event.target.value)}>
+            <option value="">หมวดเดิม</option>
+            {brandCategories.map((item) => <option key={item.code} value={item.code}>{item.label}</option>)}
+          </select>
+          <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" disabled={props.pending} onClick={() => props.start(async () => {
+            const saved = await updateMenuCoreAttributesAction({ menuId: menu.id, menuNameTh: name, temperature: temp, cupSize: size, posCatCode: posCat || undefined });
+            if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกคุณสมบัติเมนูไม่สำเร็จ"); return; }
+            toast.success("บันทึกคุณสมบัติเมนูแล้ว");
+            router.refresh();
+          })}>บันทึกคุณสมบัติเมนู</button>
+        </div>
+      </details>
+      {menu.is_active ? (
+        <div className="space-y-2 rounded-xl border p-3">
+          <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => setPauseOpen((open) => !open)}>⏸️ พักขาย / เมนูตามฤดูกาล</button>
+          {pauseOpen ? (
+            <div className="grid gap-2">
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={`rounded-full px-3 py-1 text-xs ${pauseKind === "season" ? "bg-amber-700 text-white" : "bg-amber-50 text-amber-950"}`} onClick={() => setPauseKind("season")}>🍂 พักขายจบฤดูกาล (Seasonal)</button>
+                <button type="button" className={`rounded-full px-3 py-1 text-xs ${pauseKind === "stop" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setPauseKind("stop")}>🚫 ยกเลิกจำหน่ายถาวร</button>
+              </div>
+              <input className={field} value={note} placeholder="หมายเหตุสั้นๆ" onChange={(event) => setNote(event.target.value)} />
+              <button type="button" className="rounded-md bg-amber-700 px-3 py-2 text-sm text-white" disabled={props.pending} onClick={() => props.start(async () => {
+                const reason = note.trim() || (pauseKind === "stop" ? "ยกเลิกจำหน่ายถาวร" : "พักการขายตามฤดูกาล (Seasonal)");
+                const saved = await setFnbMenuActiveStatusAction({ menuId: menu.id, isActive: false, reason });
+                if (saved.error || !saved.data.ok) { toast.error(saved.error || "พักขายไม่สำเร็จ"); return; }
+                toast.success("พักขายเมนูแล้ว");
+                router.refresh();
+              })}>ยืนยันพักขาย</button>
+            </div>
+          ) : null}
+          <button type="button" className="rounded-md border border-red-200 px-3 py-2 text-sm text-red-800" disabled={props.pending} onClick={() => props.start(async () => {
+            if (!window.confirm("ลบถาวรได้เฉพาะเมนูที่ไม่มีประวัติยอดขาย ยืนยันหรือไม่")) return;
+            const saved = await deleteFnbMenuPermanentlyAction({ menuId: menu.id });
+            if (saved.data.blockedReason) { toast.error(saved.data.blockedReason); return; }
+            if (saved.error || !saved.data.ok) { toast.error(saved.error || "ลบเมนูไม่สำเร็จ"); return; }
+            toast.success("ลบเมนูถาวรแล้ว");
+            props.onRemoved();
+            router.refresh();
+          })}>🗑️ ลบถาวร (เฉพาะเมนูสร้างผิดไร้ยอดขาย)</button>
+        </div>
+      ) : (
+        <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+          <p className="font-semibold">⏸️ พักขาย: {menu.archive_reason || "เมนูตามฤดูกาล"}</p>
+          <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm font-semibold text-white" disabled={props.pending} onClick={() => props.start(async () => {
+            const saved = await setFnbMenuActiveStatusAction({ menuId: menu.id, isActive: true });
+            if (saved.error || !saved.data.ok) { toast.error(saved.error || "เปิดขายไม่สำเร็จ"); return; }
+            toast.success("เปิดกลับมาขายแล้ว");
+            router.refresh();
+          })}>▶️ เปิดกลับมาขายใหม่ (สูตร BOM เดิมพร้อมใช้ทันที)</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function MobileRecipeCard(props: {
   menu: FnbMenuRow;
   siblings: FnbMenuRow[];
@@ -395,6 +487,7 @@ function MobileRecipeCard(props: {
   bases: FnbPrepBaseRow[];
   categories: FnbPosCategoryOption[];
   brand: "LUCKY_CUP" | "CHATORN";
+  branchCode: string;
   isSuperAdmin: boolean;
   showCost: boolean;
   requested: boolean;
@@ -465,11 +558,12 @@ function MobileRecipeCard(props: {
           <RecipeBox title="🥤 บรรจุภัณฑ์" rows={buckets.pack} catalog={props.catalog} bases={props.bases} brand={props.brand} admin={false} />
         </div>
       )}
-      {props.isSuperAdmin && props.bomOpen ? <BomEditor key={menu.id} menuId={menu.id} lines={recipe} catalog={props.catalog.filter((item) => item.brand_scope === menu.brand_code)} bases={props.bases.filter((base) => base.brand_code === props.brand && base.is_active)} pending={props.pending} onSave={(next) => props.start(async () => {
+      {props.isSuperAdmin && props.bomOpen ? <BomEditor key={menu.id} menuId={menu.id} branchCode={props.branchCode} cupSize={menu.cup_size} temperature={menu.temperature} lines={recipe} catalog={props.catalog.filter((item) => item.brand_scope === menu.brand_code)} bases={props.bases.filter((base) => base.brand_code === props.brand && base.is_active)} pending={props.pending} onSave={(next) => props.start(async () => {
         const saved = await saveMenuBomAction({ menu_id: menu.id, lines: next });
         if (saved.error) toast.error(saved.error);
         else { toast.success("บันทึกสูตรแล้ว"); props.setBomOpen(false); }
       })} /> : null}
+      {props.isSuperAdmin ? <MenuAdminTools key={menu.id} menu={menu} categories={props.categories} pending={props.pending} start={props.start} onRemoved={props.onCollapse} /> : null}
       <div className="flex flex-wrap gap-2 pb-2">
         {props.isSuperAdmin ? (
           <>
@@ -583,11 +677,12 @@ function MenuDrawer(props: {
             <RecipeBox title="🥤 บรรจุภัณฑ์ (แก้ว · ฝา · หลอด · ถุง)" rows={buckets.pack} catalog={props.catalog} bases={props.bases} brand={props.brand} admin={false} />
           </div>
         )}
-        {props.isSuperAdmin && props.bomOpen ? <BomEditor key={menu.id} menuId={menu.id} lines={recipe} catalog={props.catalog.filter((item) => item.brand_scope === menu.brand_code)} bases={props.bases.filter((base) => base.brand_code === props.brand && base.is_active)} pending={props.pending} onSave={(next) => props.start(async () => {
+        {props.isSuperAdmin && props.bomOpen ? <BomEditor key={menu.id} menuId={menu.id} branchCode={props.branchCode} cupSize={menu.cup_size} temperature={menu.temperature} lines={recipe} catalog={props.catalog.filter((item) => item.brand_scope === menu.brand_code)} bases={props.bases.filter((base) => base.brand_code === props.brand && base.is_active)} pending={props.pending} onSave={(next) => props.start(async () => {
           const saved = await saveMenuBomAction({ menu_id: menu.id, lines: next });
           if (saved.error) toast.error(saved.error);
           else { toast.success("บันทึกสูตรแล้ว"); props.setBomOpen(false); }
         })} /> : null}
+        {props.isSuperAdmin ? <MenuAdminTools key={menu.id} menu={menu} categories={props.categories} pending={props.pending} start={props.start} onRemoved={() => props.onPick("")} /> : null}
       </div>
       <div className="mt-auto flex flex-wrap gap-2 border-t px-6 py-4">
         {props.isSuperAdmin ? (
@@ -625,6 +720,9 @@ function RecipeBox(props: { title: string; rows: FnbMenuBomLineRow[]; catalog: F
 
 function BomEditor(props: {
   menuId: string;
+  branchCode: string;
+  cupSize: string;
+  temperature: string;
   lines: FnbMenuBomLineRow[];
   catalog: FnbBomCatalogItem[];
   bases: FnbPrepBaseRow[];
@@ -709,7 +807,12 @@ function BomEditor(props: {
         ) : null)}
       </section>
       <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold">🥤 บรรจุภัณฑ์ (แก้ว · ฝา · หลอด · ช้อน · ถุง)</p><button type="button" className="rounded-md border px-2 py-1 text-sm" onClick={() => setRows((current) => [...current, { ...blank, usage_uom: "pcs", is_packaging: true }])}>+ เพิ่มบรรจุภัณฑ์</button></div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><p className="font-semibold">🥤 บรรจุภัณฑ์ (แก้ว · ฝา · หลอด · ช้อน · ถุง)</p><div className="flex flex-wrap gap-2"><button type="button" className="rounded-md border bg-emerald-50 px-2 py-1 text-sm" onClick={() => {
+          void packagingPresetAction(props.branchCode, props.cupSize, props.temperature).then((preset) => {
+            if (preset.error) { toast.error(preset.error); return; }
+            setRows((current) => [...current.filter((row) => kindOf(row) !== "pack"), ...preset.data.map((line) => ({ component_type: "RAW_ITEM", item_id: line.itemId || "", prep_base_code: "", usage_qty: String(line.usageQty || 1), usage_uom: "pcs", line_tolerance_pct: "5", is_packaging: true, utility_code: "" }))]);
+          });
+        }}>🥤 เติมชุดแก้ว+ฝา+หลอดอัตโนมัติ</button><button type="button" className="rounded-md border px-2 py-1 text-sm" onClick={() => setRows((current) => [...current, { ...blank, usage_uom: "pcs", is_packaging: true }])}>+ เพิ่มบรรจุภัณฑ์</button></div></div>
         {rows.map((row, index) => kindOf(row) === "pack" ? (
           <div key={`${props.menuId}-pack-${index}`} className="grid grid-cols-[1fr_6rem_2.5rem] gap-2">
             <select className={field} value={row.item_id} onChange={(event) => patch(index, { item_id: event.target.value, usage_uom: "pcs", is_packaging: true, component_type: "RAW_ITEM" })}>

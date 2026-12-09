@@ -391,6 +391,8 @@ export type FnbMenuRow = {
   grab_price: number | null;
   menu_category: string;
   is_active: boolean;
+  archive_reason?: string;
+  archived_at?: string | null;
   is_bom_pending: boolean;
   is_auto_discovered: boolean;
   theoretical_cost_thb: number | null;

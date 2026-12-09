@@ -81,6 +81,8 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         grab_price: row.grab_price == null || row.grab_price === "" ? null : num(row.grab_price),
         menu_category: text(row.menu_category) || "ไม่ระบุหมวด",
         is_active: row.is_active !== false,
+        archive_reason: text(row.archive_reason),
+        archived_at: row.archived_at == null ? null : text(row.archived_at),
         is_bom_pending: row.is_bom_pending === true,
         is_auto_discovered: row.is_auto_discovered === true,
         pos_cat_code: text(row.pos_cat_code),
@@ -516,5 +518,116 @@ export async function getBomUsageForecastAction(input: {
     });
   } catch (error) {
     return caught(empty, error, "อ่านคาดการณ์สูตรไม่สำเร็จ");
+  }
+}
+
+export async function updateMenuCoreAttributesAction(input: { menuId: string; menuNameTh: string; temperature: "ICE" | "HOT" | "FRAPPE" | "READY"; cupSize: "R" | "L" | "16A" | "SINGLE"; posCatCode?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารแก้ไขคุณสมบัติเมนูได้");
+    const name = input.menuNameTh.trim();
+    if (name.length < 2) return result({ ok: false }, "กรอกชื่อเมนู");
+    const db = schemaAdmin().schema("fnb");
+    const current = await db.from("menus").select("id,brand_code").eq("id", input.menuId).maybeSingle();
+    if (current.error) return fail({ ok: false }, current.error, "อ่านเมนูไม่สำเร็จ");
+    if (!current.data) return result({ ok: false }, "ไม่พบเมนู");
+    const payload: Record<string, unknown> = {
+      menu_name_th: name,
+      temperature: input.temperature,
+      cup_size: input.cupSize,
+      updated_at: new Date().toISOString(),
+    };
+    if (input.posCatCode) {
+      const category = await db.from("pos_slip_categories").select("display_name_th").eq("brand_code", text((current.data as { brand_code?: string }).brand_code)).eq("pos_cat_code", input.posCatCode).limit(1);
+      payload.pos_cat_code = input.posCatCode;
+      const label = text(asRows(category.data)[0]?.display_name_th);
+      if (label) payload.menu_category = label;
+    }
+    const saved = await db.from("menus").update(payload).eq("id", input.menuId);
+    if (saved.error) return fail({ ok: false }, saved.error, "บันทึกคุณสมบัติเมนูไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกคุณสมบัติเมนูไม่สำเร็จ");
+  }
+}
+
+export async function setFnbMenuActiveStatusAction(input: { menuId: string; isActive: boolean; reason?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารพักหรือเปิดขายเมนูได้");
+    const db = schemaAdmin().schema("fnb");
+    const current = await db.from("menus").select("id,brand_code,menu_code,menu_name_th").eq("id", input.menuId).maybeSingle();
+    if (current.error) return fail({ ok: false }, current.error, "อ่านเมนูไม่สำเร็จ");
+    const menu = current.data as { brand_code?: string; menu_code?: string; menu_name_th?: string } | null;
+    if (!menu) return result({ ok: false }, "ไม่พบเมนู");
+    const reason = input.isActive ? null : (input.reason?.trim() || "พักการขายตามฤดูกาล (Seasonal)");
+    const saved = await db.from("menus").update({
+      is_active: input.isActive,
+      is_provisional_hidden: false,
+      archived_at: input.isActive ? null : new Date().toISOString(),
+      archived_by_name: input.isActive ? null : ctx.displayActorName,
+      archive_reason: reason,
+      updated_at: new Date().toISOString(),
+    }).eq("id", input.menuId);
+    if (saved.error) return fail({ ok: false }, saved.error, "ปรับสถานะเมนูไม่สำเร็จ");
+    await db.from("master_archive_logs").insert({
+      brand_code: text(menu.brand_code),
+      target_domain: "MENU",
+      target_code: text(menu.menu_code),
+      target_name: text(menu.menu_name_th),
+      action_type: input.isActive ? "REACTIVATED" : "SOFT_ARCHIVED",
+      reason: reason || "เปิดกลับมาขายใหม่",
+      referenced_count: 0,
+      acted_by: ctx.userId,
+      acted_by_name: ctx.displayActorName,
+    });
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "ปรับสถานะเมนูไม่สำเร็จ");
+  }
+}
+
+export async function deleteFnbMenuPermanentlyAction(input: { menuId: string }): Promise<FnbActionResult<{ ok: boolean; blockedReason?: string }>> {
+  const blocked = "ลบถาวรไม่ได้เนื่องจากเมนูนี้เคยมีประวัติยอดขายในระบบแล้ว — กรุณาใช้ปุ่ม 'พักขาย / เมนูตามฤดูกาล' แทน เพื่อรักษายอดขายและสูตรชงเดิม";
+  const blank = { ok: false, blockedReason: undefined as string | undefined };
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result(blank, "เฉพาะผู้บริหารลบเมนูถาวรได้");
+    const db = schemaAdmin().schema("fnb");
+    const current = await db.from("menus").select("id,brand_code,menu_code,menu_name_th").eq("id", input.menuId).maybeSingle();
+    if (current.error) return fail(blank, current.error, "อ่านเมนูไม่สำเร็จ");
+    const menu = current.data as { brand_code?: string; menu_code?: string; menu_name_th?: string } | null;
+    if (!menu) return result(blank, "ไม่พบเมนู");
+    const [shiftSales, dailyLines, remakes] = await Promise.all([
+      db.from("shift_menu_sales").select("id").eq("menu_id", input.menuId).limit(1),
+      db.from("daily_menu_sales_lines").select("id").eq("menu_id", input.menuId).limit(1),
+      db.from("shift_drink_remake_logs").select("id").eq("menu_id", input.menuId).limit(1),
+    ]);
+    if (shiftSales.error) return fail(blank, shiftSales.error, "ตรวจประวัติยอดขายไม่สำเร็จ");
+    if (dailyLines.error) return fail(blank, dailyLines.error, "ตรวจประวัติยอดขายไม่สำเร็จ");
+    if (remakes.error) return fail(blank, remakes.error, "ตรวจประวัติชงใหม่ไม่สำเร็จ");
+    if (asRows(shiftSales.data).length > 0 || asRows(dailyLines.data).length > 0 || asRows(remakes.data).length > 0) {
+      return result({ ok: false, blockedReason: blocked });
+    }
+    const proposals = await db.from("store_menu_proposals").delete().eq("target_menu_id", input.menuId);
+    if (proposals.error) return fail(blank, proposals.error, "ลบคำขอเมนูไม่สำเร็จ");
+    const lines = await db.from("menu_bom_lines").delete().eq("menu_id", input.menuId);
+    if (lines.error) return fail(blank, lines.error, "ลบสูตรเมนูไม่สำเร็จ");
+    const removed = await db.from("menus").delete().eq("id", input.menuId);
+    if (removed.error) return fail(blank, removed.error, "ลบเมนูไม่สำเร็จ");
+    await db.from("master_archive_logs").insert({
+      brand_code: text(menu.brand_code),
+      target_domain: "MENU",
+      target_code: text(menu.menu_code),
+      target_name: text(menu.menu_name_th),
+      action_type: "HARD_DELETED",
+      reason: "ลบถาวรเมนูที่ไม่มีประวัติยอดขาย",
+      referenced_count: 0,
+      acted_by: ctx.userId,
+      acted_by_name: ctx.displayActorName,
+    });
+    return result({ ok: true });
+  } catch (error) {
+    return caught(blank, error, "ลบเมนูไม่สำเร็จ");
   }
 }

@@ -36,7 +36,7 @@ export function sortCodeName<T extends { code: string; name: string }>(rows: T[]
 
 export function standardPackCodes(size: string, temp: string): string[] {
   if (size === "SINGLE") return [];
-  if (temp === "HOT" || size === "16A") return ["CUP-16A", "LID-PP", "SLEEVE-HOT"];
+  if (temp === "HOT" || size === "16A") return ["CUP-16A", "LID-PP", "SLEEVE-R"];
   if (temp === "FRAPPE") return [size === "L" ? "CUP-L" : "CUP-R", "LID-98D", "STR-L"];
   return [size === "L" ? "CUP-L" : "CUP-R", "LID-98F", "STR-S"];
 }
