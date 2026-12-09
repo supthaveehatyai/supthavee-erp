@@ -166,6 +166,15 @@ const FIELD_LABELS: Record<string, string> = {
   reason: "เหตุผล",
   request_type: "ประเภทคำขอ",
   target_date: "วันที่ต้องการ",
+  display_shelf_life_days: "อายุวางโชว์/เปิดใช้ (วัน)",
+  tare_weight_g: "น้ำหนักภาชนะเปล่า",
+  specific_gravity: "ความถ่วงจำเพาะ",
+  usage_tolerance_pct: "เกณฑ์คลาดเคลื่อน (%)",
+  reorder_point_count_qty: "จุดสั่งซื้อขั้นต่ำ",
+  temperature: "อุณหภูมิเสิร์ฟ",
+  pos_cat_code: "หมวดสลิป POS",
+  menu_category: "หมวดเมนู",
+  archive_reason: "สาเหตุการพักขาย/ระงับ",
 };
 
 const ENUMS: Record<string, string> = {
@@ -215,6 +224,11 @@ const ENUMS: Record<string, string> = {
   SEVEN_ELEVEN: "ฝาก 7-Eleven",
   BANK: "โอนเข้าบัญชี",
   CASH: "เงินสด",
+  ICE: "เย็น",
+  HOT: "ร้อน",
+  FRAPPE: "ปั่น",
+  READY: "พร้อมเสิร์ฟ",
+  PENDING_STORE_SETUP: "รอผูกสูตรหน้าร้าน",
 };
 
 const PHOTO_KEYS = ["photo_urls", "open_photo_urls", "slip_image_urls", "delivery_photo_urls", "dispatch_photo_url", "photo_url"];
@@ -326,7 +340,66 @@ function collapseLabels(diffs: FnbAuditDiff[]): FnbAuditDiff[] {
   return [...kept.values()];
 }
 
+function bomRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function hasBomContent(value: unknown): boolean {
+  const row = bomRecord(value);
+  if (!row) return false;
+  return Boolean(text(row.component_type) || text(row.utility_code) || text(row.item_id) || text(row.prep_base_code) || text(row.usage_qty));
+}
+
+function bomLineList(data: unknown): Record<string, unknown>[] {
+  const list = Array.isArray(data) ? data : data ? [data] : [];
+  return list.filter(hasBomContent).map((row) => row as Record<string, unknown>);
+}
+
+export function describeBomLineAudit(data: unknown, lookups: FnbAuditLookups): { categoryLabel: string; text: string } {
+  const row = bomRecord(data) || {};
+  const component = text(row.component_type).toUpperCase();
+  const utility = text(row.utility_code).toUpperCase();
+  const qty = text(row.usage_qty);
+  const uom = text(row.usage_uom);
+  if (component === "UTILITY" || utility) {
+    return { categoryLabel: "น้ำชง", text: utility === "HOT_WATER" ? `♨️ น้ำร้อน ${qty} ${uom}` : `💧 น้ำเปล่า (กรอง) ${qty} ${uom}` };
+  }
+  if (component === "PREP_BASE") {
+    const baseCode = text(row.prep_base_code);
+    return { categoryLabel: "น้ำเบส", text: `🫖 ${baseCode} ${lookups.prepBases[baseCode] || ""} ${qty} ${uom}`.replace(/\s+/g, " ").trim() };
+  }
+  const item = lookups.items[text(row.item_id)];
+  if (row.is_packaging === true) {
+    return { categoryLabel: "บรรจุภัณฑ์", text: item ? `📦 ${item.code} ${item.name} ${qty} ${uom}` : `📦 บรรจุภัณฑ์ ${qty} ${uom}` };
+  }
+  return { categoryLabel: "วัตถุดิบชง", text: item ? `${item.code} ${item.name} ${qty} ${uom}` : `วัตถุดิบ ${qty} ${uom}` };
+}
+
+function bomDiffs(oldData: unknown, newData: unknown, input: FnbAuditParseInput): FnbAuditDiff[] {
+  const beforeLines = bomLineList(oldData);
+  const afterLines = bomLineList(newData);
+  const count = Math.max(beforeLines.length, afterLines.length);
+  const insert = input.action === "INSERT";
+  const diffs: FnbAuditDiff[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const before = beforeLines[index];
+    const after = afterLines[index];
+    const info = describeBomLineAudit(after || before, input.lookups);
+    const beforeLine = before ? describeBomLineAudit(before, input.lookups).text : "";
+    const afterLine = after ? describeBomLineAudit(after, input.lookups).text : "";
+    diffs.push({
+      field: count > 1 ? `bom_line_${index + 1}` : "bom_line",
+      label: count > 1 ? `${index + 1}. ${info.categoryLabel}` : info.categoryLabel,
+      oldValue: beforeLine || "—",
+      newValue: afterLine || "—",
+      insertSummary: insert,
+    });
+  }
+  return diffs;
+}
+
 function rowsOf(oldData: unknown, newData: unknown, input: FnbAuditParseInput): FnbAuditDiff[] {
+  if (input.table === "menu_bom_lines") return bomDiffs(oldData, newData, input);
   const before = asRecord(oldData) || {};
   const after = asRecord(newData) || {};
   const payload = { ...before, ...after };

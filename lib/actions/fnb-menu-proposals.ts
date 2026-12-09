@@ -8,6 +8,22 @@ import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult } from "@/types/fnb";
 
+const LEGACY_PACK_CODES: Record<string, string> = { "STR-L": "STRAW-THICK", "STR-S": "STRAW-THIN", "SLV-HOT": "SLEEVE-R" };
+
+function itemIdForCode(catalog: Record<string, unknown>[], code: string): string {
+  const wanted = code.trim().toUpperCase();
+  if (!wanted) return "";
+  const probes = [wanted, LEGACY_PACK_CODES[wanted]].filter((value, index, list): value is string => Boolean(value) && list.indexOf(value) === index);
+  for (const probe of probes) {
+    const found = catalog.find((row) => {
+      const aliases = Array.isArray(row.alias_codes) ? row.alias_codes.map((alias) => text(alias).toUpperCase()) : [];
+      return text(row.short_code).toUpperCase() === probe || aliases.includes(probe);
+    });
+    if (found) return text(found.id);
+  }
+  return "";
+}
+
 type BomLine = {
   componentType: "RAW_ITEM" | "PREP_BASE" | "UTILITY";
   itemId: string;
@@ -528,18 +544,32 @@ async function applyApprovedMenu(db: ReturnType<ReturnType<typeof schemaAdmin>["
   const menuId = text(proposal.target_menu_id);
   if (!menuId) return "คำขอไม่มีเมนูเป้าหมาย";
   const lines = Array.isArray(proposal.proposed_bom_json) ? proposal.proposed_bom_json as BomLine[] : [];
+  const approvedAt = new Date().toISOString();
+  const menu = await db.from("menus").update({
+    retail_price: num(proposal.retail_price),
+    is_bom_pending: false,
+    bom_approval_status: "APPROVED",
+    approved_by_employee_id: approverEmployeeId || null,
+    approved_by_name: approverName,
+    updated_by_name: approverName,
+    approved_at: approvedAt,
+  }).eq("id", menuId);
+  if (menu.error) return menu.error.message || "อัปเดตเมนูไม่สำเร็จ";
   const cleared = await db.from("menu_bom_lines").delete().eq("menu_id", menuId);
   if (cleared.error) return cleared.error.message || "ล้างสูตรเดิมไม่สำเร็จ";
+  const brand = text(proposal.brand_code);
+  const catalog = asRows((await db.from("items").select("id,short_code,alias_codes").eq("brand_scope", brand).limit(2000)).data);
   for (const line of lines) {
     if (!(Number(line.usageQty) > 0)) continue;
     const pickedUtility = (line.itemId || "").startsWith("utility:") ? (line.itemId || "").slice(8) : "";
     const utilityCode = utilityIngredient(line.utilityCode || pickedUtility || line.shortCode)?.utilityCode || "";
     const utility = line.componentType === "UTILITY" || Boolean(utilityCode && line.componentType !== "PREP_BASE" && !line.itemId);
+    const rawItemId = !utility && line.componentType !== "PREP_BASE" && !text(line.itemId) && text(line.shortCode) ? itemIdForCode(catalog, line.shortCode) : text(line.itemId);
     const inserted = await db.from("menu_bom_lines").insert({
       menu_id: menuId,
-      brand_code: text(proposal.brand_code),
+      brand_code: brand,
       component_type: line.componentType === "PREP_BASE" ? "PREP_BASE" : utility ? "UTILITY" : "RAW_ITEM",
-      item_id: line.componentType === "PREP_BASE" || utility ? null : (line.itemId || null),
+      item_id: line.componentType === "PREP_BASE" || utility ? null : (rawItemId || null),
       prep_base_code: line.componentType === "PREP_BASE" ? (line.prepBaseCode || null) : null,
       utility_code: utility ? (utilityCode || "WATER") : null,
       usage_qty: Number(line.usageQty) || 0,
@@ -548,15 +578,6 @@ async function applyApprovedMenu(db: ReturnType<ReturnType<typeof schemaAdmin>["
     });
     if (inserted.error) return inserted.error.message || "บันทึกสูตรไม่สำเร็จ";
   }
-  const menu = await db.from("menus").update({
-    retail_price: num(proposal.retail_price),
-    is_bom_pending: false,
-    bom_approval_status: "APPROVED",
-    approved_by_employee_id: approverEmployeeId || null,
-    approved_by_name: approverName,
-    approved_at: new Date().toISOString(),
-  }).eq("id", menuId);
-  if (menu.error) return menu.error.message || "อัปเดตเมนูไม่สำเร็จ";
   return retroDeductMenu(menuId, approverName);
 }
 

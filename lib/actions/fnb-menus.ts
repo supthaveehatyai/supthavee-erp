@@ -274,11 +274,12 @@ export async function saveMenuAction(input: {
       ...(input.lineman_price !== undefined ? { lineman_price: input.lineman_price } : {}),
       ...(input.grab_price !== undefined ? { grab_price: input.grab_price } : {}),
       is_active: true,
+      updated_by_name: ctx.displayActorName,
     };
     const menuId = input.id || crypto.randomUUID();
     const saved = input.id
       ? await db.from("menus").update(payload).eq("id", input.id)
-      : await db.from("menus").insert({ id: menuId, ...payload });
+      : await db.from("menus").insert({ id: menuId, ...payload, created_by_name: ctx.displayActorName });
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกเมนูไม่สำเร็จ");
     if (input.id) {
       const cleared = await db.from("menu_bom_lines").delete().eq("menu_id", input.id);
@@ -442,6 +443,8 @@ export async function saveMenuBomAction(input: {
     const menu = await db.from("menus").select("id,brand_code").eq("id", input.menu_id).maybeSingle();
     if (menu.error || !menu.data) return fail({ ok: false }, menu.error, "ไม่พบเมนู");
     const brand = text((menu.data as { brand_code?: string }).brand_code);
+    const named = await db.from("menus").update({ updated_by_name: ctx.displayActorName }).eq("id", input.menu_id);
+    if (named.error) return fail({ ok: false }, named.error, "บันทึกผู้แก้สูตรไม่สำเร็จ");
     const cleared = await db.from("menu_bom_lines").delete().eq("menu_id", input.menu_id);
     if (cleared.error) return fail({ ok: false }, cleared.error, "ล้างสูตรเดิมไม่สำเร็จ");
     let order = 1;
@@ -465,7 +468,7 @@ export async function saveMenuBomAction(input: {
       order += 1;
       if (inserted.error) return fail({ ok: false }, inserted.error, "บันทึกสูตรไม่สำเร็จ");
     }
-    await db.from("menus").update({ is_bom_pending: false }).eq("id", input.menu_id);
+    await db.from("menus").update({ is_bom_pending: false, updated_by_name: ctx.displayActorName }).eq("id", input.menu_id);
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกสูตรไม่สำเร็จ");

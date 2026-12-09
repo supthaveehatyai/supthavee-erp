@@ -257,7 +257,7 @@ export async function saveFnbItemAction(input: {
   base_uom_label?: string;
 }): Promise<FnbActionResult<{ ok: boolean; image_urls?: string[]; image_preview_urls?: string[]; image_captions?: string[] }>> {
   try {
-    await requireFnbModuleAccess("master_items_bom");
+    const ctx = await requireFnbModuleAccess("master_items_bom");
     if (input.brand_scope !== "LUCKY_CUP" && input.brand_scope !== "CHATORN") return result({ ok: false }, "วัตถุดิบต้องสังกัด Lucky Cup หรือชาทรตะโหมด");
     const shortCode = input.short_code.trim().toUpperCase();
     if (!shortCode) return result({ ok: false }, "กรอกรหัสย่อตามคู่มือ");
@@ -314,6 +314,7 @@ export async function saveFnbItemAction(input: {
       image_url: cleanUrls[0] || null,
       image_storage_path: cleanUrls[0] ? (fnbOperationsStoragePath(cleanUrls[0]) || null) : null,
       updated_at: new Date().toISOString(),
+      updated_by_name: ctx.displayActorName,
       requires_expiry_tracking: Boolean(input.requires_expiry_tracking),
       alias_codes: aliases,
       track_front_display_daily: input.id ? Boolean(input.track_front_display_daily) : autoFront || Boolean(input.track_front_display_daily),
@@ -331,7 +332,7 @@ export async function saveFnbItemAction(input: {
     const table = schemaAdmin().schema("fnb").from("items");
     const saved = input.id
       ? await table.update(payload).eq("id", input.id)
-      : await table.insert({ ...payload, moving_avg_cost_per_recipe_unit: 0 });
+      : await table.insert({ ...payload, moving_avg_cost_per_recipe_unit: 0, created_by_name: ctx.displayActorName });
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกวัตถุดิบไม่สำเร็จ");
     const nextPaths = new Set(cleanUrls.map((url) => fnbOperationsStoragePath(url)).filter(Boolean));
     const removed = previousPaths.filter((path) => !nextPaths.has(path));
@@ -519,12 +520,13 @@ export async function inspectFnbItemLifecycleImpactAction(itemId: string): Promi
 
 export async function setFnbItemActiveStatusAction(input: { itemId: string; isActive: boolean; reason?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
-    await requireFnbModuleAccess("master_items_bom");
+    const ctx = await requireFnbModuleAccess("master_items_bom");
     const saved = await schemaAdmin().schema("fnb").from("items").update({
       is_active: input.isActive,
       archived_at: input.isActive ? null : new Date().toISOString(),
       archive_reason: input.isActive ? null : (input.reason?.trim() || "ระงับการใช้ชั่วคราว (ยังไม่มีจำหน่าย)"),
       updated_at: new Date().toISOString(),
+      updated_by_name: ctx.displayActorName,
     }).eq("id", input.itemId);
     if (saved.error) return fail({ ok: false }, saved.error, "เปลี่ยนสถานะวัตถุดิบไม่สำเร็จ");
     return result({ ok: true });

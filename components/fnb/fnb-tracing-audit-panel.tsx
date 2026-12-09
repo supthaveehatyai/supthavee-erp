@@ -131,7 +131,7 @@ export function FnbTracingAuditPanel({ brand, branches, scopeBranch = "" }: { br
                 <td className="px-2 py-2">{row.moduleLabel}<div className="text-xs text-slate-500">{row.tableLabel}</div></td>
                 <td className="px-2 py-2"><ActionBadge action={row.action} /></td>
                 <td className="px-2 py-2">{row.recordLabel}{row.recordSubLabel ? <div className="text-xs text-slate-500">{row.recordSubLabel}</div> : null}</td>
-                <td className="px-2 py-2">{row.diffs.length === 0 ? "—" : row.diffs.slice(0, 4).map((diff) => <DiffLine key={diff.field} diff={diff} />)}</td>
+                <td className="px-2 py-2">{row.diffs.length === 0 ? "—" : row.diffs.map((diff, index) => <DiffLine key={`${diff.field}-${index}`} diff={diff} />)}</td>
                 <td className="px-2 py-2"><button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={() => setOpen(row)}>[ 📋 ดูรายละเอียด ]</button></td>
               </tr>
             ))}
@@ -168,7 +168,7 @@ export function FnbTracingAuditPanel({ brand, branches, scopeBranch = "" }: { br
                   </thead>
                   <tbody>
                     {open.diffs.map((diff) => (
-                      <tr key={diff.field} className="border-t align-top">
+                      <tr key={`${diff.field}-${diff.label}`} className="border-t align-top">
                         <td className="px-2 py-2">{diff.label}</td>
                         {insertOnly ? <td className="px-2 py-2"><ValueText value={diff.newValue} /></td> : <><td className="px-2 py-2"><ValueText value={diff.oldValue || "—"} /></td><td className="px-2 py-2"><ValueText value={diff.newValue} /></td></>}
                       </tr>
