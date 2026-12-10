@@ -1,17 +1,14 @@
 "use client";
 
 import { useRef, useState, type ChangeEvent } from "react";
+import { toast } from "sonner";
+import { uploadFnbWebpPhoto } from "@/lib/fnb/webp-upload";
 
 export type FnbPhotoShot = { url: string; previewUrl: string };
 
 async function uploadSlip(file: File, branchCode: string): Promise<FnbPhotoShot> {
-  const body = new FormData();
-  body.set("file", file);
-  body.set("branchCode", branchCode);
-  const response = await fetch("/api/fnb/upload-photo", { method: "POST", body });
-  const data = await response.json() as { publicUrl?: string; previewUrl?: string; error?: string };
-  if (!response.ok || !data.publicUrl) throw new Error(data.error || "อัปโหลดรูปไม่สำเร็จ");
-  return { url: data.publicUrl, previewUrl: data.previewUrl || data.publicUrl };
+  const uploaded = await uploadFnbWebpPhoto(file, branchCode, { stage: "SHIFT_SLIP", enforceFreshness: false });
+  return { url: uploaded.publicUrl, previewUrl: uploaded.previewUrl || uploaded.publicUrl };
 }
 
 export function PhotoLightbox({ src, label, onClose }: { src: string; label: string; onClose: () => void }) {
@@ -48,7 +45,7 @@ export function PhotoAttachmentSlot(props: {
       for (const file of props.multiple ? files : files.slice(0, 1)) uploaded.push(await uploadSlip(file, props.branchCode));
       props.onChange(props.multiple ? [...props.shots, ...uploaded] : uploaded);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "อัปโหลดรูปไม่สำเร็จ");
+      toast.error(error instanceof Error ? error.message : "อัปโหลดรูปไม่สำเร็จ");
     } finally {
       setBusy(false);
     }
@@ -62,7 +59,7 @@ export function PhotoAttachmentSlot(props: {
     });
     const data = await response.json().catch(() => ({})) as { ok?: boolean; error?: string };
     if (!response.ok || data.ok !== true) {
-      window.alert(data.error || "ลบรูปไม่สำเร็จ");
+      toast.error(data.error || "ลบรูปไม่สำเร็จ");
       return;
     }
     props.onChange(props.shots.filter((item) => item.url !== shot.url));
@@ -76,14 +73,14 @@ export function PhotoAttachmentSlot(props: {
           <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy} onClick={() => inputRef.current?.click()}>{busy ? "กำลังอัปโหลด..." : buttonLabel}</button>
         ) : null}
       </div>
-      <input ref={inputRef} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" multiple={props.multiple === true} onChange={(event) => { void onPick(event); }} />
+      <input ref={inputRef} className="sr-only" type="file" accept="image/*,.heic,.heif" multiple={props.multiple === true} onChange={(event) => { void onPick(event); }} />
       <div className="flex flex-wrap gap-3">
         {props.shots.map((shot) => {
           const displayUrl = shot.previewUrl || shot.url;
           return (
             <div key={shot.url} className="relative">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={displayUrl} alt={props.label} className="h-20 w-20 rounded-lg border border-slate-200 bg-slate-100 object-contain p-0.5" onClick={() => setZoom(displayUrl)} />
+              <img src={displayUrl} alt={props.label} loading="lazy" decoding="async" className="h-20 w-20 rounded-lg border border-slate-200 bg-slate-100 object-contain p-0.5" onClick={() => setZoom(displayUrl)} />
               {props.editable ? (
                 <button type="button" className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-red-600 text-xs font-bold text-white shadow" onClick={() => { void remove(shot); }}>✕</button>
               ) : null}

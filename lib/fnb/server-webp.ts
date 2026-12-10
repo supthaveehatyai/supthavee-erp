@@ -37,6 +37,7 @@ export async function toServerWebp(
     const webpBuffer = await sharpFn(stamped).webp({ quality: opts?.quality ?? 78, effort: 4 }).toBuffer();
     return { buffer: webpBuffer, contentType: "image/webp", ext: "webp" };
   } catch (err) {
+    if (/heic|heif|avif/i.test(mimeType)) throw err;
     console.warn("[fnb/server-webp] sharp unavailable on this runtime, falling back to compressed client image:", err);
     const ext = mimeType === "image/webp" ? "webp" : mimeType === "image/png" ? "png" : "jpg";
     return { buffer: input, contentType: mimeType || "image/jpeg", ext };

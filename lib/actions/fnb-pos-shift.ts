@@ -165,6 +165,88 @@ export async function loadMorningShiftFiguresAction(branchCode: string, workDate
 
 type ShiftLine = { key: string; label: string; menuIdR: string | null; menuIdL: string | null; itemId: string | null; qtyR: number; qtyL: number; categoryCode?: string; categoryName?: string };
 
+export async function savePosShiftDraftAction(input: { branchCode: string; workDate: string; shiftType: "MORNING" | "AFTERNOON"; staffName: string; makerEmployeeId?: string; periodScope: "SHIFT_ONLY" | "FULL_DAY"; orders: string; gross: string; free: string; instant: string; online: string; gap: string; net: string; cash: string; qr: string; lineman: string; grab: string; webapp: string; reason: string; footer: string; actualDrawer: string; depositChannel: string; lines: { key: string; qtyR: number; qtyL: number }[]; ocrLines: FnbPosMenuSlipLine[]; photos: { pos: string[]; menu: string[]; lineman: string[]; grab: string[]; seven: string[] }; fullDayPosPhotos: string[]; fullDayMenuPhotos: string[] }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result({ ok: false }, access.error);
+    const db = schemaAdmin().schema("fnb");
+    const listed = await db.from("shift_closings").select("id,status,verification_status").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_type", input.shiftType).limit(1);
+    const existing = asRows(listed.data)[0];
+    const existingStatus = text(existing?.status);
+    const existingVerif = text(existing?.verification_status);
+    if (existing && !["", "DRAFT", "RETURNED_FOR_EDIT", "REJECTED_NEEDS_FIX"].includes(existingVerif)) return result({ ok: true });
+    const amount = (value: string) => Number(value) || 0;
+    const lines = input.lines.filter((line) => line.qtyR > 0 || line.qtyL > 0);
+    const payload = {
+      branch_code: input.branchCode,
+      work_date: input.workDate,
+      shift_type: input.shiftType,
+      staff_name: input.staffName || access.displayActorName,
+      maker_name: input.staffName || access.displayActorName,
+      maker_employee_id: input.makerEmployeeId || null,
+      status: existingStatus || "DRAFT",
+      verification_status: existingVerif || "DRAFT",
+      slip_period_scope: input.periodScope,
+      order_count: amount(input.orders),
+      gross_sales: amount(input.gross),
+      free_bill_discount: amount(input.free),
+      instant_pos_discount: amount(input.instant),
+      online_discount_amount: amount(input.online),
+      delivery_price_diff_discount: amount(input.gap),
+      net_sales_inc_vat: amount(input.net),
+      cash_pos_amount: amount(input.cash),
+      qr_amount: amount(input.qr),
+      lineman_gross_amount: amount(input.lineman),
+      grab_gross_amount: amount(input.grab),
+      webapp_amount: amount(input.webapp),
+      cash_variance_reason: input.reason,
+      pos_slip_footer_total_qty: amount(input.footer),
+      actual_drawer_total_cash: input.actualDrawer.trim() === "" ? null : amount(input.actualDrawer),
+      deposit_channel: input.depositChannel || null,
+      slip_image_urls: input.photos.pos,
+      slip_photo_urls: input.photos.pos,
+      pos_menu_slip_urls: input.photos.menu,
+      menu_slip_image_urls: input.photos.menu,
+      lineman_report_urls: input.photos.lineman,
+      grab_report_urls: input.photos.grab,
+      seven_eleven_slip_url: input.photos.seven[0] || null,
+      full_day_pos_slip_urls: input.fullDayPosPhotos,
+      full_day_menu_slip_urls: input.fullDayMenuPhotos,
+      report_attachments_json: { lineman: input.photos.lineman, grab: input.photos.grab },
+      full_day_raw_snapshot_json: {
+        raw: {
+          orderCount: amount(input.orders),
+          grossSales: amount(input.gross),
+          freeBillDiscount: amount(input.free),
+          instantDiscount: amount(input.instant),
+          onlineDiscount: amount(input.online),
+          deliveryGap: amount(input.gap),
+          netSales: amount(input.net),
+          cashPos: amount(input.cash),
+          qr: amount(input.qr),
+          lineman: amount(input.lineman),
+          grab: amount(input.grab),
+          webapp: amount(input.webapp),
+          cashReason: input.reason,
+          footerQty: amount(input.footer),
+          actualDrawer: input.actualDrawer.trim() === "" ? "" : amount(input.actualDrawer),
+          depositChannel: input.depositChannel,
+          periodScope: input.periodScope,
+          lines,
+          ocrLines: input.ocrLines,
+        },
+      },
+    };
+    const written = existing?.id
+      ? await db.from("shift_closings").update(payload).eq("id", text(existing.id))
+      : await db.from("shift_closings").insert(payload);
+    if (written.error) return fail({ ok: false }, written.error, "บันทึกร่างปิดกะไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกร่างปิดกะไม่สำเร็จ");
+  }
+}
+
 export async function submitPosShiftAction(input: {
   branchCode: string;
   workDate: string;
@@ -350,7 +432,7 @@ export async function submitPosShiftAction(input: {
       full_day_menu_slip_urls: input.fullDayMenuPhotos || [],
       pos_slip_footer_total_qty: input.footerQty,
       keyed_menu_total_qty: (input.ocrLines || []).some((line) => line.qtySold > 0) ? (input.ocrLines || []).reduce((sum, line) => sum + line.qtySold, 0) : keyed,
-      full_day_raw_snapshot_json: { raw: input, lines },
+      full_day_raw_snapshot_json: { raw: { ...input, lines: input.lines.filter((line) => line.qtyR > 0 || line.qtyL > 0) }, lines },
       maker_employee_id: input.makerEmployeeId || null,
       maker_name: resolvedStaffName,
       maker_submitted_at: new Date().toISOString(),

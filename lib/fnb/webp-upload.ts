@@ -1,3 +1,5 @@
+import { compressImageForMobileUpload } from "@/lib/fnb/client-webp";
+
 export type FnbPhotoUploadOptions = {
   signal?: AbortSignal;
   stage?: string;
@@ -38,15 +40,16 @@ async function uploadByForm(file: Blob, branchCode: string, options: FnbPhotoUpl
 }
 
 export async function compressToWebpBlob(fileOrBlob: Blob): Promise<Blob> {
-  return fileOrBlob;
+  return compressImageForMobileUpload(fileOrBlob);
 }
 
 export async function compressToJpegBlob(fileOrBlob: Blob): Promise<Blob> {
-  return fileOrBlob;
+  return compressImageForMobileUpload(fileOrBlob);
 }
 
 export async function uploadFnbWebpPhoto(file: Blob, branchCode: string, opts?: AbortSignal | FnbPhotoUploadOptions): Promise<UploadedPhoto> {
   const options = optionsOf(opts);
+  const prepared = await compressImageForMobileUpload(file, { maxEdge: 1600, quality: 0.82 });
   let sent = false;
   try {
     const presign = await fetch("/api/fnb/upload-photo/presign", {
@@ -57,13 +60,17 @@ export async function uploadFnbWebpPhoto(file: Blob, branchCode: string, opts?: 
     });
     const ticket = await readJson(presign);
     if (!presign.ok || !ticket.ok || !ticket.signedUrl || !ticket.tempPath) throw new Error(ticket.error || "ขอลิงก์อัปโหลดไม่สำเร็จ");
+    const contentType = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(prepared.type) ? prepared.type : "application/octet-stream";
     const put = await fetch(ticket.signedUrl, {
       method: "PUT",
-      headers: { "Content-Type": file.type || "image/jpeg", "x-upsert": "true" },
-      body: file,
+      headers: { "Content-Type": contentType, "x-upsert": "true" },
+      body: prepared,
       signal: options.signal,
     });
-    if (!put.ok) throw new Error("อัปโหลดไฟล์ไม่สำเร็จ");
+    if (!put.ok) {
+      const failed = await put.json().catch(() => ({})) as { error?: string };
+      throw new Error(failed.error || "ไฟล์รูปมีขนาดใหญ่เกินกำหนดหรือสัญญาณเน็ตสะดุด กรุณาลองใหม่อีกครั้ง");
+    }
     sent = true;
     const finalized = await fetch("/api/fnb/upload-photo/finalize", {
       method: "POST",
@@ -74,7 +81,7 @@ export async function uploadFnbWebpPhoto(file: Blob, branchCode: string, opts?: 
         stage: options.stage || "",
         taskKey: options.taskKey || "",
         staffName: options.staffName || "",
-        fileLastModified: file instanceof File ? file.lastModified : Date.now(),
+        fileLastModified: prepared.lastModified,
         enforceFreshness: options.enforceFreshness === true,
         assisted: options.assisted === true,
       }),
@@ -84,7 +91,7 @@ export async function uploadFnbWebpPhoto(file: Blob, branchCode: string, opts?: 
     if (!finalized.ok || !data.ok || !data.publicUrl) throw new Error(data.error || "ตรวจรูปไม่สำเร็จ");
     return { publicUrl: data.publicUrl, previewUrl: data.previewUrl || data.publicUrl, serverTimeISO: data.serverTimeISO || new Date().toISOString(), capturedAtISO: data.capturedAtISO };
   } catch (error) {
-    if (sent || file.size > 4_000_000) throw error instanceof Error ? error : new Error("อัปโหลดรูปไม่สำเร็จ");
-    return uploadByForm(file, branchCode, options);
+    if (sent || prepared.size > 4_000_000) throw error instanceof Error ? error : new Error("อัปโหลดรูปไม่สำเร็จ");
+    return uploadByForm(prepared, branchCode, options);
   }
 }

@@ -35,6 +35,7 @@ function sniffMime(raw: Buffer, fallback: string): string {
   if (raw.length > 3 && raw[0] === 0xff && raw[1] === 0xd8 && raw[2] === 0xff) return "image/jpeg";
   if (raw.length > 8 && raw[0] === 0x89 && raw[1] === 0x50 && raw[2] === 0x4e && raw[3] === 0x47) return "image/png";
   if (raw.length > 12 && raw.toString("ascii", 0, 4) === "RIFF" && raw.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+  if (raw.length > 12 && raw.toString("ascii", 4, 8) === "ftyp") return "image/heic";
   if (raw.length > 4 && raw.toString("ascii", 0, 4) === "%PDF") return "application/pdf";
   return fallback || "application/octet-stream";
 }
@@ -78,9 +79,15 @@ export async function processFnbPhoto(input: FnbPhotoProcessInput): Promise<{ ok
   const shot = capturedMs > 0 ? bangkokParts(new Date(capturedMs)) : null;
   const server = bangkokParts(now);
   const label = image ? `${server.day} ${server.hm} | SHOT ${shot?.hm || "--:--"} | ${branch} | ${stage}` : "";
-  const prepared = image
-    ? await toServerWebp(input.raw, mimeType, { maxEdge: 1280, quality: 78, label })
-    : { buffer: input.raw, contentType: mimeType || "application/octet-stream", ext: mimeType === "application/pdf" ? "pdf" : "bin" };
+  let prepared: { buffer: Buffer; contentType: string; ext: string };
+  if (!image) prepared = { buffer: input.raw, contentType: mimeType || "application/octet-stream", ext: mimeType === "application/pdf" ? "pdf" : "bin" };
+  else {
+    try {
+      prepared = await toServerWebp(input.raw, mimeType, { maxEdge: 1280, quality: 78, label });
+    } catch {
+      return { ok: false, error: "ฟอร์แมตรูปจากคลัง iPhone นี้แปลงไม่ได้ กรุณาแคปหน้าจอรูปสลิปหรือถ่ายจากกล้องโดยตรง", status: 422 };
+    }
+  }
   const path = `ops/${branch}/${server.day.replace(/-/g, "")}/${Date.now()}-${randomUUID().slice(0, 8)}.${prepared.ext}`;
   const admin = createAdminClient();
   const uploaded = await admin.storage.from("fnb_operations").upload(path, prepared.buffer, { contentType: prepared.contentType, upsert: false });

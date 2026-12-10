@@ -136,7 +136,7 @@ export function LiveWatermarkCamera({
       {showFrame ? (
         <div className="relative inline-block">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={currentImg} alt={taskTitle} className="h-20 w-20 rounded-lg border border-slate-200 bg-slate-100 object-contain p-0.5" onClick={() => setZoom(true)} />
+          <img src={currentImg} alt={taskTitle} loading="lazy" decoding="async" className="h-20 w-20 rounded-lg border border-slate-200 bg-slate-100 object-contain p-0.5" onClick={() => setZoom(true)} />
           <button type="button" className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-red-600 text-xs font-bold text-white shadow" onClick={() => { void removeCurrent(); }}>✕</button>
         </div>
       ) : null}
@@ -145,7 +145,7 @@ export function LiveWatermarkCamera({
           {uploading ? "⏳ กำลังอัปโหลดและตรวจเวลาถ่าย..." : showFrame ? "🔄 เปลี่ยนรูปใหม่" : (buttonLabel || "📷 ถ่ายรูป / เลือกรูปจากอัลบั้ม")}
         </button>
       )}
-      <input ref={inputRef} type="file" accept="image/jpeg,image/png,image/webp" multiple={several} className="sr-only" onChange={onPick} />
+      <input ref={inputRef} type="file" accept="image/*,.heic,.heif" multiple={several} className="sr-only" onChange={onPick} />
       {pending.length > 0 && !uploading ? (
         <button type="button" className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950" onClick={() => { void send(pending); }}>⚠️ เน็ตสะดุด — แตะส่งรูปนี้ซ้ำ</button>
       ) : null}

@@ -10,6 +10,7 @@ function flag(value: FormDataEntryValue | null): boolean {
 }
 
 export async function POST(request: Request) {
+  try {
   const supabase = await createSupabaseSSRClient();
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user) return Response.json({ ok: false, error: "กรุณาเข้าสู่ระบบก่อนอัปโหลดรูป" }, { status: 401 });
@@ -30,4 +31,7 @@ export async function POST(request: Request) {
   if (!processed.ok) return Response.json({ ok: false, error: processed.error }, { status: processed.status });
   const previewUrl = await previewUrlForStoredPhoto(processed.publicUrl);
   return Response.json({ ok: true, publicUrl: processed.publicUrl, previewUrl, serverTimeISO: processed.serverTimeISO, capturedAtISO: processed.capturedAtISO });
+  } catch (error) {
+    return Response.json({ ok: false, error: error instanceof Error ? error.message : "อัปโหลดรูปไม่สำเร็จ" }, { status: 500 });
+  }
 }

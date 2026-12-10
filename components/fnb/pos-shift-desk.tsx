@@ -11,7 +11,7 @@ import { useCrossShiftLocked } from "@/components/fnb/shift-write-lock";
 import { MenuProposalBanner, StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
 import { extractFnbPosSlipOcrAction, quickCreateMenuFromSlipLineAction, rememberPosSlipAliasAction } from "@/lib/actions/fnb-pos-ocr";
 import { acknowledgeMorningCashHandoverAction, resubmitMorningDrawerAction, returnMorningCashForFixAction } from "@/lib/actions/fnb-shift-handover";
-import { appendVerifiedShiftPhotoAction, listPosAliasDeskAction, listPosSlipCatalogAction, listShiftCheckersAction, loadCurrentShiftDeskAction, loadMorningShiftFiguresAction, queueUnmappedMenuAction, returnShiftForEditAction, submitPosShiftAction, verifyShiftByPinAction, verifyShiftBySessionAction, withdrawShiftToDraftAction } from "@/lib/actions/fnb-pos-shift";
+import { appendVerifiedShiftPhotoAction, listPosAliasDeskAction, listPosSlipCatalogAction, listShiftCheckersAction, loadCurrentShiftDeskAction, loadMorningShiftFiguresAction, queueUnmappedMenuAction, returnShiftForEditAction, savePosShiftDraftAction, submitPosShiftAction, verifyShiftByPinAction, verifyShiftBySessionAction, withdrawShiftToDraftAction } from "@/lib/actions/fnb-pos-shift";
 import type { FnbBrandCode, FnbPosCategorySubtotal, FnbPosMenuSlipLine } from "@/types/fnb";
 
 type Catalog = Awaited<ReturnType<typeof listPosSlipCatalogAction>>["data"];
@@ -67,6 +67,8 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const [handoverPin, setHandoverPin] = useState("");
   const [handoverPinOpen, setHandoverPinOpen] = useState(false);
   const cashReasonRef = useRef<HTMLInputElement>(null);
+  const draftBoot = useRef(false);
+  const [hydrated, setHydrated] = useState(false);
   const balanceBannerRef = useRef<HTMLDivElement>(null);
   const [morningReady, setMorningReady] = useState(props.shiftType !== "AFTERNOON");
   const live = useLiveBranch();
@@ -98,10 +100,13 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   }
   useEffect(() => blockWindowFileDrop(), []);
   useEffect(() => {
+    draftBoot.current = false;
+    setHydrated(false);
     void listPosSlipCatalogAction(props.brand).then((loaded) => setCatalog(loaded.data));
     void loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType).then((loaded) => {
       takeDesk(loaded.data);
       if (!loaded.data?.draft) setScope("SHIFT_ONLY");
+      setHydrated(true);
     });
     if (props.shiftType === "AFTERNOON") {
       setMorningReady(false);
@@ -259,7 +264,11 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       clientShiftSlot: live.shiftSlot,
       supervisorOverride: live.assistArmed,
       footerQty: number(money.footer),
-      lines: catalog.rows.map((row) => ({ key: row.key, label: row.label, menuIdR: row.menuIdR, menuIdL: row.menuIdL, itemId: row.itemId, qtyR: number(qty[row.key]?.r || ""), qtyL: number(qty[row.key]?.l || ""), categoryCode: row.categoryCode, categoryName: catalog.categories.find((category) => category.code === row.categoryCode)?.name || "" })),
+      lines: catalog.rows.flatMap((row) => {
+        const qtyR = number(qty[row.key]?.r || "");
+        const qtyL = number(qty[row.key]?.l || "");
+        return qtyR > 0 || qtyL > 0 ? [{ key: row.key, label: row.label, menuIdR: row.menuIdR, menuIdL: row.menuIdL, itemId: row.itemId, qtyR, qtyL, categoryCode: row.categoryCode, categoryName: catalog.categories.find((category) => category.code === row.categoryCode)?.name || "" }] : [];
+      }),
       photos: { pos: photos.pos.map((shot) => shot.url), menu: photos.menu.map((shot) => shot.url), lineman: photos.lineman.map((shot) => shot.url), grab: photos.grab.map((shot) => shot.url), seven: photos.seven.map((shot) => shot.url) },
       fullDayPosPhotos: fullDayPos.map((shot) => shot.url),
       fullDayMenuPhotos: fullDayMenu.map((shot) => shot.url),
@@ -280,6 +289,62 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const pending = desk?.status === "PENDING_CO_WORKER";
   const readBack = desk?.status === "PENDING_CO_WORKER" || desk?.status === "PENDING_MANAGER_SOLO" || desk?.status === "VERIFIED_BY_CO_WORKER";
   const photoEditable = !crossLocked && (!desk || desk.status === "DRAFT" || desk.status === "RETURNED_FOR_EDIT" || desk.status === "REJECTED_NEEDS_FIX" || desk.status === "");
+  function draftPayload() {
+    return {
+      branchCode: props.branch,
+      workDate: props.workDate,
+      shiftType: props.shiftType,
+      staffName: props.staffName,
+      makerEmployeeId: makerId || undefined,
+      periodScope: scope,
+      orders: money.orders,
+      gross: money.gross,
+      free: money.free,
+      instant: money.instant,
+      online: money.online,
+      gap: money.gap,
+      net: money.net,
+      cash: money.cash,
+      qr: money.qr,
+      lineman: money.lineman,
+      grab: money.grab,
+      webapp: money.webapp,
+      reason: money.reason,
+      footer: money.footer,
+      actualDrawer: drawer,
+      depositChannel: deposit,
+      lines: catalog.rows.flatMap((row) => {
+        const qtyR = number(qty[row.key]?.r || "");
+        const qtyL = number(qty[row.key]?.l || "");
+        return qtyR > 0 || qtyL > 0 ? [{ key: row.key, qtyR, qtyL }] : [];
+      }),
+      ocrLines,
+      photos: { pos: photos.pos.map((shot) => shot.url), menu: photos.menu.map((shot) => shot.url), lineman: photos.lineman.map((shot) => shot.url), grab: photos.grab.map((shot) => shot.url), seven: photos.seven.map((shot) => shot.url) },
+      fullDayPosPhotos: fullDayPos.map((shot) => shot.url),
+      fullDayMenuPhotos: fullDayMenu.map((shot) => shot.url),
+    };
+  }
+  const photoStamp = JSON.stringify({
+    pos: photos.pos.map((shot) => shot.url),
+    menu: photos.menu.map((shot) => shot.url),
+    lineman: photos.lineman.map((shot) => shot.url),
+    grab: photos.grab.map((shot) => shot.url),
+    seven: photos.seven.map((shot) => shot.url),
+    fullPos: fullDayPos.map((shot) => shot.url),
+    fullMenu: fullDayMenu.map((shot) => shot.url),
+    ocr: ocrLines.map((line) => `${line.rawMenuName}|${line.qtySold}|${line.menuId || ""}`),
+  });
+  const formStamp = JSON.stringify({ money, qty, drawer, deposit, scope, makerId });
+  useEffect(() => {
+    if (!hydrated || !photoEditable) return;
+    if (!draftBoot.current) { draftBoot.current = true; return; }
+    void savePosShiftDraftAction(draftPayload());
+  }, [photoStamp, hydrated, photoEditable]);
+  useEffect(() => {
+    if (!hydrated || !photoEditable || !draftBoot.current) return;
+    const timer = window.setTimeout(() => { void savePosShiftDraftAction(draftPayload()); }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [formStamp, hydrated, photoEditable]);
   const photoPending = desk?.status === "PENDING_CO_WORKER" || desk?.status === "PENDING_MANAGER_SOLO";
   const photoVerified = desk?.status === "VERIFIED_BY_CO_WORKER";
   const senderName = morningClose?.makerName || morningClose?.staffName || "กะเช้า";
@@ -560,7 +625,7 @@ function ShiftReadCard(props: { desk: NonNullable<Awaited<ReturnType<typeof load
       <div className="flex flex-wrap gap-2">
         {shots.map((shot) => (
           <button key={`${shot.label}-${shot.url}`} type="button" className="text-left" onClick={() => setZoom(shot.previewUrl || shot.url)}>
-            <img src={shot.previewUrl || shot.url} alt={shot.label} className="h-20 w-20 rounded-lg object-cover" />
+            <img src={shot.previewUrl || shot.url} alt={shot.label} loading="lazy" decoding="async" className="h-20 w-20 rounded-lg object-cover" />
             <span className="block text-[10px]">{shot.label}</span>
           </button>
         ))}
@@ -610,6 +675,10 @@ function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSli
     patch(line.lineNo, line.rawMenuName, { menuId: created.data.menuId, matchedCode: created.data.menuCode, matchedName: created.data.menuName, matchTier: "EXACT", isNewMenu: true });
     toast.success("สร้างเมนูใหม่และจำชื่อสลิปแล้ว");
   }
+  const menuChoices = useMemo(() => props.catalog.categories.map((category) => ({
+    ...category,
+    options: props.catalog.rows.filter((row) => row.categoryCode === category.code).sort((left, right) => left.label.localeCompare(right.label, "th")),
+  })), [props.catalog]);
   if (props.lines.length === 0) return <p className="text-sm text-slate-600">ยังไม่มีรายการจากสลิป กดปุ่มสแกนรายการขายเมนูด้านบน</p>;
   const matchedCount = props.lines.filter((line) => line.matchTier === "EXACT" || line.matchTier === "ALIAS").length;
   const sumProductQty = props.lines.filter((line) => !line.isToppingAddon).reduce((sum, line) => sum + line.qtySold, 0);
@@ -623,7 +692,7 @@ function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSli
             <p className="bg-slate-50 px-3 py-2 text-sm font-semibold">ยอดรวมหมวด {name}: สแกนได้ {scanned}{reported != null ? ` / สลิปพิมพ์ ${reported} ชิ้น` : " ชิ้น"}</p>
             {rows.map((line) => {
               const sure = line.matchTier === "EXACT" || line.matchTier === "ALIAS";
-              const ordered = [...props.catalog.categories].sort((left, right) => {
+              const ordered = [...menuChoices].sort((left, right) => {
                 const hit = (category: { name: string; header: string }) => name && (`${category.name} ${category.header}`.includes(name) || name.includes(category.name));
                 return Number(hit(right)) - Number(hit(left));
               });
@@ -642,7 +711,7 @@ function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSli
                         <option value="">{line.matchTier === "FUZZY" ? `🟡 ใกล้เคียง: ${line.matchedName || "เลือกเมนู"}` : "🔴 เลือกเมนูอ้างอิง"}</option>
                         {ordered.map((category) => (
                           <optgroup key={category.code} label={category.header || category.name}>
-                            {props.catalog.rows.filter((row) => row.categoryCode === category.code).sort((left, right) => left.label.localeCompare(right.label, "th")).map((row) => (
+                            {category.options.map((row) => (
                               row.menuIdR && row.menuIdL ? (
                                 [
                                   <option key={`${row.key}|R`} value={`${row.key}|R`}>{row.shortCode} · {row.label} (ไซส์ R)</option>,
