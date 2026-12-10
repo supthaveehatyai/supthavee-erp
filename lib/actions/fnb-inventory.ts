@@ -424,26 +424,36 @@ export async function getFnbItemStockCardAction(input: {
       recorded_date: "",
       lot_source: "DISPLAY",
     })) : [];
-    const knownExpiry = new Set(warehouseLots.map((lot) => lot.expiry_date));
-    const grTry = await db.from("item_expiry_lots").select("location_code,mfg_date,expiry_date,remaining_pack_qty,pack_uom,lot_status,recorded_by_name").eq("branch_code", input.branch_code).eq("item_id", input.item_id).eq("lot_status", "ACTIVE").gt("remaining_pack_qty", 0).limit(80);
-    const grRows = grTry.error
-      ? asRows((await db.from("item_expiry_lots").select("mfg_date,expiry_date,remaining_pack_qty,pack_uom,lot_status").eq("branch_code", input.branch_code).eq("item_id", input.item_id).eq("lot_status", "ACTIVE").gt("remaining_pack_qty", 0).limit(80)).data)
-      : asRows(grTry.data);
+    const knownExpiry = new Set(warehouseLots.map((lot) => `${lot.location_code}|${lot.expiry_date}`));
+    const grRows = asRows((await db.from("item_expiry_lots").select("gr_id,gr_line_id,mfg_date,expiry_date,remaining_pack_qty,pack_uom,lot_status,recorded_by").eq("branch_code", input.branch_code).eq("item_id", input.item_id).eq("lot_status", "ACTIVE").gt("remaining_pack_qty", 0).limit(80)).data);
+    const lineIds = [...new Set(grRows.map((row) => text(row.gr_line_id)).filter(Boolean))];
+    const receiptIds = [...new Set(grRows.map((row) => text(row.gr_id)).filter(Boolean))];
+    const [grLines, grHeaders, places] = await Promise.all([
+      lineIds.length > 0 ? db.from("goods_receipt_lines").select("id,gr_id,target_location_code").in("id", lineIds).limit(80) : Promise.resolve({ data: [], error: null }),
+      receiptIds.length > 0 ? db.from("goods_receipts").select("id,target_location_code").in("id", receiptIds).limit(80) : Promise.resolve({ data: [], error: null }),
+      db.from("storage_locations").select("location_code,zone_type").eq("branch_code", input.branch_code).limit(20),
+    ]);
+    const linePlace = new Map(asRows(grLines.data).map((row) => [text(row.id), text(row.target_location_code)]));
+    const lineReceipt = new Map(asRows(grLines.data).map((row) => [text(row.id), text(row.gr_id)]));
+    const receiptPlace = new Map(asRows(grHeaders.data).map((row) => [text(row.id), text(row.target_location_code)]));
+    const backroom = text(asRows(places.data).find((row) => text(row.zone_type) === "BACKROOM")?.location_code);
     const grLots: FnbStockCardLot[] = grRows.flatMap((row) => {
       if (text(row.lot_status) && text(row.lot_status) !== "ACTIVE") return [];
       if (num(row.remaining_pack_qty) <= 0) return [];
       const expiry = text(row.expiry_date).slice(0, 10);
-      const place = text(row.location_code);
-      if (!expiry || knownExpiry.has(expiry)) return [];
+      const lineId = text(row.gr_line_id);
+      const receiptId = text(row.gr_id) || lineReceipt.get(lineId) || "";
+      const place = linePlace.get(lineId) || receiptPlace.get(receiptId) || backroom;
+      if (!expiry || !place || knownExpiry.has(`${place}|${expiry}`)) return [];
       if (input.location_code && input.location_code !== "ALL" && place !== input.location_code) return [];
       return [{
-        location_code: place || "GR",
+        location_code: place,
         entry_mode: "EXP",
         mfg_date: text(row.mfg_date).slice(0, 10),
         expiry_date: expiry,
         qty: num(row.remaining_pack_qty),
         uom: text(row.pack_uom) || countUom,
-        recorded_by: text(row.recorded_by_name),
+        recorded_by: text(row.recorded_by),
         recorded_date: "",
         lot_source: "GR",
       }];
@@ -702,8 +712,15 @@ type StaffStockOverview = {
     avgDailyCountQty: number;
     daysOfSupply: number | null;
     openedBarExpiry: string;
+    openedBarDate: string;
+    openedBarBy: string;
+    requiresExpiryTracking: boolean;
+    allowDecimal: boolean;
+    defaultDateStampMode: string;
+    shelfLifeValue: number;
+    shelfLifeUnit: string;
     locations: { code: string; label: string; qty: number }[];
-    lots: { location: string; expiry: string; qty: number; uom: string }[];
+    lots: { locationCode: string; location: string; mfg: string; expiry: string; qty: number; uom: string; recordedBy: string }[];
   }[];
   receipts: {
     grNo: string;
@@ -726,6 +743,14 @@ export async function getStaffBranchStockOverviewAction(branchCode: string): Pro
     const headers = listed.error
       ? asRows((await db.from("goods_receipts").select("id,gr_no,received_date,received_by_staff").eq("receiving_branch_code", branchCode).order("received_date", { ascending: false }).limit(15)).data)
       : asRows(listed.data);
+    const itemIds = board.items.map((item) => item.item_id);
+    const metaQuery = itemIds.length > 0
+      ? await db.from("items").select("id,default_date_stamp_mode,shelf_life_value,shelf_life_months,shelf_life_unit,allow_decimal_count_qty,requires_expiry_tracking").in("id", itemIds).limit(800)
+      : { data: [], error: null };
+    const metaRows = metaQuery.error
+      ? asRows(itemIds.length > 0 ? (await db.from("items").select("id,shelf_life_months,allow_decimal_count_qty,requires_expiry_tracking").in("id", itemIds).limit(800)).data : [])
+      : asRows(metaQuery.data);
+    const metaById = new Map(metaRows.map((row) => [text(row.id), row]));
     const receipts: StaffStockOverview["receipts"] = [];
     for (const header of headers) {
       const lines = asRows((await db.from("goods_receipt_lines").select("item_description,received_qty,received_uom,expiry_date,target_location_code,split_allocations_json").eq("gr_id", text(header.id)).limit(40)).data);
@@ -750,7 +775,9 @@ export async function getStaffBranchStockOverviewAction(branchCode: string): Pro
       branchCode: board.branch_code,
       branchName: board.branch_name_th,
       locations: board.locations.map((row) => ({ code: row.location_code, name: row.location_name_th, shortLabel: row.short_label })),
-      items: board.items.map((item) => ({
+      items: board.items.map((item) => {
+        const meta = metaById.get(item.item_id);
+        return {
         itemId: item.item_id,
         shortCode: item.short_code,
         name: item.name_th,
@@ -764,22 +791,68 @@ export async function getStaffBranchStockOverviewAction(branchCode: string): Pro
         avgDailyCountQty: item.avg_daily_count_qty ?? 0,
         daysOfSupply: item.days_of_supply ?? null,
         openedBarExpiry: item.opened_bar_expiry_date,
+        openedBarDate: item.opened_bar_date || "",
+        openedBarBy: item.opened_bar_by_name || "",
+        requiresExpiryTracking: item.requires_expiry_tracking === true,
+        allowDecimal: item.allow_decimal_count_qty === true,
+        defaultDateStampMode: text(meta?.default_date_stamp_mode) || "MFD",
+        shelfLifeValue: num(meta?.shelf_life_value) || num(meta?.shelf_life_months) || 12,
+        shelfLifeUnit: text(meta?.shelf_life_unit) || "MONTHS",
         locations: board.locations.map((zone) => ({
           code: zone.location_code,
           label: zone.short_label || zone.location_name_th,
           qty: item.by_location_count_qty[zone.location_code] ?? 0,
         })),
         lots: item.expiry_lots.filter((lot) => lot.qty > 0).map((lot) => ({
+          locationCode: lot.location_code,
           location: board.locations.find((zone) => zone.location_code === lot.location_code)?.short_label || slotLabel("", lot.location_code),
+          mfg: lot.mfg_date || "",
           expiry: lot.expiry_date,
           qty: lot.qty,
           uom: lot.uom || item.count_uom,
+          recordedBy: lot.recorded_by || "",
         })),
-      })),
+        };
+      }),
       receipts,
     });
   } catch (error) {
     return caught(empty, error, "อ่านสต็อกสาขาไม่สำเร็จ");
+  }
+}
+
+export async function saveWarehouseExpiryLotsOnlyAction(input: { branchCode: string; locationCode: string; itemId: string; lots: { entry_mode: string; mfg_date: string; shelf_life_value: number; shelf_life_unit: string; expiry_date: string; qty: number }[] }): Promise<FnbActionResult<{ ok: boolean }>> {
+  const blank = { ok: false };
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result(blank, access.error);
+    const db = schemaAdmin().schema("fnb");
+    const item = asRows((await db.from("items").select("count_uom,is_catch_weight_produce,piece_uom_label").eq("id", input.itemId).limit(1)).data)[0];
+    const countUom = item?.is_catch_weight_produce === true ? (text(item.piece_uom_label) || "ลูก") : (text(item?.count_uom) || "ชิ้น");
+    const removed = await db.from("inventory_expiry_lots").delete().eq("branch_code", input.branchCode).eq("location_code", input.locationCode).eq("item_id", input.itemId);
+    if (removed.error) return fail(blank, removed.error, "ล้างล็อตเดิมของคลังนี้ไม่สำเร็จ");
+    const lots = input.lots.filter((lot) => lot.qty > 0 && lot.expiry_date);
+    if (lots.length > 0) {
+      const inserted = await db.from("inventory_expiry_lots").insert(lots.map((lot) => ({
+        branch_code: input.branchCode,
+        location_code: input.locationCode,
+        item_id: input.itemId,
+        entry_mode: lot.entry_mode || "EXP",
+        mfg_date: lot.mfg_date || null,
+        shelf_life_value: Number(lot.shelf_life_value) || null,
+        shelf_life_unit: lot.shelf_life_unit || null,
+        expiry_date: lot.expiry_date,
+        lot_qty_in_count_uom: Number(lot.qty) || 0,
+        count_uom: countUom,
+        last_counted_date: todayBangkok(),
+        recorded_by_name: access.displayActorName,
+        updated_at: new Date().toISOString(),
+      })));
+      if (inserted.error) return fail(blank, inserted.error, "บันทึกวันหมดอายุไม่สำเร็จ");
+    }
+    return result({ ok: true });
+  } catch (error) {
+    return caught(blank, error, "บันทึกวันหมดอายุไม่สำเร็จ");
   }
 }
 
