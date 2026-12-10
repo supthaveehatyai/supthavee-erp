@@ -392,25 +392,28 @@ export async function getFnbItemStockCardAction(input: {
       };
       return movement;
     });
-    const packRow = asRows((await schemaAdmin().schema("fnb").from("items").select("has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty").eq("id", input.item_id).limit(1)).data)[0];
-    const [lotRows, chillerRows, barRows] = await Promise.all([
-      schemaAdmin().schema("fnb").from("inventory_expiry_lots").select("location_code,entry_mode,mfg_date,expiry_date,lot_qty_in_count_uom,count_uom,recorded_by_name,last_counted_date").eq("branch_code", input.branch_code).eq("item_id", input.item_id).gt("lot_qty_in_count_uom", 0).order("expiry_date", { ascending: true }).limit(40),
-      schemaAdmin().schema("fnb").from("display_chiller_lots").select("remaining_qty,display_expiry_date,placed_by_name,lot_status").eq("branch_code", input.branch_code).eq("item_id", input.item_id).limit(40),
-      schemaAdmin().schema("fnb").from("bar_wip_batches").select("expires_at,opened_at,opened_by_name,batch_status,is_voided_duplicate").eq("branch_code", input.branch_code).eq("item_id", input.item_id).limit(40),
+    const packRow = asRows((await schemaAdmin().schema("fnb").from("items").select("has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty,base_uom_label,reorder_point_count_qty,shelf_life_text,requires_expiry_tracking").eq("id", input.item_id).limit(1)).data)[0];
+    const db = schemaAdmin().schema("fnb");
+    const showDisplay = !input.location_code || input.location_code === "ALL" || input.location_code.includes("FRONT");
+    const [lotRows, chillerRows, barRows, sauceRows] = await Promise.all([
+      db.from("inventory_expiry_lots").select("location_code,entry_mode,mfg_date,expiry_date,lot_qty_in_count_uom,count_uom,recorded_by_name,last_counted_date").eq("branch_code", input.branch_code).eq("item_id", input.item_id).gt("lot_qty_in_count_uom", 0).order("expiry_date", { ascending: true }).limit(40),
+      db.from("display_chiller_lots").select("remaining_qty,display_expiry_date,placed_by_name,lot_status").eq("branch_code", input.branch_code).eq("item_id", input.item_id).limit(40),
+      db.from("bar_wip_batches").select("expires_at,opened_at,opened_by_name,batch_status,batch_kind,is_voided_duplicate").eq("branch_code", input.branch_code).eq("item_id", input.item_id).eq("batch_status", "ACTIVE").limit(8),
+      db.from("bar_active_sauce_lots").select("opened_date,opened_at,bar_expires_date,opened_by_name,container_unit_label,lot_status").eq("branch_code", input.branch_code).eq("item_id", input.item_id).eq("lot_status", "ACTIVE").order("opened_at", { ascending: false }).limit(1),
     ]);
     const countUom = text(body.count_uom);
     const warehouseLots: FnbStockCardLot[] = asRows(lotRows.error ? [] : lotRows.data).filter((row) => !input.location_code || input.location_code === "ALL" || text(row.location_code) === input.location_code).map((row) => ({
       location_code: text(row.location_code),
       entry_mode: text(row.entry_mode),
       mfg_date: text(row.mfg_date),
-      expiry_date: text(row.expiry_date),
+      expiry_date: text(row.expiry_date).slice(0, 10),
       qty: num(row.lot_qty_in_count_uom),
       uom: text(row.count_uom) || countUom,
       recorded_by: text(row.recorded_by_name),
       recorded_date: text(row.last_counted_date),
       lot_source: "WAREHOUSE",
     }));
-    const displayLots: FnbStockCardLot[] = asRows(chillerRows.error ? [] : chillerRows.data).filter((row) => num(row.remaining_qty) > 0 && text(row.lot_status) !== "CLOSED").map((row) => ({
+    const displayLots: FnbStockCardLot[] = showDisplay ? asRows(chillerRows.error ? [] : chillerRows.data).filter((row) => text(row.lot_status) === "ACTIVE" && num(row.remaining_qty) > 0).map((row) => ({
       location_code: "DISPLAY",
       entry_mode: "EXP",
       mfg_date: "",
@@ -420,19 +423,43 @@ export async function getFnbItemStockCardAction(input: {
       recorded_by: text(row.placed_by_name),
       recorded_date: "",
       lot_source: "DISPLAY",
-    }));
-    const barLots: FnbStockCardLot[] = asRows(barRows.error ? [] : barRows.data).filter((row) => row.is_voided_duplicate !== true && !["CLOSED", "VOID", "VOIDED", "CONSUMED"].includes(text(row.batch_status)) && text(row.expires_at)).map((row) => ({
-      location_code: "BAR",
-      entry_mode: "EXP",
-      mfg_date: text(row.opened_at).slice(0, 10),
-      expiry_date: text(row.expires_at).slice(0, 10),
-      qty: 1,
-      uom: countUom || "ขวด",
-      recorded_by: text(row.opened_by_name),
-      recorded_date: text(row.opened_at).slice(0, 10),
-      lot_source: "BAR_OPEN",
-    }));
-    const expiryLots = [...warehouseLots, ...displayLots, ...barLots].sort((left, right) => left.expiry_date.localeCompare(right.expiry_date));
+    })) : [];
+    const knownExpiry = new Set(warehouseLots.map((lot) => lot.expiry_date));
+    const grTry = await db.from("item_expiry_lots").select("location_code,mfg_date,expiry_date,remaining_pack_qty,pack_uom,lot_status,recorded_by_name").eq("branch_code", input.branch_code).eq("item_id", input.item_id).eq("lot_status", "ACTIVE").gt("remaining_pack_qty", 0).limit(80);
+    const grRows = grTry.error
+      ? asRows((await db.from("item_expiry_lots").select("mfg_date,expiry_date,remaining_pack_qty,pack_uom,lot_status").eq("branch_code", input.branch_code).eq("item_id", input.item_id).eq("lot_status", "ACTIVE").gt("remaining_pack_qty", 0).limit(80)).data)
+      : asRows(grTry.data);
+    const grLots: FnbStockCardLot[] = grRows.flatMap((row) => {
+      if (text(row.lot_status) && text(row.lot_status) !== "ACTIVE") return [];
+      if (num(row.remaining_pack_qty) <= 0) return [];
+      const expiry = text(row.expiry_date).slice(0, 10);
+      const place = text(row.location_code);
+      if (!expiry || knownExpiry.has(expiry)) return [];
+      if (input.location_code && input.location_code !== "ALL" && place !== input.location_code) return [];
+      return [{
+        location_code: place || "GR",
+        entry_mode: "EXP",
+        mfg_date: text(row.mfg_date).slice(0, 10),
+        expiry_date: expiry,
+        qty: num(row.remaining_pack_qty),
+        uom: text(row.pack_uom) || countUom,
+        recorded_by: text(row.recorded_by_name),
+        recorded_date: "",
+        lot_source: "GR",
+      }];
+    });
+    const expiryLots = [...warehouseLots, ...displayLots, ...grLots].sort((left, right) => left.expiry_date.localeCompare(right.expiry_date));
+    const sauce = asRows(sauceRows.error ? [] : sauceRows.data).find((row) => text(row.lot_status) === "ACTIVE");
+    const wip = asRows(barRows.error ? [] : barRows.data)
+      .filter((row) => text(row.batch_kind) === "OPEN_ITEM" && text(row.batch_status) === "ACTIVE" && row.is_voided_duplicate !== true)
+      .sort((left, right) => text(right.opened_at).localeCompare(text(left.opened_at)))[0];
+    const openedSource = sauce || wip;
+    const openedBarLot = openedSource ? {
+      opened_date: (text(openedSource.opened_date) || text(openedSource.opened_at)).slice(0, 10),
+      expiry_date: (text(openedSource.bar_expires_date) || text(openedSource.expires_at)).slice(0, 10),
+      opened_by: text(openedSource.opened_by_name),
+      uom: text(openedSource.container_unit_label) || countUom || "ขวด",
+    } : null;
     return result({
       ok: true,
       short_code: text(body.short_code),
@@ -444,7 +471,16 @@ export async function getFnbItemStockCardAction(input: {
       packs_per_carton: num(body.packs_per_carton) || num(packRow?.packs_per_carton),
       carton_uom_label: text(body.carton_uom_label) || text(packRow?.carton_uom_label) || "ลัง",
       allow_decimal_count_qty: body.allow_decimal_count_qty === true || packRow?.allow_decimal_count_qty === true,
-      open_remainder_recipe_qty: num(body.open_remainder_recipe_qty),
+      open_remainder_recipe_qty: num(body.open_remainder_recipe_qty ?? body.closing_open_recipe_qty),
+      base_uom_label: text(body.base_uom_label) || text(packRow?.base_uom_label),
+      reorder_point_count_qty: num(body.reorder_point_count_qty) || num(packRow?.reorder_point_count_qty),
+      shelf_life_text: text(body.shelf_life_text) || text(packRow?.shelf_life_text),
+      requires_expiry_tracking: body.requires_expiry_tracking === true || packRow?.requires_expiry_tracking === true,
+      avg_daily_recipe_qty: num(body.avg_daily_recipe_qty),
+      avg_daily_count_qty: num(body.avg_daily_count_qty),
+      days_of_supply: body.days_of_supply == null || body.days_of_supply === "" ? null : num(body.days_of_supply),
+      usage_window_days: num(body.usage_window_days) || 14,
+      opened_bar_lot: openedBarLot && (openedBarLot.opened_date || openedBarLot.expiry_date) ? openedBarLot : null,
       from_date: text(body.from_date),
       to_date: text(body.to_date),
       brought_forward_count_qty: num(body.brought_forward_count_qty),
@@ -534,6 +570,10 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
         opened_bar_date: text(rec.opened_bar_date),
         opened_bar_by_name: text(rec.opened_bar_by_name),
         is_reference_cost_fallback: hints.get(text(rec.item_id))?.is_reference_cost_fallback === true || rec.is_reference_cost_fallback === true,
+        avg_daily_recipe_qty: num(rec.avg_daily_recipe_qty),
+        avg_daily_count_qty: num(rec.avg_daily_count_qty),
+        days_of_supply: rec.days_of_supply == null || rec.days_of_supply === "" ? null : num(rec.days_of_supply),
+        usage_window_days: num(rec.usage_window_days) || 14,
       };
     });
     const stockValue = canView ? items.reduce((sum, item) => sum + (item.total_stock_value_thb ?? 0), 0) : null;
@@ -659,6 +699,9 @@ type StaffStockOverview = {
     cartonLabel: string;
     openRemainderRecipeQty: number;
     nearestExpiry: string;
+    avgDailyCountQty: number;
+    daysOfSupply: number | null;
+    openedBarExpiry: string;
     locations: { code: string; label: string; qty: number }[];
     lots: { location: string; expiry: string; qty: number; uom: string }[];
   }[];
@@ -718,6 +761,9 @@ export async function getStaffBranchStockOverviewAction(branchCode: string): Pro
         cartonLabel: item.carton_uom_label || "ลัง",
         openRemainderRecipeQty: item.open_remainder_recipe_qty,
         nearestExpiry: item.nearest_expiry_date,
+        avgDailyCountQty: item.avg_daily_count_qty ?? 0,
+        daysOfSupply: item.days_of_supply ?? null,
+        openedBarExpiry: item.opened_bar_expiry_date,
         locations: board.locations.map((zone) => ({
           code: zone.location_code,
           label: zone.short_label || zone.location_name_th,

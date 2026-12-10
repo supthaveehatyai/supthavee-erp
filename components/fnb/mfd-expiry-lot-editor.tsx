@@ -5,7 +5,7 @@ import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
 import {
   calcExpiryDateFromMfg,
   dateStampMode,
-  daysUntilDate,
+  expiryAlertBadgeMeta,
   parseChinese8DigitDate,
   shelfLifeUnit,
   type DateStampMode,
@@ -47,10 +47,9 @@ export function resolvedExpiry(lot: ExpiryLotDraft): string | null {
 
 function ExpiryBadge({ iso }: { iso: string | null }) {
   if (!iso) return <p className="text-xs text-slate-500">กรอกวันที่แล้วระบบจะคำนวณวันหมดอายุ</p>;
-  const left = daysUntilDate(iso);
-  const tone = left == null ? "bg-slate-100 text-slate-700" : left < 0 ? "bg-red-100 text-red-800" : left <= 14 ? "bg-amber-100 text-amber-950" : "bg-emerald-50 text-emerald-900";
-  const note = left == null ? "" : left < 0 ? " · ❌ หมดอายุแล้ว!" : left <= 14 ? " · 🚨 ใกล้หมดอายุ! รีบใช้ก่อน FEFO" : ` · เหลืออีก ${left} วัน`;
-  return <p className={`rounded-md px-2 py-1 text-sm ${tone}`}>➡️ หมดอายุ: {formatFnbDateYYMMDD(iso)}{note}</p>;
+  const meta = expiryAlertBadgeMeta(iso);
+  const warn = meta.tier === "EXPIRED" || meta.tier === "RED" || meta.tier === "ORANGE" ? " · 🚨 ใกล้หมดอายุ! รีบใช้ก่อน FEFO" : "";
+  return <p className={`rounded-md px-2 py-1 text-sm ${meta.badgeClass}`}>➡️ หมดอายุ: {formatFnbDateYYMMDD(iso)}{meta.label ? ` · ${meta.label}` : ""}{warn}</p>;
 }
 
 export function MfdExpiryLotEditor(props: {

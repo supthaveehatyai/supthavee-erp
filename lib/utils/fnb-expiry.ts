@@ -66,11 +66,30 @@ export function bangkokTodayIso(now = new Date()): string {
 }
 
 export function daysUntilDate(iso: string | null | undefined, today = bangkokTodayIso()): number | null {
-  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
-  const target = Date.parse(`${iso}T00:00:00Z`);
+  const day = (iso || "").trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const target = Date.parse(`${day}T00:00:00Z`);
   const start = Date.parse(`${today}T00:00:00Z`);
   if (!Number.isFinite(target) || !Number.isFinite(start)) return null;
   return Math.round((target - start) / 86400000);
+}
+
+export const FNB_EXPIRY_ALERT_THRESHOLDS = {
+  RED_DAYS: 7,
+  ORANGE_DAYS: 14,
+  YELLOW_DAYS: 30,
+} as const;
+
+export function expiryAlertBadgeMeta(isoDate: string | null | undefined): { daysLeft: number | null; tier: "EXPIRED" | "RED" | "ORANGE" | "YELLOW" | "GREEN" | "NONE"; label: string; badgeClass: string } {
+  const daysLeft = daysUntilDate(isoDate);
+  if (daysLeft == null) return { daysLeft: null, tier: "NONE", label: "", badgeClass: "bg-slate-100 text-slate-600" };
+  if (daysLeft < 0) return { daysLeft, tier: "EXPIRED", label: `เลยกำหนด ${Math.abs(daysLeft)} วัน`, badgeClass: "bg-red-100 text-red-800" };
+  if (daysLeft === 0) return { daysLeft, tier: "RED", label: "หมดอายุวันนี้", badgeClass: "bg-red-100 text-red-800" };
+  const label = `อีก ${daysLeft} วัน`;
+  if (daysLeft <= FNB_EXPIRY_ALERT_THRESHOLDS.RED_DAYS) return { daysLeft, tier: "RED", label, badgeClass: "bg-red-100 text-red-800" };
+  if (daysLeft <= FNB_EXPIRY_ALERT_THRESHOLDS.ORANGE_DAYS) return { daysLeft, tier: "ORANGE", label, badgeClass: "bg-orange-100 text-orange-900" };
+  if (daysLeft <= FNB_EXPIRY_ALERT_THRESHOLDS.YELLOW_DAYS) return { daysLeft, tier: "YELLOW", label, badgeClass: "bg-yellow-100 text-yellow-900" };
+  return { daysLeft, tier: "GREEN", label, badgeClass: "bg-emerald-100 text-emerald-800" };
 }
 
 export function formatThaiDate(iso: string): string {

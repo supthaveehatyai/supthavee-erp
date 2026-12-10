@@ -37,7 +37,7 @@ function clockOf(value: string) {
 }
 
 export function ZoneCountDesk(props: { branch: string; workDate: string; brand: string; staffName: string; stage: string; admin?: boolean; actorSource?: "desktop" | "liff"; onDataChanged?: () => void }) {
-  const [desk, setDesk] = useState<Desk>({ zones: [], items: [], conversions: [], saved: [], todayMoves: [] });
+  const [desk, setDesk] = useState<Desk>({ zones: [], items: [], conversions: [], saved: [], todayMoves: [], existingLots: [] });
   const [itemProposal, setItemProposal] = useState(false);
   const [zone, setZone] = useState("");
   const [query, setQuery] = useState("");
@@ -157,8 +157,18 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
     const recorded = savedRecord(itemId);
     if (recorded && recorded.lots.length > 0) return recorded.lots as ExpiryLotDraft[];
     const raw = typeof window === "undefined" ? "" : window.localStorage.getItem(lotsKey(props.branch, props.workDate, zone, itemId)) || "";
-    if (!raw) return [];
-    try { return JSON.parse(raw) as ExpiryLotDraft[]; } catch { return []; }
+    if (raw) {
+      try { return JSON.parse(raw) as ExpiryLotDraft[]; } catch { /* ใช้ล็อตคงเหลือในคลังแทน */ }
+    }
+    return (desk.existingLots ?? []).filter((lot) => lot.zone === zone && lot.itemId === itemId).map((lot) => ({
+      entry_mode: lot.entry_mode === "MFD" ? "MFD" as const : "EXP" as const,
+      mfg_date: lot.mfg_date,
+      stamp_raw: (lot.entry_mode === "MFD" ? lot.mfg_date : lot.expiry_date).replace(/-/g, ""),
+      shelf_life_value: "12",
+      shelf_life_unit: "MONTHS" as const,
+      expiry_date: lot.expiry_date,
+      qty: lot.qty,
+    }));
   }
   function setRows(itemId: string, next: Line[]) {
     setLines((current) => ({ ...current, [cellKey(itemId)]: next }));
@@ -248,15 +258,17 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
               const showOpen = currentZone?.allowOpen === true && item.category === "RAW_MATERIAL" && (item.recipeUom === "g" || item.recipeUom === "ml") && !item.catchWeight;
               return (
                 <div key={item.id} className="space-y-2 border-t p-3">
-                  <div className="flex items-center gap-2">
-                    {item.image ? <img src={item.image} alt="" className="h-11 w-11 rounded-lg object-cover" /> : <span className={`flex h-11 w-11 items-center justify-center rounded-lg text-xs font-bold ${pastel[item.code.length % pastel.length]}`}>{item.code.slice(0, 2)}</span>}
-                    <label className="text-xs text-slate-500">📷<input className="hidden" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void cover(item.id, file); }} /></label>
+                  <div className="flex items-start gap-2">
+                    {item.image ? <img src={item.image} alt="" className="h-11 w-11 shrink-0 rounded-lg object-cover" /> : <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${pastel[item.code.length % pastel.length]}`}>{item.code.slice(0, 2)}</span>}
+                    <label className="shrink-0 text-xs text-slate-500">📷<input className="hidden" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; if (file) void cover(item.id, file); }} /></label>
                     <div className="min-w-0 flex-1">
-                      <p className="text-base font-bold leading-snug text-slate-900">{item.name}</p>
+                      <p className="break-words text-base font-bold leading-snug text-slate-900">{item.name}</p>
                       <p className="text-xs font-mono text-slate-500">{item.code}</p>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        <span className={`rounded-full px-2 py-0.5 text-xs ${clock ? "bg-emerald-100 text-emerald-900" : "bg-slate-100 text-slate-600"}`}>{clock ? `✅ บันทึกแล้ว ${clock}` : "รอตรวจนับ"}</span>
+                        {desk.conversions.some((row) => row.itemId === item.id && row.pending) ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">⏳ รอผู้จัดการ/ผู้บริหารอนุมัติล็อก</span> : null}
+                      </div>
                     </div>
-                    <span className={`rounded-full px-2 py-0.5 text-xs ${clock ? "bg-emerald-100 text-emerald-900" : "bg-slate-100 text-slate-600"}`}>{clock ? `✅ บันทึกแล้ว ${clock}` : "รอตรวจนับ"}</span>
-                    {desk.conversions.some((row) => row.itemId === item.id && row.pending) ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">⏳ รอผู้จัดการ/ผู้บริหารอนุมัติล็อก</span> : null}
                   </div>
                   {entry.map((line, index) => (
                     <div key={index} className="flex flex-wrap items-center gap-2 text-sm">
@@ -280,7 +292,7 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
                   {showOpen ? <label className="block text-xs">น้ำหนักแพ็คเปิดค้าง (g/ml)<input className="mt-1 h-10 w-28 rounded-md border px-2 text-base" type="text" inputMode="decimal" value={openOf(item.id)} onChange={(event) => { setOpenG((current) => ({ ...current, [cellKey(item.id)]: event.target.value })); window.localStorage.setItem(openKey(props.branch, props.workDate, zone, item.id), event.target.value); }} /></label> : null}
                   <p className="rounded-md bg-sky-50 px-2 py-1 text-sm text-sky-950">รวมยอดในคลังนี้: {countBar(item, entry)}</p>
                   {desk.todayMoves.some((move) => move.itemCode === item.code) || pulled[`${zone}:${item.id}`] ? <p className="rounded-md bg-emerald-50 px-2 py-1 text-sm text-emerald-900">📦 อัปเดตยอดย้ายคลังทั้งต้นทางและปลายทางแล้ว</p> : null}
-                  {item.tracksExpiry ? <button type="button" className="text-xs underline" onClick={() => setLotOpen((current) => ({ ...current, [cellKey(item.id)]: !current[cellKey(item.id)] }))}>{lotOpen[cellKey(item.id)] ? "หุบวันหมดอายุ" : "📅 กางระบุวันผลิตจีน (MFD) / วันหมดอายุ (EXP)"}</button> : null}
+                  {item.tracksExpiry ? <button type="button" className="flex w-full items-center justify-between rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-left text-sm font-semibold text-amber-950" onClick={() => setLotOpen((current) => ({ ...current, [cellKey(item.id)]: !current[cellKey(item.id)] }))}>📅 วันหมดอายุล็อตในคลังนี้ (ระบุแล้ว {Math.round(lotQty * 100) / 100}/{Math.round(total * 100) / 100} {item.countUom}) {lotOpen[cellKey(item.id)] ? "⌃" : "⌄"}</button> : null}
                   {item.tracksExpiry && lotOpen[cellKey(item.id)] ? <MfdExpiryLotEditor lots={lotsOf(item.id).length ? lotsOf(item.id) : [emptyExpiryLot()]} countUom={item.countUom} expectedQty={total} onChange={(next) => { setLots((current) => ({ ...current, [cellKey(item.id)]: next })); window.localStorage.setItem(lotsKey(props.branch, props.workDate, zone, item.id), JSON.stringify(next)); }} /> : null}
                   {item.tracksExpiry && total > 0 && lotQty < total ? <p className="text-sm font-semibold text-red-700">🔴 ข้อมูลวันหมดอายุยังไม่ครบ</p> : null}
                   <div className="flex gap-2">

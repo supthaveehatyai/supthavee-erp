@@ -2,12 +2,32 @@
 
 import { useEffect, useState } from "react";
 import { getFnbItemStockCardAction, getStaffBranchStockOverviewAction } from "@/lib/actions/fnb-inventory";
+import { expiryAlertBadgeMeta } from "@/lib/utils/fnb-expiry";
+import { formatFnbDateTH } from "@/lib/utils/fnb-format";
 import { cartonParts, daysUntilBangkok, wholeCount } from "@/lib/utils/fnb-stock-pack";
 import type { FnbBranchOption } from "@/types/fnb";
 import type { FnbStockCardMovement } from "@/types/fnb";
 
 type Overview = NonNullable<Awaited<ReturnType<typeof getStaffBranchStockOverviewAction>>["data"]>;
 type Filter = "all" | "stock" | "expiry" | "high" | "receipts";
+
+function newestMovements(rows: FnbStockCardMovement[]): FnbStockCardMovement[] {
+  if (rows.length <= 1) return rows;
+  const first = Date.parse(rows[0]?.tx_datetime_th || "");
+  const last = Date.parse(rows[rows.length - 1]?.tx_datetime_th || "");
+  const ascending = Number.isFinite(first) && Number.isFinite(last) ? first <= last : true;
+  return (ascending ? [...rows].reverse() : [...rows]).slice(0, 10);
+}
+
+function sooner(left: string, right: string): string {
+  if (!left) return right;
+  if (!right) return left;
+  const leftDays = daysUntilBangkok(left);
+  const rightDays = daysUntilBangkok(right);
+  if (leftDays == null) return right;
+  if (rightDays == null) return left;
+  return leftDays <= rightDays ? left : right;
+}
 
 function moveLabel(type: string): string {
   if (type === "GR_IN") return "🚛 รับของเข้า";
@@ -49,7 +69,7 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
     let active = true;
     void getFnbItemStockCardAction({ branch_code: branch, item_id: openId, location_code: "ALL", from_date: start, to_date: today }).then((loaded) => {
       if (!active) return;
-      setMoves((loaded.data?.movements ?? []).slice(-10).reverse());
+      setMoves(newestMovements(loaded.data?.movements ?? []));
     });
     return () => { active = false; };
   }, [openId, branch]);
@@ -118,14 +138,27 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
                   <span key={zone.code} className="rounded-md bg-slate-100 px-2 py-1 text-xs">{zone.label} {wholeCount(zone.qty)}</span>
                 ))}
               </div>
-              <div className="flex flex-wrap gap-1">
-                {item.lots.map((lot) => <span key={`${lot.location}-${lot.expiry}-${lot.qty}`} className="rounded-full bg-amber-50 px-2 py-1 text-xs text-amber-950">{lot.location} หมด {lot.expiry} · {wholeCount(lot.qty)} {lot.uom}</span>)}
-              </div>
+              {(() => {
+                const nearest = sooner(item.nearestExpiry, item.openedBarExpiry);
+                const meta = nearest ? expiryAlertBadgeMeta(nearest) : null;
+                const supply = item.daysOfSupply != null && item.avgDailyCountQty > 0 ? ` · ⏳ พอใช้อีก ~${Math.round(item.daysOfSupply)} วัน` : "";
+                if (!nearest && item.totalCountQty <= 0 && !supply) return null;
+                return <p className={`rounded-md px-2 py-1 text-xs font-semibold ${meta?.badgeClass || "bg-amber-50 text-amber-900"}`}>{nearest && meta ? `📅 หมดอายุใกล้สุด: ${formatFnbDateTH(nearest)} (${meta.label})${supply}` : `⚠️ ยังไม่ระบุวันหมดอายุ${supply}`}</p>;
+              })()}
               {filter === "expiry" && days != null ? <p className="text-sm font-semibold text-orange-800">{days >= 0 ? `เหลืออีก ${days} วัน` : `เลยกำหนด ${Math.abs(days)} วัน`}</p> : null}
               <p className="text-xs text-slate-500">{open ? "พับเก็บ ⌃" : "ดูกระแส 10 รายการล่าสุด ⌄"}</p>
             </button>
             {open ? (
-              <div className="space-y-1 border-t px-3 py-2 text-sm">
+              <div className="space-y-2 border-t px-3 py-2 text-sm">
+                {item.lots.length > 0 ? (
+                  <div className="space-y-1">
+                    <p className="text-xs font-semibold text-slate-600">📦 ล็อตวันหมดอายุแยกตามคลัง</p>
+                    {[...item.lots].sort((left, right) => left.expiry.localeCompare(right.expiry)).map((lot) => {
+                      const meta = expiryAlertBadgeMeta(lot.expiry);
+                      return <p key={`${lot.location}-${lot.expiry}-${lot.qty}`} className={`rounded-md px-2 py-1 text-xs font-semibold ${meta.badgeClass}`}>{lot.location} · หมด {formatFnbDateTH(lot.expiry)} ({meta.label || "—"}) · {wholeCount(lot.qty)} {lot.uom}</p>;
+                    })}
+                  </div>
+                ) : null}
                 {moves.length === 0 ? <p className="text-slate-500">ไม่มีความเคลื่อนไหวในช่วง 120 วันล่าสุด</p> : moves.map((row) => (
                   <p key={row.id}>{moveLabel(row.tx_type)} · {row.tx_datetime_th} · {row.location_name_th}{row.notes ? ` · ${row.notes}` : ""} · {row.actor_name}</p>
                 ))}

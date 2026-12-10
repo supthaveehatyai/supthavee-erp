@@ -50,8 +50,9 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
   conversions: { id: string; itemId: string; label: string; shortName: string; multiplier: number; zones: string[]; pending: boolean }[];
   saved: { itemId: string; zone: string; summary: string; total: number; at: string; rows: { qty: number; label: string; multiplier: number; isBaseUnit: boolean }[]; openWeight: number; lots: { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]; auditStatus: string; auditedBy: string; auditedAt: string }[];
   todayMoves: { id: string; transferNo: string; itemCode: string; itemName: string; fromZoneName: string; toZoneName: string; qty: number; uom: string; staffName: string; at: string }[];
+  existingLots: { zone: string; itemId: string; entry_mode: string; mfg_date: string; expiry_date: string; qty: string }[];
 }>> {
-  const empty = { zones: [], items: [], conversions: [], saved: [], todayMoves: [] };
+  const empty = { zones: [], items: [], conversions: [], saved: [], todayMoves: [], existingLots: [] };
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result(empty, access.error);
@@ -166,6 +167,22 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
           at: text(row.created_at),
         };
       }),
+      existingLots: await (async () => {
+        const stockLots = await db.from("inventory_expiry_lots").select("item_id,location_code,entry_mode,mfg_date,expiry_date,lot_qty_in_count_uom").eq("branch_code", branchCode).gt("lot_qty_in_count_uom", 0).limit(800);
+        const zoneByLocation = new Map(asRows(zones.data).map((row) => [text(row.mapped_location_code), text(row.zone_code)]));
+        return asRows(stockLots.error ? [] : stockLots.data).flatMap((row) => {
+          const zoneCode = zoneByLocation.get(text(row.location_code));
+          if (!zoneCode || num(row.lot_qty_in_count_uom) <= 0) return [];
+          return [{
+            zone: zoneCode,
+            itemId: text(row.item_id),
+            entry_mode: text(row.entry_mode) || "EXP",
+            mfg_date: text(row.mfg_date).slice(0, 10),
+            expiry_date: text(row.expiry_date).slice(0, 10),
+            qty: String(num(row.lot_qty_in_count_uom)),
+          }];
+        });
+      })(),
     });
   } catch (error) {
     return caught(empty, error, "อ่านหน้านับสต็อกไม่สำเร็จ");
@@ -242,7 +259,7 @@ export async function saveZoneItemCountAction(input: {
     const created = id ? null : await db.from("zone_stock_counts").select("id").eq("branch_code", input.branchCode).eq("count_date", payload.count_date).eq("item_id", input.itemId).eq("location_code", location).limit(1);
     const countId = id || text(asRows(created?.data)[0]?.id);
     const lots = (input.lots ?? []).filter((lot) => Number(lot.qty) > 0 && lot.expiry_date);
-    if (countId && lots.length > 0) {
+    if (countId && total > 0 && lots.length > 0) {
       await db.from("zone_stock_count_lots").delete().eq("zone_count_id", countId);
       await db.from("zone_stock_count_lots").insert(lots.map((lot) => ({
         zone_count_id: countId,
@@ -271,6 +288,16 @@ export async function saveZoneItemCountAction(input: {
         };
         if (lotId) await db.from("inventory_expiry_lots").update(lotPayload).eq("id", lotId);
         else await db.from("inventory_expiry_lots").insert({ ...lotPayload, branch_code: input.branchCode, location_code: location, item_id: input.itemId });
+      }
+    } else if (countId) {
+      await db.from("zone_stock_count_lots").delete().eq("zone_count_id", countId);
+    }
+    if (location && (total === 0 || lots.length > 0)) {
+      const keep = total === 0 ? new Set<string>() : new Set(lots.map((lot) => lot.expiry_date.slice(0, 10)));
+      const stored = await db.from("inventory_expiry_lots").select("id,expiry_date").eq("branch_code", input.branchCode).eq("location_code", location).eq("item_id", input.itemId).limit(80);
+      for (const row of asRows(stored.data)) {
+        const expiry = text(row.expiry_date).slice(0, 10);
+        if (total === 0 || !keep.has(expiry)) await db.from("inventory_expiry_lots").delete().eq("id", text(row.id));
       }
     }
     if (countId) {

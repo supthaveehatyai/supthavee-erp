@@ -506,6 +506,15 @@ export type FnbStockCard = {
   closing_recipe_qty: number;
   movements: FnbStockCardMovement[];
   expiry_lots: FnbStockCardLot[];
+  base_uom_label?: string;
+  reorder_point_count_qty?: number;
+  shelf_life_text?: string;
+  requires_expiry_tracking?: boolean;
+  avg_daily_recipe_qty?: number;
+  avg_daily_count_qty?: number;
+  days_of_supply?: number | null;
+  usage_window_days?: number;
+  opened_bar_lot?: { opened_date: string; expiry_date: string; opened_by: string; uom: string } | null;
 };
 
 export type FnbExecutiveExpiryLot = {
@@ -556,6 +565,11 @@ export type FnbExecutiveInventoryItem = {
   opened_bar_date: string;
   opened_bar_by_name: string;
   is_reference_cost_fallback: boolean;
+  avg_daily_recipe_qty?: number;
+  avg_daily_count_qty?: number;
+  days_of_supply?: number | null;
+  usage_window_days?: number;
+  opened_bar_lot?: { opened_date: string; expiry_date: string; opened_by: string; uom: string } | null;
 };
 
 export type FnbExecutiveInventory = {
