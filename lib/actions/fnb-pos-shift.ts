@@ -693,7 +693,7 @@ export async function loadCurrentShiftDeskAction(branchCode: string, workDate: s
   }
 }
 
-export async function withdrawShiftToDraftAction(input: { branchCode: string; workDate: string; shiftType: "MORNING" | "AFTERNOON" }): Promise<FnbActionResult<{ ok: boolean }>> {
+export async function withdrawShiftToDraftAction(input: { branchCode: string; workDate: string; shiftType: "MORNING" | "AFTERNOON"; reason?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
@@ -707,7 +707,9 @@ export async function withdrawShiftToDraftAction(input: { branchCode: string; wo
     const manager = access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER";
     const maker = text(me?.id) === text(row.maker_employee_id) || access.userId === text(row.submitted_by_user_id);
     if (!manager && !maker) return result({ ok: false }, "เฉพาะผู้คีย์กะนี้หรือผู้จัดการดึงกลับมาแก้ไขได้");
-    const updated = await db.from("shift_closings").update({ verification_status: "DRAFT" }).eq("id", text(row.id));
+    const reason = (input.reason || "").trim();
+    if (reason.length < 4) return result({ ok: false }, "ระบุเหตุผลอย่างน้อย 4 ตัวอักษร");
+    const updated = await db.from("shift_closings").update({ verification_status: "DRAFT", last_edit_reason: reason }).eq("id", text(row.id));
     if (updated.error) return fail({ ok: false }, updated.error, "ดึงกลับมาแก้ไขไม่สำเร็จ");
     return result({ ok: true });
   } catch (error) {

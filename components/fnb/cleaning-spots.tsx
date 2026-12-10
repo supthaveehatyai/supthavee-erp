@@ -132,7 +132,7 @@ export function AtomicCleaningChecklist(props: {
       clientShiftSlot: live.shiftSlot,
       enteredByName: author.name,
       isEdit: Boolean(savedSection) || assist.isEdit,
-      editReason: savedSection ? "ยืนยันความสะอาดอีกครั้ง" : "",
+      editReason: savedSection ? (reason.trim() || assist.assistReason || "แก้ไขรูปความสะอาด") : "",
       assistReason: assist.assistReason,
       payload: {
         spots: due.map((spot) => ({
@@ -275,7 +275,7 @@ function LockedCleaning(props: { row: FnbStageConfirmation; spots: FnbCleaningSp
     <div className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-950">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {cards.map((card) => (
-          <button key={`${card.name}-${card.photo}`} type="button" className="rounded-lg bg-white p-2 text-left" onClick={() => card.photo && setZoom(card.photo)}>
+          <button key={`${card.name}-${card.photo}`} type="button" data-nav="1" className="rounded-lg bg-white p-2 text-left" onClick={() => card.photo && setZoom(card.photo)}>
             {card.photo ? <img src={card.photo} alt={card.name} className="h-20 w-full rounded object-cover" /> : <div className="flex h-20 items-center justify-center bg-slate-100 text-xs">ไม่มีรูป</div>}
             <p className="mt-1 text-xs font-medium">{card.name}</p>
             <p className="text-[10px] text-slate-500">{card.by}</p>

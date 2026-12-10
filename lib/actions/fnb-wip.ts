@@ -5,7 +5,7 @@ import { correctOpenedExpiry, formatFnbDateYYMMDD, positiveShelfDays } from "@/l
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
-import { requireAnyFnbModule, requireFnbModuleAccess } from "@/lib/holding/workspace-access";
+import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import { signFnbOperationsPhotos } from "@/lib/fnb/sign-operations-photo";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import type {
@@ -504,6 +504,62 @@ export async function getWipCostAnalyticsAction(startDate: string, endDate: stri
     return result([...rows.values()]);
   } catch (error) {
     return caught([], error, "อ่านต้นทุน WIP ไม่สำเร็จ");
+  }
+}
+
+export async function voidStoreWipBatchAction(input: { branchCode: string; workDate: string; batchId: string; reason: string; brandLock?: string }): Promise<FnbActionResult<{ ok: boolean; summary: string }>> {
+  const blank = { ok: false, summary: "" };
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result(blank, access.error);
+    const reason = input.reason.trim();
+    if (reason.length < 4) return result(blank, "ระบุเหตุผลการยกเลิกอย่างน้อย 4 ตัวอักษร");
+    const locked = await fnbMonthLockMessage(input.branchCode, input.workDate, input.brandLock);
+    if (locked) return result(blank, locked);
+    const saved = await callFnbRpc("void_bar_wip_batch_with_reversal", {
+      p_batch_id: input.batchId,
+      p_void_reason: reason,
+      p_actor_name: access.displayActorName,
+      p_actor_user_id: access.userId,
+    });
+    if (saved.error) return fail(blank, saved.error, "ยกเลิกรายการไม่สำเร็จ");
+    const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
+    if (body.ok !== true) return result(blank, text(body.error) || "ยกเลิกรายการไม่สำเร็จ");
+    return result({ ok: true, summary: text(body.stock_reversed_summary) });
+  } catch (error) {
+    return caught(blank, error, "ยกเลิกรายการไม่สำเร็จ");
+  }
+}
+
+export async function voidMorningOpeningBatchesForReviseAction(input: { branchCode: string; workDate: string; reason: string }): Promise<FnbActionResult<{ ok: boolean; voided: number }>> {
+  const blank = { ok: false, voided: 0 };
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result(blank, access.error);
+    const reason = input.reason.trim();
+    if (reason.length < 3) return result(blank, "ระบุเหตุผลการแก้ไข");
+    const locked = await fnbMonthLockMessage(input.branchCode, input.workDate, "");
+    if (locked) return result(blank, locked);
+    const listed = await schemaAdmin().schema("fnb").from("bar_wip_batches").select("id,shift_instance,source_ref_type,is_voided_duplicate,voided_at,batch_status").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_instance", "SHIFT_1").limit(200);
+    if (listed.error) return fail(blank, listed.error, "อ่านรอบเปิดร้านไม่สำเร็จ");
+    const targets = asRows(listed.data).filter((row) => {
+      const source = text(row.source_ref_type);
+      return (source === "MANUAL_BAR_ISSUE" || source === "FRUIT_SLICE_ISSUE") && aliveBatch(row);
+    });
+    for (const row of targets) {
+      const saved = await callFnbRpc("void_bar_wip_batch_with_reversal", {
+        p_batch_id: text(row.id),
+        p_void_reason: reason,
+        p_actor_name: access.displayActorName,
+        p_actor_user_id: access.userId,
+      });
+      if (saved.error) return fail(blank, saved.error, "คืนสต็อกชุดเดิมไม่สำเร็จ");
+      const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
+      if (body.ok !== true) return result(blank, text(body.error) || "คืนสต็อกชุดเดิมไม่สำเร็จ");
+    }
+    return result({ ok: true, voided: targets.length });
+  } catch (error) {
+    return caught(blank, error, "คืนสต็อกชุดเดิมไม่สำเร็จ");
   }
 }
 

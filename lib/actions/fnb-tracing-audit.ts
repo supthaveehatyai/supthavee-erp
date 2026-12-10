@@ -145,6 +145,14 @@ function recordTitle(row: RawLog, lookups: FnbAuditLookups): { label: string; su
   if (table === "item_write_offs") {
     return { label: `ตัดของเสีย · ${itemPhrase(text(data.item_id), lookups, text(data.item_code), text(data.item_name_th))}`, sub: "" };
   }
+  if (table === "shift_drink_remake_logs") {
+    return { label: `ชงใหม่ · ${text(data.menu_name_th) || "เมนู"}`, sub: "" };
+  }
+  if (table === "daily_equipment_calibrations") return { label: "จูนเครื่องเปิดร้าน", sub: "" };
+  if (table === "daily_waste_logs") return { label: "บันทึกเททิ้งปิดร้าน EOD", sub: "" };
+  if (table === "daily_shelf_checks") {
+    return { label: `เช็กตู้ปิดร้าน · ${itemPhrase(text(data.item_id), lookups, text(data.item_code), text(data.item_name_th))}`, sub: "" };
+  }
   if (table === "daily_stage_section_confirmations") {
     const stage = text(data.stage_code).toUpperCase();
     const when = stage === "CLOSING" ? "ปิดร้าน" : "เปิดร้าน";

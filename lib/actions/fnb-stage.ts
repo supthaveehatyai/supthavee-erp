@@ -5,6 +5,7 @@ import { verifyShiftWriteAccess } from "@/lib/fnb/shift-guard";
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
+import { signFnbOperationsPhotos } from "@/lib/fnb/sign-operations-photo";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult, FnbBrandCode, FnbStageConfirmation } from "@/types/fnb";
@@ -251,6 +252,140 @@ export async function listVendorClaimsAction(brand: FnbBrandCode): Promise<FnbAc
     })));
   } catch (error) {
     return caught([], error, "อ่านรายการเคลมไม่สำเร็จ");
+  }
+}
+
+const WRITE_OFF_BASE = "id,write_off_no,item_id,location_code,qty_in_count_uom,count_uom,total_recipe_qty,unit_cost_ex_vat,total_loss_cost_thb,write_off_reason,is_destroyed_verified,is_vendor_claimable,vendor_claim_status,observed_expiry_date,shift_type,reported_by_name,created_at,notes,photo_urls,updated_at";
+const WRITE_OFF_LABELS: Record<string, string> = {
+  EXPIRED_DISPLAY: "หมดอายุคาตู้โชว์หน้าร้าน",
+  MOLD_SPOILED: "ขึ้นรา / เสียก่อนวันหมดอายุ",
+  TRANSIT_BROKEN: "ขนส่งแตกหัก / ชำรุด",
+  DROPPED_SPILLED: "ตกหล่น / ทำหกเสียหาย",
+  STAFF_HANDLING_DROP: "ตกหล่น / ทำหกเสียหาย",
+  CALIBRATION_EXCESS_SHOTS: "จูนเครื่องเกิน",
+  SYRUP_CALIBRATION_DISCARD: "เทน้ำเชื่อมตอนจูนเครื่อง",
+};
+
+export async function listBranchWriteOffBreakdownAction(input: { branchCode: string; workDate: string; actorSource: string; brandLock: string }): Promise<FnbActionResult<{ totalCostThb: number; latestBy: string; latestAt: string; pendingClaims: number; rows: { id: string; writeOffNo: string; itemId: string; itemCode: string; itemName: string; itemCategory: string; locationCode: string; locationLabel: string; zoneOnHandQty: number; qty: number; uom: string; recipeQty: number; recipeUom: string; unitCostExVat: number; totalLossThb: number; reasonCode: string; reasonLabel: string; destroyedVerified: boolean; vendorClaimable: boolean; vendorClaimStatus: string; observedExpiryDate: string; shiftType: string; staff: string; at: string; notes: string; photos: string[]; editReason: string; updatedByName: string }[] }>> {
+  const blank = { totalCostThb: 0, latestBy: "", latestAt: "", pendingClaims: 0, rows: [] as { id: string; writeOffNo: string; itemId: string; itemCode: string; itemName: string; itemCategory: string; locationCode: string; locationLabel: string; zoneOnHandQty: number; qty: number; uom: string; recipeQty: number; recipeUom: string; unitCostExVat: number; totalLossThb: number; reasonCode: string; reasonLabel: string; destroyedVerified: boolean; vendorClaimable: boolean; vendorClaimStatus: string; observedExpiryDate: string; shiftType: string; staff: string; at: string; notes: string; photos: string[]; editReason: string; updatedByName: string }[] };
+  try {
+    const actor = await resolveFnbActor({ actorSource: input.actorSource, brandLock: input.brandLock, branchCode: input.branchCode });
+    if (!actor.ok) return result(blank, actor.error);
+    const gate = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!gate.ok) return result(blank, gate.error);
+    const hideCost = input.actorSource === "liff" || (!gate.ctx.isSuperAdmin && gate.ctx.fnbGuardrailPermissions.can_view_cost_price !== true);
+    const db = schemaAdmin().schema("fnb");
+    const rich = await db.from("item_write_offs").select(`${WRITE_OFF_BASE},status,edit_reason,updated_by_name`).eq("branch_code", input.branchCode).eq("work_date", input.workDate).order("created_at", { ascending: false }).limit(300);
+    const listed = rich.error ? await db.from("item_write_offs").select(WRITE_OFF_BASE).eq("branch_code", input.branchCode).eq("work_date", input.workDate).order("created_at", { ascending: false }).limit(300) : rich;
+    if (listed.error) return fail(blank, listed.error, "อ่านรายการตัดของเสียไม่สำเร็จ");
+    const source = asRows(listed.data).filter((row) => text(row.status) !== "VOIDED" && text(row.write_off_reason) !== "CALIBRATION_EXCESS_SHOTS" && text(row.write_off_reason) !== "SYRUP_CALIBRATION_DISCARD");
+    const itemIds = [...new Set(source.map((row) => text(row.item_id)).filter(Boolean))];
+    const [items, places, ledger] = await Promise.all([
+      itemIds.length ? db.from("items").select("id,short_code,name_th,item_category,recipe_uom").in("id", itemIds).limit(300) : Promise.resolve({ data: [], error: null }),
+      db.from("storage_locations").select("location_code,short_label,location_name_th").limit(40),
+      itemIds.length ? db.from("stock_ledger").select("item_id,location_code,qty_delta").eq("branch_code", input.branchCode).in("item_id", itemIds).limit(8000) : Promise.resolve({ data: [], error: null }),
+    ]);
+    const itemOf = new Map(asRows(items.data).map((row) => [text(row.id), row]));
+    const placeOf = new Map(asRows(places.data).map((row) => [text(row.location_code), text(row.short_label) || text(row.location_name_th)]));
+    const onHand = new Map<string, number>();
+    for (const row of asRows(ledger.data)) {
+      const key = `${text(row.item_id)}|${text(row.location_code)}`;
+      onHand.set(key, (onHand.get(key) || 0) + num(row.qty_delta));
+    }
+    const rows = await Promise.all(source.map(async (row) => {
+      const item = itemOf.get(text(row.item_id));
+      const photos = Array.isArray(row.photo_urls) ? row.photo_urls.map((url) => text(url)).filter(Boolean) : [];
+      const reasonCode = text(row.write_off_reason);
+      return {
+        id: text(row.id),
+        writeOffNo: text(row.write_off_no),
+        itemId: text(row.item_id),
+        itemCode: text(item?.short_code),
+        itemName: text(item?.name_th),
+        itemCategory: text(item?.item_category),
+        locationCode: text(row.location_code),
+        locationLabel: placeOf.get(text(row.location_code)) || text(row.location_code),
+        zoneOnHandQty: Math.round((onHand.get(`${text(row.item_id)}|${text(row.location_code)}`) || 0) * 100) / 100,
+        qty: num(row.qty_in_count_uom),
+        uom: text(row.count_uom),
+        recipeQty: num(row.total_recipe_qty),
+        recipeUom: text(item?.recipe_uom),
+        unitCostExVat: hideCost ? 0 : num(row.unit_cost_ex_vat),
+        totalLossThb: hideCost ? 0 : num(row.total_loss_cost_thb),
+        reasonCode,
+        reasonLabel: WRITE_OFF_LABELS[reasonCode] || reasonCode,
+        destroyedVerified: row.is_destroyed_verified === true,
+        vendorClaimable: row.is_vendor_claimable === true,
+        vendorClaimStatus: text(row.vendor_claim_status),
+        observedExpiryDate: text(row.observed_expiry_date),
+        shiftType: text(row.shift_type),
+        staff: text(row.reported_by_name),
+        at: text(row.created_at),
+        notes: text(row.notes),
+        photos: await signFnbOperationsPhotos(photos),
+        editReason: text(row.edit_reason),
+        updatedByName: text(row.updated_by_name),
+      };
+    }));
+    const latest = rows[0];
+    return result({
+      totalCostThb: hideCost ? 0 : Math.round(rows.reduce((sum, row) => sum + row.totalLossThb, 0) * 100) / 100,
+      latestBy: latest?.updatedByName || latest?.staff || "",
+      latestAt: latest?.at || "",
+      pendingClaims: rows.filter((row) => row.vendorClaimStatus === "PENDING_CLAIM").length,
+      rows,
+    });
+  } catch (error) {
+    return caught(blank, error, "อ่านรายการตัดของเสียไม่สำเร็จ");
+  }
+}
+
+export async function reviseOrVoidItemWriteOffAction(input: { writeOffId: string; branchCode: string; workDate: string; mode: "EDIT" | "VOID"; reason: string; actorSource: string; brandLock: string; newItemId?: string; newLocationCode?: string; newWriteOffReason?: string; newQty?: number; newObservedExpiryDate?: string; newDestroyedVerified?: boolean; newVendorClaimable?: boolean; newPhotoUrls?: string[]; newNotes?: string }): Promise<FnbActionResult<{ ok: boolean; writeOffNo: string }>> {
+  const blank = { ok: false, writeOffNo: "" };
+  try {
+    const actor = await resolveFnbActor({ actorSource: input.actorSource, brandLock: input.brandLock, branchCode: input.branchCode });
+    if (!actor.ok) return result(blank, actor.error);
+    const locked = await fnbMonthLockMessage(input.branchCode, input.workDate, input.brandLock);
+    if (locked) return result(blank, locked);
+    if (input.reason.trim().length < 4) return result(blank, "ระบุเหตุผลอย่างน้อย 4 ตัวอักษร");
+    const saved = await callFnbRpc("revise_or_void_item_write_off", {
+      p_write_off_id: input.writeOffId,
+      p_branch_code: input.branchCode,
+      p_work_date: input.workDate,
+      p_mode: input.mode,
+      p_reason: input.reason.trim(),
+      p_actor_name: actor.actor.name,
+      p_actor_user_id: actor.actor.userId,
+      p_new_item_id: input.newItemId || null,
+      p_new_location_code: input.newLocationCode || null,
+      p_new_write_off_reason: input.newWriteOffReason || null,
+      p_new_qty: input.newQty ?? null,
+      p_new_observed_expiry_date: input.newObservedExpiryDate || null,
+      p_new_destroyed_verified: input.newDestroyedVerified ?? null,
+      p_new_vendor_claimable: input.newVendorClaimable ?? null,
+      p_new_photo_urls: input.newPhotoUrls ?? null,
+      p_new_notes: input.newNotes ?? null,
+    });
+    if (saved.error) return fail(blank, saved.error, input.mode === "VOID" ? "ยกเลิกรายการตัดของเสียไม่สำเร็จ" : "แก้ไขรายการตัดของเสียไม่สำเร็จ");
+    const body = rpcBody(saved.data);
+    if (body.ok === false) return result(blank, text(body.error) || "ปรับปรุงรายการตัดของเสียไม่สำเร็จ");
+    return result({ ok: true, writeOffNo: text(body.write_off_no) });
+  } catch (error) {
+    return caught(blank, error, "ปรับปรุงรายการตัดของเสียไม่สำเร็จ");
+  }
+}
+
+export async function stampDailyWasteEditReasonAction(input: { branchCode: string; workDate: string; reason: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const gate = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!gate.ok) return result({ ok: false }, gate.error);
+    const reason = input.reason.trim();
+    if (reason.length < 4) return result({ ok: false }, "ระบุเหตุผลการแก้ไขอย่างน้อย 4 ตัวอักษร");
+    const updated = await schemaAdmin().schema("fnb").from("daily_waste_logs").update({ last_edit_reason: reason }).eq("branch_code", input.branchCode).eq("work_date", input.workDate);
+    if (updated.error) return fail({ ok: false }, updated.error, "บันทึกเหตุผลการแก้ไขไม่สำเร็จ");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกเหตุผลการแก้ไขไม่สำเร็จ");
   }
 }
 

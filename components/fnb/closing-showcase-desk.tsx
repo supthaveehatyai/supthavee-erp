@@ -61,6 +61,8 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
   const [pickedReasons, setPickedReasons] = useState<Record<string, string>>({});
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
   const [revising, setRevising] = useState(false);
+  const [reviseReason, setReviseReason] = useState("");
+  const [askRevise, setAskRevise] = useState(false);
   const timers = useRef<Record<string, number>>({});
   const editingIds = useRef<Set<string>>(new Set());
 
@@ -188,6 +190,8 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
         brandLock: props.brandLock,
         clientShiftSlot: live.shiftSlot,
         enteredByName: author.name,
+        isEdit: revising,
+        editReason: revising ? reviseReason : "",
       });
       if (confirmedSection.error) toast.error(confirmedSection.error);
       else { toast.success("ยืนยันหมวดตรวจนับตู้หน้าร้านครบ 3 ตู้แล้ว"); props.onConfirmed?.(); }
@@ -278,7 +282,15 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
               </ul>
             </div>
           ))}
-          <button type="button" className="w-full rounded-md border border-emerald-700 px-3 py-2 font-semibold" onClick={() => setRevising(true)}>[ ✏️ แก้ไขยอดนับตู้หน้าร้าน ]</button>
+          <button type="button" className="w-full rounded-md border border-emerald-700 px-3 py-2 font-semibold" onClick={() => setAskRevise(true)}>[ ✏️ แก้ไขยอดนับตู้หน้าร้าน ]</button>
+          {askRevise ? (
+            <div className="space-y-2">
+              <label className="text-sm">เหตุผลการแก้ไข *
+                <input className="mt-1 h-10 w-full rounded-md border px-2" value={reviseReason} placeholder="อย่างน้อย 4 ตัวอักษร" onChange={(event) => setReviseReason(event.target.value)} />
+              </label>
+              <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" onClick={() => { if (reviseReason.trim().length < 4) { toast.error("ระบุเหตุผลการแก้ไขอย่างน้อย 4 ตัวอักษร"); return; } setRevising(true); setAskRevise(false); }}>ยืนยันเหตุผลและเปิดแก้ไข</button>
+            </div>
+          ) : null}
         </article>
       ) : null}
       {showSummary ? null : groups.map((group) => {

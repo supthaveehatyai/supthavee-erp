@@ -33,7 +33,7 @@ export function LockedSectionCard({ row, summary, onRevise, hideTitle }: { row: 
       {row.photoUrls.length > 0 ? (
         <div className="flex flex-wrap gap-2">
           {row.photoUrls.map((url) => (
-            <button key={url} type="button" className="overflow-hidden rounded-lg" onClick={() => setZoom(url)}>
+            <button key={url} type="button" data-nav="1" className="overflow-hidden rounded-lg" onClick={() => setZoom(url)}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={url} alt="" className="h-20 w-20 rounded-lg object-cover" />
             </button>

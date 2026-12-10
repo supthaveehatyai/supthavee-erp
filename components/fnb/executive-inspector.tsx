@@ -9,6 +9,7 @@ import { cancelShowcaseRestockAction } from "@/lib/actions/fnb-store-day";
 import { VoidBarBatchButton } from "@/components/fnb/void-bar-batch-modal";
 import { mistakeLabel } from "@/components/fnb/shift-incident-block";
 import { EodWasteBreakdown } from "@/components/fnb/eod-waste-breakdown";
+import { WriteOffBreakdownCard } from "@/components/fnb/write-off-panel";
 import { getExecutiveInspectorAction } from "@/lib/actions/fnb-audit";
 import { runFullDaySlipAuditSpotCheckAction } from "@/lib/actions/fnb-pos-ocr";
 import { drawerCustody } from "@/lib/utils/fnb-cash";
@@ -54,7 +55,7 @@ function ZoomThumbs({ photos }: { photos: { url: string; caption: string; staff?
     <>
       <div className="mt-2 flex flex-wrap gap-2">
         {photos.map((item, photoIndex) => (
-          <button key={`${item.url}-${photoIndex}`} type="button" className="w-20 text-left" onClick={() => setIndex(photoIndex)}>
+          <button key={`${item.url}-${photoIndex}`} type="button" data-nav="1" className="w-20 text-left" onClick={() => setIndex(photoIndex)}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={item.url} alt={item.caption} className="h-16 w-16 rounded object-cover" />
             <span className="block truncate text-[10px] text-slate-500">{item.caption}</span>
@@ -253,7 +254,7 @@ export function ExecutiveInspector(props: {
             <button key={item.id} type="button" className={`rounded-full px-3 py-1.5 text-sm ${props.stage === item.id ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => props.onStage(item.id)}>{item.label}</button>
           ))}
         </div>
-        <InspectorStage stage={props.stage} detail={detail} showCost={showCost} actorName={props.actorName} branch={props.branch} workDate={props.workDate} onTick={() => setTick((value) => value + 1)} />
+        <InspectorStage stage={props.stage} detail={detail} showCost={showCost} actorName={props.actorName} branch={props.branch} workDate={props.workDate} brand={props.brand} onTick={() => setTick((value) => value + 1)} />
       </article>
     </section>
   );
@@ -357,7 +358,7 @@ function IncidentCard(props: { detail: FnbInspectorDetail | null; shift: "MORNIN
   );
 }
 
-function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: FnbInspectorDetail | null; showCost: boolean; actorName: string; branch: string; workDate: string; onTick: () => void }) {
+function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: FnbInspectorDetail | null; showCost: boolean; actorName: string; branch: string; workDate: string; brand: FnbBrandCode; onTick: () => void }) {
   const live = useLiveBranch();
   const shift1 = (live.snapshot?.rosters ?? []).find((row) => row.shiftSlot === "SHIFT_1")?.members.map((member) => member.staffName).filter(Boolean).join(", ") || "";
   const shift2 = (live.snapshot?.rosters ?? []).find((row) => row.shiftSlot === "SHIFT_2")?.members.map((member) => member.staffName).filter(Boolean).join(", ") || "";
@@ -435,14 +436,10 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
           </section>
           <section className="rounded-xl border p-3 text-sm">
             <h3 className="font-semibold">🗑️ แจ้งตัดของเสีย / แตกหัก / ขึ้นรา</h3>
-            {(detail?.writeOffs.length ?? 0) === 0 ? <p className="text-slate-500">ยังไม่มีการตัดของเสีย</p> : detail?.writeOffs.map((row) => (
-              <div key={row.id} className="border-t py-2">
-                <p>{row.item} · {row.reason} · {row.qty} · {row.staff} · {hm(row.at)} น.</p>
-                <ZoomThumbs photos={row.photos.map((url) => ({ url, caption: row.reason, staff: row.staff, at: row.at }))} />
-              </div>
-            ))}
+            <p className="text-xs text-slate-500">ตารางสรุปอยู่ด้านล่าง กดแก้ไขหรือยกเลิกพร้อมเหตุผลได้จากตาราง</p>
           </section>
         </div>
+        <WriteOffBreakdownCard branch={props.branch} workDate={props.workDate} brand={props.brand} actorSource="desktop" showCost={props.showCost} onChanged={props.onTick} />
         {(detail?.voidedWip.length ?? 0) > 0 ? (
           <details className="rounded-xl border border-rose-200 bg-rose-50/60 p-3 text-sm">
             <summary className="cursor-pointer font-semibold">🕵️ ประวัติรายการที่ถูกยกเลิก/คืนสต็อกวันนี้ ({detail?.voidedWip.length})</summary>
@@ -575,6 +572,7 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
             </div>
           )}
         </section>
+        <WriteOffBreakdownCard branch={props.branch} workDate={props.workDate} brand={props.brand} actorSource="desktop" showCost={props.showCost} onChanged={props.onTick} />
         <EodWasteBreakdown breakdown={detail?.eodWaste ?? null} showCost={props.showCost} />
       </div>
     );

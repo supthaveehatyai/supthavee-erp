@@ -3,11 +3,11 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
-import { WriteOffButton } from "@/components/fnb/write-off-panel";
+import { WriteOffBreakdownCard, WriteOffButton } from "@/components/fnb/write-off-panel";
 import { listBranchMenusForSalesAction } from "@/lib/actions/fnb-pos-ocr";
 import { uploadFnbEvidenceAction } from "@/lib/actions/fnb-sop";
 import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
-import { listShiftIncidentsAction, recordShiftDrinkRemakeAction } from "@/lib/actions/fnb-shift-incidents";
+import { listShiftIncidentsAction, recordShiftDrinkRemakeAction, voidShiftDrinkRemakeAction } from "@/lib/actions/fnb-shift-incidents";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import type { FnbBrandCode, FnbShiftIncidentView } from "@/types/fnb";
 
@@ -131,6 +131,8 @@ export function ShiftIncidentBlock(props: {
   const [rows, setRows] = useState<FnbShiftIncidentView>({ remakes: [], writeOffs: [] });
   const [open, setOpen] = useState(false);
   const [tick, setTick] = useState(0);
+  const [voidingId, setVoidingId] = useState("");
+  const [voidReason, setVoidReason] = useState("");
   const label = props.shiftType === "MORNING" ? "กะเช้า" : "กะบ่าย";
   useEffect(() => {
     void listShiftIncidentsAction(props.branch, props.workDate).then((loaded) => {
@@ -146,7 +148,21 @@ export function ShiftIncidentBlock(props: {
       <h3 className="font-semibold">⚠️ รายการทำเมนูผิด / ชงใหม่ และของเสียหายประจำ{label}</h3>
       {count === 0 ? <p className="text-slate-600">ยังไม่มีรายการของ{label}</p> : null}
       {remakes.map((row) => (
-        <p key={row.id} className="rounded bg-white px-2 py-1">{row.menu} · {row.qty} แก้ว · {mistakeLabel(row.category)} · {row.staff} <span className="rounded bg-red-50 px-1 font-semibold text-red-600">-{row.cost.toFixed(2)} ฿</span> {row.summary}</p>
+        <div key={row.id} className="space-y-1 rounded bg-white px-2 py-1">
+          <p>{row.menu} · {row.qty} แก้ว · {mistakeLabel(row.category)} · {row.staff} <span className="rounded bg-red-50 px-1 font-semibold text-red-600">-{row.cost.toFixed(2)} ฿</span> {row.summary}</p>
+          {voidingId === row.id ? (
+            <div className="flex flex-wrap gap-1">
+              <input className="h-9 min-w-40 flex-1 rounded border px-2" value={voidReason} placeholder="เหตุผลอย่างน้อย 4 ตัวอักษร" onChange={(event) => setVoidReason(event.target.value)} />
+              <button type="button" className="rounded border border-red-300 px-2 text-xs" onClick={() => {
+                if (voidReason.trim().length < 4) { toast.error("ระบุเหตุผลอย่างน้อย 4 ตัวอักษร"); return; }
+                void voidShiftDrinkRemakeAction({ remakeId: row.id, branchCode: props.branch, workDate: props.workDate, reason: voidReason.trim(), brandLock: props.brand }).then((saved) => {
+                  if (saved.error || !saved.data.ok) toast.error(saved.error || "ยกเลิกไม่สำเร็จ");
+                  else { toast.success("ยกเลิกรายการชงใหม่แล้ว"); setVoidingId(""); setVoidReason(""); setTick((value) => value + 1); }
+                });
+              }}>[ 🚫 ยกเลิก (ระบุเหตุผล) ]</button>
+            </div>
+          ) : <button type="button" className="text-xs text-red-800 underline" onClick={() => { setVoidingId(row.id); setVoidReason(""); }}>[ 🚫 ยกเลิก (ระบุเหตุผล) ]</button>}
+        </div>
       ))}
       {offs.map((row) => (
         <p key={row.id} className="rounded bg-white px-2 py-1">{row.item} · {row.reason} · {row.qty} · {row.staff} <span className="rounded bg-red-50 px-1 font-semibold text-red-600">-{row.cost.toFixed(2)} ฿</span></p>
@@ -154,6 +170,7 @@ export function ShiftIncidentBlock(props: {
       <div className="flex flex-wrap gap-2">
         <button type="button" className="rounded-md border border-red-300 bg-white px-3 py-1 text-xs" onClick={() => setOpen(true)}>➕ บันทึกทำเมนูผิดเพิ่มของกะนี้</button>
         <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brand} staffName={props.staffName} locations={[]} shiftType={props.shiftType} label="➕ บันทึกวัตถุดิบ/ขนมเสียหายของกะนี้" onDone={() => setTick((value) => value + 1)} />
+        <WriteOffBreakdownCard branch={props.branch} workDate={props.workDate} brand={props.brand} actorSource={props.actorSource} showCost={false} onChanged={() => setTick((value) => value + 1)} />
       </div>
       {count === 0 ? (
         <label className="flex items-center gap-2">

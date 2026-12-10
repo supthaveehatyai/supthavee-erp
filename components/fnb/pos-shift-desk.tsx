@@ -403,7 +403,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         {(desk?.supplemental ?? []).map((item) => (
           <p key={`${item.url}-${item.addedAt}`} className="text-xs text-slate-600">แนบเพิ่มหลังอนุมัติ ({item.slot}) เหตุผล: {item.reason}</p>
         ))}
-        {photoPending ? <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => { void withdrawShiftToDraftAction({ branchCode: props.branch, workDate: props.workDate, shiftType: props.shiftType }).then(async (saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "ดึงกลับไม่สำเร็จ"); else { toast.success("ดึงกลับมาแก้ไขแล้ว"); takeDesk((await loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType)).data); } }); }}>↩️ ดึงกลับมาแก้ไขรูปสลิป / ตัวเลข (ก่อนคู่กะอนุมัติ)</button> : null}
+        {photoPending ? <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => { const reason = window.prompt("เหตุผลที่ดึงกลับมาแก้ไข (อย่างน้อย 4 ตัวอักษร)", "") || ""; if (reason.trim().length < 4) { toast.error("ระบุเหตุผลอย่างน้อย 4 ตัวอักษร"); return; } void withdrawShiftToDraftAction({ branchCode: props.branch, workDate: props.workDate, shiftType: props.shiftType, reason: reason.trim() }).then(async (saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "ดึงกลับไม่สำเร็จ"); else { toast.success("ดึงกลับมาแก้ไขแล้ว"); takeDesk((await loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType)).data); } }); }}>↩️ ดึงกลับมาแก้ไขรูปสลิป / ตัวเลข (ก่อนคู่กะอนุมัติ)</button> : null}
         {photoVerified ? (
           <div className="space-y-2">
             <button type="button" className="text-sm underline" onClick={() => setExtraOpen((current) => !current)}>➕ แนบรูปสลิปที่ตกหล่นเพิ่มเติม (พร้อมระบุเหตุผล)</button>
@@ -532,7 +532,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       <button type="button" className="w-full rounded-md bg-[#DC2626] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy} onClick={() => void submit("PENDING_CO_WORKER")}>{busy ? "กำลังบันทึก..." : returned ? "📨 ส่งยอดที่แก้ไขแล้วให้กะบ่ายยืนยันรับอีกครั้ง" : "📨 บันทึกข้อมูล & ส่งให้คู่กะตรวจทาน"}</button>
       <button type="button" className="w-full rounded-md border px-3 py-2 text-sm" disabled={busy} onClick={() => void submit("PENDING_MANAGER_SOLO")}>ยืนยันส่งกะกรณีปฏิบัติงานคนเดียว (ส่งให้หัวหน้าสาขา/ฝ่ายบัญชีตรวจรูปอนุมัติ)</button>
       </>}
-      {readBack && photoPending ? <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => { void withdrawShiftToDraftAction({ branchCode: props.branch, workDate: props.workDate, shiftType: props.shiftType }).then(async (saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "ดึงกลับไม่สำเร็จ"); else { toast.success("ดึงกลับมาแก้ไขแล้ว"); takeDesk((await loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType)).data); } }); }}>↩️ ดึงกลับมาแก้ไขรูปสลิป / ตัวเลข (ก่อนคู่กะอนุมัติ)</button> : null}
+      {readBack && photoPending ? <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => { const reason = window.prompt("เหตุผลที่ดึงกลับมาแก้ไข (อย่างน้อย 4 ตัวอักษร)", "") || ""; if (reason.trim().length < 4) { toast.error("ระบุเหตุผลอย่างน้อย 4 ตัวอักษร"); return; } void withdrawShiftToDraftAction({ branchCode: props.branch, workDate: props.workDate, shiftType: props.shiftType, reason: reason.trim() }).then(async (saved) => { if (saved.error || !saved.data.ok) toast.error(saved.error || "ดึงกลับไม่สำเร็จ"); else { toast.success("ดึงกลับมาแก้ไขแล้ว"); takeDesk((await loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType)).data); } }); }}>↩️ ดึงกลับมาแก้ไขรูปสลิป / ตัวเลข (ก่อนคู่กะอนุมัติ)</button> : null}
       {readBack && photoVerified ? (
         <div className="space-y-2">
           <button type="button" className="text-sm underline" onClick={() => setExtraOpen((current) => !current)}>➕ แนบรูปสลิปที่ตกหล่นเพิ่มเติม (พร้อมระบุเหตุผล)</button>
@@ -624,7 +624,7 @@ function ShiftReadCard(props: { desk: NonNullable<Awaited<ReturnType<typeof load
       ) : <p>ยอดขายสุทธิ {money(props.desk.net)}</p>}
       <div className="flex flex-wrap gap-2">
         {shots.map((shot) => (
-          <button key={`${shot.label}-${shot.url}`} type="button" className="text-left" onClick={() => setZoom(shot.previewUrl || shot.url)}>
+          <button key={`${shot.label}-${shot.url}`} type="button" data-nav="1" className="text-left" onClick={() => setZoom(shot.previewUrl || shot.url)}>
             <img src={shot.previewUrl || shot.url} alt={shot.label} loading="lazy" decoding="async" className="h-20 w-20 rounded-lg object-cover" />
             <span className="block text-[10px]">{shot.label}</span>
           </button>

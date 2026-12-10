@@ -45,7 +45,7 @@ export function CashFloatConfirm(props: {
     const shot = props.saved.photoUrls[0];
     return (
       <div className="space-y-2 rounded-lg bg-emerald-50 p-3 text-sm leading-6 text-emerald-900">
-        {shot ? <button type="button" onClick={() => setZoom(shot)}><img src={shot} alt="" className="h-24 w-24 rounded-lg object-cover" /></button> : null}
+        {shot ? <button type="button" data-nav="1" onClick={() => setZoom(shot)}><img src={shot} alt="" className="h-24 w-24 rounded-lg object-cover" /></button> : null}
         <p>✅ ยืนยันเงินสดในเก๊ะ {money(props.saved.numericAmount ?? props.expected)} บาท</p>
         <p>โดย: {props.saved.confirmedByName} · เวลา {bangkokClock(props.saved.confirmedAt)}</p>
         <button type="button" className="rounded-md border border-emerald-700 px-3 py-1" onClick={() => setEditing(true)}>✏️ แก้ไขพร้อมระบุสาเหตุ</button>

@@ -15,7 +15,7 @@ import {
 } from "@/lib/actions/fnb-store-day";
 import { ShowcaseRestockList } from "@/components/fnb/showcase-restock-list";
 import { issueCatchWeightProduceSliceAction } from "@/lib/actions/fnb-produce";
-import { issueWipBatchAction, listWipBoardAction } from "@/lib/actions/fnb-wip";
+import { issueWipBatchAction, listWipBoardAction, voidMorningOpeningBatchesForReviseAction } from "@/lib/actions/fnb-wip";
 import { ProduceSliceFields, ProduceSliceForm } from "@/components/fnb/produce-slice-form";
 import { ClosingShowcaseDesk } from "@/components/fnb/closing-showcase-desk";
 import { produceProfile } from "@/lib/utils/fnb-format";
@@ -26,8 +26,8 @@ import { CleaningSpots } from "@/components/fnb/cleaning-spots";
 import { CoworkerBanner } from "@/components/fnb/coworker-banner";
 import { DisplayCabinetGrid } from "@/components/fnb/display-cabinet-grid";
 import { ShiftDrinkRemakeModal } from "@/components/fnb/shift-incident-block";
-import { WriteOffButton } from "@/components/fnb/write-off-panel";
-import { confirmStageSectionAction, listStageConfirmationsAction } from "@/lib/actions/fnb-stage";
+import { WriteOffBreakdownCard, WriteOffButton } from "@/components/fnb/write-off-panel";
+import { confirmStageSectionAction, listStageConfirmationsAction, stampDailyWasteEditReasonAction } from "@/lib/actions/fnb-stage";
 import { findSection, hhmm, LockedSectionCard, UnsavedDraftBar } from "@/components/fnb/section-confirm-card";
 import { bangkokWeekday } from "@/lib/fnb/stage-progress";
 import { crewAssist, useLiveBranch } from "@/components/fnb/shift-crew-bar";
@@ -356,6 +356,10 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
               toast.error("กรุณาถ่ายรูปเลมอน/ผลไม้หั่นบนตาชั่ง 1 ใบก่อนบันทึก");
               return;
             }
+            if (reopen === "SEC_1_PREP") {
+              const cleared = await voidMorningOpeningBatchesForReviseAction({ branchCode: props.branch, workDate: props.workDate, reason: live.assistReason || "แก้ไขหมวดที่ 1" });
+              if (cleared.error || !cleared.data.ok) { toast.error(cleared.error || "คืนสต็อกชุดเดิมไม่สำเร็จ"); return; }
+            }
             for (const base of shownBases) {
               const chosen = portionOf(base.base_code);
               if (isSkip(chosen)) continue;
@@ -397,7 +401,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
             }
             const confirmed = await confirmStageSectionAction({
               branchCode: props.branch, workDate: props.workDate, stageCode: "OPENING", sectionKey: "SEC_1_PREP", sectionTitle: "หมวดที่ 1: เตรียมวัตถุดิบเบสและหั่นเลมอน",
-              photoUrls: [basePhoto, producePhoto].filter(Boolean), actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_1", clientShiftSlot: live.shiftSlot, enteredByName: authorName, ...assist(),
+              photoUrls: [basePhoto, producePhoto].filter(Boolean), actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_1", clientShiftSlot: live.shiftSlot, enteredByName: authorName, ...assist(), isEdit: reopen === "SEC_1_PREP" || Boolean(assist().isEdit), editReason: reopen === "SEC_1_PREP" ? live.assistReason : assist().editReason,
               payload: {
                 bases: shownBases.map((base) => ({ code: base.base_code, portion: portionOf(base.base_code), ml: isSkip(portionOf(base.base_code)) ? 0 : Math.round(base.yield_qty_ml * Number(portionOf(base.base_code))) })),
                 lemons: sliced[0]?.pieces ?? 0,
@@ -467,6 +471,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
         />
       </SectionFold>
       <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} locations={board?.locations ?? []} onDone={bump} />
+      <WriteOffBreakdownCard branch={props.branch} workDate={props.workDate} brand={props.brandLock ?? "LUCKY_CUP"} actorSource={props.actorSource} showCost={false} onChanged={bump} />
       <SectionFold title="หมวดที่ 6: เงินสดตั้งต้นในเก๊ะ" open={isOpen(6)} status={sectionStatus(sectionDone(6) ? cashSaved : null)} onToggle={() => setCollapsedOpen((current) => ({ ...current, 6: isOpen(6) }))} anchorRef={(node) => { sectionRefs.current[6] = node; }}>
         <CashFloatConfirm title={`หมวดที่ 6: เงินสดตั้งต้นในเก๊ะ ${(props.cashFloat && props.cashFloat > 0 ? props.cashFloat : 1200).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท`} sectionKey="SEC_6_CASH_FLOAT" stage="OPENING" expected={props.cashFloat && props.cashFloat > 0 ? props.cashFloat : 1200} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} saved={cashSaved} onDone={() => { void live.refresh(); bump(); advance(6); }} />
       </SectionFold>
@@ -564,6 +569,7 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
         <button type="button" className="rounded-full bg-white px-3 py-1 text-sm" onClick={() => setOpen("lemon")}>🍋 หั่นเลมอนเพิ่ม / หั่นผลไม้สด</button>
         <button type="button" className="rounded-full bg-white px-3 py-1 text-sm" onClick={() => setOpen("move")}>เบิกย้ายจุดจัดเก็บ</button>
         <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brand} staffName={props.staffName} locations={board?.locations ?? []} shiftType={lockedShift()} onDone={reload} />
+        <WriteOffBreakdownCard branch={props.branch} workDate={props.workDate} brand={props.brand} actorSource={props.actorSource} showCost={false} onChanged={reload} />
         <RemakeShortcut branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brand} staffName={props.staffName} />
       </div>
       {open === "base" ? (
@@ -805,6 +811,7 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
             <EodWasteBreakdown breakdown={live.snapshot?.eodWaste ?? null} showCost={props.actorSource !== "liff" && live.snapshot?.viewer.canViewCostPrice === true} />
             <BaseWasteList branch={props.branch} workDate={props.workDate} staffName={props.staffName} onProgress={setWasteProgress} onConfirm={() => { void confirmWasteSection(); }} />
             <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} locations={board?.locations ?? []} onDone={() => { void live.refresh(); setConfirmTick((value) => value + 1); reload(); }} />
+            <WriteOffBreakdownCard branch={props.branch} workDate={props.workDate} brand={props.brandLock ?? "LUCKY_CUP"} actorSource={props.actorSource} showCost={false} onChanged={() => { void live.refresh(); reload(); }} />
             <p className="text-[11px] leading-snug text-slate-500">ขวดซอสหน้าบาร์ที่ป้ายสติกเกอร์ครบกำหนดวันนี้: ใช้หมดพอดีจะไม่ตัดของเสีย หรือชั่งก้นขวดที่เททิ้งเป็นกรัม/มล.จริง</p>
             {(board?.sauces ?? []).filter((sauce) => (sauce.expiresAt || "").slice(0, 10) === props.workDate).map((sauce) => (
               <ExpiredSauceClear key={sauce.code} sauce={sauce} branch={props.branch} brand={brand || "LUCKY_CUP"} workDate={props.workDate} actorSource={props.actorSource} onDone={() => { void live.refresh(); reload(); }} />
@@ -910,6 +917,7 @@ function BaseWasteRow(props: { code: string; name: string; uom: string; branch: 
   const [isSoldOut, setIsSoldOut] = useState(fromServer ? props.soldOut || props.savedQty === 0 : draft.soldOut === "1");
   const [saved, setSaved] = useState(fromServer || draft.saved === "1");
   const [busy, setBusy] = useState(false);
+  const [editReason, setEditReason] = useState("");
   useEffect(() => {
     if (!props.savedPhoto || photo) return;
     setPhoto(props.savedPhoto);
@@ -922,6 +930,8 @@ function BaseWasteRow(props: { code: string; name: string; uom: string; branch: 
     if (!photo) { toast.error("กรุณาถ่ายรูปชั่งของเหลือ (หรือรูปเหยือก/ภาชนะเปล่ากรณีขายหมดเกลี้ยง) ก่อนกดบันทึก"); return; }
     const amount = Number(qty);
     if (!Number.isFinite(amount) || amount < 0) { toast.error("กรุณากรอกปริมาณที่เททิ้ง หรือกดปุ่ม ✨ ขายหมดเกลี้ยง"); return; }
+    const revising = fromServer && (qty !== String(props.savedQty) || photo !== props.savedPhoto);
+    if (revising && editReason.trim().length < 4) { toast.error("ระบุเหตุผลการแก้ไขอย่างน้อย 4 ตัวอักษร"); return; }
     setBusy(true);
     const result = await postFnbInstantSave({
       action: "SINGLE_WASTE_ITEM",
@@ -934,6 +944,10 @@ function BaseWasteRow(props: { code: string; name: string; uom: string; branch: 
     });
     setBusy(false);
     if (!result.ok) { toast.error(result.error || "บันทึกเททิ้งไม่สำเร็จ"); return; }
+    if (revising) {
+      const stamped = await stampDailyWasteEditReasonAction({ branchCode: props.branch, workDate: props.workDate, reason: editReason.trim() });
+      if (stamped.error || !stamped.data.ok) { toast.error(stamped.error || "บันทึกเหตุผลการแก้ไขไม่สำเร็จ"); return; }
+    }
     writeSectionDraft(props.branch, props.workDate, `WASTE_${props.code}`, { qty, photo, saved: "1", soldOut: amount === 0 ? "1" : "" });
     props.onSaved?.();
     setSaved(true);
@@ -948,6 +962,7 @@ function BaseWasteRow(props: { code: string; name: string; uom: string; branch: 
       </div>
       {isSoldOut ? <p className="text-sm font-medium text-emerald-800">📷 กรุณาถ่ายรูปเหยือก/ภาชนะเปล่าแนบเป็นหลักฐาน (มาตรฐานเดียวกับการชั่งเททิ้ง)</p> : null}
       <LiveWatermarkCamera branchCode={props.branch} stage="CLOSING" staffName={props.staffName} taskTitle={`เททิ้ง ${props.code}`} liveCameraOnly value={photo} onUploaded={(url) => { setPhoto(url); setSaved(false); }} onRemoved={() => { setPhoto(""); setSaved(false); }} />
+      {fromServer && (qty !== String(props.savedQty) || photo !== props.savedPhoto) ? <label className="text-sm">เหตุผลการแก้ไข *<input className="mt-1 h-10 w-full rounded-md border px-2" value={editReason} placeholder="อย่างน้อย 4 ตัวอักษร" onChange={(event) => setEditReason(event.target.value)} /></label> : null}
       <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" disabled={busy} onClick={() => { void commit(); }}>{busy ? "กำลังบันทึก..." : "💾 บันทึกรายการนี้"}</button>
       {saved && Number(qty) === 0 ? <p className="text-sm font-semibold text-emerald-800">✅ บันทึกแล้ว · ✨ ขายหมดเกลี้ยง (0 {props.uom}) พร้อมรูปภาชนะเปล่า</p> : saved ? <p className="text-sm font-semibold text-emerald-800">✅ บันทึกแล้ว · เททิ้ง {qty} {props.uom}</p> : null}
     </div>

@@ -45,6 +45,11 @@ const TABLE_LABELS: Record<string, string> = {
   wfm_shift_requests: "คำขอกะ",
   item_write_offs: "ตัดของเสีย",
   daily_stage_section_confirmations: "เปิด-ปิดร้าน",
+  shift_drink_remake_logs: "แจ้งทำเมนูผิด/ชงใหม่",
+  daily_equipment_calibrations: "จูนเครื่องเปิดร้าน",
+  daily_waste_logs: "เททิ้งปิดร้าน (EOD)",
+  daily_shelf_checks: "เช็กสต็อกตู้โชว์ปิดร้าน",
+  operation_change_requests: "คำขอแก้ยอดปิดกะ",
 };
 
 const FIELD_LABELS: Record<string, string> = {
@@ -108,7 +113,25 @@ const FIELD_LABELS: Record<string, string> = {
   actual_usable_qty: "ปริมาณสุทธิที่ใช้ได้จริง",
   waste_qty: "ปริมาณของเสีย/เททิ้ง",
   voided_by_name: "ผู้ยกเลิกรายการ",
-  void_reason: "เหตุผลยกเลิกรอบ",
+  void_reason: "เหตุผลยกเลิกรายการ",
+  item_id: "สินค้า",
+  edit_reason: "เหตุผลการแก้ไข",
+  last_edit_reason: "เหตุผลการแก้ไข",
+  override_reason: "เหตุผลเข้าช่วยเหลือ/แก้ไข",
+  updated_by_name: "ผู้แก้ไขล่าสุด",
+  reported_by_name: "ผู้แจ้ง",
+  mistake_staff_name: "ผู้ชงผิด",
+  mistake_category: "สาเหตุชงใหม่",
+  qty_cups: "จำนวนแก้ว",
+  write_off_no: "เลขที่ใบตัดเสีย",
+  incident_no: "เลขที่ใบชงใหม่",
+  is_destroyed_verified: "ทำลายสภาพแล้ว",
+  is_vendor_claimable: "ตั้งเคลมซัพพลายเออร์",
+  vendor_claim_status: "สถานะเคลม",
+  actual_closing_front_qty: "ยอดนับปิดร้านหน้าตู้",
+  expected_closing_qty: "ยอดควรเหลือตามระบบ",
+  variance_reason_code: "สาเหตุส่วนต่างหน้าตู้",
+  variance_note: "หมายเหตุส่วนต่าง",
   received_qty: "จำนวนรับเข้า",
   qty_received: "จำนวนรับเข้า",
   good_qty: "จำนวนรับเข้า",
@@ -230,7 +253,22 @@ const ENUMS: Record<string, string> = {
   CONSUMED: "ใช้หมดปกติ",
   EXPIRED_DUMPED: "หมดอายุ · ชั่งเคลียร์ทิ้ง",
   VOID: "ยกเลิกรายการ",
-  VOIDED: "ยกเลิกรายการ",
+  VOIDED: "ยกเลิกรายการแล้ว",
+  EXPIRED_DISPLAY: "หมดอายุคาตู้โชว์หน้าร้าน",
+  MOLD_SPOILED: "ขึ้นรา / เสียก่อนวันหมดอายุ",
+  TRANSIT_BROKEN: "ขนส่งแตกหัก / ชำรุด",
+  DROPPED_SPILLED: "ตกหล่น / ทำหกเสียหาย",
+  STAFF_HANDLING_DROP: "ตกหล่น / ทำหกเสียหาย",
+  WRONG_RECIPE_SWEETNESS: "ชงผิดสูตร/หวานผิด",
+  SPILLED: "ทำหก/ตกหล่น",
+  CUSTOMER_REMAKE: "ลูกค้าเคลมเปลี่ยนแก้ว",
+  SHOT_FAIL: "ช็อต/วัตถุดิบไม่ได้เกณฑ์",
+  POS_KEY_ERROR: "คีย์ POS ผิด",
+  PENDING_CLAIM: "รอเคลม",
+  CLAIMED_REPLACED: "ได้รับของชดเชยแล้ว",
+  CLAIMED_CREDIT_NOTE: "ได้รับส่วนลด/ใบลดหนี้แล้ว",
+  CLAIM_REJECTED: "เคลมไม่ผ่าน",
+  NOT_CLAIMABLE: "ไม่เคลม",
   HALF_LIQUID_FULL_PACK: "ต้มครึ่งหม้อช่วงเย็น (ตัดใบชาเต็มถุง)",
   CYCLE_COUNT: "นับสต็อกตามรอบ",
   PENDING_CO_WORKER: "รอคู่กะตรวจยืนยัน",
@@ -396,6 +434,7 @@ function present(field: string, value: unknown, payload: Record<string, unknown>
     if (MONEY.test(field) || field.includes("amount") || field.includes("price") || field.includes("sales")) return `${shown} บาท`;
     if (field.endsWith("_g") || field.includes("weight")) return `${shown} กรัม`;
     if (field === "order_count") return `${shown} บิล`;
+    if (field === "qty_cups") return `${shown} แก้ว`;
     if (field === "carton_qty") return `${shown} ${item?.cartonUomLabel || "ลัง"}`;
     if (field === "sliced_piece_count") return `${shown} ${text(payload.pack_uom) || item?.pieceUomLabel || "ลูก"}`;
     if (RECIPE_QTY_FIELDS.has(field) || (field === "waste_qty" && (table === "bar_wip_batches" || table === "wip_batches"))) {
@@ -509,7 +548,8 @@ function rowsOf(oldData: unknown, newData: unknown, input: FnbAuditParseInput): 
   const insert = input.action === "INSERT";
   const diffs: FnbAuditDiff[] = [];
   for (const field of [...new Set([...Object.keys(before), ...Object.keys(after)])]) {
-    if (hidden(field, payload, input.hideCost, input.table)) continue;
+    const itemChanged = field === "item_id" && input.table === "item_write_offs" && !insert && text(before.item_id) !== text(after.item_id);
+    if (!itemChanged && hidden(field, payload, input.hideCost, input.table)) continue;
     const left = before[field];
     const right = after[field];
     if (JSON.stringify(left) === JSON.stringify(right) && !insert) continue;
