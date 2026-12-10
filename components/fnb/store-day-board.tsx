@@ -113,7 +113,10 @@ function prepLines(row: FnbStageConfirmation, activeCodes: Set<string>, names: M
       if (!item || typeof item !== "object") continue;
       const rec = item as Record<string, unknown>;
       const pieces = Number(rec.pieces) || 0;
-      if (pieces > 0) lines.push({ code: String(rec.code || "LEM"), name: String(rec.name || "เลมอนสด"), badge: `${pieces} ${String(rec.label || "ลูก")}` });
+      if (pieces <= 0) continue;
+      const netG = Number(rec.grams) > 0 ? Number(rec.grams) : Number(rec.usable) || 0;
+      const modeTxt = rec.estimated === true ? "ค่าเฉลี่ย" : "ชั่งจริง";
+      lines.push({ code: String(rec.code || "LEM"), name: String(rec.name || "เลมอนสด"), badge: netG > 0 ? `${pieces} ${String(rec.label || "ลูก")} · เนื้อ ${netG} g (${modeTxt})` : `${pieces} ${String(rec.label || "ลูก")}` });
     }
   } else {
     const lemons = Number(row.payload.lemons);
@@ -144,14 +147,19 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
   const [fruits, setFruits] = useState<{ id: string; short_code: string; name_th: string; is_catch_weight_produce?: boolean; piece_uom_label?: string; avg_gross_grams_per_piece?: number; prep_yield_pct?: number }[]>([]);
   const [portion, setPortion] = useState<Record<string, string>>({});
   const [slices, setSlices] = useState<Record<string, { pieces: string; grams: string }>>({});
-  const [prepPhoto, setPrepPhoto] = useState(() => readSectionDraft(props.branch, props.workDate, "SEC_1_PREP").photo || "");
+  const [basePhoto, setBasePhoto] = useState(() => {
+    const draft = readSectionDraft(props.branch, props.workDate, "SEC_1_PREP");
+    return draft.basePhoto || draft.photo || "";
+  });
+  const [producePhoto, setProducePhoto] = useState(() => readSectionDraft(props.branch, props.workDate, "SEC_1_PREP").producePhoto || "");
   const [missingBase, setMissingBase] = useState("");
-  const [photoMissing, setPhotoMissing] = useState(false);
+  const [missingPhotoKind, setMissingPhotoKind] = useState<"base" | "produce" | null>(null);
   const [reopen, setReopen] = useState<string | null>(null);
   const [reviseKey, setReviseKey] = useState<string | null>(null);
   const [reviseReason, setReviseReason] = useState("");
   const rowRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const cameraRef = useRef<HTMLDivElement | null>(null);
+  const baseCameraRef = useRef<HTMLDivElement | null>(null);
+  const produceCameraRef = useRef<HTMLDivElement | null>(null);
   const prefilled = useRef(false);
   const [confirms, setConfirms] = useState<FnbStageConfirmation[]>([]);
   const [confirmTick, setConfirmTick] = useState(0);
@@ -209,7 +217,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
       const row = slices[item.id];
       return Boolean(row && row.pieces !== "" && row.pieces !== "0");
     })
-    || Boolean(prepPhoto)
+    || Boolean(basePhoto || producePhoto)
   );
   function portionOf(code: string): string {
     if (portion[code]) return portion[code];
@@ -218,6 +226,14 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
   function isSkip(part: string): boolean {
     return part === "SKIP" || part === "SKIP_EXISTING";
   }
+  const activeShortages = live.snapshot?.shortages ?? [];
+  const hasBrewedBase = shownBases.some((base) => {
+    if (base.availability_mode === "FRANCHISE_SHORTAGE_PAUSED") return false;
+    if (activeShortages.some((row) => row.status !== "RESTOCKED_RESOLVED" && row.targetCode === base.base_code)) return false;
+    const part = portionOf(base.base_code);
+    return Boolean(part) && !isSkip(part);
+  });
+  const hasSlicedProduce = fruits.some((item) => Math.trunc(Number(slices[item.id]?.pieces) || 0) > 0);
   function assist() {
     return crewAssist(live);
   }
@@ -250,6 +266,8 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
       if (first) nextSlices[first.id] = { pieces: String(prepSaved.payload.lemons ?? "0"), grams: Number(prepSaved.payload.lemonGrams) > 0 ? String(prepSaved.payload.lemonGrams) : "" };
     }
     setSlices(nextSlices);
+    setBasePhoto(String(prepSaved.payload.basePhotoUrl || prepSaved.photoUrls?.[0] || ""));
+    setProducePhoto(String(prepSaved.payload.producePhotoUrl || ""));
   }, [prepSaved, reopen]);
   const front = board?.locations.find((row) => row.zoneType === "FRONT_DISPLAY");
   const back = board?.locations.find((row) => row.zoneType === "BACKROOM");
@@ -288,6 +306,12 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
             </div>
             );
           })}
+          {hasBrewedBase || basePhoto ? (
+            <div ref={baseCameraRef} className={missingPhotoKind === "base" ? "rounded-xl ring-2 ring-red-600" : ""}>
+              <p className="mb-1 text-xs text-slate-600">📷 รูปชุดภาชนะเบสที่ต้มเสร็จเช้านี้ (วางเรียงถ่ายรวมในเฟรมเดียว 1 ใบ)</p>
+              <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="ต้มเบสเปิดร้าน" taskKey="SEC1_BASE" liveCameraOnly value={basePhoto} onUploaded={(url) => { setMissingPhotoKind((kind) => kind === "base" ? null : kind); setBasePhoto(url); writeSectionDraft(props.branch, props.workDate, "SEC_1_PREP", { basePhoto: url }); }} onRemoved={() => { setBasePhoto(""); writeSectionDraft(props.branch, props.workDate, "SEC_1_PREP", { basePhoto: "" }); }} />
+            </div>
+          ) : null}
           {fruits.map((item) => {
             const profile = produceProfile(item);
             const row = slices[item.id] ?? { pieces: "0", grams: "" };
@@ -306,9 +330,12 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
               </div>
             );
           })}
-          <div ref={cameraRef} className={photoMissing ? "rounded-xl ring-2 ring-red-600" : ""}>
-            <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="เตรียมเบสและหั่นเลมอน" taskKey="SEC1" liveCameraOnly value={prepPhoto} onUploaded={(url) => { setPhotoMissing(false); setPrepPhoto(url); writeSectionDraft(props.branch, props.workDate, "SEC_1_PREP", { photo: url }); }} onRemoved={() => { setPrepPhoto(""); writeSectionDraft(props.branch, props.workDate, "SEC_1_PREP", { photo: "" }); }} />
-          </div>
+          {hasSlicedProduce || producePhoto ? (
+            <div ref={produceCameraRef} className={missingPhotoKind === "produce" ? "rounded-xl ring-2 ring-red-600" : ""}>
+              <p className="mb-1 text-xs text-slate-600">📷 รูปชั่งเลมอน/ผลไม้หั่นบนตาชั่งดิจิทัล (ให้เห็นตัวเลขกรัมบนหน้าปัดตาชั่งชัดเจน)</p>
+              <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="หั่นและชั่งเลมอนสด" taskKey="SEC1_PRODUCE" liveCameraOnly value={producePhoto} onUploaded={(url) => { setMissingPhotoKind((kind) => kind === "produce" ? null : kind); setProducePhoto(url); writeSectionDraft(props.branch, props.workDate, "SEC_1_PREP", { producePhoto: url }); }} onRemoved={() => { setProducePhoto(""); writeSectionDraft(props.branch, props.workDate, "SEC_1_PREP", { producePhoto: "" }); }} />
+            </div>
+          ) : null}
           <button type="button" className="rounded-md bg-[#DC2626] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy} onClick={() => start(async () => {
             const missing = shownBases.find((base) => base.availability_mode !== "FRANCHISE_SHORTAGE_PAUSED" && !(live.snapshot?.shortages ?? []).some((row) => row.status !== "RESTOCKED_RESOLVED" && row.targetCode === base.base_code) && !portionOf(base.base_code));
             if (missing) {
@@ -317,10 +344,16 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
               toast.error(`กรุณาเลือกสัดส่วนการต้มของ ${missing.base_name_th || missing.base_code}`);
               return;
             }
-            if (!prepPhoto) {
-              setPhotoMissing(true);
-              cameraRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-              toast.error("กรุณาถ่ายรูปสดวัตถุดิบเบส 1 ใบก่อนกดบันทึกหมวดที่ 1");
+            if (hasBrewedBase && !basePhoto) {
+              setMissingPhotoKind("base");
+              baseCameraRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+              toast.error("กรุณาถ่ายรูปชุดภาชนะเบสที่ต้มเสร็จ 1 ใบก่อนบันทึก");
+              return;
+            }
+            if (hasSlicedProduce && !producePhoto) {
+              setMissingPhotoKind("produce");
+              produceCameraRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+              toast.error("กรุณาถ่ายรูปเลมอน/ผลไม้หั่นบนตาชั่ง 1 ใบก่อนบันทึก");
               return;
             }
             for (const base of shownBases) {
@@ -335,7 +368,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
               body.set("brew_portion_mode", "FULL_RECIPE");
               body.set("prep_base_code", base.base_code);
               body.set("pack_qty", chosen);
-              body.set("photo_urls", prepPhoto);
+              body.set("photo_urls", basePhoto);
               body.set("shift_instance", "SHIFT_1");
               const saved = await issueWipBatchAction(body);
               if (saved.error || !saved.data.ok) { toast.error(saved.error || saved.data.message || `ต้ม ${base.base_code} ไม่สำเร็จ`); return; }
@@ -355,7 +388,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
                 item_id: row.item.id,
                 piece_count: row.pieces,
                 actual_sliced_grams: row.grams > 0 ? row.grams : null,
-                photo_urls: prepPhoto ? [prepPhoto] : [],
+                photo_urls: producePhoto ? [producePhoto] : [],
                 notes: `หั่น${row.item.name_th} ${row.pieces} ${row.profile.label}`,
                 actor_source: props.actorSource,
                 brand_lock: brand,
@@ -364,12 +397,14 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
             }
             const confirmed = await confirmStageSectionAction({
               branchCode: props.branch, workDate: props.workDate, stageCode: "OPENING", sectionKey: "SEC_1_PREP", sectionTitle: "หมวดที่ 1: เตรียมวัตถุดิบเบสและหั่นเลมอน",
-              photoUrls: prepPhoto ? [prepPhoto] : [], actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_1", clientShiftSlot: live.shiftSlot, enteredByName: authorName, ...assist(),
+              photoUrls: [basePhoto, producePhoto].filter(Boolean), actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_1", clientShiftSlot: live.shiftSlot, enteredByName: authorName, ...assist(),
               payload: {
                 bases: shownBases.map((base) => ({ code: base.base_code, portion: portionOf(base.base_code), ml: isSkip(portionOf(base.base_code)) ? 0 : Math.round(base.yield_qty_ml * Number(portionOf(base.base_code))) })),
                 lemons: sliced[0]?.pieces ?? 0,
                 lemonGrams: sliced[0]?.grams ?? 0,
-                produce: sliced.map((row) => ({ id: row.item.id, name: row.item.name_th, pieces: row.pieces, grams: row.grams, label: row.profile.label, usable: row.grams > 0 ? row.grams : row.pieces * row.profile.usablePerPiece, estimated: row.grams <= 0 })),
+                basePhotoUrl: basePhoto || null,
+                producePhotoUrl: producePhoto || null,
+                produce: sliced.map((row) => ({ id: row.item.id, code: row.item.short_code, name: row.item.name_th, pieces: row.pieces, grams: row.grams, label: row.profile.label, usable: row.grams > 0 ? row.grams : row.pieces * row.profile.usablePerPiece, estimated: row.grams <= 0 })),
               },
             });
             if (confirmed.error || !confirmed.data.ok) { toast.error(confirmed.error || "ยืนยันหมวดที่ 1 ไม่สำเร็จ"); return; }

@@ -364,6 +364,18 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
   const detail = props.detail;
   const morning = detail?.shiftCards.find((row) => row.shift === "MORNING") ?? null;
   const afternoon = detail?.shiftCards.find((row) => row.shift === "AFTERNOON") ?? null;
+  const sharedMorningPhotos = new Map<string, { staff: string; at: string }>();
+  const morningPhotoHits = new Map<string, number>();
+  for (const row of detail?.prepRows ?? []) {
+    if (row.badge !== "เปิดร้านเช้า") continue;
+    for (const url of new Set(row.photos)) morningPhotoHits.set(url, (morningPhotoHits.get(url) ?? 0) + 1);
+  }
+  for (const row of detail?.prepRows ?? []) {
+    if (row.badge !== "เปิดร้านเช้า") continue;
+    for (const url of row.photos) {
+      if ((morningPhotoHits.get(url) ?? 0) > 1 && !sharedMorningPhotos.has(url)) sharedMorningPhotos.set(url, { staff: row.staff, at: row.at });
+    }
+  }
   if (props.stage === "WIP") {
     return (
       <div className="space-y-3">
@@ -371,18 +383,24 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
           <section className="rounded-xl border p-3">
             <h3 className="mb-2 text-sm font-semibold">🫖 เบสที่ต้มวันนี้</h3>
             {(detail?.prepRows.length ?? 0) === 0 ? <p className="text-xs text-slate-500">ยังไม่มีเบสที่ต้มวันนี้</p> : (
-              <ul className="space-y-2 text-sm">
-                {detail?.prepRows.map((row) => (
+              <div className="space-y-2 text-sm">
+                {sharedMorningPhotos.size > 0 ? <ZoomThumbs photos={[...sharedMorningPhotos.entries()].map(([url, meta]) => ({ url, caption: "ชุดเบสเปิดร้านเช้า", staff: meta.staff, at: meta.at }))} /> : null}
+                <ul className="space-y-2">
+                {detail?.prepRows.map((row) => {
+                  const rowPhotos = row.badge === "เปิดร้านเช้า" ? row.photos.filter((url) => !sharedMorningPhotos.has(url)) : row.photos;
+                  return (
                   <li key={row.id} className="flex items-start justify-between gap-2 border-t pt-2">
                     <div>
                       <p>{row.label} <span className="rounded-full bg-[#DC2626] px-2 py-0.5 text-xs font-bold text-white">{row.portion}</span> {row.yieldLabel}</p>
                       <p className="text-xs text-slate-600">{row.badge} · {row.qtyLabel} · {row.staff} · {hm(row.at)} น.</p>
-                      <ZoomThumbs photos={row.photos.map((url) => ({ url, caption: row.label, staff: row.staff, at: row.at }))} />
+                      {rowPhotos.length > 0 ? <ZoomThumbs photos={rowPhotos.map((url) => ({ url, caption: row.label, staff: row.staff, at: row.at }))} /> : null}
                     </div>
                     <VoidBarBatchButton batchId={row.id} label={row.label} qtyLabel={row.qtyLabel} staff={row.staff} at={hm(row.at)} sourceRefType={row.sourceRefType} actorName={props.actorName} onDone={props.onTick} />
                   </li>
-                ))}
-              </ul>
+                  );
+                })}
+                </ul>
+              </div>
             )}
           </section>
           <section className="rounded-xl border p-3">
