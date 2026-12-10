@@ -76,6 +76,12 @@ function recoverActorName(row: RawLog): string {
     const checkerChanged = text(before.checker_name) !== text(after.checker_name);
     if (accepted && !checkerChanged) return accepted;
   }
+  if ((row.table === "bar_wip_batches" || row.table === "wip_batches" || row.table === "bar_active_sauce_lots") && row.action === "UPDATE") {
+    const before = objectOf(row.oldData);
+    const after = objectOf(row.newData);
+    if (!text(before.voided_by_name) && text(after.voided_by_name)) return text(after.voided_by_name);
+    if (!text(before.closed_by_name) && text(after.closed_by_name)) return text(after.closed_by_name);
+  }
   if (systemActor(row.actor)) {
     const payload = payloadOf(row);
     for (const key of ["updated_by_name", "approved_by_name", "counted_by_name", "staff_name", "maker_name", "confirmed_by_name", "opened_by_name", "requested_by_name", "uom_locked_by_name", "archived_by_name", "created_by_name"]) {
@@ -264,14 +270,29 @@ async function pages(run: (from: number, to: number) => PromiseLike<{ data: unkn
 async function loadLookups(): Promise<FnbAuditLookups> {
   const db = schemaAdmin().schema("fnb");
   const lookups = emptyFnbAuditLookups();
+  const richItems = "id,short_code,name_th,count_uom,recipe_uom,base_uom_label,is_catch_weight_produce,piece_uom_label,carton_uom_label";
+  const plainItems = "id,short_code,name_th,count_uom,recipe_uom";
+  const itemProbe = await db.from("items").select(richItems).order("id", { ascending: true }).range(0, 0);
+  const itemSelect = itemProbe.error ? plainItems : richItems;
   const [items, menus, bases, places, people] = await Promise.all([
-    pages((from, to) => db.from("items").select("id,short_code,name_th,count_uom,recipe_uom").order("id", { ascending: true }).range(from, to)),
+    pages((from, to) => db.from("items").select(itemSelect).order("id", { ascending: true }).range(from, to)),
     pages((from, to) => db.from("menus").select("id,menu_code,menu_name_th,cup_size").order("id", { ascending: true }).range(from, to)),
     pages((from, to) => db.from("prep_bases").select("base_code,base_name_th").order("base_code", { ascending: true }).range(from, to)),
     pages((from, to) => db.from("storage_locations").select("location_code,short_label,location_name_th").order("location_code", { ascending: true }).range(from, to)),
     pages((from, to) => db.from("employees").select("id,user_id,nickname,full_name_th").order("id", { ascending: true }).range(from, to)),
   ]);
-  for (const row of items) lookups.items[text(row.id)] = { code: text(row.short_code), name: text(row.name_th), uom: text(row.count_uom), recipeUom: text(row.recipe_uom) };
+  for (const row of items) {
+    lookups.items[text(row.id)] = {
+      code: text(row.short_code),
+      name: text(row.name_th),
+      uom: text(row.count_uom),
+      recipeUom: text(row.recipe_uom),
+      baseUomLabel: text(row.base_uom_label),
+      isCatchWeight: row.is_catch_weight_produce === true,
+      pieceUomLabel: text(row.piece_uom_label),
+      cartonUomLabel: text(row.carton_uom_label),
+    };
+  }
   for (const row of menus) lookups.menus[text(row.id)] = { code: text(row.menu_code), name: text(row.menu_name_th), size: text(row.cup_size) };
   for (const row of bases) lookups.prepBases[text(row.base_code)] = text(row.base_name_th);
   for (const row of places) lookups.locations[text(row.location_code)] = text(row.short_label) || text(row.location_name_th);

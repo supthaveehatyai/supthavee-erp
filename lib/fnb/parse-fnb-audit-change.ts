@@ -3,7 +3,7 @@ import { formatFnbDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
 export type FnbAuditDiff = { field: string; label: string; oldValue: string; newValue: string; insertSummary?: boolean };
 export type FnbAuditFact = { label: string; value: string };
 export type FnbAuditLookups = {
-  items: Record<string, { code: string; name: string; uom: string; recipeUom: string }>;
+  items: Record<string, { code: string; name: string; uom: string; recipeUom: string; baseUomLabel?: string; isCatchWeight?: boolean; pieceUomLabel?: string; cartonUomLabel?: string }>;
   menus: Record<string, { code: string; name: string; size: string }>;
   prepBases: Record<string, string>;
   locations: Record<string, string>;
@@ -80,7 +80,8 @@ const FIELD_LABELS: Record<string, string> = {
   handover_status: "สถานะส่งมอบเงินกะเช้า",
   handover_accepted_by_name: "ผู้รับมอบเงินกะบ่าย",
   handover_receiver_name: "ผู้รับมอบเงินกะบ่าย",
-  checker_method: "วิธีรับมอบเก๊ะ",
+  checker_method: "วิธียืนยันคู่กะ",
+  handover_accept_method: "วิธีรับมอบเงินเก๊ะ",
   seven_eleven_deposit_amount: "ยอดฝาก 7-Eleven",
   seven_eleven_fee_thb: "ค่าธรรมเนียม 7-Eleven",
   checker_name: "คู่กะผู้ตรวจทาน",
@@ -104,7 +105,9 @@ const FIELD_LABELS: Record<string, string> = {
   opened_by_name: "ผู้เปิดใช้",
   batch_kind: "ประเภทงานบาร์",
   sliced_piece_count: "จำนวนชิ้นที่หั่น",
-  actual_usable_qty: "จำนวนที่ใช้ได้จริง",
+  actual_usable_qty: "ปริมาณสุทธิที่ใช้ได้จริง",
+  waste_qty: "ปริมาณของเสีย/เททิ้ง",
+  voided_by_name: "ผู้ยกเลิกรายการ",
   void_reason: "เหตุผลยกเลิกรอบ",
   received_qty: "จำนวนรับเข้า",
   qty_received: "จำนวนรับเข้า",
@@ -221,6 +224,29 @@ const ENUMS: Record<string, string> = {
   FULL_RECIPE: "ต้มสูตรเต็ม",
   PREP_BASE: "ต้มเบส",
   OPEN_PACK: "เปิดใช้หน้าบาร์",
+  OPEN_ITEM: "เบิกเปิดใช้หน้าบาร์",
+  ACTIVE: "กำลังเปิดใช้งาน",
+  CONSUMED_EMPTY: "ใช้หมดปกติ (0 ของเสีย)",
+  CONSUMED: "ใช้หมดปกติ",
+  EXPIRED_DUMPED: "หมดอายุ · ชั่งเคลียร์ทิ้ง",
+  VOID: "ยกเลิกรายการ",
+  VOIDED: "ยกเลิกรายการ",
+  HALF_LIQUID_FULL_PACK: "ต้มครึ่งหม้อช่วงเย็น (ตัดใบชาเต็มถุง)",
+  CYCLE_COUNT: "นับสต็อกตามรอบ",
+  PENDING_CO_WORKER: "รอคู่กะตรวจยืนยัน",
+  PENDING_MANAGER_SOLO: "รอผู้จัดการตรวจอนุมัติ (เข้ากะคนเดียว)",
+  RETURNED_FOR_EDIT: "ส่งกลับให้แก้ไข",
+  RETURNED_FOR_FIX: "ตีกลับให้กะเช้าแก้ยอด",
+  REJECTED_NEEDS_FIX: "ตีกลับให้แก้ไข",
+  NOT_AUDITED: "ยังไม่สุ่มตรวจ",
+  PASSED_EXACT: "สุ่มตรวจตรงสลิปทั้งวัน",
+  MISMATCH_FOUND: "พบส่วนต่างจากสลิปทั้งวัน",
+  HOLD_FOR_AFTERNOON: "เก็บรวมส่งต่อกะบ่าย",
+  HOLD_NEXT_SHIFT: "เก็บรอฝากกะถัดไป",
+  SEVEN_ELEVEN_EOD: "รวบฝาก 7-Eleven หลังปิดร้าน",
+  BANK_DIRECT: "ฝากเข้าบัญชีธนาคาร",
+  SAFE_OVERNIGHT: "เก็บเข้าตู้เซฟข้ามคืน",
+  PENDING_NEXT_DAY_DEPOSIT: "รอฝากวันถัดไป",
   SEVEN_ELEVEN: "ฝาก 7-Eleven",
   BANK: "โอนเข้าบัญชี",
   CASH: "เงินสด",
@@ -270,12 +296,67 @@ function beDate(day: string, month: string, year: number): string {
   return `${day.padStart(2, "0")}/${month.padStart(2, "0")}/${shown}`;
 }
 
-function hidden(field: string, payload: Record<string, unknown>, hideCost: boolean): boolean {
+const RECIPE_QTY_FIELDS = new Set(["actual_usable_qty", "theoretical_full_qty", "open_pack_recipe_qty", "open_pack_net_recipe_qty", "total_recipe_qty", "system_recipe_qty_before", "variance_recipe_qty", "stock_reversed_qty"]);
+const AUDIT_LINE_RANK: Record<string, number> = {
+  packs_deducted: 10,
+  actual_usable_qty: 20,
+  theoretical_full_qty: 21,
+  counted_qty: 30,
+  total_full_packs_qty: 31,
+  sticker_label_text: 40,
+  expires_at: 50,
+  expiry_date: 51,
+  nearest_expiry_date: 52,
+  lot_expiry_date: 53,
+  batch_status: 60,
+  status: 61,
+  verification_status: 62,
+  handover_status: 63,
+  audit_status: 64,
+  opened_by_name: 70,
+  closed_by_name: 71,
+  voided_by_name: 72,
+  staff_name: 73,
+  counted_by_name: 74,
+  maker_name: 75,
+  checker_name: 76,
+  confirmed_by_name: 77,
+  notes: 80,
+  note: 81,
+  audit_note: 82,
+  reason: 83,
+  void_reason: 84,
+};
+
+function openItemNoise(field: string, payload: Record<string, unknown>, table: string): boolean {
+  if (table !== "bar_wip_batches" || text(payload.batch_kind).toUpperCase() !== "OPEN_ITEM") return false;
+  if (field === "brew_portion_mode") return true;
+  if (field === "pack_uom" && text(payload.packs_deducted)) return true;
+  const sliced = amount(payload.sliced_piece_count);
+  const packs = amount(payload.packs_deducted);
+  return field === "sliced_piece_count" && sliced != null && sliced === packs;
+}
+
+function hidden(field: string, payload: Record<string, unknown>, hideCost: boolean, table = ""): boolean {
   if (hideCost && COST_KEYS.test(field)) return true;
   if (HIDDEN.has(field) || field.endsWith("_user_id") || field.endsWith("_employee_id")) return true;
   if (field.endsWith("_json") || field.endsWith("_snapshot")) return true;
   if (field === "zone_code" && payload.location_code) return true;
+  if (openItemNoise(field, payload, table)) return true;
   return !FIELD_LABELS[field];
+}
+
+function fieldLabel(field: string, table: string, payload: Record<string, unknown>): string {
+  if (field === "closed_by_name" && (table === "bar_wip_batches" || table === "wip_batches" || table === "bar_active_sauce_lots")) return "ผู้เคลียร์/ปิดภาชนะ";
+  const kind = text(payload.batch_kind).toUpperCase();
+  if (field === "batch_status" && kind === "OPEN_ITEM") return "สถานะภาชนะหน้าบาร์";
+  if (field === "batch_status" && kind === "PREP_BASE") return "สถานะรอบต้ม";
+  if (field === "actual_usable_qty") {
+    if (kind === "PREP_BASE") return "ปริมาตรเบสที่ได้จริง";
+    if (Number(payload.sliced_piece_count) > 0) return "น้ำหนักเนื้อที่ใช้ได้จริง";
+    return "ปริมาณสุทธิที่ใช้ได้จริง";
+  }
+  return FIELD_LABELS[field] || field;
 }
 
 function named(value: string, lookups: FnbAuditLookups): string {
@@ -286,7 +367,15 @@ function named(value: string, lookups: FnbAuditLookups): string {
       : lookups.people[value] || lookups.locations[value] || lookups.prepBases[value] || "";
 }
 
-function present(field: string, value: unknown, payload: Record<string, unknown>, lookups: FnbAuditLookups): string {
+function resolveRecipeUnit(payload: Record<string, unknown>, item?: FnbAuditLookups["items"][string]): string {
+  const raw = (text(payload.recipe_uom) || item?.recipeUom || "").toLowerCase();
+  if (raw === "g") return "กรัม";
+  if (raw === "ml") return "ml";
+  if (raw === "pcs") return item?.baseUomLabel || "ชิ้น";
+  return item?.baseUomLabel || text(payload.recipe_uom) || item?.recipeUom || "";
+}
+
+function present(field: string, value: unknown, payload: Record<string, unknown>, lookups: FnbAuditLookups, table = ""): string {
   if (value == null || value === "") return "—";
   if (typeof value === "boolean") return value ? "ใช่" : "ไม่ใช่";
   const raw = text(value);
@@ -303,11 +392,24 @@ function present(field: string, value: unknown, payload: Record<string, unknown>
   const qty = amount(value);
   if (qty != null) {
     const shown = qty.toLocaleString("th-TH", { maximumFractionDigits: 2 });
+    const item = lookups.items[text(payload.item_id)];
     if (MONEY.test(field) || field.includes("amount") || field.includes("price") || field.includes("sales")) return `${shown} บาท`;
     if (field.endsWith("_g") || field.includes("weight")) return `${shown} กรัม`;
-    if (field.endsWith("_qty") || field === "qty" || field === "packs_deducted" || field === "order_count") {
-      const item = lookups.items[text(payload.item_id)];
-      const uom = item?.uom || text(payload.count_uom) || text(payload.pack_uom) || text(payload.uom);
+    if (field === "order_count") return `${shown} บิล`;
+    if (field === "carton_qty") return `${shown} ${item?.cartonUomLabel || "ลัง"}`;
+    if (field === "sliced_piece_count") return `${shown} ${text(payload.pack_uom) || item?.pieceUomLabel || "ลูก"}`;
+    if (RECIPE_QTY_FIELDS.has(field) || (field === "waste_qty" && (table === "bar_wip_batches" || table === "wip_batches"))) {
+      const unit = resolveRecipeUnit(payload, item);
+      return unit ? `${shown} ${unit}` : shown;
+    }
+    if (field === "packs_deducted" && text(payload.batch_kind).toUpperCase() === "PREP_BASE") {
+      if (text(payload.brew_portion_mode) === "HALF_LIQUID_FULL_PACK") return `${shown} ถุงเต็ม`;
+      if (qty > 0 && qty <= 1) return `${Math.round(qty * 100)}% ของสูตรเต็ม`;
+    }
+    if (field.endsWith("_qty") || field === "qty" || field === "packs_deducted") {
+      const rowUom = text(payload.pack_uom) || text(payload.count_uom) || text(payload.received_uom) || text(payload.uom);
+      const catalogUom = item?.isCatchWeight ? (item.pieceUomLabel || item.uom) : (item?.uom || "");
+      const uom = rowUom || catalogUom;
       return uom ? `${shown} ${uom}` : shown;
     }
     return shown;
@@ -315,7 +417,8 @@ function present(field: string, value: unknown, payload: Record<string, unknown>
   return thaiDate(raw.length > 120 ? `${raw.slice(0, 120)}…` : raw);
 }
 
-function skipInsert(field: string, value: unknown, table: string): boolean {
+function skipInsert(field: string, value: unknown, table: string, payload: Record<string, unknown> = {}): boolean {
+  if (openItemNoise(field, payload, table)) return true;
   if (value == null || value === "") return true;
   const qty = amount(value);
   if (qty !== 0) return false;
@@ -406,18 +509,18 @@ function rowsOf(oldData: unknown, newData: unknown, input: FnbAuditParseInput): 
   const insert = input.action === "INSERT";
   const diffs: FnbAuditDiff[] = [];
   for (const field of [...new Set([...Object.keys(before), ...Object.keys(after)])]) {
-    if (hidden(field, payload, input.hideCost)) continue;
+    if (hidden(field, payload, input.hideCost, input.table)) continue;
     const left = before[field];
     const right = after[field];
     if (JSON.stringify(left) === JSON.stringify(right) && !insert) continue;
-    if (insert && skipInsert(field, right, input.table)) continue;
-    const oldValue = insert ? "" : present(field, left, payload, input.lookups);
-    const newValue = present(field, insert ? right : right, payload, input.lookups);
+    if (insert && skipInsert(field, right, input.table, payload)) continue;
+    const oldValue = insert ? "" : present(field, left, payload, input.lookups, input.table);
+    const newValue = present(field, right, payload, input.lookups, input.table);
     if (!insert && (oldValue === newValue || (oldValue === "—" && newValue === "—"))) continue;
     if (insert && newValue === "—") continue;
-    diffs.push({ field, label: FIELD_LABELS[field], oldValue, newValue, insertSummary: insert });
+    diffs.push({ field, label: fieldLabel(field, input.table, payload), oldValue, newValue, insertSummary: insert });
   }
-  return collapseLabels(diffs);
+  return collapseLabels(diffs).sort((left, right) => (AUDIT_LINE_RANK[left.field] ?? 500) - (AUDIT_LINE_RANK[right.field] ?? 500));
 }
 
 export function fnbModuleLabel(code: string): string {
@@ -444,12 +547,13 @@ export function describeFnbAuditFacts(data: unknown, input: FnbAuditParseInput):
   const facts: FnbAuditFact[] = [];
   const seen = new Set<string>();
   for (const field of Object.keys(payload)) {
-    if (hidden(field, payload, input.hideCost)) continue;
-    const value = present(field, payload[field], payload, input.lookups);
+    if (hidden(field, payload, input.hideCost, input.table)) continue;
+    const value = present(field, payload[field], payload, input.lookups, input.table);
     if (value === "—") continue;
-    if (seen.has(FIELD_LABELS[field])) continue;
-    seen.add(FIELD_LABELS[field]);
-    facts.push({ label: FIELD_LABELS[field], value });
+    const label = fieldLabel(field, input.table, payload);
+    if (seen.has(label)) continue;
+    seen.add(label);
+    facts.push({ label, value });
   }
   return facts;
 }
