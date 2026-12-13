@@ -29,6 +29,7 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
   const [vat, setVat] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
   const [menuPreset, setMenuPreset] = useState<MenuPreset | null>(null);
+  const [tabPinned, setTabPinned] = useState(false);
   function load(next = brandFilter) {
     void listFnbApprovalCenterAction(next).then((loaded) => {
       if (loaded.error) toast.error(loaded.error);
@@ -36,6 +37,13 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
     });
   }
   useEffect(() => { load(brandFilter); }, [brandFilter]);
+  useEffect(() => {
+    const asked = new URLSearchParams(window.location.search).get("tab");
+    if (asked === "shift" || asked === "menu" || asked === "item" || asked === "ops") {
+      setTab(asked);
+      setTabPinned(true);
+    }
+  }, []);
   const all = center?.cards || [];
   const visibleLane = (card: Card) => lane === "all_open" ? card.lane !== "done" : card.lane === lane;
   const inBranch = (card: Card) => scopeBranch === "ALL" || !scopeBranch || (card.kind === "LOAN" ? card.branch === scopeBranch || card.counterBranch === scopeBranch : !card.branch || card.branch === scopeBranch);
@@ -45,7 +53,13 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
   const doneTotal = all.filter((card) => card.lane === "done").length;
   const openTotal = execTotal + managerTotal;
   const tabCount = (nextTab: Tab) => all.filter((card) => card.tab === nextTab && visibleLane(card) && inBranch(card)).length;
-  async function decide(card: Card, decision: "PASS" | "REJECT" | "FINAL" | "SKIP") {
+  useEffect(() => {
+    if (tabPinned || !center) return;
+    if (tabCount("menu") > 0) return;
+    const first = TABS.find((item) => tabCount(item.id) > 0);
+    if (first && first.id !== tab) setTab(first.id);
+  }, [center, tabPinned, lane, scopeBranch]);
+  async function decide(card: Card, decision: "PASS" | "REJECT" | "FINAL" | "SKIP", shift?: { mode?: "SHIFT_SWAP" | "DAY_OFF_SWAP" | "SHIFT_COVER" | "DOUBLE_SHIFT"; swapTargetAssignmentId?: string | null; coverPayMode?: string }) {
     if (card.kind === "LOAN" && decision === "REJECT" && !(notes[card.id] || "").trim()) {
       toast.error("ระบุเหตุผลสั้นๆ ก่อนปฏิเสธคำขอยืม");
       return;
@@ -63,6 +77,9 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
       itemId: card.itemId,
       purchasePrice: Number(price[card.id]) || 0,
       vatMode: vat[card.id] || "EX_VAT",
+      shiftActionMode: shift?.mode,
+      swapTargetAssignmentId: shift?.swapTargetAssignmentId,
+      coverPayMode: shift?.coverPayMode,
     });
     setBusy("");
     if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกไม่สำเร็จ"); return; }
@@ -102,10 +119,11 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
         {cards.length === 0 ? <p className="rounded-xl bg-white p-4 text-sm text-slate-500">ไม่มีรายการในคิวนี้</p> : null}
         {cards.map((card) => (
           <article key={`${card.kind}-${card.id}`} className="space-y-2 rounded-xl border border-red-100 bg-white p-4">
-            {card.kind === "PENDING_BOM_MENU" ? <p className="text-sm font-semibold text-red-800">🆕 เมนูใหม่รอผูกสูตร BOM</p> : null}
+            {card.kind === "SHIFT" && card.shiftMeta ? <ShiftApprovalCard card={card} role={role} busy={busy !== ""} note={notes[card.id] || ""} onNote={(value) => setNotes((current) => ({ ...current, [card.id]: value }))} onDecide={(decision, shift) => void decide(card, decision, shift)} /> : null}
+            {card.kind === "SHIFT" ? null : card.kind === "PENDING_BOM_MENU" ? <p className="text-sm font-semibold text-red-800">🆕 เมนูใหม่รอผูกสูตร BOM</p> : null}
             {card.kind === "UNMAPPED_SLIP" ? <p className="text-sm font-semibold text-amber-800">คิวสลิป POS รอจับคู่</p> : null}
-            <p className="font-semibold text-slate-900">{card.menuCode ? `${card.menuCode} · ` : ""}{card.title}</p>
-            {card.kind === "LOAN" || card.kind === "MENU" || card.kind === "PENDING_BOM_MENU" ? <p className="whitespace-pre-line text-sm leading-6 text-slate-700">{card.detail}</p> : <p className="text-sm text-slate-600">{card.branch} · {card.status} · {card.detail}{card.cupSize ? ` · ไซส์ ${card.cupSize}` : ""}</p>}
+            {card.kind === "SHIFT" ? null : <p className="font-semibold text-slate-900">{card.menuCode ? `${card.menuCode} · ` : ""}{card.title}</p>}
+            {card.kind === "SHIFT" ? null : (card.kind === "LOAN" || card.kind === "MENU" || card.kind === "PENDING_BOM_MENU" ? <p className="whitespace-pre-line text-sm leading-6 text-slate-700">{card.detail}</p> : <p className="text-sm text-slate-600">{card.branch} · {card.status} · {card.detail}{card.cupSize ? ` · ไซส์ ${card.cupSize}` : ""}</p>)}
             {card.beforeText || card.afterText ? <p className="text-sm">ค่าเดิม → ค่าใหม่: {card.beforeText || "—"} → {card.afterText || "—"}</p> : null}
             {card.photo ? <img src={card.photo} alt="รูปฉลาก" className="h-24 w-24 rounded-lg object-cover" /> : null}
             {role === "exec" && center?.canViewCost && card.kind === "ITEM" && card.lane !== "done" ? (
@@ -114,7 +132,7 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
                 <label className="text-xs">โหมด VAT<select className="h-10 w-full rounded-md border px-2" value={vat[card.id] || "EX_VAT"} onChange={(event) => setVat((current) => ({ ...current, [card.id]: event.target.value }))}><option value="EX_VAT">EXCLUDE VAT</option><option value="INC_VAT">INCLUDE VAT</option><option value="NON_VAT">NON VAT</option></select></label>
               </div>
             ) : null}
-            {card.lane !== "done" && card.kind !== "PENDING_BOM_MENU" && card.kind !== "UNMAPPED_SLIP" ? (
+            {card.kind !== "SHIFT" && card.lane !== "done" && card.kind !== "PENDING_BOM_MENU" && card.kind !== "UNMAPPED_SLIP" ? (
               <label className="block text-xs text-slate-600">หมายเหตุ
                 <input className="mt-1 h-10 w-full rounded-md border px-2 text-sm" value={notes[card.id] || ""} onChange={(event) => setNotes((current) => ({ ...current, [card.id]: event.target.value }))} />
               </label>
@@ -137,7 +155,7 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
                 {(card.status === "PENDING_LENDER" || card.status === "PENDING_QUORUM") && role === "manager" ? <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm text-white" disabled={busy !== ""} onClick={() => void decide(card, "PASS")}>✅ อนุมัติให้ยืม แล้วส่งให้พี่มะเส็งรับทราบ</button> : null}
                 {role !== "viewer" ? <button type="button" className="rounded-md border border-red-300 px-3 py-2 text-sm text-red-800" disabled={busy !== ""} onClick={() => void decide(card, "REJECT")}>✕ ปฏิเสธ</button> : null}
               </div>
-            ) : card.lane !== "done" ? (
+            ) : card.kind === "SHIFT" ? null : card.lane !== "done" ? (
               <div className="flex flex-wrap gap-2">
                 {role === "manager" && card.lane === "manager" ? <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm text-white" disabled={busy !== ""} onClick={() => void decide(card, "PASS")}>👍 ผู้จัดการตรวจผ่าน -&gt; ส่งต่อพี่มะเส็ง</button> : null}
                 {role === "exec" && card.lane === "exec" ? <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm text-white" disabled={busy !== ""} onClick={() => void decide(card, "FINAL")}>✅ อนุมัติขั้นสุดท้าย</button> : null}
@@ -149,6 +167,72 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
         ))}
       </div>
       {menuPreset ? <StoreMenuProposalModal brand={menuPreset.brand} branch={menuPreset.branch} preset={menuPreset} onClose={() => setMenuPreset(null)} onSaved={() => { setMenuPreset(null); load(); }} /> : null}
+    </div>
+  );
+}
+
+function ShiftApprovalCard(props: { card: Card; role: string; busy: boolean; note: string; onNote: (value: string) => void; onDecide: (decision: "PASS" | "REJECT" | "FINAL" | "SKIP", shift: { mode: "SHIFT_SWAP" | "DAY_OFF_SWAP" | "SHIFT_COVER" | "DOUBLE_SHIFT"; swapTargetAssignmentId: string | null; coverPayMode: string }) => void }) {
+  const meta = props.card.shiftMeta;
+  const initial = !meta ? "SHIFT_COVER" : meta.isDoubleShiftDetected ? "DOUBLE_SHIFT" : meta.requestType === "DAY_OFF_SWAP" ? "DAY_OFF_SWAP" : meta.requestType === "SHIFT_SWAP" || (meta.hasSameDayPartnerShift && !meta.isDoubleShiftDetected) ? "SHIFT_SWAP" : "SHIFT_COVER";
+  const [mode, setMode] = useState(initial);
+  const [swapTarget, setSwapTarget] = useState(meta?.defaultSwapTargetId || "");
+  const [coverPay, setCoverPay] = useState(meta?.defaultCoverPayMode || "DEDUCT_PRO_RATA");
+  if (!meta) return null;
+  const options: { id: "SHIFT_SWAP" | "DAY_OFF_SWAP" | "SHIFT_COVER" | "DOUBLE_SHIFT"; label: string }[] = [
+    { id: "SHIFT_SWAP", label: "🔄 แลกกะกัน 2 ทาง (สลับที่นั่งกะ ไม่หักเงิน)" },
+    ...(meta.requestType === "DAY_OFF_SWAP" ? [{ id: "DAY_OFF_SWAP" as const, label: "🗓️ สลับวันหยุด" }] : []),
+    { id: "SHIFT_COVER", label: "🤝 ขึ้นกะแทน 1 ทาง" },
+    { id: "DOUBLE_SHIFT", label: "⚡ ยืนยันอยู่ควบ 2 กะทั้งวัน (เช้า + บ่าย แทนเพื่อนลา/ป่วย)" },
+  ];
+  const chosen = (options.some((item) => item.id === mode) ? mode : initial) as typeof options[number]["id"];
+  const needsSlot = chosen === "SHIFT_SWAP" || chosen === "DAY_OFF_SWAP";
+  const needsPay = chosen === "SHIFT_COVER" || chosen === "DOUBLE_SHIFT";
+  function approve() {
+    if (needsSlot && meta && meta.returnSlotOptions.length > 0 && !swapTarget) { toast.error("เลือกช่องกะวันที่สลับคืน"); return; }
+    const decision = props.role === "exec" && props.card.lane === "exec" ? "FINAL" : props.role === "exec" ? "SKIP" : "PASS";
+    props.onDecide(decision, { mode: chosen, swapTargetAssignmentId: needsSlot ? swapTarget || meta?.defaultSwapTargetId || null : null, coverPayMode: needsPay ? coverPay : meta?.defaultCoverPayMode || "DEDUCT_PRO_RATA" });
+  }
+  return (
+    <div className="space-y-2">
+      <p className="font-semibold text-slate-900"><span className="mr-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-950">{meta.requestTypeLabel}</span>{meta.requestNo} · {meta.branchLabel} · {meta.dateLabel} · {meta.shiftLabel}</p>
+      <div className="space-y-1 rounded-lg bg-slate-50 px-3 py-2 text-sm leading-6">
+        <p>📋 ตามตารางกะเดิม: {meta.plannedStaffLabel}</p>
+        <p>➡️ ผู้เข้าทำงานจริง: {meta.actualStaffLabel}{meta.checkInTimeLabel ? <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-950">🌅 เช็กอินหน้าร้านจริงเวลา {meta.checkInTimeLabel}</span> : null}</p>
+        <p>💬 เหตุผลที่แจ้ง: {meta.cleanReason || "—"}</p>
+      </div>
+      {meta.pairedRequestNo ? <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-950">🔗 พบใบคำขอคู่สลับเวรวันเดียวกัน ({meta.pairedRequestNo}) — กดอนุมัติสลับกะ 2 ทางเพียงใบเดียว ระบบจะสลับตารางทั้งกะเช้า-กะบ่ายและปิดใบคู่ให้อัตโนมัติ</p> : null}
+      {props.card.lane === "done" ? <p className="text-sm text-slate-600">ผู้ตรวจ: {meta.reviewedByName || "—"} · {meta.reviewNote || "—"}</p> : (
+        <div className="space-y-2">
+          <p className="text-sm font-semibold">รูปแบบการอนุมัติ</p>
+          {options.map((item) => <label key={item.id} className="flex items-start gap-2 text-sm"><input type="radio" checked={chosen === item.id} onChange={() => setMode(item.id)} />{item.label}</label>)}
+          {needsSlot ? (
+            <label className="block text-sm">ช่องกะวันที่สลับคืน
+              <select className="mt-1 h-10 w-full rounded-md border px-2" value={swapTarget} onChange={(event) => setSwapTarget(event.target.value)}>
+                <option value="">เลือกช่องกะ</option>
+                {meta.returnSlotOptions.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+              </select>
+            </label>
+          ) : null}
+          {needsPay ? (
+            <label className="block text-sm">กติกาการคิดค่าแรง/วันลา
+              <select className="mt-1 h-10 w-full rounded-md border px-2" value={coverPay} onChange={(event) => setCoverPay(event.target.value)}>
+                <option value="DEDUCT_PRO_RATA">💸 หักตามสัดส่วนกะที่หยุด (นำงบไปจ่ายคนมาแทน)</option>
+                <option value="USE_LEAVE_QUOTA">🎟️ ใช้สิทธิ์วันลา/วันหยุดสะสม (ไม่หักเงิน)</option>
+                <option value="WAIVE_DEDUCTION">🛡️ ผู้บริหารอนุโลมพิเศษ (ไม่หักเงิน)</option>
+              </select>
+            </label>
+          ) : null}
+          <label className="block text-xs text-slate-600">หมายเหตุ
+            <input className="mt-1 h-10 w-full rounded-md border px-2 text-sm" value={props.note} onChange={(event) => props.onNote(event.target.value)} />
+          </label>
+          {props.role !== "viewer" ? (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm text-white disabled:opacity-60" disabled={props.busy} onClick={approve}>อนุมัติตามรูปแบบที่เลือก</button>
+              <button type="button" className="rounded-md border border-red-300 px-3 py-2 text-sm text-red-800 disabled:opacity-60" disabled={props.busy} onClick={() => props.onDecide("REJECT", { mode: chosen, swapTargetAssignmentId: null, coverPayMode: coverPay })}>✕ ตีกลับ/ปฏิเสธ</button>
+            </div>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }

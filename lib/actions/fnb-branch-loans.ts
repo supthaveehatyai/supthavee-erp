@@ -2,9 +2,10 @@
 
 import { addFnbCalendarDays } from "@/lib/fnb/date-format";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
+import { pushFnbWfmText } from "@/lib/line/fnb-wfm-line";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
-import type { FnbActionResult } from "@/types/fnb";
+import type { FnbActionResult, FnbBrandCode } from "@/types/fnb";
 
 function docNo(prefix: string): string {
   return `${prefix}-${todayBangkok().slice(2).replace(/-/g, "")}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
@@ -559,5 +560,63 @@ export async function convertLoanToPermanentTransferAction(input: { requestId: s
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "เปลี่ยนเป็นโอนขาดไม่สำเร็จ");
+  }
+}
+
+export async function nudgePendingBranchTransfersLineAction(input: { brand: string; branchCode?: string; origin?: string }): Promise<FnbActionResult<{ ok: boolean; sentTo: string; messageText: string; warning?: string }>> {
+  const blank = { ok: false, sentTo: "", messageText: "" };
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode || "");
+    if (!access.ok) return result(blank, access.error);
+    const manager = access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits;
+    if (!manager) return result(blank, "เฉพาะผู้จัดการหรือผู้บริหารส่งตามงานได้");
+    const brand: FnbBrandCode = input.brand === "CHATORN" ? "CHATORN" : "LUCKY_CUP";
+    const db = schemaAdmin().schema("fnb");
+    const listed = await db.from("branch_stock_requests").select("request_no,status,from_branch_code,to_branch_code,item_code,item_name_th,requested_qty,approved_qty,count_uom,brand_code").eq("brand_code", brand).in("status", ["REQUESTED", "IN_TRANSIT", "RETURN_IN_TRANSIT"]).order("created_at", { ascending: false }).limit(200);
+    if (listed.error) return fail(blank, listed.error, "อ่านงานโอนค้างไม่สำเร็จ");
+    const focus = text(input.branchCode);
+    const rows = asRows(listed.data).filter((row) => !focus || text(row.from_branch_code) === focus || text(row.to_branch_code) === focus);
+    const duty = (row: Record<string, unknown>) => {
+      const status = text(row.status);
+      if (status === "IN_TRANSIT") return { branch: text(row.to_branch_code), verb: "รอพนักงานกดตรวจรับของเข้าคลัง" };
+      if (status === "RETURN_IN_TRANSIT") return { branch: text(row.from_branch_code), verb: "รอพนักงานกดรับของคืนเข้าคลัง" };
+      return { branch: text(row.from_branch_code), verb: "รอพนักงานกดแพ็กส่ง & ตัดสต็อกต้นทาง" };
+    };
+    const groups = new Map<string, { verb: string; lines: string[] }>();
+    for (const row of rows) {
+      const next = duty(row);
+      const bucket = groups.get(next.branch) || { verb: next.verb, lines: [] };
+      const code = text(row.item_code).trim();
+      const name = text(row.item_name_th).trim();
+      const item = code && name && code !== name ? `${code} ${name}` : (name || code || "สินค้า");
+      const qty = num(row.approved_qty) || num(row.requested_qty);
+      bucket.lines.push(`- ${text(row.request_no)} ${item} ${qty} ${text(row.count_uom) || "ชิ้น"}`);
+      if (!groups.has(next.branch)) groups.set(next.branch, bucket);
+      else if (!bucket.verb.includes(next.verb)) bucket.verb = `${bucket.verb} / ${next.verb}`;
+    }
+    const host = text(input.origin).startsWith("http") ? text(input.origin).replace(/\/$/, "") : text(process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL);
+    const origin = host ? (host.startsWith("http") ? host.replace(/\/$/, "") : `https://${host}`) : "";
+    const link = `${origin}${brand === "CHATORN" ? "/liff/chatorn" : "/liff/luckycup"}`;
+    const messageText = groups.size === 0
+      ? "ไม่มีงานโอน/ยืมค้างในคิวนี้"
+      : ["📦 แจ้งงานโอน/ยืมสินค้ารอดำเนินการ", ...[...groups.entries()].map(([branch, bucket]) => `สาขา ${branch} ${bucket.verb} ${bucket.lines.length} รายการ\n${bucket.lines.join("\n")}`), `เปิดมือถือ ${link}`].join("\n");
+    if (groups.size === 0) return result({ ok: true, sentTo: "", messageText, warning: "ไม่มีรายการให้ตาม" });
+    const [branchBook, policy] = await Promise.all([
+      db.from("branches").select("branch_code,branch_line_group_id").eq("brand_code", brand).limit(20),
+      db.from("wfm_brand_policies").select("line_notify_target_id").eq("brand_code", brand).maybeSingle(),
+    ]);
+    const groupOf = new Map(asRows(branchBook.data).map((row) => [text(row.branch_code), text(row.branch_line_group_id)]));
+    const targets = [...new Set([...groups.keys()].map((code) => groupOf.get(code) || "").filter(Boolean))];
+    const fallback = text((policy.data as { line_notify_target_id?: string } | null)?.line_notify_target_id);
+    const sendTo = targets.length > 0 ? targets : (fallback ? [fallback] : []);
+    let warning = "";
+    for (const target of sendTo) {
+      const sent = await pushFnbWfmText(brand, target, messageText);
+      if (!sent.ok) warning = sent.error || "ส่ง LINE ไม่สำเร็จ";
+    }
+    if (sendTo.length === 0) warning = "บันทึกข้อความแล้ว แต่ยังไม่ได้ผูกกลุ่ม LINE รายสาขา";
+    return result({ ok: true, sentTo: sendTo[0] || "", messageText, warning: warning || undefined });
+  } catch (error) {
+    return caught(blank, error, "ส่งตามงานโอนไม่สำเร็จ");
   }
 }

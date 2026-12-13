@@ -5,7 +5,9 @@ import { acknowledgeBranchLoanAction, describeBranchItemStockAction, lenderDecid
 import { reviewStoreItemProposalAction } from "@/lib/actions/fnb-item-proposals";
 import { reviewStoreMenuProposalAction } from "@/lib/actions/fnb-menu-proposals";
 import { reviewShiftChangeAction } from "@/lib/actions/fnb-operations";
+import { addFnbCalendarDays } from "@/lib/fnb/date-format";
 import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
+import { formatFnbDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
 import type { FnbActionResult } from "@/types/fnb";
@@ -101,6 +103,99 @@ function payloadOf(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+function clockLabel(value: unknown): string {
+  const raw = text(value);
+  const match = raw.match(/(\d{1,2}):(\d{2})/);
+  return match ? `${match[1].padStart(2, "0")}:${match[2]}` : "";
+}
+
+function staffLabel(row: Record<string, unknown> | undefined): string {
+  if (!row) return "—";
+  const nick = text(row.nickname);
+  const full = text(row.full_name_th);
+  if (nick && full && nick !== full) return `${nick} (${full})`;
+  return nick || full || "—";
+}
+
+function shiftWindow(branch: Record<string, unknown> | undefined, code: string): string {
+  const slot = code.toUpperCase();
+  const morning = slot === "SHIFT_1" || slot === "MORNING" || slot.includes("เช้า") || slot === "1";
+  const afternoon = slot === "SHIFT_2" || slot === "AFTERNOON" || slot.includes("บ่าย") || slot === "2";
+  if (morning) {
+    const name = text(branch?.shift_1_label) || "กะเช้า";
+    return `${name} (${clockLabel(branch?.shift_1_start) || "07:00"}–${clockLabel(branch?.shift_1_end) || "13:30"})`;
+  }
+  if (afternoon) {
+    const name = text(branch?.shift_2_label) || "กะบ่าย";
+    return `${name} (${clockLabel(branch?.shift_2_start) || "13:30"}–${clockLabel(branch?.shift_2_end) || "20:30"})`;
+  }
+  const start = clockLabel(branch?.start_time);
+  return code ? `${code}${start ? ` (${start})` : ""}` : "—";
+}
+
+function requestTypeLabel(type: string, reason: string): string {
+  if (reason.includes("ควบกะ")) return "⚡ อยู่ควบ 2 กะทั้งวัน (แทนเพื่อนลา/ป่วย)";
+  if (type === "SHIFT_SWAP") return "🔄 แลกกะกัน 2 ทาง";
+  if (type === "SHIFT_COVER") return "🤝 ให้เพื่อนขึ้นกะแทน 1 ทาง";
+  if (type === "DAY_OFF_SWAP") return "🗓️ สลับวันหยุด";
+  if (type === "EXTRA_SHIFT_ADD") return "➕ เสริมกะพิเศษ";
+  return type || "คำขอกะ";
+}
+
+function shiftMetaOf(row: Record<string, unknown>, rows: Record<string, unknown>[], people: Map<string, Record<string, unknown>>, branches: Map<string, Record<string, unknown>>, assignments: Record<string, unknown>[]): NonNullable<ApprovalCard["shiftMeta"]> {
+  const branchCode = text(row.branch_code);
+  const branch = branches.get(branchCode);
+  const targetDate = text(row.target_date);
+  const reason = text(row.reason);
+  const assignment = assignments.find((item) => text(item.id) === text(row.source_assignment_id));
+  const plannedId = text(assignment?.planned_employee_id);
+  const actualId = text(assignment?.actual_employee_id) || text(row.requester_employee_id);
+  const partnerId = text(row.swap_with_employee_id);
+  const shiftCode = text(row.source_shift_code) || text(row.check_in_shift_slot) || text(assignment?.shift_code);
+  const partnerSlots = assignments.filter((item) => {
+    const owner = text(item.planned_employee_id) || text(item.actual_employee_id);
+    return partnerId && owner === partnerId && text(item.work_date) >= targetDate;
+  }).sort((left, right) => text(left.work_date).localeCompare(text(right.work_date)) || text(left.shift_code).localeCompare(text(right.shift_code)));
+  const sameDay = partnerSlots.filter((item) => text(item.work_date) === targetDate);
+  const options = partnerSlots.map((item) => ({
+    id: text(item.id),
+    label: `${formatFnbDateTH(text(item.work_date))} · ${shiftWindow(branches.get(text(item.branch_code)) || branch, text(item.shift_code))} · ช่อง ${text(item.slot_no) || "1"}${clockLabel(item.start_time) ? ` ${clockLabel(item.start_time)}–${clockLabel(item.end_time)}` : ""}`,
+  }));
+  const requesterId = text(row.requester_employee_id);
+  const paired = rows.find((other) => {
+    if (text(other.id) === text(row.id) || text(other.branch_code) !== branchCode || text(other.target_date) !== targetDate) return false;
+    const status = text(other.status).toUpperCase();
+    if (status === "REJECTED" || status === "CANCELLED") return false;
+    const otherRequester = text(other.requester_employee_id);
+    const otherPartner = text(other.swap_with_employee_id);
+    if (partnerId && otherRequester === partnerId && (!otherPartner || otherPartner === requesterId)) return true;
+    return !partnerId && plannedId && otherRequester === plannedId && otherRequester !== requesterId;
+  });
+  const checkIn = text(row.actual_check_in_at);
+  return {
+    requestNo: text(row.request_no),
+    requestType: text(row.request_type),
+    requestTypeLabel: requestTypeLabel(text(row.request_type), reason),
+    branchLabel: `${branchCode}${text(branch?.branch_name_th) ? ` ${text(branch?.branch_name_th)}` : ""}`.trim(),
+    dateLabel: formatFnbDateTH(targetDate),
+    shiftLabel: shiftWindow(branch, shiftCode),
+    checkInTimeLabel: checkIn ? `${formatTimeHHMM(checkIn)} น.` : "",
+    plannedStaffLabel: staffLabel(people.get(plannedId || partnerId)),
+    actualStaffLabel: staffLabel(people.get(actualId)),
+    cleanReason: reason.replace(/^\s*\[เช็กอินหน้าร้าน[^\]]*\]\s*/u, "").trim(),
+    originSource: text(row.origin_source),
+    isDoubleShiftDetected: reason.includes("ควบกะ"),
+    hasSameDayPartnerShift: sameDay.length > 0,
+    sameDayPartnerSlotLabel: sameDay.map((item) => shiftWindow(branch, text(item.shift_code))).join(" · "),
+    defaultSwapTargetId: text(sameDay[0]?.id) || text(row.swap_target_assignment_id) || text(options[0]?.id),
+    returnSlotOptions: options,
+    pairedRequestNo: text(paired?.request_no),
+    defaultCoverPayMode: text(row.cover_pay_mode) || text(row.cover_deduction_mode) || "DEDUCT_PRO_RATA",
+    reviewedByName: text(row.reviewed_by_name),
+    reviewNote: text(row.review_note),
+  };
+}
+
 type ApprovalCard = {
   id: string;
   tab: "menu" | "item" | "shift" | "ops";
@@ -122,6 +217,28 @@ type ApprovalCard = {
   cupSize: string;
   retailPrice: number;
   targetMenuId: string;
+  shiftMeta?: {
+    requestNo: string;
+    requestType: string;
+    requestTypeLabel: string;
+    branchLabel: string;
+    dateLabel: string;
+    shiftLabel: string;
+    checkInTimeLabel: string;
+    plannedStaffLabel: string;
+    actualStaffLabel: string;
+    cleanReason: string;
+    originSource: string;
+    isDoubleShiftDetected: boolean;
+    hasSameDayPartnerShift: boolean;
+    sameDayPartnerSlotLabel: string;
+    defaultSwapTargetId: string;
+    returnSlotOptions: { id: string; label: string }[];
+    pairedRequestNo: string;
+    defaultCoverPayMode: string;
+    reviewedByName: string;
+    reviewNote: string;
+  };
 };
 
 function blankCard(partial: Pick<ApprovalCard, "id" | "tab" | "kind" | "brand" | "branch" | "title" | "detail" | "status" | "lane"> & Partial<ApprovalCard>): ApprovalCard {
@@ -144,14 +261,16 @@ export async function getFnbApprovalBannerAction(brand: string): Promise<FnbActi
     const show = ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits;
     if (!show) return result({ show: false, count: 0 });
     const db = schemaAdmin().schema("fnb");
-    const [menus, items, uom] = await Promise.all([
+    const [menus, items, uom, shifts] = await Promise.all([
       db.from("store_menu_proposals").select("id,status,brand_code").eq("brand_code", brand).limit(200),
       db.from("item_master_proposals").select("id,status,brand_code").eq("brand_code", brand).limit(200),
       db.from("item_uom_conversion_logs").select("id,review_status,brand_code").eq("brand_code", brand).limit(80),
+      db.from("wfm_shift_requests").select("id,status,brand_code").eq("brand_code", brand).limit(200),
     ]);
     const count = asRows(menus.data).filter((row) => MANAGER_OPEN.has(text(row.status))).length
       + asRows(items.data).filter((row) => MANAGER_OPEN.has(text(row.status))).length
-      + asRows(uom.data).filter((row) => text(row.review_status) === "PENDING_MANAGER_REVIEW").length;
+      + asRows(uom.data).filter((row) => text(row.review_status) === "PENDING_MANAGER_REVIEW").length
+      + asRows(shifts.data).filter((row) => MANAGER_OPEN.has(text(row.status))).length;
     return result({ show: true, count });
   } catch (error) {
     return caught({ show: false, count: 0 }, error, "อ่านคิวอนุมัติไม่สำเร็จ");
@@ -178,7 +297,16 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
       if (text(row.short_code)) itemsByCode.set(text(row.short_code), label);
     }
     const bases = new Map(basePages.rows.map((row) => [text(row.base_code), `${text(row.base_code)} ${text(row.base_name_th)}`.trim()]));
-    const nameWarning = [itemPages.error ? `วัตถุดิบ: ${itemPages.error}` : "", basePages.error ? `น้ำเบส: ${basePages.error}` : ""].filter(Boolean).join(" · ");
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+    const [employeeRows, branchRows, assignmentRows] = await Promise.all([
+      db.from("employees").select("id,nickname,full_name_th").limit(500),
+      db.from("branches").select("branch_code,branch_name_th,shift_1_label,shift_1_start,shift_1_end,shift_2_label,shift_2_start,shift_2_end").eq("brand_code", brand).limit(20),
+      db.from("wfm_roster_assignments").select("id,branch_code,work_date,shift_code,slot_no,start_time,end_time,planned_employee_id,actual_employee_id,assignment_status").gte("work_date", addFnbCalendarDays(today, -30)).lte("work_date", addFnbCalendarDays(today, 45)).limit(2000),
+    ]);
+    const people = new Map(asRows(employeeRows.data).map((row) => [text(row.id), row]));
+    const branchBook = new Map(asRows(branchRows.data).map((row) => [text(row.branch_code), row]));
+    const assignments = asRows(assignmentRows.data).filter((row) => !["VOID", "VOIDED", "CANCELLED"].includes(text(row.assignment_status).toUpperCase()));
+    const nameWarning = [itemPages.error ? `วัตถุดิบ: ${itemPages.error}` : "", basePages.error ? `น้ำเบส: ${basePages.error}` : "", employeeRows.error ? `พนักงาน: ${employeeRows.error.message}` : "", assignmentRows.error ? `ตารางกะ: ${assignmentRows.error.message}` : ""].filter(Boolean).join(" · ");
     const openMenu = new Set([...MANAGER_OPEN, ...EXEC_OPEN]);
     const domains = await Promise.all([
       readDomain("คำขอเมนู", () => db.from("store_menu_proposals").select("id,brand_code,branch_code,proposal_type,menu_name_th,menu_code,change_reason,status,requested_by_name,last_submitted_by_name,target_linked_item_id,target_menu_id,proposed_bom_json,activity_timeline_json,assigned_staff_name,created_at").limit(160), (rows) => rows.map((row) => blankCard({
@@ -226,12 +354,16 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
         detail: `${text(row.actor_name)} · ${text(row.reason)}`,
         status: text(row.review_status), lane: laneOf(text(row.review_status)), afterText: text(row.change_summary_th), itemId: text(row.item_id),
       }))),
-      readDomain("คำขอกะ", () => db.from("wfm_shift_requests").select("id,brand_code,branch_code,request_no,request_type,status,reason,target_date").order("created_at", { ascending: false }).limit(80), (rows) => rows.map((row) => blankCard({
-        id: text(row.id), tab: "shift", kind: "SHIFT", brand: text(row.brand_code), branch: text(row.branch_code),
-        title: `${text(row.request_no)} · ${text(row.request_type)}`,
-        detail: `${text(row.target_date)} · ${text(row.reason)}`,
-        status: text(row.status), lane: laneOf(text(row.status)),
-      }))),
+      readDomain("คำขอกะ", () => db.from("wfm_shift_requests").select("id,brand_code,branch_code,request_no,request_type,status,reason,target_date,target_end_date,source_shift_code,requester_employee_id,swap_with_employee_id,source_assignment_id,swap_target_assignment_id,origin_source,actual_check_in_at,check_in_shift_slot,cover_pay_mode,cover_deduction_mode,reviewed_by_name,review_note,created_at").order("created_at", { ascending: false }).limit(80), (rows) => rows.map((row) => {
+        const meta = shiftMetaOf(row, rows, people, branchBook, assignments);
+        return blankCard({
+          id: text(row.id), tab: "shift", kind: "SHIFT", brand: text(row.brand_code), branch: text(row.branch_code),
+          title: `${meta.requestNo} · ${meta.requestTypeLabel}`,
+          detail: `${meta.dateLabel} · ${meta.shiftLabel} · ${meta.cleanReason}`,
+          status: text(row.status), lane: laneOf(text(row.status)),
+          shiftMeta: meta,
+        });
+      })),
       readDomain("ตารางกะ", () => db.from("wfm_monthly_rosters").select("id,brand_code,branch_code,roster_year,roster_month,status").limit(40), (rows) => rows.filter((row) => text(row.status) === "PENDING_APPROVAL").map((row) => blankCard({
         id: text(row.id), tab: "shift", kind: "ROSTER", brand: text(row.brand_code), branch: text(row.branch_code),
         title: `ตารางกะ ${text(row.branch_code)} ${text(row.roster_month)}/${text(row.roster_year)}`,
@@ -324,6 +456,9 @@ export async function decideFnbApprovalAction(input: {
   itemId?: string;
   purchasePrice?: number;
   vatMode?: string;
+  shiftActionMode?: "SHIFT_SWAP" | "DAY_OFF_SWAP" | "SHIFT_COVER" | "DOUBLE_SHIFT";
+  swapTargetAssignmentId?: string | null;
+  coverPayMode?: string;
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireAnyFnbModule(["master_items_bom", "own_branch_menu_sales", "branch_inventory_transfer", "store_portal"]);
@@ -362,7 +497,16 @@ export async function decideFnbApprovalAction(input: {
       return result({ ok: true });
     }
     if (input.kind === "SHIFT") {
-      const saved = await reviewWfmShiftRequestAction({ brand: input.brand, requestId: input.id, decision: input.decision === "REJECT" ? "REJECTED" : "APPROVED", reviewNote: note });
+      const mode = input.shiftActionMode;
+      const saved = await reviewWfmShiftRequestAction({
+        brand: input.brand,
+        requestId: input.id,
+        decision: input.decision === "REJECT" ? "REJECTED" : "APPROVED",
+        reviewNote: note,
+        ...(mode === "DOUBLE_SHIFT" ? { overrideRequestType: "SHIFT_COVER", overrideSwapTargetId: null, allowDoubleShift: true, coverPayMode: input.coverPayMode } : {}),
+        ...(mode === "SHIFT_SWAP" || mode === "DAY_OFF_SWAP" ? { overrideRequestType: mode, overrideSwapTargetId: input.swapTargetAssignmentId || null, allowDoubleShift: false } : {}),
+        ...(mode === "SHIFT_COVER" ? { overrideRequestType: "SHIFT_COVER", overrideSwapTargetId: null, allowDoubleShift: false, coverPayMode: input.coverPayMode } : {}),
+      });
       return result({ ok: saved.ok }, saved.ok ? null : saved.error || "บันทึกผลกะไม่สำเร็จ");
     }
     if (input.kind === "ROSTER") {

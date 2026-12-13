@@ -52,6 +52,7 @@ export function BrandStore({
   showMenuSales?: boolean;
 }) {
   const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan" | "schedule" | "menus" | "stock">("ops");
+  const [loanUrgent, setLoanUrgent] = useState(0);
   const [itemProposal, setItemProposal] = useState(false);
   return (
     <main className={`min-h-screen px-3 py-4 ${brand === "CHATORN" ? "fnb-chatorn bg-[#FDF2F4]" : "fnb-lucky bg-red-50"}`}>
@@ -63,7 +64,7 @@ export function BrandStore({
           <>
             <AssignedMenuCard brand={brand} branch={lock.branchCode} />
             <StaffScheduleStrip brand={brand} branchCode={lock.branchCode} onOpenSchedule={() => setTab("schedule")} />
-            <PinnedLoanBanner brand={brand} branchCode={lock.branchCode} actorSource="liff" isManagerOrAdmin={false} />
+            <PinnedLoanBanner brand={brand} branchCode={lock.branchCode} actorSource="liff" isManagerOrAdmin={false} onOpenLoanTab={() => setTab("loan")} onUrgentCount={setLoanUrgent} />
             <FnbApprovalBanner brand={brand} />
             <div className="mb-4 flex flex-wrap gap-2">
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "ops" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("ops")}>ปฏิบัติการร้าน</button>
@@ -75,7 +76,7 @@ export function BrandStore({
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "count" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("count")}>นับสต็อก</button>
               {showMenuSales ? <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "sales" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("sales")}>ยอดขายรายเมนูสาขา</button> : null}
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "reimburse" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("reimburse")}>💸 ขอโอนคืน / จ่ายตรง</button>
-              <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "loan" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("loan")}>🤝 ยืม–โอนสาขา</button>
+              <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "loan" ? "bg-[var(--fnb-brand)] text-white" : loanUrgent > 0 ? "bg-amber-100 font-semibold text-amber-950 ring-2 ring-amber-500" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("loan")}>{loanUrgent > 0 ? `🤝 ยืม–โอนสาขา (งานด่วน ${loanUrgent})` : "🤝 ยืม–โอนสาขา"}</button>
             </div>
             {tab === "ops" ? <OperationsWorkspace branches={branches} shelfItems={shelfItems} brandLock={brand} activeBrand={brand} superAdmin={false} actorName={actorName} actorSource="liff" initialBranch={lock.branchCode} lockedShift={lock.shiftSlot} /> : null}
             {tab === "menus" ? <LiffRecipeBook brand={brand} branch={lock.branchCode} /> : null}
