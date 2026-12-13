@@ -261,7 +261,8 @@ const WRITE_OFF_LABELS: Record<string, string> = {
   MOLD_SPOILED: "ขึ้นรา / เสียก่อนวันหมดอายุ",
   TRANSIT_BROKEN: "ขนส่งแตกหัก / ชำรุด",
   DROPPED_SPILLED: "ตกหล่น / ทำหกเสียหาย",
-  STAFF_HANDLING_DROP: "ตกหล่น / ทำหกเสียหาย",
+  STAFF_HANDLING_DROP: "ตกหล่น / เสียหายระหว่างทำงานหน้าร้าน",
+  QUALITY_SENSORY: "กลิ่นหืน / ชื้นนิ่ม / สีหรือรสชาติผิดปกติ",
   CALIBRATION_EXCESS_SHOTS: "จูนเครื่องเกิน",
   SYRUP_CALIBRATION_DISCARD: "เทน้ำเชื่อมตอนจูนเครื่อง",
 };
@@ -281,7 +282,7 @@ export async function listBranchWriteOffBreakdownAction(input: { branchCode: str
     const source = asRows(listed.data).filter((row) => text(row.status) !== "VOIDED" && text(row.write_off_reason) !== "CALIBRATION_EXCESS_SHOTS" && text(row.write_off_reason) !== "SYRUP_CALIBRATION_DISCARD");
     const itemIds = [...new Set(source.map((row) => text(row.item_id)).filter(Boolean))];
     const [items, places, ledger] = await Promise.all([
-      itemIds.length ? db.from("items").select("id,short_code,name_th,item_category,recipe_uom").in("id", itemIds).limit(300) : Promise.resolve({ data: [], error: null }),
+      itemIds.length ? db.from("items").select("id,short_code,name_th,item_category,recipe_uom,base_uom_label,recipe_per_count_uom,is_catch_weight_produce,avg_gross_grams_per_piece").in("id", itemIds).limit(300) : Promise.resolve({ data: [], error: null }),
       db.from("storage_locations").select("location_code,short_label,location_name_th").limit(40),
       itemIds.length ? db.from("stock_ledger").select("item_id,location_code,qty_delta").eq("branch_code", input.branchCode).in("item_id", itemIds).limit(8000) : Promise.resolve({ data: [], error: null }),
     ]);
@@ -296,6 +297,12 @@ export async function listBranchWriteOffBreakdownAction(input: { branchCode: str
       const item = itemOf.get(text(row.item_id));
       const photos = Array.isArray(row.photo_urls) ? row.photo_urls.map((url) => text(url)).filter(Boolean) : [];
       const reasonCode = text(row.write_off_reason);
+      const divisor = item?.is_catch_weight_produce === true
+        ? Math.max(num(item?.avg_gross_grams_per_piece), 1)
+        : Math.max(num(item?.recipe_per_count_uom), 1);
+      const rawZoneRecipe = onHand.get(`${text(row.item_id)}|${text(row.location_code)}`) || 0;
+      const zoneOnHandQty = Math.round((rawZoneRecipe / divisor) * 100) / 100;
+      const recipeUom = text(item?.recipe_uom) === "pcs" ? (text(item?.base_uom_label) || "ชิ้น") : text(item?.recipe_uom);
       return {
         id: text(row.id),
         writeOffNo: text(row.write_off_no),
@@ -305,11 +312,11 @@ export async function listBranchWriteOffBreakdownAction(input: { branchCode: str
         itemCategory: text(item?.item_category),
         locationCode: text(row.location_code),
         locationLabel: placeOf.get(text(row.location_code)) || text(row.location_code),
-        zoneOnHandQty: Math.round((onHand.get(`${text(row.item_id)}|${text(row.location_code)}`) || 0) * 100) / 100,
+        zoneOnHandQty,
         qty: num(row.qty_in_count_uom),
         uom: text(row.count_uom),
         recipeQty: num(row.total_recipe_qty),
-        recipeUom: text(item?.recipe_uom),
+        recipeUom,
         unitCostExVat: hideCost ? 0 : num(row.unit_cost_ex_vat),
         totalLossThb: hideCost ? 0 : num(row.total_loss_cost_thb),
         reasonCode,

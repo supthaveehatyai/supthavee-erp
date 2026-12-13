@@ -127,6 +127,7 @@ export const FNB_WRITE_OFF_REASONS = [
   { code: "TRANSIT_BROKEN", label: "แตกหัก / บุบเสียหายจากการขนส่ง" },
   { code: "MOLD_SPOILED", label: "ขึ้นรา / เสื่อมสภาพก่อนวันหมดอายุ" },
   { code: "STAFF_HANDLING_DROP", label: "ตกหล่น / เสียหายระหว่างทำงานหน้าร้าน" },
+  { code: "QUALITY_SENSORY", label: "กลิ่นหืน / ชื้นนิ่ม / สีหรือรสชาติผิดปกติ" },
 ] as const;
 export const FNB_SAUCE_OPEN_DAYS: Record<string, number> = {
   SB: 2, MB: 5, CS: 6, BS: 14, PF: 4, PS: 4, X: 9, CJ: 6, WMK: 3, CW: 1, CWT: 1, CMK: 1, MP: 15,

@@ -12,6 +12,14 @@ import { formatTimeHHMM } from "@/lib/utils/fnb-format";
 import { FNB_WRITE_OFF_REASONS, type FnbBrandCode } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
+const NOTE_QUICK_CHIPS = ["กลิ่นหืน / กลิ่นผิดปกติ", "ชื้น / นิ่มไม่กรอบ", "สีหรือรสชาติเปลี่ยน", "ซองรั่ว / ซีลไม่สนิท"];
+
+function appendNote(current: string, chip: string): string {
+  const trimmed = current.trim();
+  if (!trimmed) return chip;
+  if (trimmed.includes(chip)) return trimmed;
+  return `${trimmed}, ${chip}`;
+}
 
 export function WriteOffButton(props: {
   branch: string;
@@ -84,7 +92,6 @@ function WriteOffForm(props: {
       if (!itemId) { toast.error("กรุณาเลือกสินค้าที่ตัดของเสียก่อนบันทึก"); return; }
       if (!photo) { toast.error("ถ่ายรูปสดก่อนบันทึกของเสีย"); return; }
       if (reason === "EXPIRED_DISPLAY" && !destroyed) { toast.error("ยืนยันว่าแกะซองและทำลายสภาพแล้ว"); return; }
-      if (reason === "MOLD_SPOILED" && !expiry) { toast.error("กรอกวันหมดอายุที่พิมพ์บนซอง"); return; }
       setSubmitting(true);
       void recordItemWriteOffAction({
         branchCode: props.branch,
@@ -117,6 +124,7 @@ function WriteOffForm(props: {
           <label className="mt-2 flex items-center gap-2"><input type="checkbox" checked={destroyed} onChange={(event) => setDestroyed(event.target.checked)} />ยืนยันว่าแกะซองและหั่น/บิทำลายสภาพเรียบร้อยแล้ว</label>
         </div>
       ) : null}
+      {reason === "QUALITY_SENSORY" || reason === "MOLD_SPOILED" ? <p className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-950">แตะเลือกหรือพิมพ์อาการในช่องหมายเหตุด้านล่างได้ แนะนำให้หัก/บิใส่ถาดทิ้งก่อนถ่ายรูป</p> : null}
       <label className="text-sm">สินค้าที่ตัดของเสีย *
         <input className={field} value={itemQuery} placeholder="🔍 พิมพ์ค้นหารหัสหรือชื่อสินค้า (เช่น พาย, ครัวซองต์, นม)" onChange={(event) => setItemQuery(event.target.value)} />
         <select className={`${field} mt-1`} value={itemId} onChange={(event) => setItemId(event.target.value)}>
@@ -126,9 +134,12 @@ function WriteOffForm(props: {
       </label>
       <label className="text-sm">จำนวน<FnbQtyInput value={qty} onChange={setQty} unit={unit} /></label>
       <label className="text-sm">จุดจัดเก็บ<select className={field} value={location} onChange={(event) => setLocation(event.target.value)}>{zones.map((row) => <option key={row.locationCode} value={row.locationCode}>{row.locationNameTh}</option>)}</select></label>
-      {reason === "MOLD_SPOILED" ? <label className="text-sm">วันหมดอายุที่พิมพ์บนซอง<input className={field} type="date" value={expiry} onChange={(event) => setExpiry(event.target.value)} /></label> : null}
-      {reason === "TRANSIT_BROKEN" || reason === "MOLD_SPOILED" ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={claim} onChange={(event) => setClaim(event.target.checked)} />📌 ตั้งเรื่องเคลมซัพพลายเออร์/ขนส่ง (รอรับของชดเชยหรือใบลดหนี้)</label> : null}
-      <input className={field} value={notes} placeholder="หมายเหตุ" onChange={(event) => setNotes(event.target.value)} />
+      {reason === "MOLD_SPOILED" || reason === "QUALITY_SENSORY" ? <label className="text-sm">วันหมดอายุที่พิมพ์บนซอง (ไม่บังคับ — กรอกเฉพาะกรณีมีซองให้ดู)<input className={field} type="date" value={expiry} onChange={(event) => setExpiry(event.target.value)} /></label> : null}
+      {reason === "TRANSIT_BROKEN" || reason === "MOLD_SPOILED" || reason === "QUALITY_SENSORY" ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={claim} onChange={(event) => setClaim(event.target.checked)} />📌 ตั้งเรื่องเคลมซัพพลายเออร์/ขนส่ง (รอรับของชดเชยหรือใบลดหนี้)</label> : null}
+      <label className="text-sm">📝 หมายเหตุ / รายละเอียดอาการที่พบ (ไม่บังคับ)
+        <input className={field} value={notes} placeholder="เช่น โคนไอศกรีมมีกลิ่นหืน, แป้งนิ่มไม่กรอบ (เว้นว่างได้)" onChange={(event) => setNotes(event.target.value)} />
+      </label>
+      <div className="flex flex-wrap gap-1">{NOTE_QUICK_CHIPS.map((chip) => <button key={chip} type="button" className="rounded-full border px-2 py-1 text-xs" onClick={() => setNotes((current) => appendNote(current, chip))}>{chip}</button>)}</div>
       <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="หลักฐานของเสีย" liveCameraOnly value={photo} onUploadingChange={setUploadingPhoto} onUploaded={setPhoto} onRemoved={() => setPhoto("")} />
       {uploadingPhoto ? <p className="text-sm">⏳ กำลังอัปโหลดรูป...</p> : null}
       <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={submitting || uploadingPhoto}>{uploadingPhoto ? "⏳ กำลังอัปโหลดรูป..." : submitting ? "⏳ กำลังบันทึก..." : "บันทึกตัดของเสีย"}</button>
@@ -196,10 +207,18 @@ export function WriteOffBreakdownCard(props: { branch: string; workDate: string;
               {rows.map((row, index) => (
                 <Fragment key={row.id}>
                   <tr className={index % 2 === 0 ? "bg-white" : "bg-slate-50/90"}>
-                    <td className="px-2 py-2"><span className="font-bold">{row.itemCode}</span> <span className="text-slate-600">{row.itemName}</span><span className="block text-[10px] text-slate-500">{row.locationLabel} · {row.writeOffNo}</span></td>
+                    <td className="px-2 py-2">
+                      <span className="font-bold">{row.itemCode}</span> <span className="text-slate-600">{row.itemName}</span>
+                      <span className="block text-[10px] text-slate-500">{row.locationLabel} · {row.writeOffNo} · แจ้งโดย {row.staff || "—"} ({formatTimeHHMM(row.at)} น.)</span>
+                      {row.editReason ? <span className="mt-1 block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-700">✏️ แก้ไขโดย {row.updatedByName || "ผู้ตรวจ"}: {row.editReason}</span> : null}
+                    </td>
                     <td className="px-2 py-2">{row.zoneOnHandQty} {row.uom}</td>
                     <td className="px-2 py-2"><span className="rounded-full bg-red-50 px-2 py-0.5 font-bold text-red-700">{row.qty} {row.uom}</span></td>
-                    <td className="px-2 py-2"><p className="font-semibold">{row.reasonLabel}</p><p>{row.destroyedVerified ? "ทำลายสภาพแล้ว" : "ยังไม่ยืนยันทำลาย"} · {CLAIM_LABEL[row.vendorClaimStatus] || "ไม่เคลม"}</p></td>
+                    <td className="px-2 py-2">
+                      <p className="font-semibold">{row.reasonLabel}</p>
+                      <p>{row.destroyedVerified ? "ทำลายสภาพแล้ว" : "ยังไม่ยืนยันทำลาย"} · {CLAIM_LABEL[row.vendorClaimStatus] || "ไม่เคลม"}</p>
+                      {row.notes ? <p className="mt-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-medium text-amber-950">💬 หมายเหตุ: {row.notes}</p> : null}
+                    </td>
                     <td className="px-2 py-2"><span className="flex gap-1">{row.photos.map((url) => <button key={url} type="button" data-nav="1" onClick={() => setPhoto(url)}><img src={url} alt={row.itemCode} className="h-12 w-12 rounded bg-slate-100 object-contain ring-1 ring-slate-200" /></button>)}</span></td>
                     {props.showCost ? <td className="px-2 py-2 font-bold text-red-700">฿{row.totalLossThb.toFixed(2)}</td> : null}
                     <td className="px-2 py-2">
@@ -213,7 +232,12 @@ export function WriteOffBreakdownCard(props: { branch: string; workDate: string;
                   {formulas[row.id] ? (
                     <tr className="bg-white">
                       <td colSpan={props.showCost ? 7 : 6} className="px-2 py-1">
-                        <div className="border-l-4 border-rose-400 bg-rose-50/50 px-4 py-2.5">ตัดจำหน่าย {row.qty} {row.uom}{row.recipeQty ? ` (${row.recipeQty} ${row.recipeUom || ""})` : ""}{props.showCost ? ` × ทุนเฉลี่ย ${row.unitCostExVat.toFixed(2)} ฿ = เสียหายรวม ${row.totalLossThb.toFixed(2)} ฿` : ""} · หักจากคลัง {row.locationLabel}</div>
+                        <div className="border-l-4 border-rose-400 bg-rose-50/50 px-4 py-2.5">{(() => {
+                          const costPerCount = row.qty > 0 ? row.totalLossThb / row.qty : 0;
+                          return props.showCost
+                            ? `ตัดจำหน่าย ${row.qty} ${row.uom} × ทุนเฉลี่ย ${costPerCount.toFixed(2)} ฿/${row.uom} = เสียหายรวม ${row.totalLossThb.toFixed(2)} ฿ · หักจากคลัง ${row.locationLabel}`
+                            : `ตัดจำหน่าย ${row.qty} ${row.uom}${row.recipeQty ? ` (${row.recipeQty} ${row.recipeUom || ""})` : ""} · หักจากคลัง ${row.locationLabel}`;
+                        })()}</div>
                       </td>
                     </tr>
                   ) : null}
@@ -234,9 +258,12 @@ function WriteOffEditModal(props: { row: WriteOffRow; branch: string; workDate: 
   const [items, setItems] = useState<{ id: string; short_code: string; name_th: string; count_uom: string }[]>([]);
   const [zones, setZones] = useState<{ locationCode: string; locationNameTh: string }[]>([]);
   const [itemId, setItemId] = useState(props.row.itemId);
+  const [itemQuery, setItemQuery] = useState("");
   const [location, setLocation] = useState(props.row.locationCode);
   const [reason, setReason] = useState(props.row.reasonCode);
   const [qty, setQty] = useState(String(props.row.qty));
+  const [expiry, setExpiry] = useState(props.row.observedExpiryDate);
+  const [claim, setClaim] = useState(props.row.vendorClaimable);
   const [notes, setNotes] = useState(props.row.notes);
   const [editReason, setEditReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -246,6 +273,8 @@ function WriteOffEditModal(props: { row: WriteOffRow; branch: string; workDate: 
     });
     void listBranchZonesAction(props.branch).then((loaded) => setZones(loaded.data.map((row) => ({ locationCode: row.locationCode, locationNameTh: row.locationNameTh }))));
   }, [props.branch, props.workDate, props.actorSource, props.brand]);
+  const needle = itemQuery.trim().toLowerCase();
+  const shownItems = items.filter((item) => !needle || `${item.short_code} ${item.name_th}`.toLowerCase().includes(needle) || item.id === itemId);
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={props.onClose}>
       <form className="max-h-[90vh] w-full max-w-lg space-y-2 overflow-auto rounded-xl bg-white p-4" onClick={(event) => event.stopPropagation()} onSubmit={(event) => {
@@ -267,9 +296,9 @@ function WriteOffEditModal(props: { row: WriteOffRow; branch: string; workDate: 
           newQty: Math.trunc(Number(qty) || 0),
           newNotes: notes,
           newDestroyedVerified: props.row.destroyedVerified,
-          newVendorClaimable: props.row.vendorClaimable,
+          newVendorClaimable: claim,
           newPhotoUrls: props.row.photos,
-          newObservedExpiryDate: props.row.observedExpiryDate,
+          newObservedExpiryDate: expiry,
         }).then((saved) => {
           if (saved.error || !saved.data.ok) toast.error(saved.error || "แก้ไขรายการไม่สำเร็จ");
           else { toast.success("แก้ไขรายการและปรับสต็อกแล้ว"); props.onDone(); }
@@ -277,15 +306,22 @@ function WriteOffEditModal(props: { row: WriteOffRow; branch: string; workDate: 
       }}>
         <h3 className="font-semibold">แก้ไขรายการตัดของเสีย {props.row.writeOffNo}</h3>
         <label className="text-sm">สินค้าที่ตัดของเสีย *
-          <select className={field} value={itemId} onChange={(event) => setItemId(event.target.value)}>
+          <input className={field} value={itemQuery} placeholder="🔍 พิมพ์ค้นหารหัสหรือชื่อสินค้า (เช่น พาย, ครัวซองต์, นม)" onChange={(event) => setItemQuery(event.target.value)} />
+          <select className={`${field} mt-1`} value={itemId} onChange={(event) => setItemId(event.target.value)}>
             <option value="">-- กรุณาแตะเลือกสินค้าที่ตัดของเสีย --</option>
-            {items.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}
+            {shownItems.map((item) => <option key={item.id} value={item.id}>{item.short_code} {item.name_th}</option>)}
           </select>
         </label>
         <label className="text-sm">จำนวน<FnbQtyInput value={qty} onChange={setQty} unit={items.find((item) => item.id === itemId)?.count_uom || props.row.uom} /></label>
         <label className="text-sm">จุดจัดเก็บ<select className={field} value={location} onChange={(event) => setLocation(event.target.value)}>{zones.map((row) => <option key={row.locationCode} value={row.locationCode}>{row.locationNameTh}</option>)}</select></label>
         <label className="text-sm">สาเหตุ<select className={field} value={reason} onChange={(event) => setReason(event.target.value)}>{FNB_WRITE_OFF_REASONS.map((row) => <option key={row.code} value={row.code}>{row.label}</option>)}</select></label>
-        <input className={field} value={notes} placeholder="หมายเหตุ" onChange={(event) => setNotes(event.target.value)} />
+        {reason === "QUALITY_SENSORY" || reason === "MOLD_SPOILED" ? <p className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-950">แตะเลือกหรือพิมพ์อาการในช่องหมายเหตุด้านล่างได้ แนะนำให้หัก/บิใส่ถาดทิ้งก่อนถ่ายรูป</p> : null}
+        {reason === "MOLD_SPOILED" || reason === "QUALITY_SENSORY" ? <label className="text-sm">วันหมดอายุที่พิมพ์บนซอง (ไม่บังคับ — กรอกเฉพาะกรณีมีซองให้ดู)<input className={field} type="date" value={expiry.slice(0, 10)} onChange={(event) => setExpiry(event.target.value)} /></label> : null}
+        {reason === "TRANSIT_BROKEN" || reason === "MOLD_SPOILED" || reason === "QUALITY_SENSORY" ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={claim} onChange={(event) => setClaim(event.target.checked)} />📌 ตั้งเรื่องเคลมซัพพลายเออร์/ขนส่ง (รอรับของชดเชยหรือใบลดหนี้)</label> : null}
+        <label className="text-sm">📝 หมายเหตุ / รายละเอียดอาการที่พบ (ไม่บังคับ)
+          <input className={field} value={notes} placeholder="เช่น โคนไอศกรีมมีกลิ่นหืน, แป้งนิ่มไม่กรอบ (เว้นว่างได้)" onChange={(event) => setNotes(event.target.value)} />
+        </label>
+        <div className="flex flex-wrap gap-1">{NOTE_QUICK_CHIPS.map((chip) => <button key={chip} type="button" className="rounded-full border px-2 py-1 text-xs" onClick={() => setNotes((current) => appendNote(current, chip))}>{chip}</button>)}</div>
         <label className="text-sm">เหตุผลการแก้ไข *
           <input className={field} value={editReason} onChange={(event) => setEditReason(event.target.value)} placeholder="อย่างน้อย 4 ตัวอักษร" />
         </label>

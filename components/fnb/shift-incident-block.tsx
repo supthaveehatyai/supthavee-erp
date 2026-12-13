@@ -43,6 +43,7 @@ export function ShiftDrinkRemakeModal(props: {
   const [qty, setQty] = useState("1");
   const [category, setCategory] = useState<string>(MISTAKES[0][0]);
   const [brewer, setBrewer] = useState(props.staffName);
+  const [notes, setNotes] = useState("");
   const [photo, setPhoto] = useState("");
   useEffect(() => { setShift(props.shiftType); }, [props.shiftType, props.open]);
   useEffect(() => {
@@ -69,10 +70,10 @@ export function ShiftDrinkRemakeModal(props: {
           mistakeCategory: category,
           mistakeStaffName: brewer,
           photoUrls: [photo],
-          notes: "",
+          notes,
         }).then((saved) => {
           if (saved.error || !saved.data.ok) toast.error(saved.error || "บันทึกทำเมนูผิดไม่สำเร็จ");
-          else { toast.success(`${saved.data.incidentNo} · ต้นทุนเสีย ${saved.data.cost.toFixed(2)} ฿`); props.onDone(); props.onClose(); }
+          else { toast.success(props.actorSource === "liff" ? saved.data.incidentNo : `${saved.data.incidentNo} · ต้นทุนเสีย ${saved.data.cost.toFixed(2)} ฿`); props.onDone(); props.onClose(); }
         });
       }}>
         <h3 className="font-semibold">🥤 แจ้งทำเมนูผิด / ชงใหม่</h3>
@@ -90,6 +91,9 @@ export function ShiftDrinkRemakeModal(props: {
           <select className={field} value={category} onChange={(event) => setCategory(event.target.value)}>{MISTAKES.map((row) => <option key={row[0]} value={row[0]}>{row[1]}</option>)}</select>
         </label>
         <label className="text-sm">ชื่อพนักงานผู้ชง<input className={field} value={brewer} onChange={(event) => setBrewer(event.target.value)} /></label>
+        <label className="text-sm">📝 หมายเหตุเพิ่มเติม (ไม่บังคับ)
+          <input className={field} value={notes} placeholder="เว้นว่างได้" onChange={(event) => setNotes(event.target.value)} />
+        </label>
         <label className="block text-sm">📸 ถ่ายรูปสดแก้วที่เสียหายก่อนเททิ้ง
           <input className="mt-1 block text-base" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {
             const file = event.target.files?.[0];
@@ -149,7 +153,7 @@ export function ShiftIncidentBlock(props: {
       {count === 0 ? <p className="text-slate-600">ยังไม่มีรายการของ{label}</p> : null}
       {remakes.map((row) => (
         <div key={row.id} className="space-y-1 rounded bg-white px-2 py-1">
-          <p>{row.menu} · {row.qty} แก้ว · {mistakeLabel(row.category)} · {row.staff} <span className="rounded bg-red-50 px-1 font-semibold text-red-600">-{row.cost.toFixed(2)} ฿</span> {row.summary}</p>
+          <p>{row.menu} · {row.qty} แก้ว · {mistakeLabel(row.category)} · {row.staff} {props.actorSource === "liff" ? null : <span className="rounded bg-red-50 px-1 font-semibold text-red-600">-{row.cost.toFixed(2)} ฿</span>} {row.summary}</p>
           {voidingId === row.id ? (
             <div className="flex flex-wrap gap-1">
               <input className="h-9 min-w-40 flex-1 rounded border px-2" value={voidReason} placeholder="เหตุผลอย่างน้อย 4 ตัวอักษร" onChange={(event) => setVoidReason(event.target.value)} />
@@ -164,14 +168,11 @@ export function ShiftIncidentBlock(props: {
           ) : <button type="button" className="text-xs text-red-800 underline" onClick={() => { setVoidingId(row.id); setVoidReason(""); }}>[ 🚫 ยกเลิก (ระบุเหตุผล) ]</button>}
         </div>
       ))}
-      {offs.map((row) => (
-        <p key={row.id} className="rounded bg-white px-2 py-1">{row.item} · {row.reason} · {row.qty} · {row.staff} <span className="rounded bg-red-50 px-1 font-semibold text-red-600">-{row.cost.toFixed(2)} ฿</span></p>
-      ))}
       <div className="flex flex-wrap gap-2">
         <button type="button" className="rounded-md border border-red-300 bg-white px-3 py-1 text-xs" onClick={() => setOpen(true)}>➕ บันทึกทำเมนูผิดเพิ่มของกะนี้</button>
         <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brand} staffName={props.staffName} locations={[]} shiftType={props.shiftType} label="➕ บันทึกวัตถุดิบ/ขนมเสียหายของกะนี้" onDone={() => setTick((value) => value + 1)} />
-        <WriteOffBreakdownCard branch={props.branch} workDate={props.workDate} brand={props.brand} actorSource={props.actorSource} showCost={false} onChanged={() => setTick((value) => value + 1)} />
       </div>
+      <WriteOffBreakdownCard branch={props.branch} workDate={props.workDate} brand={props.brand} actorSource={props.actorSource} showCost={false} onChanged={() => setTick((value) => value + 1)} />
       {count === 0 ? (
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={props.confirmed} onChange={(event) => props.onConfirmed(event.target.checked)} />

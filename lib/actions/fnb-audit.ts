@@ -31,6 +31,12 @@ import type {
 import { FNB_QA_SECTIONS } from "@/types/fnb";
 
 function writeOffReasonLabel(code: string): string {
+  if (code === "EXPIRED_DISPLAY") return "หมดอายุคาตู้โชว์หน้าร้าน";
+  if (code === "TRANSIT_BROKEN") return "แตกหัก / บุบเสียหายจากการขนส่ง";
+  if (code === "MOLD_SPOILED") return "ขึ้นรา / เสื่อมสภาพก่อนวันหมดอายุ";
+  if (code === "STAFF_HANDLING_DROP") return "ตกหล่น / เสียหายระหว่างทำงานหน้าร้าน";
+  if (code === "DROPPED_SPILLED") return "ตกหล่น / ทำหกเสียหาย";
+  if (code === "QUALITY_SENSORY") return "กลิ่นหืน / ชื้นนิ่ม / สีหรือรสชาติผิดปกติ";
   if (code === "CALIBRATION_EXCESS_SHOTS") return "ช็อตเทสต์กาแฟเกินเกณฑ์มาตรฐาน";
   if (code === "SYRUP_CALIBRATION_DISCARD") return "เททิ้งน้ำเชื่อมจากการจูนเครื่องเปิดร้าน";
   return code;
@@ -172,7 +178,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       db.from("shift_closings").select("branch_code,shift_type,staff_name,closed_by_name,status,cash_variance,created_at,order_count,gross_sales,net_sales_inc_vat,cash_pos_amount,qr_amount,kshop_app_amount,lineman_gross_amount,lineman_app_amount,grab_gross_amount,grab_gp_amount,grab_net_payout_amount,webapp_amount,opening_float_amount,drawer_total_cash_counted,cash_handover_to_next_shift,handover_status,handover_accepted_by_name,handover_accepted_at,handover_counted_drawer_cash,handover_ack_note,deposit_channel,seven_eleven_deposit_amount,seven_eleven_fee_thb,seven_eleven_slip_url,total_cash_for_eod_deposit,slip_image_urls,menu_slip_image_urls,app_screen_image_urls,handover_ack_photo_url,report_attachments_json,pos_promo_coupon_discount,delivery_price_diff_discount,pos_store_manual_discount,maker_name,checker_name,checker_method,full_day_pos_slip_urls,full_day_menu_slip_urls,full_day_audit_status,full_day_audit_result_json,full_day_audited_by_name,full_day_audited_at").eq("work_date", workDate).limit(200),
       db.from("daily_menu_sales_headers").select("branch_code,created_at").eq("work_date", workDate).limit(50),
       db.from("daily_equipment_calibrations").select("branch_code,grinder_dose_g,calibration_shots,espresso_time_sec,espresso_yield_g,syrup_random_target_g,syrup_measured_actual_g,photo_urls,notes").eq("work_date", workDate).limit(20),
-      db.from("item_write_offs").select("id,branch_code,item_id,write_off_reason,qty_in_count_uom,photo_urls,reported_by_name,created_at,shift_type,total_loss_cost_thb").eq("work_date", workDate).limit(500),
+      db.from("item_write_offs").select("id,branch_code,item_id,write_off_reason,qty_in_count_uom,photo_urls,reported_by_name,created_at,shift_type,total_loss_cost_thb,notes,status").eq("work_date", workDate).limit(500),
       db.from("zone_stock_counts").select("branch_code,item_id,counted_qty,shrinkage_diff_qty,count_stage,staff_name,opening_qty_ref,replenished_in_qty,pos_sold_qty,waste_qty,expected_qty").eq("count_date", workDate).limit(2000),
       db.from("items").select("id,short_code,name_th,item_category,count_uom,brand_scope,display_walk_order,display_sub_group,closing_count_mode").eq("is_active", true).limit(2000),
       db.from("shift_crew_rosters").select("branch_code,shift_slot,crew_members_json").eq("work_date", workDate).limit(40),
@@ -254,8 +260,9 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     for (const row of asRows(counts.data).filter((item) => codes.has(text(item.branch_code)) && displayIds.has(text(item.item_id)) && num(item.shrinkage_diff_qty) > 0 && itemMeta.get(text(item.item_id))?.boxPar !== true)) {
       anomalies.push({ branchCode: text(row.branch_code), kind: "ของหาย", detail: `${itemName.get(text(row.item_id)) || "สินค้าโชว์"} หาย ${num(row.shrinkage_diff_qty)}` });
     }
-    for (const row of asRows(writeOffs.data).filter((item) => codes.has(text(item.branch_code)) && !calibrationWriteOff(text(item.write_off_reason)))) {
-      anomalies.push({ branchCode: text(row.branch_code), kind: "ตัดเสีย", detail: `${itemName.get(text(row.item_id)) || "รายการ"} · ${writeOffReasonLabel(text(row.write_off_reason))} ${num(row.qty_in_count_uom)}` });
+    for (const row of asRows(writeOffs.data).filter((item) => codes.has(text(item.branch_code)) && text(item.status) !== "VOIDED" && !calibrationWriteOff(text(item.write_off_reason)))) {
+      const note = text(row.notes);
+      anomalies.push({ branchCode: text(row.branch_code), kind: "ตัดเสีย", detail: `${itemName.get(text(row.item_id)) || "รายการ"} · ${writeOffReasonLabel(text(row.write_off_reason))} ${num(row.qty_in_count_uom)}${note ? ` · หมายเหตุ: ${note}` : ""}` });
     }
     const matrix: FnbInspectorMatrixRow[] = branchRows.map((branch) => {
       const code = text(branch.branch_code);
@@ -602,7 +609,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       fullDayPosUrls: await Promise.all((card.fullDayPosUrls || []).map((url) => signFnbOperationsPhoto(url))),
       fullDayMenuUrls: await Promise.all((card.fullDayMenuUrls || []).map((url) => signFnbOperationsPhoto(url))),
     })));
-    const focusWriteOffs = asRows(writeOffs.data).filter((row) => text(row.branch_code) === focus && !calibrationWriteOff(text(row.write_off_reason))).map((row) => ({
+    const focusWriteOffs = asRows(writeOffs.data).filter((row) => text(row.branch_code) === focus && text(row.status) !== "VOIDED" && !calibrationWriteOff(text(row.write_off_reason))).map((row) => ({
       id: text(row.id),
       item: itemName.get(text(row.item_id)) || "รายการ",
       reason: writeOffReasonLabel(text(row.write_off_reason)),
@@ -703,7 +710,9 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     const voidedWip = asRows(batches.data).filter((row) => text(row.branch_code) === focus && row.is_voided_duplicate === true).map((row) => ({
       id: text(row.id),
       label: text(row.prep_base_code) || itemName.get(text(row.item_id)) || "รายการ",
-      qtyLabel: formatFnbQty(num(row.packs_deducted) || num(row.sliced_piece_count) || 1, text(row.pack_uom) || "ชิ้น", false),
+      qtyLabel: text(row.batch_kind) === "PREP_BASE"
+        ? formatPrepPortionPct(num(row.packs_deducted), text(row.brew_portion_mode))
+        : formatFnbQty(num(row.packs_deducted) || num(row.sliced_piece_count) || 1, text(row.pack_uom) || "ชิ้น", false),
       stockSummary: typeof row.stock_reversed_summary === "string" && text(row.stock_reversed_summary) ? text(row.stock_reversed_summary) : (row.stock_reversed_summary ? JSON.stringify(row.stock_reversed_summary) : "ยกเลิกสถานะหน้าบาร์"),
       reason: text(row.void_reason),
       staff: text(row.voided_by_name),
