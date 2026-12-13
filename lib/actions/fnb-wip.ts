@@ -208,7 +208,7 @@ export async function listWipBoardAction(input: {
     const db = schemaAdmin().schema("fnb");
     const [bases, items, batches, rules] = await Promise.all([
       db.from("prep_bases").select("base_code, base_name_th, yield_qty_ml, brand_code, is_active, sort_order, availability_mode, shortage_pause_note").eq("is_active", true).limit(40),
-      db.from("items").select("id, short_code, alias_codes, external_code, name_th, count_uom, allow_decimal_count_qty, brand_scope, item_category, is_catch_weight_produce, piece_uom_label, avg_gross_grams_per_piece, prep_yield_pct, display_sub_group, display_walk_order, display_shelf_life_days").eq("is_active", true).order("short_code", { ascending: true }).limit(2000),
+      db.from("items").select("id, short_code, alias_codes, external_code, name_th, count_uom, allow_decimal_count_qty, brand_scope, item_category, is_catch_weight_produce, piece_uom_label, avg_gross_grams_per_piece, prep_yield_pct, display_sub_group, display_walk_order, display_shelf_life_days, packs_per_carton, carton_uom_label, recipe_per_count_uom, recipe_per_purchase_uom").eq("is_active", true).order("short_code", { ascending: true }).limit(2000),
       db.from("bar_wip_batches").select("*").eq("branch_code", input.branch_code).limit(500),
       db.from("item_open_shelf_life_rules").select("item_id").limit(2000),
     ]);
@@ -256,6 +256,14 @@ export async function listWipBoardAction(input: {
           display_sub_group: text(row.display_sub_group),
           display_walk_order: num(row.display_walk_order),
           display_shelf_life_days: row.display_shelf_life_days == null ? null : num(row.display_shelf_life_days),
+          packs_per_carton: (() => {
+            const stored = num(row.packs_per_carton);
+            const perCount = num(row.recipe_per_count_uom);
+            const ratio = perCount > 0 ? num(row.recipe_per_purchase_uom) / perCount : 0;
+            if (stored >= 2) return stored;
+            return ratio >= 2 ? Math.round(ratio * 100) / 100 : stored;
+          })(),
+          carton_uom_label: text(row.carton_uom_label),
         })),
       brews: rows.filter((row) => row.batch.batch_kind === "PREP_BASE" && row.work_date === input.work_date).map((row) => row.batch),
       todayOpenedItems: rows.filter((row) => row.batch.batch_kind === "OPEN_ITEM" && row.work_date === input.work_date).map((row) => row.batch),

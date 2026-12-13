@@ -319,7 +319,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     });
     const fruitSlicePhotos = new Set(focusBatches.filter((batch) => num(batch.sliced_piece_count) > 0).flatMap((batch) => urls(batch.open_photo_urls)));
     const savedBasePhoto = text(recordOf(asRows(confirms.data).find((row) => text(row.branch_code) === focus && text(row.stage_code) === "OPENING" && text(row.section_key) === "SEC_1_PREP")?.payload_json).basePhotoUrl);
-    const prepRows = focusBatches.filter((row) => text(row.batch_kind) === "PREP_BASE").map((row) => {
+    const prepRows = await Promise.all(focusBatches.filter((row) => text(row.batch_kind) === "PREP_BASE").map(async (row) => {
       const code = text(row.prep_base_code);
       const base = baseName.get(code);
       const packs = num(row.packs_deducted);
@@ -338,9 +338,9 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
         staff: text(row.opened_by_name),
         at: opened,
         badge: morningBrew ? "เปิดร้านเช้า" : "ต้มเพิ่มระหว่างวัน",
-        photos: urls(row.open_photo_urls).filter((url) => url === savedBasePhoto || !fruitSlicePhotos.has(url)),
+        photos: await Promise.all(urls(row.open_photo_urls).filter((url) => url === savedBasePhoto || !fruitSlicePhotos.has(url)).map((url) => signFnbOperationsPhoto(url))),
       };
-    });
+    }));
     const openSeen = new Map<string, Record<string, unknown>>();
     for (const row of focusBatches) {
       if (text(row.batch_kind) !== "OPEN_ITEM") continue;
@@ -358,10 +358,10 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const itemId = text(row.item_id);
       return [itemId, correctOpenedExpiry(text(row.opened_date), text(row.bar_expires_date), sauceDays.get(itemId) ?? 0)] as const;
     }));
-    const openRows = [...openSeen.values()].filter((row) => {
+    const openRows = await Promise.all([...openSeen.values()].filter((row) => {
       const label = itemName.get(text(row.item_id)) || "";
       return !label.startsWith("LEM") && !label.includes("เลมอน");
-    }).map((row) => {
+    }).map(async (row) => {
       const note = text(row.notes);
       const itemId = text(row.item_id);
       const expiry = sauceExpiry.get(itemId) || correctOpenedExpiry(text(row.opened_at), text(row.expires_at), sauceDays.get(itemId) ?? 0);
@@ -377,9 +377,9 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
         sourceRefType: text(row.source_ref_type),
         staff: text(row.opened_by_name),
         at: text(row.opened_at),
-        photos: urls(row.open_photo_urls),
+        photos: await Promise.all(urls(row.open_photo_urls).map((url) => signFnbOperationsPhoto(url))),
       };
-    });
+    }));
     for (const row of asRows(writeOffs.data).filter((item) => text(item.branch_code) === focus)) {
       urls(row.photo_urls).forEach((url) => pushPhoto({ url, staff: text(row.reported_by_name), at: text(row.created_at), caption: writeOffReasonLabel(text(row.write_off_reason)), confirmationId: null, submissionId: null }));
     }

@@ -815,7 +815,7 @@ export type FnbWipBatchRow = {
 
 export type FnbWipBoard = {
   bases: { base_code: string; base_name_th: string; yield_qty_ml: number; sort_order: number; availability_mode: string; shortage_pause_note: string }[];
-  items: { id: string; short_code: string; name_th: string; count_uom: string; alias_codes: string[]; external_code: string | null; allow_decimal_count_qty: boolean; item_category: string; has_open_shelf_rule: boolean; is_catch_weight_produce?: boolean; piece_uom_label?: string; avg_gross_grams_per_piece?: number; prep_yield_pct?: number; display_sub_group?: string; display_walk_order?: number; display_shelf_life_days?: number | null }[];
+  items: { id: string; short_code: string; name_th: string; count_uom: string; alias_codes: string[]; external_code: string | null; allow_decimal_count_qty: boolean; item_category: string; has_open_shelf_rule: boolean; is_catch_weight_produce?: boolean; piece_uom_label?: string; avg_gross_grams_per_piece?: number; prep_yield_pct?: number; display_sub_group?: string; display_walk_order?: number; display_shelf_life_days?: number | null; packs_per_carton?: number; carton_uom_label?: string }[];
   brews: FnbWipBatchRow[];
   containers: FnbWipBatchRow[];
   todayOpenedItems: FnbWipBatchRow[];

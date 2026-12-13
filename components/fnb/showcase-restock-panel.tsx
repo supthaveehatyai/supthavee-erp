@@ -14,6 +14,9 @@ type RestockItem = {
   short_code: string;
   name_th: string;
   item_category?: string;
+  count_uom?: string;
+  packs_per_carton?: number;
+  carton_uom_label?: string;
   display_sub_group?: string;
   display_walk_order?: number;
   display_shelf_life_days?: number | null;
@@ -32,7 +35,7 @@ function familyOf(item: RestockItem): string {
 }
 
 function isCone(item: RestockItem): boolean {
-  return item.short_code === "CONE" || item.item_category === "CONE";
+  return item.short_code === "IC" || item.short_code === "CONE" || item.count_uom === "โคน" || item.item_category === "CONE";
 }
 
 export function ShowcaseRestockPanel(props: {
@@ -91,6 +94,11 @@ export function ShowcaseRestockPanel(props: {
     setQty((current) => ({ ...current, [id]: Math.max(0, (current[id] ?? 0) + delta) }));
   }
 
+  function typeQty(id: string, raw: string) {
+    const digits = raw.replace(/[^\d]/g, "");
+    setQty((current) => ({ ...current, [id]: digits === "" ? 0 : Math.max(0, Math.trunc(Number(digits) || 0)) }));
+  }
+
   function switchCone(next: "ROW" | "PIECE") {
     if (next === coneUnit) return;
     setQty((current) => {
@@ -128,18 +136,22 @@ export function ShowcaseRestockPanel(props: {
         const life = item.display_shelf_life_days && item.display_shelf_life_days > 0 ? item.display_shelf_life_days : 4;
         const start = evening ? addDays(props.workDate, 1) : props.workDate;
         const scoop = item.item_category === "ICE_CREAM" && !isCone(item);
+        const unitLabel = scoop ? "กล่อง" : isCone(item) ? (coneUnit === "ROW" ? "แถว" : "โคน") : item.item_category === "BAKERY_FROZEN" ? (item.count_uom === "กล่อง" ? "กล่อง" : "ชิ้น") : (item.count_uom || "ชิ้น");
+        const packSize = tab === "BAKERY" && (item.packs_per_carton ?? 0) >= 2 ? item.packs_per_carton ?? 0 : 0;
+        const packLabel = item.carton_uom_label || "แพ็ค";
         return (
           <div key={item.id} className="flex items-center gap-2 rounded-lg bg-slate-50 px-2 py-2">
             <div className="min-w-0 flex-1">
               <p className="text-base font-bold leading-snug text-slate-900">{item.name_th}</p>
-              <p className="text-xs font-mono text-slate-500">{item.short_code}{scoop ? " · กล่อง" : isCone(item) ? ` · ${coneUnit === "ROW" ? "แถว" : "โคน"}` : ""}</p>
+              <p className="text-xs font-mono text-slate-500">{item.short_code} · เบิกเป็น {unitLabel}{packSize >= 2 ? ` (1 ${packLabel} = ${packSize} ${unitLabel})` : ""}</p>
               {scoop ? <p className="text-xs text-slate-500">ย้ายเข้าตู้หน้าร้านเตรียมตักขาย · คุมวันหมดอายุตามล็อตข้างกล่องปกติ</p> : null}
               {tab === "BAKERY" ? <p className="text-xs text-slate-500">สติ๊กเกอร์หมด {formatFnbDateYYMMDD(addDays(start, life - 1))}</p> : null}
             </div>
             <span className="flex items-center gap-1">
               <button type="button" className="h-10 w-10 rounded-lg border text-base" onClick={() => bump(item.id, -1)}>-</button>
-              <span className="w-10 text-center text-base font-semibold tabular-nums">{qty[item.id] ?? 0}</span>
+              <input type="text" inputMode="numeric" className="h-10 w-14 rounded-lg border text-center text-base font-semibold tabular-nums" value={String(qty[item.id] ?? 0)} onChange={(event) => typeQty(item.id, event.target.value)} />
               <button type="button" className="h-10 w-10 rounded-lg border text-base" onClick={() => bump(item.id, 1)}>+</button>
+              {packSize >= 2 ? <button type="button" className="h-10 rounded-lg border px-2 text-xs leading-tight" onClick={() => bump(item.id, packSize)}>+{packSize}<span className="block">+1 {packLabel}</span></button> : null}
             </span>
           </div>
         );

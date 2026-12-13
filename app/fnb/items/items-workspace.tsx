@@ -27,7 +27,7 @@ function qtyText(value: number) {
   return (Math.round(value * 100) / 100).toLocaleString("th-TH", { maximumFractionDigits: 2 });
 }
 
-function UomCostTranslator(props: { baseUomLabel: string; countUom: string; recipePerCount: string; purchaseUom: string; packsPerPurchase: string; purchasePrice: string; vatMode: string }) {
+function UomCostTranslator(props: { baseUomLabel: string; countUom: string; recipePerCount: string; purchaseUom: string; packsPerPurchase: string; purchasePrice: string; vatMode: string; itemCategory?: string; recipeUom?: string }) {
   const base = props.baseUomLabel.trim() || "ชิ้น";
   const count = props.countUom.trim() || "หน่วยนับสต็อก";
   const purchase = props.purchaseUom.trim() || "หน่วยซื้อใหญ่";
@@ -42,11 +42,12 @@ function UomCostTranslator(props: { baseUomLabel: string; countUom: string; reci
   const eachBase = total > 0 ? price / total : 0;
   const tiny = Math.abs(eachBase) > 0 && Math.abs(eachBase) < 1 ? 4 : 2;
   const sameBuy = purchase === count && Math.abs(packs - 1) < 0.001;
+  const scoop = props.itemCategory === "ICE_CREAM" && props.recipeUom === "g" && perCount >= 1000;
   return (
     <div className="space-y-1 rounded-lg border border-sky-300 bg-sky-100 px-3 py-2 text-sm leading-6 text-sky-950">
       {sameBuy ? <p>📦 รูปแบบสั่งซื้อ: ซื้อแยกเป็นราย{count}ตรงกับหน่วยนับสต็อก (1 {purchase} = {qtyText(perCount)} {base} · ไม่มียกลัง)</p> : <p>📦 หน่วยสั่งซื้อใหญ่: 1 {purchase} = {qtyText(packs)} {count} (รวมทั้งสิ้น {qtyText(total)} {base})</p>}
-      <p>🛍️ หน่วยนับสต็อก: 1 {count} = {qtyText(perCount)} {base} | 🔹 หน่วยย่อยที่สุด: {base}</p>
-      <p>💰 ราคาต้นทุนอ้างอิง: {amount(price)} บาท/{purchase} ({vatNote}) ➡️ เฉลี่ย{count}ละ {amount(eachPack)} บาท (เฉลี่ย{base}ละ {amount(eachBase, tiny)} บาท)</p>
+      <p>🛍️ หน่วยนับสต็อก: 1 {count} = {qtyText(perCount)} {base} | 🔹 หน่วยย่อยที่สุด: {base}{scoop ? ` · ตักขายลูกละ 60 g (~${Math.round(perCount / 60)} ลูก/${count})` : ""}</p>
+      <p>💰 ราคาต้นทุนอ้างอิง: {amount(price)} บาท/{purchase} ({vatNote}) ➡️ เฉลี่ย{count}ละ {amount(eachPack)} บาท (เฉลี่ย{base}ละ {amount(eachBase, tiny)} บาท){scoop ? ` · ต้นทุนเฉลี่ยต่อ 1 ลูก 60 g = ${amount(eachBase * 60, tiny)} บาท` : ""}</p>
     </div>
   );
 }
@@ -99,7 +100,8 @@ function uomLine(item: FnbItemRow) {
   const base = baseLabelOf(item);
   const same = purchase === count && Math.abs(packs - 1) < 0.001;
   const buy = same ? `ซื้อราย${purchase}` : packs >= 2 ? `ซื้อเป็น ${purchase} (${qtyText(packs)} ${count} · รวม ${qtyText(perPurchase)} ${base})` : `ซื้อเป็น ${purchase}`;
-  return { text: `${buy} · นับเป็น ${count} (${qtyText(perCount)} ${base})`, warn: count.trim() === "ลัง" };
+  const scoop = item.item_category === "ICE_CREAM" && item.recipe_uom === "g" && perCount >= 1000 ? ` · ตักขายลูกละ 60 g (~${Math.round(perCount / 60)} ลูก/${count})` : "";
+  return { text: `${buy} · นับเป็น ${count} (${qtyText(perCount)} ${base})${scoop}`, warn: count.trim() === "ลัง" };
 }
 
 function priceLine(item: FnbItemRow) {
@@ -697,7 +699,7 @@ function ItemEditor({
             </select>
           </div>
         </div>
-        <UomCostTranslator baseUomLabel={baseUomLabel} countUom={countUom} recipePerCount={sameCount ? "1" : recipePerCount} purchaseUom={purchaseUom} packsPerPurchase={samePurchase ? "1" : packsPerPurchase} purchasePrice={purchasePrice} vatMode={vatMode} />
+        <UomCostTranslator baseUomLabel={baseUomLabel} countUom={countUom} recipePerCount={sameCount ? "1" : recipePerCount} purchaseUom={purchaseUom} packsPerPurchase={samePurchase ? "1" : packsPerPurchase} purchasePrice={purchasePrice} vatMode={vatMode} itemCategory={itemCategory} recipeUom={recipeUom} />
       </div>
       <div
         className="space-y-2 rounded-lg border border-dashed p-3 md:col-span-2"
