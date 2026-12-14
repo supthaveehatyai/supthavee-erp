@@ -55,6 +55,10 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
   const [branch, setBranch] = useState(payload.branchCode);
   const [managerMode, setManagerMode] = useState(payload.policy?.manager_alert_channel_mode || "SUPTHAVEE_OA");
   const [targets, setTargets] = useState<WfmLineGroup[]>(payload.lineGroups);
+  const savedManagerTarget = payload.policy?.manager_alert_target_id || "";
+  const savedManagerInList = payload.lineGroups.some((item) => item.group_id === savedManagerTarget);
+  const [selectedManagerGroup, setSelectedManagerGroup] = useState(savedManagerInList ? savedManagerTarget : "");
+  const [manualManagerTarget, setManualManagerTarget] = useState(savedManagerInList ? "" : savedManagerTarget);
   const templates = payload.templates.filter((item) => item.branch_code === branch);
   useEffect(() => { setTargets(payload.lineGroups); }, [payload.lineGroups]);
   function syncTargets() {
@@ -62,7 +66,14 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
       const saved = await syncWfmLineTargetsAction({ brand: payload.brand });
       if (saved.targets) setTargets(saved.targets);
       if (!saved.ok) toast.error(saved.error || "ซิงก์ไม่สำเร็จ");
-      else toast.success(`ซิงก์แล้ว แชท 1:1 ${saved.syncedUsers ?? 0} คน · กลุ่ม ${saved.syncedGroups ?? 0} ห้อง`);
+      else {
+        const typed = manualManagerTarget.trim();
+        if (typed && saved.targets?.some((item) => item.group_id === typed)) {
+          setSelectedManagerGroup(typed);
+          setManualManagerTarget("");
+        }
+        toast.success(`ซิงก์แล้ว แชท 1:1 ${saved.syncedUsers ?? 0} คน · กลุ่ม ${saved.syncedGroups ?? 0} ห้อง`);
+      }
     });
   }
   const managerPool = targets.filter((item) => (item.source || "SUPTHAVEE_OA") === managerMode);
@@ -138,8 +149,8 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
         <form className="mt-3 grid gap-3 md:grid-cols-2" onSubmit={(event) => {
           event.preventDefault();
           const body = new FormData(event.currentTarget);
-          const manual = String(body.get("manager_target_manual") || "").trim();
-          const groupId = String(body.get("manager_group") || "");
+          const manual = manualManagerTarget.trim();
+          const groupId = selectedManagerGroup;
           const group = targets.find((item) => item.group_id === (manual || groupId));
           start(async () => {
             const saved = await updateWfmBrandPolicyAction({
@@ -174,14 +185,14 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
             </select>
           </label>
           <label className="text-sm">ปลายทางแจ้งเตือน (เลือกแชทส่วนตัว 1:1 หรือกลุ่ม LINE)
-            <select name="manager_group" className={field} defaultValue={payload.policy?.manager_alert_target_id ?? ""}>
+            <select name="manager_group" className={field} value={selectedManagerGroup} onChange={(event) => { setSelectedManagerGroup(event.target.value); setManualManagerTarget(""); }}>
               <option value="">ยังไม่เลือก</option>
               <TargetOptions items={managerPool} />
             </select>
             {currentTarget ? <p className="mt-1 text-xs font-semibold text-emerald-800">✅ ปลายทางปัจจุบัน: {currentTarget.target_type === "USER" ? "👤" : "👥"} {currentTarget.group_name} ({currentTarget.target_type === "USER" ? "ส่งเดี่ยว 1:1" : "กลุ่ม LINE"})</p> : null}
           </label>
           <label className="text-sm md:col-span-2">Group ID (C...) หรือ User ID (U...) ส่งเดี่ยว 1:1
-            <input name="manager_target_manual" className={field} placeholder="เว้นว่างถ้าเลือกจากรายการด้านบน" defaultValue={targets.some((item) => item.group_id === payload.policy?.manager_alert_target_id) ? "" : (payload.policy?.manager_alert_target_id || "")} />
+            <input name="manager_target_manual" className={field} placeholder="เว้นว่างถ้าเลือกจากรายการด้านบน" value={manualManagerTarget} onChange={(event) => setManualManagerTarget(event.target.value)} />
             <p className="mt-1 text-xs text-amber-800">ห้ามวางลิงก์จาก chat.line.biz — รหัสบนลิงก์เว็บเป็นรหัสห้องแชทภายใน ไม่ใช่ Messaging API ID</p>
           </label>
           <div className="flex flex-wrap gap-2 md:col-span-2">

@@ -1385,7 +1385,7 @@ export async function syncWfmLineTargetsAction(input: { brand: string }): Promis
     }
     refresh();
     const targets = await loadWfmLineTargets(brand);
-    if (tableError && /wfm_line_known_targets|schema cache|does not exist|relation/i.test(tableError)) {
+    if (tableError && (/relation .* does not exist/i.test(tableError) || /Could not find the table/i.test(tableError))) {
       return { ok: false, targets, syncedUsers, syncedGroups, error: "ยังไม่มีตาราง fnb.wfm_line_known_targets — รัน SQL สร้างตารางก่อนซิงก์ชื่อจาก LINE" };
     }
     if (tableError) return { ok: false, targets, syncedUsers, syncedGroups, error: tableError };
