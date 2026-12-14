@@ -95,6 +95,7 @@ export function PinnedLoanBanner(props: { brand: string; branchCode: string; act
                 <div className="mt-2 space-y-2">
                   <SlotPick value={batchSlot} front={false} onChange={setBatchSlot} />
                   <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-xs text-white disabled:opacity-60" disabled={batchBusy} onClick={() => void batchDispatch()}>{batchBusy ? "กำลังตัดสต็อก..." : "[ 🛵 ยืนยันส่งของ & ตัดสต็อกทันที ]"}</button>
+                  {props.actorSource === "desktop" ? <p className="text-xs text-slate-400">💡 พนักงานสาขาสามารถกดปุ่มนี้ได้เองจากมือถือ (/liff) — หากกดยืนยันจากหน้านี้ ระบบจะบันทึกชื่อของคุณเป็นผู้ตัดสต็อก</p> : null}
                 </div>
               ) : null}
             </div>
@@ -177,6 +178,7 @@ function LoanBannerCard(props: { row: LoanRow; branchCode: string; actorSource: 
           <label className="block text-xs">รูปของที่แพ็ก (ไม่บังคับ)<input className="mt-1 block text-sm" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void upload(file); }} /></label>
           {photoUrl ? <p className="text-xs text-emerald-800">แนบรูปแล้ว</p> : null}
           <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-xs text-white" onClick={() => { void dispatchBranchRequestAction({ requestId: row.id, branchCode: props.branchCode, slot, qty: Number(qty), photoUrl }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "ส่งของไม่สำเร็จ") : props.onDone("ส่งของและตัดสต็อกต้นทางแล้ว")); }}>[ 🛵 ยืนยันส่งของ & ตัดสต็อกทันที ]</button>
+          {props.actorSource === "desktop" ? <p className="text-xs text-slate-400">💡 พนักงานสาขาสามารถกดปุ่มนี้ได้เองจากมือถือ (/liff) — หากกดยืนยันจากหน้านี้ ระบบจะบันทึกชื่อของคุณเป็นผู้ตัดสต็อก</p> : null}
         </div>
       ) : null}
       {open === "receive" ? (
@@ -184,6 +186,7 @@ function LoanBannerCard(props: { row: LoanRow; branchCode: string; actorSource: 
           <SlotPick value={slot} front={row.allowFront} onChange={setSlot} />
           <label className="block text-xs">จำนวนเสียหาย (ค่าเริ่มต้น 0)<input className="mt-1 h-10 w-full rounded-md border px-2" inputMode="decimal" value={damaged} onChange={(event) => setDamaged(event.target.value)} /></label>
           <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-xs text-white" onClick={() => { void receiveBranchRequestAction({ requestId: row.id, branchCode: props.branchCode, goodQty: Number(qty) || row.qty, damagedQty: Number(damaged) || 0, slot, riderAmount: 0, slipUrl: "", damagePhotoUrl: "" }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "รับของไม่สำเร็จ") : props.onDone("รับสินค้าเข้าสต็อกแล้ว")); }}>[ ✅ ยืนยันรับสินค้าเข้าสต็อก ]</button>
+          {props.actorSource === "desktop" ? <p className="text-xs text-slate-400">💡 พนักงานสาขาสามารถกดปุ่มนี้ได้เองจากมือถือ (/liff) — หากกดยืนยันจากหน้านี้ ระบบจะบันทึกชื่อของคุณเป็นผู้ตัดสต็อก</p> : null}
         </div>
       ) : null}
       {open === "return" ? (

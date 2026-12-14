@@ -22,7 +22,15 @@ async function place(branchCode: string, slot: "FRONT_DISPLAY" | "BACKROOM" | "W
   return text(hit?.mapped_location_code);
 }
 
-async function postMove(input: { branch: string; itemId: string; location: string; tx: string; qty: number; pieces: number | null; refId: string; note: string }) {
+type MovedLot = { expiry: string; qty: number; entry_mode: string; mfg_date: string | null; shelf_life_value: number | null; shelf_life_unit: string | null };
+
+async function avgCost(itemId: string): Promise<number> {
+  const row = asRows((await schemaAdmin().schema("fnb").from("items").select("moving_avg_cost_per_recipe_unit").eq("id", itemId).limit(1)).data)[0];
+  return num(row?.moving_avg_cost_per_recipe_unit);
+}
+
+async function postMove(input: { branch: string; itemId: string; location: string; tx: string; qty: number; pieces?: number | null; unitCostExVat?: number; actorName: string; refId: string; note: string }) {
+  const unitCost = Number.isFinite(Number(input.unitCostExVat)) ? Number(input.unitCostExVat) : 0;
   return schemaAdmin().schema("fnb").from("stock_ledger").insert({
     branch_code: input.branch,
     item_id: input.itemId,
@@ -30,38 +38,62 @@ async function postMove(input: { branch: string; itemId: string; location: strin
     tx_date: todayBangkok(),
     tx_type: input.tx,
     qty_delta: input.qty,
-    piece_qty_delta: input.pieces,
+    piece_qty_delta: Number.isFinite(Number(input.pieces)) ? Number(input.pieces) : 0,
+    unit_cost_ex_vat: unitCost,
+    total_cost_ex_vat: Math.round(Math.abs(input.qty) * unitCost * 100) / 100,
     ref_table: "branch_stock_requests",
     ref_id: input.refId,
     notes: input.note,
+    actor_name: input.actorName || "พนักงาน",
   });
 }
 
-async function takeLots(branch: string, location: string, itemId: string, qty: number) {
+async function takeLots(branch: string, location: string, itemId: string, qty: number): Promise<MovedLot[]> {
   const db = schemaAdmin().schema("fnb");
-  const lots = await db.from("inventory_expiry_lots").select("id,expiry_date,lot_qty_in_count_uom").eq("branch_code", branch).eq("location_code", location).eq("item_id", itemId).order("expiry_date", { ascending: true }).limit(40);
+  const lots = await db.from("inventory_expiry_lots").select("id,entry_mode,mfg_date,shelf_life_value,shelf_life_unit,expiry_date,lot_qty_in_count_uom").eq("branch_code", branch).eq("location_code", location).eq("item_id", itemId).gt("lot_qty_in_count_uom", 0).order("expiry_date", { ascending: true }).limit(40);
   let left = qty;
-  const moved: { expiry: string; qty: number }[] = [];
+  const moved: MovedLot[] = [];
   for (const lot of asRows(lots.data)) {
     if (left <= 0) break;
     const have = num(lot.lot_qty_in_count_uom);
     const take = Math.min(have, left);
     if (take <= 0) continue;
     await db.from("inventory_expiry_lots").update({ lot_qty_in_count_uom: have - take, updated_at: new Date().toISOString() }).eq("id", text(lot.id));
-    moved.push({ expiry: text(lot.expiry_date), qty: take });
+    moved.push({
+      expiry: text(lot.expiry_date),
+      qty: take,
+      entry_mode: text(lot.entry_mode) || "EXP",
+      mfg_date: text(lot.mfg_date) || null,
+      shelf_life_value: lot.shelf_life_value == null || lot.shelf_life_value === "" ? null : num(lot.shelf_life_value),
+      shelf_life_unit: text(lot.shelf_life_unit) || null,
+    });
     left -= take;
   }
   return moved;
 }
 
-async function giveLots(branch: string, location: string, itemId: string, lots: { expiry: string; qty: number }[], uom: string, staff: string) {
+async function giveLots(branch: string, location: string, itemId: string, lots: MovedLot[], uom: string, staff: string) {
   const db = schemaAdmin().schema("fnb");
   for (const lot of lots) {
     if (!lot.expiry || lot.qty <= 0) continue;
     const current = await db.from("inventory_expiry_lots").select("id,lot_qty_in_count_uom").eq("branch_code", branch).eq("location_code", location).eq("item_id", itemId).eq("expiry_date", lot.expiry).limit(1);
     const dest = asRows(current.data)[0];
     if (dest) await db.from("inventory_expiry_lots").update({ lot_qty_in_count_uom: num(dest.lot_qty_in_count_uom) + lot.qty, updated_at: new Date().toISOString() }).eq("id", text(dest.id));
-    else await db.from("inventory_expiry_lots").insert({ branch_code: branch, location_code: location, item_id: itemId, expiry_date: lot.expiry, lot_qty_in_count_uom: lot.qty, count_uom: uom, recorded_by_name: staff });
+    else await db.from("inventory_expiry_lots").insert({
+      branch_code: branch,
+      location_code: location,
+      item_id: itemId,
+      expiry_date: lot.expiry,
+      lot_qty_in_count_uom: lot.qty,
+      count_uom: uom,
+      recorded_by_name: staff,
+      entry_mode: lot.entry_mode || "EXP",
+      mfg_date: lot.mfg_date || null,
+      shelf_life_value: lot.shelf_life_value ?? null,
+      shelf_life_unit: lot.shelf_life_unit || null,
+      last_counted_date: todayBangkok(),
+      updated_at: new Date().toISOString(),
+    });
   }
 }
 
@@ -391,7 +423,7 @@ export async function dispatchBranchRequestAction(input: { requestId: string; br
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
     const db = schemaAdmin().schema("fnb");
-    const row = asRows((await db.from("branch_stock_requests").select("id,status,from_branch_code,request_mode,item_id,count_uom,is_catch_weight_piece,uom_to_recipe_factor,allow_direct_front_receive,requested_qty,approved_qty,governance_status,lender_approved_at").eq("id", input.requestId).limit(1)).data)[0];
+    const row = asRows((await db.from("branch_stock_requests").select("id,status,from_branch_code,to_branch_code,request_no,request_mode,item_id,count_uom,is_catch_weight_piece,uom_to_recipe_factor,allow_direct_front_receive,requested_qty,approved_qty,governance_status,lender_approved_at").eq("id", input.requestId).limit(1)).data)[0];
     if (!row || text(row.from_branch_code) !== input.branchCode) return result({ ok: false }, "เฉพาะสาขาต้นทางแพ็กส่งได้");
     if (text(row.status) !== "REQUESTED") return result({ ok: false }, "รายการนี้ส่งของออกไปแล้ว");
     const governance = text(row.governance_status);
@@ -406,12 +438,11 @@ export async function dispatchBranchRequestAction(input: { requestId: string; br
     if (!Number.isFinite(qty) || qty <= 0) return result({ ok: false }, "กรอกจำนวนที่ส่งจริง");
     if (cap > 0 && qty > cap) return result({ ok: false }, "จำนวนที่ส่งต้องไม่เกินยอดที่อนุมัติ");
     const factor = num(row.uom_to_recipe_factor) || 1;
-    const pieces = row.is_catch_weight_piece === true ? qty : null;
-    const recipe = row.is_catch_weight_piece === true ? qty * factor : qty * factor;
-    const lots = await takeLots(input.branchCode, location, text(row.item_id), qty);
-    const posted = await postMove({ branch: input.branchCode, itemId: text(row.item_id), location, tx: text(row.request_mode) === "LOAN" ? "LOAN_OUT" : "TRANSFER_OUT", qty: -recipe, pieces: pieces == null ? null : -pieces, refId: input.requestId, note: "ส่งมอบออกนอกสาขา" });
+    const recipe = qty * factor;
+    const posted = await postMove({ branch: input.branchCode, itemId: text(row.item_id), location, tx: text(row.request_mode) === "LOAN" ? "LOAN_OUT" : "TRANSFER_OUT", qty: -recipe, pieces: row.is_catch_weight_piece === true ? -qty : 0, unitCostExVat: await avgCost(text(row.item_id)), actorName: access.displayActorName, refId: input.requestId, note: `${text(row.request_mode) === "LOAN" ? "ส่งยืมออก" : "โอนออก"} ${text(row.request_no)} ไป ${text(row.to_branch_code)} (${prettyQty(qty)} ${text(row.count_uom)})` });
     if (posted.error) return fail({ ok: false }, posted.error, "ตัดสต็อกต้นทางไม่สำเร็จ");
-    const updated = await db.from("branch_stock_requests").update({ status: "IN_TRANSIT", from_location_code: location, dispatched_qty: qty, dispatch_photo_url: input.photoUrl, dispatch_lots_json: lots, dispatched_by_name: access.displayActorName }).eq("id", input.requestId);
+    const lots = await takeLots(input.branchCode, location, text(row.item_id), qty);
+    const updated = await db.from("branch_stock_requests").update({ status: "IN_TRANSIT", from_location_code: location, dispatched_qty: qty, dispatch_photo_url: input.photoUrl, dispatch_lots_json: lots, dispatched_at: new Date().toISOString(), dispatched_by_user_id: access.userId, dispatched_by_name: access.displayActorName }).eq("id", input.requestId);
     if (updated.error) return fail({ ok: false }, updated.error, "อัปเดตสถานะส่งของไม่สำเร็จ");
     return result({ ok: true });
   } catch (error) {
@@ -424,19 +455,19 @@ export async function receiveBranchRequestAction(input: { requestId: string; bra
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
     const db = schemaAdmin().schema("fnb");
-    const row = asRows((await db.from("branch_stock_requests").select("id,to_branch_code,request_mode,item_id,count_uom,is_catch_weight_piece,uom_to_recipe_factor,allow_direct_front_receive,dispatch_lots_json,request_no").eq("id", input.requestId).limit(1)).data)[0];
+    const row = asRows((await db.from("branch_stock_requests").select("id,status,from_branch_code,to_branch_code,request_mode,item_id,count_uom,is_catch_weight_piece,uom_to_recipe_factor,allow_direct_front_receive,dispatch_lots_json,request_no").eq("id", input.requestId).limit(1)).data)[0];
     if (!row || text(row.to_branch_code) !== input.branchCode) return result({ ok: false }, "เฉพาะสาขาปลายทางรับของได้");
+    if (text(row.status) !== "IN_TRANSIT") return result({ ok: false }, "รายการนี้รับเข้าคลังไปแล้ว หรือยังไม่ได้ส่งออกจากต้นทาง");
     if (input.slot === "FRONT_DISPLAY" && row.allow_direct_front_receive !== true) return result({ ok: false }, "สินค้านี้เก็บเข้าหน้าบาร์โดยตรงไม่ได้");
     const location = await place(input.branchCode, input.slot);
     const good = Number(input.goodQty);
     if (!Number.isFinite(good) || good < 0) return result({ ok: false }, "กรอกจำนวนดีที่รับจริง");
     const factor = num(row.uom_to_recipe_factor) || 1;
-    const pieces = row.is_catch_weight_piece === true ? good : null;
-    const posted = await postMove({ branch: input.branchCode, itemId: text(row.item_id), location, tx: text(row.request_mode) === "LOAN" ? "LOAN_IN" : "TRANSFER_IN", qty: good * factor, pieces, refId: input.requestId, note: "รับสินค้าเข้าสาขา" });
-    if (posted.error) return fail({ ok: false }, posted.error, "รับสินค้าเข้าสต็อกไม่สำเร็จ");
-    const lots = Array.isArray(row.dispatch_lots_json) ? row.dispatch_lots_json as { expiry?: string; qty?: number }[] : [];
-    await giveLots(input.branchCode, location, text(row.item_id), lots.map((lot) => ({ expiry: text(lot.expiry), qty: Math.min(num(lot.qty), good) })), text(row.count_uom), access.displayActorName);
     const loan = text(row.request_mode) === "LOAN";
+    const posted = await postMove({ branch: input.branchCode, itemId: text(row.item_id), location, tx: loan ? "LOAN_IN" : "TRANSFER_IN", qty: good * factor, pieces: row.is_catch_weight_piece === true ? good : 0, unitCostExVat: await avgCost(text(row.item_id)), actorName: access.displayActorName, refId: input.requestId, note: `${loan ? "รับของยืมเข้า" : "รับโอนเข้า"} ${text(row.request_no)} จาก ${text(row.from_branch_code)} (${prettyQty(good)} ${text(row.count_uom)})` });
+    if (posted.error) return fail({ ok: false }, posted.error, "รับสินค้าเข้าสต็อกไม่สำเร็จ");
+    const lots = Array.isArray(row.dispatch_lots_json) ? row.dispatch_lots_json as Partial<MovedLot>[] : [];
+    await giveLots(input.branchCode, location, text(row.item_id), lots.map((lot) => ({ expiry: text(lot.expiry), qty: Math.min(num(lot.qty), good), entry_mode: text(lot.entry_mode) || "EXP", mfg_date: text(lot.mfg_date) || null, shelf_life_value: lot.shelf_life_value == null ? null : num(lot.shelf_life_value), shelf_life_unit: text(lot.shelf_life_unit) || null })), text(row.count_uom), access.displayActorName);
     const updated = await db.from("branch_stock_requests").update({
       status: loan ? "ACTIVE_LOAN" : "COMPLETED",
       to_location_code: location,
@@ -445,6 +476,9 @@ export async function receiveBranchRequestAction(input: { requestId: string; bra
       damage_photo_url: input.damagePhotoUrl || null,
       remaining_loan_qty: loan ? good : 0,
       due_return_date: loan ? addFnbCalendarDays(todayBangkok(), 3) : null,
+      received_at: new Date().toISOString(),
+      received_by_user_id: access.userId,
+      received_by_name: access.displayActorName,
     }).eq("id", input.requestId);
     if (updated.error) return fail({ ok: false }, updated.error, "อัปเดตการรับสินค้าไม่สำเร็จ");
     if (Number(input.riderAmount) > 0) {
@@ -475,14 +509,14 @@ export async function sendLoanReturnAction(input: { requestId: string; branchCod
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
     const db = schemaAdmin().schema("fnb");
-    const row = asRows((await db.from("branch_stock_requests").select("id,to_branch_code,from_branch_code,item_id,count_uom,is_catch_weight_piece,uom_to_recipe_factor,remaining_loan_qty,request_no").eq("id", input.requestId).limit(1)).data)[0];
+    const row = asRows((await db.from("branch_stock_requests").select("id,status,to_branch_code,from_branch_code,item_id,count_uom,is_catch_weight_piece,uom_to_recipe_factor,remaining_loan_qty,request_no").eq("id", input.requestId).limit(1)).data)[0];
     if (!row || text(row.to_branch_code) !== input.branchCode) return result({ ok: false }, "เฉพาะสาขาผู้ยืมส่งคืนได้");
+    if (text(row.status) !== "ACTIVE_LOAN") return result({ ok: false }, "รายการนี้ยังไม่ใช่ของที่ยืมอยู่ หรือส่งคืนออกไปแล้ว");
     const qty = Number(input.qty);
     if (!Number.isFinite(qty) || qty <= 0 || qty > num(row.remaining_loan_qty)) return result({ ok: false }, "จำนวนส่งคืนต้องไม่เกินยอดค้าง");
     const location = await place(input.branchCode, input.slot);
     const factor = num(row.uom_to_recipe_factor) || 1;
-    const pieces = row.is_catch_weight_piece === true ? -qty : null;
-    const posted = await postMove({ branch: input.branchCode, itemId: text(row.item_id), location, tx: "LOAN_RETURN_OUT", qty: -(qty * factor), pieces, refId: input.requestId, note: "ส่งคืนสินค้าที่ยืม" });
+    const posted = await postMove({ branch: input.branchCode, itemId: text(row.item_id), location, tx: "LOAN_RETURN_OUT", qty: -(qty * factor), pieces: row.is_catch_weight_piece === true ? -qty : 0, unitCostExVat: await avgCost(text(row.item_id)), actorName: access.displayActorName, refId: input.requestId, note: "ส่งคืนสินค้าที่ยืม" });
     if (posted.error) return fail({ ok: false }, posted.error, "ตัดสต็อกตอนส่งคืนไม่สำเร็จ");
     await takeLots(input.branchCode, location, text(row.item_id), qty);
     const shipment = await db.from("branch_stock_return_shipments").insert({ request_id: input.requestId, qty, from_location_code: location, photo_url: input.photoUrl, status: "IN_TRANSIT_RETURN", sent_by_name: access.displayActorName });
@@ -517,14 +551,15 @@ export async function confirmLoanReturnReceiptAction(input: { requestId: string;
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
     const db = schemaAdmin().schema("fnb");
-    const row = asRows((await db.from("branch_stock_requests").select("id,from_branch_code,item_id,count_uom,is_catch_weight_piece,uom_to_recipe_factor,remaining_loan_qty,returned_confirmed_qty,in_transit_return_qty,allow_direct_front_receive").eq("id", input.requestId).limit(1)).data)[0];
+    const row = asRows((await db.from("branch_stock_requests").select("id,status,from_branch_code,item_id,count_uom,is_catch_weight_piece,uom_to_recipe_factor,remaining_loan_qty,returned_confirmed_qty,in_transit_return_qty,allow_direct_front_receive").eq("id", input.requestId).limit(1)).data)[0];
     if (!row || text(row.from_branch_code) !== input.branchCode) return result({ ok: false }, "เฉพาะสาขาผู้ให้ยืมรับของคืนได้");
+    if (text(row.status) !== "RETURN_IN_TRANSIT") return result({ ok: false }, "รายการนี้รับของคืนไปแล้ว หรือยังไม่ได้ส่งคืนจากสาขาผู้ยืม");
     if (input.slot === "FRONT_DISPLAY" && row.allow_direct_front_receive !== true) return result({ ok: false }, "สินค้านี้เก็บเข้าหน้าบาร์โดยตรงไม่ได้");
     const qty = Number(input.qty);
     if (!Number.isFinite(qty) || qty <= 0) return result({ ok: false }, "กรอกจำนวนที่รับคืน");
     const location = await place(input.branchCode, input.slot);
     const factor = num(row.uom_to_recipe_factor) || 1;
-    const posted = await postMove({ branch: input.branchCode, itemId: text(row.item_id), location, tx: "LOAN_RETURN_IN", qty: qty * factor, pieces: row.is_catch_weight_piece === true ? qty : null, refId: input.requestId, note: "รับสินค้าคืน" });
+    const posted = await postMove({ branch: input.branchCode, itemId: text(row.item_id), location, tx: "LOAN_RETURN_IN", qty: qty * factor, pieces: row.is_catch_weight_piece === true ? qty : 0, unitCostExVat: await avgCost(text(row.item_id)), actorName: access.displayActorName, refId: input.requestId, note: "รับสินค้าคืน" });
     if (posted.error) return fail({ ok: false }, posted.error, "รับของคืนเข้าสต็อกไม่สำเร็จ");
     const remaining = Math.max(0, num(row.remaining_loan_qty) - qty);
     const updated = await db.from("branch_stock_requests").update({
@@ -535,7 +570,7 @@ export async function confirmLoanReturnReceiptAction(input: { requestId: string;
       to_location_code: location,
     }).eq("id", input.requestId);
     if (updated.error) return fail({ ok: false }, updated.error, "อัปเดตยอดค้างคืนไม่สำเร็จ");
-    await db.from("branch_stock_return_shipments").update({ status: "RECEIVED" }).eq("request_id", input.requestId).eq("status", "IN_TRANSIT_RETURN");
+    await db.from("branch_stock_return_shipments").update({ status: "RECEIVED", received_qty: qty, to_location_code: location, received_by_user_id: access.userId, received_by_name: access.displayActorName, received_at: new Date().toISOString() }).eq("request_id", input.requestId).eq("status", "IN_TRANSIT_RETURN");
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "ยืนยันรับของคืนไม่สำเร็จ");
