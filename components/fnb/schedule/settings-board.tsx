@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { assignEmployeePastelAction, sendManagerDailyDigestTestAction, sendWfmPolicyTestLineAction, updateWfmBrandPolicyAction, updateWfmEmployeeSettingAction, upsertWfmShiftTemplateAction } from "@/app/actions/fnb/schedule-actions";
+import { assignEmployeePastelAction, sendManagerDailyDigestTestAction, sendWfmPolicyTestLineAction, syncWfmLineTargetsAction, updateWfmBrandPolicyAction, updateWfmEmployeeSettingAction, upsertWfmShiftTemplateAction } from "@/app/actions/fnb/schedule-actions";
 import { wfmEmploymentLabel, type WfmDayAvailability, type WfmLineGroup, type WfmScheduleWorkspace, type WfmShiftTemplate, type WfmWeeklyAvailability } from "@/types/fnb-wfm";
 
 const WEEK_KEYS: { key: keyof WfmWeeklyAvailability; label: string }[] = [
@@ -28,8 +28,25 @@ const MODE_CLASS: Record<WfmDayAvailability, string> = {
 
 const field = "mt-1 w-full rounded-lg border px-3 py-2 text-sm";
 
-function lineGroupLabel(item: WfmLineGroup): string {
-  return `${item.source === "BRAND_OA" ? "[OA ร้านน้ำ]" : "[OA ทรัพย์ทวี]"} ${item.group_name}`;
+function targetOptionLabel(item: WfmLineGroup): string {
+  const oa = item.source === "BRAND_OA" ? "OA ร้านน้ำ" : "OA ทรัพย์ทวี";
+  if (item.target_type === "USER") return `👤 [1:1 ${oa}] ${item.group_name}`;
+  return `👥 [กลุ่ม ${oa}] ${item.group_name}`;
+}
+
+function TargetOptions(props: { items: WfmLineGroup[] }) {
+  const users = props.items.filter((item) => item.target_type === "USER");
+  const groups = props.items.filter((item) => item.target_type !== "USER");
+  return (
+    <>
+      <optgroup label="👤 แชทส่วนตัว 1:1 (ส่งตรงรายบุคคล — คนอื่นไม่เห็น · ประหยัดโควตา 1 ข้อความ)">
+        {users.map((item) => <option key={`${item.source}-USER-${item.group_id}`} value={item.group_id}>{targetOptionLabel(item)}</option>)}
+      </optgroup>
+      <optgroup label="👥 กลุ่ม LINE (ส่งเข้าห้องแชทกลุ่ม)">
+        {groups.map((item) => <option key={`${item.source}-GROUP-${item.group_id}`} value={item.group_id}>{targetOptionLabel(item)}</option>)}
+      </optgroup>
+    </>
+  );
 }
 
 export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
@@ -37,7 +54,19 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
   const [busy, start] = useTransition();
   const [branch, setBranch] = useState(payload.branchCode);
   const [managerMode, setManagerMode] = useState(payload.policy?.manager_alert_channel_mode || "SUPTHAVEE_OA");
+  const [targets, setTargets] = useState<WfmLineGroup[]>(payload.lineGroups);
   const templates = payload.templates.filter((item) => item.branch_code === branch);
+  useEffect(() => { setTargets(payload.lineGroups); }, [payload.lineGroups]);
+  function syncTargets() {
+    start(async () => {
+      const saved = await syncWfmLineTargetsAction({ brand: payload.brand });
+      if (saved.targets) setTargets(saved.targets);
+      if (!saved.ok) toast.error(saved.error || "ซิงก์ไม่สำเร็จ");
+      else toast.success(`ซิงก์แล้ว แชท 1:1 ${saved.syncedUsers ?? 0} คน · กลุ่ม ${saved.syncedGroups ?? 0} ห้อง`);
+    });
+  }
+  const managerPool = targets.filter((item) => (item.source || "SUPTHAVEE_OA") === managerMode);
+  const currentTarget = managerPool.find((item) => item.group_id === payload.policy?.manager_alert_target_id) || targets.find((item) => item.group_id === payload.policy?.manager_alert_target_id);
   return (
     <div className="space-y-4">
       <section className="rounded-2xl border bg-white p-4">
@@ -46,7 +75,7 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
           event.preventDefault();
           const body = new FormData(event.currentTarget);
           const groupId = String(body.get("line_group") || "");
-          const group = payload.lineGroups.find((item) => item.group_id === groupId);
+          const group = targets.find((item) => item.group_id === groupId);
           start(async () => {
             const saved = await updateWfmBrandPolicyAction({
               brand: payload.brand,
@@ -55,7 +84,7 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
               promoAlertDaysBefore: Number(body.get("promo_alert_days_before") || 3),
               lineNotifyTargetId: groupId || null,
               lineNotifyTargetLabel: group?.group_name || null,
-              lineNotifyChannelMode: String(body.get("line_channel_mode") || "") || null,
+              lineNotifyChannelMode: String(body.get("line_channel_mode") || "") || group?.source || null,
               preMonthAlertDays: Number(body.get("pre_month_alert_days") || 7),
               maxConcurrentOff: Number(body.get("max_concurrent_off_per_branch") || 2),
               defaultShiftCoverPayMode: String(body.get("default_shift_cover_pay_mode") || "DEDUCT_PRO_RATA"),
@@ -90,11 +119,12 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
           <label className="text-sm">กลุ่ม LINE
             <select name="line_group" className={field} defaultValue={payload.policy?.line_notify_target_id ?? ""}>
               <option value="">ยังไม่ผูก</option>
-              {payload.lineGroups.map((item) => <option key={`${item.source || "OA"}-${item.group_id}`} value={item.group_id}>{lineGroupLabel(item)}</option>)}
+              <TargetOptions items={targets} />
             </select>
           </label>
           <div className="flex gap-2 md:col-span-2">
             <button disabled={busy || !payload.canManage} className="rounded-xl bg-[var(--fnb-brand)] px-4 py-2 text-sm font-semibold text-white" type="submit">บันทึก</button>
+            <button type="button" className="rounded-xl border px-4 py-2 text-sm" disabled={busy || !payload.canManage} onClick={syncTargets}>[ 🔄 ซิงก์รายชื่อแชท 1:1 & กลุ่มล่าสุด ]</button>
             <button type="button" className="rounded-xl border px-4 py-2 text-sm" onClick={() => start(async () => {
               const saved = await sendWfmPolicyTestLineAction(payload.brand);
               if (!saved.ok) toast.error(saved.error);
@@ -110,7 +140,7 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
           const body = new FormData(event.currentTarget);
           const manual = String(body.get("manager_target_manual") || "").trim();
           const groupId = String(body.get("manager_group") || "");
-          const group = payload.lineGroups.find((item) => item.group_id === (manual || groupId));
+          const group = targets.find((item) => item.group_id === (manual || groupId));
           start(async () => {
             const saved = await updateWfmBrandPolicyAction({
               brand: payload.brand,
@@ -143,17 +173,20 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
               <option value="BRAND_OA">🥤 LINE OA ประจำแบรนด์ (Lucky Cup / ชาทรตะโหมด)</option>
             </select>
           </label>
-          <label className="text-sm">กลุ่ม LINE ปลายทาง
+          <label className="text-sm">ปลายทางแจ้งเตือน (เลือกแชทส่วนตัว 1:1 หรือกลุ่ม LINE)
             <select name="manager_group" className={field} defaultValue={payload.policy?.manager_alert_target_id ?? ""}>
               <option value="">ยังไม่เลือก</option>
-              {payload.lineGroups.filter((item) => (item.source || "SUPTHAVEE_OA") === managerMode).map((item) => <option key={`${item.source}-${item.group_id}`} value={item.group_id}>{lineGroupLabel(item)}</option>)}
+              <TargetOptions items={managerPool} />
             </select>
+            {currentTarget ? <p className="mt-1 text-xs font-semibold text-emerald-800">✅ ปลายทางปัจจุบัน: {currentTarget.target_type === "USER" ? "👤" : "👥"} {currentTarget.group_name} ({currentTarget.target_type === "USER" ? "ส่งเดี่ยว 1:1" : "กลุ่ม LINE"})</p> : null}
           </label>
           <label className="text-sm md:col-span-2">Group ID (C...) หรือ User ID (U...) ส่งเดี่ยว 1:1
-            <input name="manager_target_manual" className={field} placeholder="เว้นว่างถ้าเลือกจากรายการด้านบน" defaultValue={payload.lineGroups.some((item) => item.group_id === payload.policy?.manager_alert_target_id) ? "" : (payload.policy?.manager_alert_target_id || "")} />
+            <input name="manager_target_manual" className={field} placeholder="เว้นว่างถ้าเลือกจากรายการด้านบน" defaultValue={targets.some((item) => item.group_id === payload.policy?.manager_alert_target_id) ? "" : (payload.policy?.manager_alert_target_id || "")} />
+            <p className="mt-1 text-xs text-amber-800">ห้ามวางลิงก์จาก chat.line.biz — รหัสบนลิงก์เว็บเป็นรหัสห้องแชทภายใน ไม่ใช่ Messaging API ID</p>
           </label>
           <div className="flex flex-wrap gap-2 md:col-span-2">
             <button disabled={busy || !payload.canManage} className="rounded-xl bg-[var(--fnb-brand)] px-4 py-2 text-sm font-semibold text-white" type="submit">บันทึกแจ้งเตือน</button>
+            <button type="button" className="rounded-xl border px-4 py-2 text-sm" disabled={busy || !payload.canManage} onClick={syncTargets}>[ 🔄 ซิงก์รายชื่อแชท 1:1 & กลุ่มล่าสุด ]</button>
             <button type="button" className="rounded-xl border px-4 py-2 text-sm" onClick={() => start(async () => {
               const saved = await sendManagerDailyDigestTestAction({ brand: payload.brand, mode: "PING" });
               if (!saved.ok) toast.error(saved.error);

@@ -8,8 +8,8 @@ import { addDays, countOpenRosterSlots, monthWindow } from "@/lib/fnb/wfm-calcul
 import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { enforceDueResignations } from "@/lib/fnb/due-resignations";
-import { createClient } from "@/lib/supabase/server-admin";
 import { requireSessionUserId } from "@/lib/auth/current-user";
+import { fetchLineGroupSummary, fetchLineUserProfile, loadLineChannelAccessToken } from "@/lib/line/line-oa";
 import {
   buildAndSendDailyShiftChangeDigest,
   notifyManagerRealtimeShiftChange,
@@ -411,6 +411,81 @@ async function pingRosterManager(brand: FnbBrandCode, heading: string, branchCod
   await notifyManagerRealtimeShiftChange({ brand, heading, branchCode, lines });
 }
 
+function lineIdRejected(value: string | null | undefined): boolean {
+  const raw = text(value);
+  return raw.includes("chat.line.biz") || raw.includes("/");
+}
+
+function linkedEmployeeId(displayName: string, people: Record<string, unknown>[]): string | null {
+  const name = displayName.trim();
+  if (name.length < 2) return null;
+  const hit = people.find((row) => {
+    const nick = text(row.nickname);
+    return nick.length >= 2 && (name === nick || name.endsWith(`.${nick}`) || name.endsWith(` ${nick}`));
+  });
+  return hit ? text(hit.id) || null : null;
+}
+
+async function saveLineTarget(row: Record<string, unknown>): Promise<string | null> {
+  const db = schemaAdmin().schema("fnb").from("wfm_line_known_targets");
+  const existing = await db.select("target_id, linked_employee_id").eq("channel_mode", text(row.channel_mode)).eq("target_id", text(row.target_id)).limit(1);
+  if (existing.error) return existing.error.message || "บันทึกปลายทาง LINE ไม่สำเร็จ";
+  const current = rows(existing.data)[0];
+  if (current && !row.linked_employee_id && text(current.linked_employee_id)) row.linked_employee_id = text(current.linked_employee_id);
+  const saved = current
+    ? await schemaAdmin().schema("fnb").from("wfm_line_known_targets").update(row).eq("channel_mode", text(row.channel_mode)).eq("target_id", text(row.target_id))
+    : await schemaAdmin().schema("fnb").from("wfm_line_known_targets").insert(row);
+  return saved.error?.message || null;
+}
+
+async function loadWfmLineTargets(brand: string): Promise<WfmLineGroup[]> {
+  const db = schemaAdmin();
+  const [known, publicGroups, oaGroups, oaUsers] = await Promise.all([
+    db.schema("fnb").from("wfm_line_known_targets").select("target_id, display_name, target_type, channel_mode, brand_code, last_active_at").eq("is_followed", true).order("last_active_at", { ascending: false }).limit(200),
+    db.from("line_known_groups").select("group_id, group_name, last_message_preview, last_active_at").order("group_name", { ascending: true }).limit(80),
+    db.schema("fnb").from("oa_known_groups").select("group_id, group_name, last_seen_at").eq("brand_code", brand).order("group_name", { ascending: true }).limit(80),
+    db.schema("fnb").from("oa_known_users").select("line_user_id, display_name, last_interacted_at").eq("brand_code", brand).order("last_interacted_at", { ascending: false }).limit(80),
+  ]);
+  const users: WfmLineGroup[] = [];
+  const groups: WfmLineGroup[] = [];
+  const seen = new Set<string>();
+  const push = (item: WfmLineGroup) => {
+    const key = `${item.source || "SUPTHAVEE_OA"}|${item.target_type || "GROUP"}|${item.group_id}`;
+    if (!item.group_id || seen.has(key)) return;
+    seen.add(key);
+    if (item.target_type === "USER") users.push(item);
+    else groups.push(item);
+  };
+  for (const row of known.error ? [] : rows(known.data)) {
+    const mode = text(row.channel_mode) === "BRAND_OA" ? "BRAND_OA" : "SUPTHAVEE_OA";
+    if (mode === "BRAND_OA" && text(row.brand_code) && text(row.brand_code) !== brand) continue;
+    push({
+      group_id: text(row.target_id),
+      group_name: text(row.display_name) || text(row.target_id),
+      source: mode,
+      target_type: text(row.target_type) === "USER" ? "USER" : "GROUP",
+      last_active_at: text(row.last_active_at) || null,
+    });
+  }
+  for (const row of rows(publicGroups.data)) {
+    const id = text(row.group_id);
+    const name = text(row.group_name);
+    if (text(row.last_message_preview) === "leave" && (!name || name === id)) continue;
+    push({ group_id: id, group_name: name || id, source: "SUPTHAVEE_OA", target_type: "GROUP", last_active_at: text(row.last_active_at) || null });
+  }
+  for (const row of oaGroups.error ? [] : rows(oaGroups.data)) {
+    const id = text(row.group_id);
+    push({ group_id: id, group_name: text(row.group_name) || id, source: "BRAND_OA", target_type: "GROUP", last_active_at: text(row.last_seen_at) || null });
+  }
+  for (const row of oaUsers.error ? [] : rows(oaUsers.data)) {
+    const id = text(row.line_user_id);
+    push({ group_id: id, group_name: text(row.display_name) || id, source: "BRAND_OA", target_type: "USER", last_active_at: text(row.last_interacted_at) || null });
+  }
+  users.sort((left, right) => text(right.last_active_at).localeCompare(text(left.last_active_at)));
+  groups.sort((left, right) => left.group_name.localeCompare(right.group_name, "th"));
+  return [...users, ...groups];
+}
+
 export async function getFnbScheduleWorkspaceAction(input: {
   brand: string;
   year: number;
@@ -431,7 +506,7 @@ export async function getFnbScheduleWorkspaceAction(input: {
     const alertYear = viewingFuture ? year : calendarNext.year;
     const alertMonth = viewingFuture ? month : calendarNext.month;
     const alertWindow = monthWindow(alertYear, alertMonth);
-    const [people, branches, templates, holidays, campaigns, rosters, assignments, requests, policy, groups, oaGroups, advances, palette, alertAssignments, checkins] = await Promise.all([
+    const [people, branches, templates, holidays, campaigns, rosters, assignments, requests, policy, lineGroups, advances, palette, alertAssignments, checkins] = await Promise.all([
       loadPeople(brand, ctx.isSuperAdmin || ctx.hrCanViewExecPrivatePay),
       schemaAdmin().schema("fnb").from("branches").select("branch_code, branch_name_th, brand_code, branch_status").eq("brand_code", brand).neq("branch_status", "INACTIVE").order("sort_order", { ascending: true }),
       schemaAdmin().schema("fnb").from("wfm_shift_templates").select("id, branch_code, shift_code, shift_name_th, start_time, end_time, break_minutes, normal_slot_count, max_promo_slot_count, is_special_only, badge_color, sort_order, is_active").eq("is_active", true).order("sort_order", { ascending: true }),
@@ -441,16 +516,7 @@ export async function getFnbScheduleWorkspaceAction(input: {
       schemaAdmin().schema("fnb").from("wfm_roster_assignments").select("id, roster_id, branch_code, work_date, shift_code, slot_no, start_time, end_time, break_minutes, shift_weight, planned_employee_id, vacated_from_employee_id, actual_employee_id, assignment_status, note, actual_check_in_at").gte("work_date", window.gridStart).lte("work_date", window.gridEnd),
       schemaAdmin().schema("fnb").from("wfm_shift_requests").select("id, request_no, brand_code, branch_code, request_type, requester_employee_id, source_assignment_id, target_date, target_end_date, source_shift_code, swap_with_employee_id, swap_target_assignment_id, leave_days_count, reason, status, reviewed_by_name, review_note, reviewed_at, cover_pay_mode, cover_deduction_mode, origin_source, partner_acknowledged_at, actual_check_in_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(300),
       loadBrandPolicyRow(brand),
-      (createClient() as unknown as {
-        from: (table: "line_known_groups") => {
-          select: (columns: string) => {
-            order: (column: string, options?: { ascending?: boolean }) => {
-              limit: (count: number) => Promise<{ data: unknown; error: { message?: string } | null }>;
-            };
-          };
-        };
-      }).from("line_known_groups").select("group_id, group_name").order("group_name", { ascending: true }).limit(80),
-      schemaAdmin().schema("fnb").from("oa_known_groups").select("group_id, group_name").eq("brand_code", brand).order("group_name", { ascending: true }).limit(80),
+      loadWfmLineTargets(brand),
       schemaAdmin().schema("fnb").from("wfm_advance_requests").select("id, request_no, brand_code, primary_branch_code, employee_id, advance_type, leave_subtype, start_date, end_date, unavailable_scope, days_count, reason, status, reviewed_by_name, review_note").eq("brand_code", brand).order("created_at", { ascending: false }).limit(400),
       schemaAdmin().schema("fnb").from("wfm_pastel_palette").select("pastel_code, pastel_name_th, bg_hex, text_hex, border_hex, sort_order").order("sort_order", { ascending: true }),
       schemaAdmin().schema("fnb").from("wfm_roster_assignments").select("id, roster_id, branch_code, work_date, shift_code, slot_no, start_time, end_time, break_minutes, shift_weight, planned_employee_id, vacated_from_employee_id, actual_employee_id, assignment_status, note, actual_check_in_at").gte("work_date", alertWindow.monthStart).lte("work_date", alertWindow.monthEnd),
@@ -471,10 +537,6 @@ export async function getFnbScheduleWorkspaceAction(input: {
       const end = row.target_end_date || row.target_date;
       return end >= window.monthStart && row.target_date <= window.monthEnd;
     });
-    const lineGroups: WfmLineGroup[] = [
-      ...rows(groups.data).map((row) => ({ group_id: text(row.group_id), group_name: text(row.group_name) || text(row.group_id), source: "SUPTHAVEE_OA" as const })),
-      ...(oaGroups.error ? [] : rows(oaGroups.data).map((row) => ({ group_id: text(row.group_id), group_name: text(row.group_name) || text(row.group_id), source: "BRAND_OA" as const }))),
-    ];
     const mappedPolicy = mapPolicy(policy.data && typeof policy.data === "object" ? policy.data as Record<string, unknown> : null);
     const templateRows = rows(templates.data).map(mapTemplate).filter((row) => codes.has(row.branch_code));
     const advanceRows = rows(advances.data).map(mapAdvance);
@@ -1154,6 +1216,9 @@ export async function updateWfmBrandPolicyAction(input: {
     const brand = lockedBrand(ctx, input.brand);
     const access = await requireManager(ctx, brand);
     if (!access.ok) return access;
+    if (lineIdRejected(input.managerAlertTargetId) || lineIdRejected(input.lineNotifyTargetId)) {
+      return { ok: false, error: "รหัสบนลิงก์เว็บ chat.line.biz เป็นรหัสห้องแชทภายใน ไม่ใช่ Messaging API ID — กรุณากดปุ่ม '🔄 ซิงก์รายชื่อล่าสุด' แล้วเลือกชื่อจากรายการแทน" };
+    }
     const base = {
       weekly_rest_days: input.weeklyRestDays,
       min_rest_hours_warning: input.minRestHoursWarning,
@@ -1183,6 +1248,151 @@ export async function updateWfmBrandPolicyAction(input: {
     return { ok: true };
   } catch (error) {
     return fail(error, "บันทึกนโยบายกะไม่สำเร็จ");
+  }
+}
+
+export async function syncWfmLineTargetsAction(input: { brand: string }): Promise<{ ok: boolean; targets?: WfmLineGroup[]; syncedUsers?: number; syncedGroups?: number; error?: string }> {
+  try {
+    const ctx = await gate();
+    const brand = lockedBrand(ctx, input.brand);
+    const access = await requireManager(ctx, brand);
+    if (!access.ok) return { ok: false, error: access.error };
+    const db = schemaAdmin();
+    const people = rows((await db.schema("fnb").from("employees").select("id, nickname").eq("brand_code", brand).limit(400)).data);
+    const now = new Date().toISOString();
+    let syncedUsers = 0;
+    let syncedGroups = 0;
+    let tableError = "";
+    const remember = async (row: Record<string, unknown>, kind: "USER" | "GROUP") => {
+      const failed = await saveLineTarget({ ...row, updated_at: now });
+      if (failed) {
+        tableError = failed;
+        return;
+      }
+      if (kind === "USER") syncedUsers += 1;
+      else syncedGroups += 1;
+    };
+    const supthaveeToken = await loadLineChannelAccessToken();
+    if (supthaveeToken) {
+      const logs = await db.from("line_webhook_events_log").select("source_user_id, event_type, received_at").eq("source_type", "user").order("received_at", { ascending: false }).limit(150);
+      const latest = new Map<string, { event: string; at: string }>();
+      for (const row of rows(logs.data)) {
+        const userId = text(row.source_user_id);
+        if (!userId || latest.has(userId)) continue;
+        latest.set(userId, { event: text(row.event_type).toLowerCase(), at: text(row.received_at) || now });
+        if (latest.size >= 25) break;
+      }
+      for (const [userId, event] of latest) {
+        if (tableError) break;
+        if (event.event === "unfollow") {
+          await db.schema("fnb").from("wfm_line_known_targets").update({ is_followed: false, last_event_type: "unfollow", last_active_at: event.at, updated_at: now }).eq("channel_mode", "SUPTHAVEE_OA").eq("target_id", userId);
+          continue;
+        }
+        const profile = await fetchLineUserProfile(userId, supthaveeToken);
+        const displayName = profile.displayName || userId;
+        await remember({
+          brand_code: brand,
+          channel_mode: "SUPTHAVEE_OA",
+          target_type: "USER",
+          target_id: userId,
+          display_name: displayName,
+          picture_url: profile.pictureUrl,
+          is_followed: true,
+          linked_employee_id: linkedEmployeeId(displayName, people),
+          last_event_type: event.event || "message",
+          last_active_at: event.at,
+        }, "USER");
+      }
+      const listed = await db.from("line_known_groups").select("group_id, group_name, last_message_preview, last_active_at").order("group_name", { ascending: true }).limit(80);
+      const unnamed = rows(listed.data).filter((row) => text(row.last_message_preview) !== "leave" && (!text(row.group_name) || text(row.group_name) === text(row.group_id))).slice(0, 10);
+      for (const row of unnamed) {
+        if (tableError) break;
+        const summary = await fetchLineGroupSummary(text(row.group_id), supthaveeToken);
+        const name = summary.groupName || text(row.group_name) || text(row.group_id);
+        if (summary.groupName) {
+          await db.from("line_known_groups").update({ group_name: summary.groupName.slice(0, 200), picture_url: summary.pictureUrl, updated_at: now }).eq("group_id", text(row.group_id));
+        }
+        await remember({
+          brand_code: brand,
+          channel_mode: "SUPTHAVEE_OA",
+          target_type: "GROUP",
+          target_id: text(row.group_id),
+          display_name: name,
+          picture_url: summary.pictureUrl,
+          is_followed: true,
+          last_event_type: "group",
+          last_active_at: text(row.last_active_at) || now,
+        }, "GROUP");
+      }
+    }
+    const channel = await db.schema("holding").from("line_channels").select("channel_access_token, is_active").eq("channel_code", wfmChannelCode(brand)).maybeSingle();
+    const channelRow = channel.data && typeof channel.data === "object" ? channel.data as Record<string, unknown> : null;
+    const brandToken = channelRow?.is_active === false ? "" : text(channelRow?.channel_access_token);
+    if (brandToken) {
+      const [oaUsers, oaGroups] = await Promise.all([
+        db.schema("fnb").from("oa_known_users").select("line_user_id, display_name, picture_url, last_event_type, last_interacted_at, linked_employee_id").eq("brand_code", brand).order("last_interacted_at", { ascending: false }).limit(25),
+        db.schema("fnb").from("oa_known_groups").select("group_id, group_name, last_seen_at").eq("brand_code", brand).order("group_name", { ascending: true }).limit(40),
+      ]);
+      for (const row of rows(oaUsers.data)) {
+        if (tableError) break;
+        const userId = text(row.line_user_id);
+        if (text(row.last_event_type).toLowerCase() === "unfollow") {
+          await db.schema("fnb").from("wfm_line_known_targets").update({ is_followed: false, last_event_type: "unfollow", updated_at: now }).eq("channel_mode", "BRAND_OA").eq("target_id", userId);
+          continue;
+        }
+        const profile = await fetchLineUserProfile(userId, brandToken);
+        const displayName = profile.displayName || text(row.display_name) || userId;
+        await remember({
+          brand_code: brand,
+          channel_mode: "BRAND_OA",
+          target_type: "USER",
+          target_id: userId,
+          display_name: displayName,
+          picture_url: profile.pictureUrl || text(row.picture_url) || null,
+          is_followed: true,
+          linked_employee_id: text(row.linked_employee_id) || linkedEmployeeId(displayName, people),
+          last_event_type: text(row.last_event_type) || "message",
+          last_active_at: text(row.last_interacted_at) || now,
+        }, "USER");
+      }
+      let repaired = 0;
+      for (const row of rows(oaGroups.data)) {
+        if (tableError) break;
+        const id = text(row.group_id);
+        let name = text(row.group_name);
+        let picture: string | null = null;
+        if (repaired < 10 && (!name || name === id)) {
+          const summary = await fetchLineGroupSummary(id, brandToken);
+          repaired += 1;
+          if (summary.groupName) {
+            name = summary.groupName;
+            picture = summary.pictureUrl;
+            await db.schema("fnb").from("oa_known_groups").update({ group_name: summary.groupName.slice(0, 200), last_seen_at: now }).eq("brand_code", brand).eq("group_id", id);
+          }
+        }
+        await remember({
+          brand_code: brand,
+          channel_mode: "BRAND_OA",
+          target_type: "GROUP",
+          target_id: id,
+          display_name: name || id,
+          picture_url: picture,
+          is_followed: true,
+          last_event_type: "group",
+          last_active_at: text(row.last_seen_at) || now,
+        }, "GROUP");
+      }
+    }
+    refresh();
+    const targets = await loadWfmLineTargets(brand);
+    if (tableError && /wfm_line_known_targets|schema cache|does not exist|relation/i.test(tableError)) {
+      return { ok: false, targets, syncedUsers, syncedGroups, error: "ยังไม่มีตาราง fnb.wfm_line_known_targets — รัน SQL สร้างตารางก่อนซิงก์ชื่อจาก LINE" };
+    }
+    if (tableError) return { ok: false, targets, syncedUsers, syncedGroups, error: tableError };
+    return { ok: true, targets, syncedUsers, syncedGroups };
+  } catch (error) {
+    if (isRedirectError(error)) throw error;
+    return { ok: false, error: error instanceof Error ? error.message : "ซิงก์รายชื่อ LINE ไม่สำเร็จ" };
   }
 }
 

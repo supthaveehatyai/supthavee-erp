@@ -178,6 +178,8 @@ export type WfmLineGroup = {
   group_id: string;
   group_name: string;
   source?: "SUPTHAVEE_OA" | "BRAND_OA";
+  target_type?: "USER" | "GROUP";
+  last_active_at?: string | null;
 };
 
 export type WfmBranchOption = {

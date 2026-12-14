@@ -282,18 +282,24 @@ export async function buildAndSendDailyShiftChangeDigest(input: { brand: FnbBran
     return { ok: true, sent: false, messageText: "", warning: "ยังไม่เปิดแจ้งเตือนผู้จัดตาราง" };
   }
   const targetId = policy.manager_alert_target_id || policy.line_notify_target_id;
+  if (!targetId) return { ok: false, sent: false, messageText: "", error: "ยังไม่ได้ตั้งค่าปลายทาง LINE ของผู้จัดตาราง" };
   const db = schemaAdmin().schema("fnb");
   const [people, branches, requests, assignments, advances] = await Promise.all([
     db.from("employees").select("id,nickname,primary_branch_code").eq("brand_code", input.brand).limit(400),
     db.from("branches").select("branch_code,branch_name_th").eq("brand_code", input.brand).neq("branch_status", "INACTIVE").limit(20),
-    db.from("wfm_shift_requests").select("request_no,branch_code,request_type,status,target_date,target_end_date,requester_employee_id,swap_with_employee_id,reason").eq("brand_code", input.brand).lte("target_date", workDate).order("target_date", { ascending: false }).limit(400),
-    db.from("wfm_roster_assignments").select("branch_code,work_date,shift_code,planned_employee_id,actual_employee_id,assignment_status").eq("work_date", workDate).limit(800),
+    db.from("wfm_shift_requests").select("id,request_no,branch_code,request_type,status,target_date,target_end_date,source_shift_code,requester_employee_id,swap_with_employee_id,reason").eq("brand_code", input.brand).lte("target_date", workDate).order("target_date", { ascending: false }).limit(400),
+    (async () => {
+      const full = await db.from("wfm_roster_assignments").select("branch_code,work_date,shift_code,planned_employee_id,actual_employee_id,assignment_status,last_change_request_id").eq("work_date", workDate).limit(800);
+      if (!full.error) return full;
+      return db.from("wfm_roster_assignments").select("branch_code,work_date,shift_code,planned_employee_id,actual_employee_id,assignment_status").eq("work_date", workDate).limit(800);
+    })(),
     db.from("wfm_advance_requests").select("primary_branch_code,employee_id,advance_type,start_date,end_date,reason,status").eq("brand_code", input.brand).lte("start_date", workDate).gte("end_date", workDate).limit(200),
   ]);
   const nick = new Map(rowsOf(people.data).map((row) => [text(row.id), text(row.nickname) || "พนักงาน"]));
   const branchName = new Map(rowsOf(branches.data).map((row) => [text(row.branch_code), text(row.branch_name_th) || text(row.branch_code)]));
   const codes = new Set(branchName.keys());
   const buckets = new Map<string, string[]>();
+  const printedRequests: { id: string; branch: string; shift: string; left: string; right: string }[] = [];
   const add = (branch: string, line: string) => {
     if (!branch || (codes.size > 0 && !codes.has(branch))) return;
     const list = buckets.get(branch) || [];
@@ -305,6 +311,7 @@ export async function buildAndSendDailyShiftChangeDigest(input: { brand: FnbBran
     const planned = nick.get(text(row.requester_employee_id)) || "แผนเดิม";
     const actual = nick.get(text(row.swap_with_employee_id)) || "";
     const move = actual ? `${planned} ➡️ ${actual}` : planned;
+    printedRequests.push({ id: text(row.id), branch: text(row.branch_code), shift: text(row.source_shift_code), left: text(row.requester_employee_id), right: text(row.swap_with_employee_id) });
     add(text(row.branch_code), `- ${move} · ${wfmRequestLabel(text(row.request_type))} · ${requestStatusLabel(text(row.status))}${text(row.reason) ? ` · ${text(row.reason)}` : ""}`);
   }
   for (const row of rowsOf(assignments.data)) {
@@ -314,6 +321,9 @@ export async function buildAndSendDailyShiftChangeDigest(input: { brand: FnbBran
     const changed = Boolean(plannedId && actualId && plannedId !== actualId);
     const vacant = status === "ON_LEAVE" || status === "ABSENT" || status === "VACANT_RESIGNED";
     if (!changed && !vacant) continue;
+    const linked = text(row.last_change_request_id);
+    const echoed = printedRequests.some((item) => item.id === linked || (item.branch === text(row.branch_code) && (!item.shift || item.shift === text(row.shift_code)) && ((item.left === plannedId && item.right === actualId) || (item.right === plannedId && item.left === actualId))));
+    if (echoed) continue;
     const planned = nick.get(plannedId) || "แผนเดิม";
     const actual = nick.get(actualId) || "";
     const mark = status === "ON_LEAVE" ? "ลาหยุด" : status === "ABSENT" ? "ขาด" : status === "VACANT_RESIGNED" ? "ว่างเพราะพ้นสภาพ" : "เข้าทำจริงต่างจากแผน";
@@ -328,7 +338,6 @@ export async function buildAndSendDailyShiftChangeDigest(input: { brand: FnbBran
     await stampDigestDate(input.brand, workDate);
     return { ok: true, sent: false, messageText: "" };
   }
-  if (!targetId) return { ok: false, sent: false, messageText: "", error: "ยังไม่ได้ตั้งค่าปลายทาง LINE ของผู้จัดตาราง" };
   const blocks = [...buckets.entries()].filter(([, lines]) => lines.length > 0).map(([branch, lines]) => `สาขา ${branchName.get(branch) || branch}\n${lines.join("\n")}`);
   const messageText = [`📋 สรุปคนลา/สลับกะ ${thaiDay(workDate)}`, blocks.length > 0 ? blocks.join("\n") : "วันนี้ไม่มีการลา สลับกะ หรือเช็กอินนอกตาราง", `เปิดตาราง ${scheduleLink(input.brand)}`].join("\n");
   const sent = await pushFnbWfmText(input.brand, targetId, messageText, policy.manager_alert_channel_mode || "SUPTHAVEE_OA");

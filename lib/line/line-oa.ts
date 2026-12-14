@@ -72,6 +72,19 @@ export async function fetchLineGroupSummary(
   };
 }
 
+export async function fetchLineUserProfile(userId: string, token: string): Promise<{ displayName: string | null; pictureUrl: string | null }> {
+  const response = await fetch(`https://api.line.me/v2/bot/profile/${encodeURIComponent(userId)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  if (!response.ok) return { displayName: null, pictureUrl: null };
+  const body = (await response.json()) as { displayName?: string; pictureUrl?: string };
+  return {
+    displayName: body.displayName?.trim() || null,
+    pictureUrl: body.pictureUrl?.trim() || null,
+  };
+}
+
 export async function replyLineMessages(
   token: string,
   replyToken: string,
