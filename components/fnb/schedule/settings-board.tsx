@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { assignEmployeePastelAction, sendWfmPolicyTestLineAction, updateWfmBrandPolicyAction, updateWfmEmployeeSettingAction, upsertWfmShiftTemplateAction } from "@/app/actions/fnb/schedule-actions";
-import { wfmEmploymentLabel, type WfmDayAvailability, type WfmScheduleWorkspace, type WfmShiftTemplate, type WfmWeeklyAvailability } from "@/types/fnb-wfm";
+import { assignEmployeePastelAction, sendManagerDailyDigestTestAction, sendWfmPolicyTestLineAction, updateWfmBrandPolicyAction, updateWfmEmployeeSettingAction, upsertWfmShiftTemplateAction } from "@/app/actions/fnb/schedule-actions";
+import { wfmEmploymentLabel, type WfmDayAvailability, type WfmLineGroup, type WfmScheduleWorkspace, type WfmShiftTemplate, type WfmWeeklyAvailability } from "@/types/fnb-wfm";
 
 const WEEK_KEYS: { key: keyof WfmWeeklyAvailability; label: string }[] = [
   { key: "1", label: "จ" },
@@ -28,10 +28,15 @@ const MODE_CLASS: Record<WfmDayAvailability, string> = {
 
 const field = "mt-1 w-full rounded-lg border px-3 py-2 text-sm";
 
+function lineGroupLabel(item: WfmLineGroup): string {
+  return `${item.source === "BRAND_OA" ? "[OA ร้านน้ำ]" : "[OA ทรัพย์ทวี]"} ${item.group_name}`;
+}
+
 export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [branch, setBranch] = useState(payload.branchCode);
+  const [managerMode, setManagerMode] = useState(payload.policy?.manager_alert_channel_mode || "SUPTHAVEE_OA");
   const templates = payload.templates.filter((item) => item.branch_code === branch);
   return (
     <div className="space-y-4">
@@ -50,13 +55,15 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
               promoAlertDaysBefore: Number(body.get("promo_alert_days_before") || 3),
               lineNotifyTargetId: groupId || null,
               lineNotifyTargetLabel: group?.group_name || null,
+              lineNotifyChannelMode: String(body.get("line_channel_mode") || "") || null,
               preMonthAlertDays: Number(body.get("pre_month_alert_days") || 7),
               maxConcurrentOff: Number(body.get("max_concurrent_off_per_branch") || 2),
               defaultShiftCoverPayMode: String(body.get("default_shift_cover_pay_mode") || "DEDUCT_PRO_RATA"),
             });
             if (!saved.ok) toast.error(saved.error);
             else {
-              toast.success("บันทึกนโยบายกะแล้ว");
+              if (saved.warning) toast.message(saved.warning);
+              else toast.success("บันทึกนโยบายกะแล้ว");
               router.refresh();
             }
           });
@@ -73,10 +80,17 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
               <option value="WAIVE_DEDUCTION">🛡️ ผู้บริหารอนุโลมพิเศษ (ไม่หักเงิน)</option>
             </select>
           </label>
+          <label className="text-sm">OA ที่ใช้ส่งกลุ่มคำขอ
+            <select name="line_channel_mode" className={field} defaultValue={payload.policy?.line_notify_channel_mode || ""}>
+              <option value="">ค่าเดิมของระบบ</option>
+              <option value="SUPTHAVEE_OA">🏢 LINE OA ทรัพย์ทวี (@hzr1801v)</option>
+              <option value="BRAND_OA">🥤 LINE OA ประจำแบรนด์</option>
+            </select>
+          </label>
           <label className="text-sm">กลุ่ม LINE
             <select name="line_group" className={field} defaultValue={payload.policy?.line_notify_target_id ?? ""}>
               <option value="">ยังไม่ผูก</option>
-              {payload.lineGroups.map((item) => <option key={item.group_id} value={item.group_id}>{item.group_name}</option>)}
+              {payload.lineGroups.map((item) => <option key={`${item.source || "OA"}-${item.group_id}`} value={item.group_id}>{lineGroupLabel(item)}</option>)}
             </select>
           </label>
           <div className="flex gap-2 md:col-span-2">
@@ -86,6 +100,70 @@ export function SettingsBoard({ payload }: { payload: WfmScheduleWorkspace }) {
               if (!saved.ok) toast.error(saved.error);
               else toast.success("ส่งข้อความทดสอบเข้ากลุ่มแล้ว");
             })}>ทดสอบ LINE</button>
+          </div>
+        </form>
+      </section>
+      <section className="rounded-2xl border bg-white p-4">
+        <h3 className="font-semibold">🔔 แจ้งเตือน LINE OA กันลืมสำหรับผู้จัดตาราง (คนลาหยุด / สลับกะ / เช็กอินนอกตารางในวันนั้นๆ)</h3>
+        <form className="mt-3 grid gap-3 md:grid-cols-2" onSubmit={(event) => {
+          event.preventDefault();
+          const body = new FormData(event.currentTarget);
+          const manual = String(body.get("manager_target_manual") || "").trim();
+          const groupId = String(body.get("manager_group") || "");
+          const group = payload.lineGroups.find((item) => item.group_id === (manual || groupId));
+          start(async () => {
+            const saved = await updateWfmBrandPolicyAction({
+              brand: payload.brand,
+              weeklyRestDays: payload.policy?.weekly_rest_days ?? 1,
+              minRestHoursWarning: payload.policy?.min_rest_hours_warning ?? 9,
+              promoAlertDaysBefore: payload.policy?.promo_alert_days_before ?? 3,
+              lineNotifyTargetId: payload.policy?.line_notify_target_id ?? null,
+              lineNotifyTargetLabel: payload.policy?.line_notify_target_label ?? null,
+              lineNotifyChannelMode: payload.policy?.line_notify_channel_mode || null,
+              preMonthAlertDays: payload.policy?.pre_month_alert_days ?? 7,
+              maxConcurrentOff: payload.policy?.max_concurrent_off_per_branch ?? 2,
+              defaultShiftCoverPayMode: payload.policy?.default_shift_cover_pay_mode || "DEDUCT_PRO_RATA",
+              managerAlertEnabled: body.get("manager_alert_enabled") === "on",
+              managerAlertChannelMode: String(body.get("manager_channel") || "SUPTHAVEE_OA"),
+              managerAlertTargetId: manual || groupId || null,
+              managerAlertTargetLabel: group?.group_name || manual || null,
+            });
+            if (!saved.ok) toast.error(saved.error);
+            else {
+              if (saved.warning) toast.message(saved.warning);
+              else toast.success("บันทึกแจ้งเตือนผู้จัดตารางแล้ว");
+              router.refresh();
+            }
+          });
+        }}>
+          <label className="flex items-center gap-2 text-sm md:col-span-2"><input type="checkbox" name="manager_alert_enabled" value="on" defaultChecked={payload.policy?.manager_alert_enabled === true} /> เปิดแจ้งเตือนผู้จัดตาราง</label>
+          <label className="text-sm">ช่องทาง LINE OA ผู้ส่ง
+            <select name="manager_channel" className={field} value={managerMode} onChange={(event) => setManagerMode(event.target.value)}>
+              <option value="SUPTHAVEE_OA">🏢 LINE OA ทรัพย์ทวี (@hzr1801v — ส่วนตัวผู้จัดการ พนักงานร้านน้ำไม่เห็นหลังบ้าน)</option>
+              <option value="BRAND_OA">🥤 LINE OA ประจำแบรนด์ (Lucky Cup / ชาทรตะโหมด)</option>
+            </select>
+          </label>
+          <label className="text-sm">กลุ่ม LINE ปลายทาง
+            <select name="manager_group" className={field} defaultValue={payload.policy?.manager_alert_target_id ?? ""}>
+              <option value="">ยังไม่เลือก</option>
+              {payload.lineGroups.filter((item) => (item.source || "SUPTHAVEE_OA") === managerMode).map((item) => <option key={`${item.source}-${item.group_id}`} value={item.group_id}>{lineGroupLabel(item)}</option>)}
+            </select>
+          </label>
+          <label className="text-sm md:col-span-2">Group ID (C...) หรือ User ID (U...) ส่งเดี่ยว 1:1
+            <input name="manager_target_manual" className={field} placeholder="เว้นว่างถ้าเลือกจากรายการด้านบน" defaultValue={payload.lineGroups.some((item) => item.group_id === payload.policy?.manager_alert_target_id) ? "" : (payload.policy?.manager_alert_target_id || "")} />
+          </label>
+          <div className="flex flex-wrap gap-2 md:col-span-2">
+            <button disabled={busy || !payload.canManage} className="rounded-xl bg-[var(--fnb-brand)] px-4 py-2 text-sm font-semibold text-white" type="submit">บันทึกแจ้งเตือน</button>
+            <button type="button" className="rounded-xl border px-4 py-2 text-sm" onClick={() => start(async () => {
+              const saved = await sendManagerDailyDigestTestAction({ brand: payload.brand, mode: "PING" });
+              if (!saved.ok) toast.error(saved.error);
+              else toast.success(saved.warning || "ส่งข้อความทดสอบแล้ว");
+            })}>[ 🧪 ทดสอบส่งข้อความ ]</button>
+            <button type="button" className="rounded-xl border px-4 py-2 text-sm" onClick={() => start(async () => {
+              const saved = await sendManagerDailyDigestTestAction({ brand: payload.brand, mode: "TODAY_SUMMARY" });
+              if (!saved.ok) toast.error(saved.error);
+              else toast.success(saved.warning || "ส่งสรุปวันนี้เข้า LINE แล้ว");
+            })}>[ 📋 ส่งสรุปคนลา/สลับกะของวันนี้เข้า LINE ทันที ]</button>
           </div>
         </form>
       </section>

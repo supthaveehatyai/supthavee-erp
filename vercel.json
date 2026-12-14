@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/fnb-daily-shift-digest",
+      "schedule": "0 23 * * *"
+    }
+  ]
+}

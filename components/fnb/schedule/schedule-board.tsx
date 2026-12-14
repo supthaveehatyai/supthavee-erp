@@ -9,6 +9,7 @@ import { wfmEmploymentLabel, type WfmAdvanceRequest, type WfmAttendanceCheckin, 
 
 const WEEK_TINT = ["bg-amber-100", "bg-sky-100", "bg-rose-100", "bg-emerald-100", "bg-violet-100"];
 const THAI_DOW = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัส", "ศุกร์", "เสาร์"];
+const SHORT_DOW = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
 
 function slotLimit(template: WfmShiftTemplate, date: string, extraDates: Set<string>, payload: WfmScheduleWorkspace): number {
   const extra = extraDates.has(date) || payload.campaigns.some((item) => item.is_active && item.requires_extra_staff && item.start_date <= date && item.end_date >= date && (item.branch_codes.length === 0 || item.branch_codes.includes(payload.branchCode)));
@@ -43,11 +44,6 @@ function optionRank(person: WfmRosterEmployee, date: string, template: WfmShiftT
   return 0;
 }
 
-function mateLabel(mate: WfmRosterAssignment): string {
-  const afternoon = mate.shift_code.toUpperCase().includes("AFTER") || mate.shift_code.toUpperCase().includes("NOON") || Number(mate.start_time.slice(0, 2)) >= 11;
-  return afternoon ? "กะบ่าย" : "กะเช้า";
-}
-
 function checkInClock(iso: string | null): string {
   if (!iso) return "";
   const parsed = new Date(iso);
@@ -73,13 +69,11 @@ function slotTrace(current: WfmRosterAssignment, payload: WfmScheduleWorkspace):
   const changed = Boolean(current.planned_employee_id && current.actual_employee_id && current.actual_employee_id !== current.planned_employee_id);
   const request = payload.requests.find((row) => approved(row.status) && (row.source_assignment_id === current.id || row.swap_target_assignment_id === current.id));
   const time = checkInClock(current.actual_check_in_at);
-  if (request && (request.request_type === "SHIFT_SWAP" || request.request_type === "DAY_OFF_SWAP")) {
-    if (request.swap_target_assignment_id === current.id) return `⇄ สลับจากกะเช้า (แลกกับ ${personName(payload, request.swap_with_employee_id) || planned})`;
-    return [`⇄ สลับกับ ${planned}`, time ? `✓ เช็กอิน ${time}` : ""].filter(Boolean).join(" · ");
-  }
-  if (request?.request_type === "EXTRA_SHIFT_ADD") return "➕ เสริมกะ";
-  if ((request?.request_type === "SHIFT_COVER") || changed) return [`🔄 แทน ${planned || "แผนเดิม"}`, time ? `✓ เช็กอิน ${time}` : ""].filter(Boolean).join(" · ");
-  return time ? `✓ เช็กอิน ${time}` : "";
+  const clock = time ? ` ✓${time}` : "";
+  if (request && (request.request_type === "SHIFT_SWAP" || request.request_type === "DAY_OFF_SWAP")) return `⇄${planned}${clock}`;
+  if (request?.request_type === "EXTRA_SHIFT_ADD") return "➕เสริมกะ";
+  if ((request?.request_type === "SHIFT_COVER") || changed) return `🔄แทน${planned}${clock}`;
+  return time ? `✓${time}` : "";
 }
 
 function cellCheckin(payload: WfmScheduleWorkspace, date: string, template: WfmShiftTemplate, current: WfmRosterAssignment | undefined): WfmAttendanceCheckin | undefined {
@@ -113,19 +107,17 @@ function hourText(hours: number): string {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
-function optionLabel(person: WfmScheduleWorkspace["employees"][number], date: string, template: WfmShiftTemplate, slot: number, payload: WfmScheduleWorkspace): string {
+function optionLabel(person: WfmScheduleWorkspace["employees"][number], date: string, template: WfmShiftTemplate, slot: number, payload: WfmScheduleWorkspace, isSelected: boolean): string {
+  if (isSelected) return person.nickname;
   const hit = advanceHit(payload.advanceRequests, person.id, date, template);
-  const exited = person.scheduled_last_work_date && date > person.scheduled_last_work_date;
+  const exited = Boolean(person.scheduled_last_work_date && date > person.scheduled_last_work_date);
   const clash = conflictBadge({ employeeId: person.id, workDate: date, branchCode: payload.branchCode, start: template.start_time, end: template.end_time, assignments: payload.assignments });
   const mate = sameBranchMate(person.id, date, template, slot, payload);
   const avail = availabilityWarning(person, date, template.start_time, template.shift_code);
-  const role = wfmEmploymentLabel(person.employment_type);
-  if (exited) return `${person.nickname} · ${role} [🚪 พ้นสภาพหลัง ${person.scheduled_last_work_date}]`;
-  if (hit) return `${person.nickname} · ${role} [⛔ แจ้งลาล่วงหน้า: ${hit.reason}]`;
-  if (clash) return `${person.nickname} · ${role} ${clash}`;
-  if (mate) return `⚡ ${person.nickname} · ${role} [อยู่${mateLabel(mate)}แล้ว — เลือกเพื่อควบกะ]`;
-  if (avail) return `⚠️ ${person.nickname} · ${role} [${avail}]`;
-  return `${person.nickname} · ${role}`;
+  if (mate) return `⚡ ${person.nickname} (ควบ)`;
+  if (avail) return `📌 ${person.nickname} (วันหยุด)`;
+  if (exited || hit || clash) return `⛔ ${person.nickname} (${exited ? "พ้นสภาพ" : hit ? "ลา" : "ชนกะ"})`;
+  return person.nickname;
 }
 
 function weekday(iso: string): number {
@@ -250,11 +242,23 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
           return saved;
         }, "บันทึกเวลาควบกะแล้ว");
       }} /> : null}
-      {quick ? <QuickSwapModal payload={payload} request={quick} busy={busy} onClose={() => setQuick(null)} onSubmit={(input) => run(async () => {
-        const saved = await reviewWfmShiftRequestAction(input);
-        if (saved.ok) setQuick(null);
-        return saved;
-      }, "อนุมัติสลับกะแล้ว")} /> : null}
+      {quick ? <QuickSwapModal payload={payload} request={quick} busy={busy} onClose={() => setQuick(null)} onSubmit={(input) => {
+        start(async () => {
+          const saved = await reviewWfmShiftRequestAction(input);
+          if (saved.alreadyDecided) {
+            setQuick(null);
+            toast.message(saved.warning || "มีผู้จัดการอนุมัติรายการนี้ไปก่อนแล้ว");
+            router.refresh();
+            return;
+          }
+          if (!saved.ok) toast.error(saved.error ?? "บันทึกไม่สำเร็จ");
+          else {
+            setQuick(null);
+            toast.success("อนุมัติสลับกะแล้ว");
+            router.refresh();
+          }
+        });
+      }} /> : null}
       <div className="flex flex-wrap gap-2">
         {rostered.map((person) => (
           <button key={person.id} type="button" className={`rounded-full border px-3 py-1 text-sm font-bold ${spotlight === person.id ? "ring-2 ring-slate-900" : ""}`} style={{ background: person.pastel_bg_hex, color: person.pastel_text_hex, borderColor: person.pastel_border_hex }} onClick={() => setSpotlight((current) => current === person.id ? null : person.id)}>
@@ -277,10 +281,10 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
         return (
           <section key={week.monday} className="overflow-x-auto rounded-2xl border bg-white">
             <div className={`px-3 py-2 text-sm font-bold ${WEEK_TINT[(week.index - 1) % WEEK_TINT.length]}`}>สัปดาห์ที่ {week.index}</div>
-            <table className="min-w-[980px] w-full border-collapse text-left text-xs">
+            <table className="w-full min-w-[540px] table-fixed border-collapse text-left text-[11px] sm:text-xs">
               <thead>
                 <tr>
-                  <th className="w-32 px-2 py-2">กะ</th>
+                  <th className="w-[64px] px-1.5 py-1.5 sm:w-[76px] lg:w-28">กะ</th>
                   {week.days.map((date) => {
                     const holiday = holidayMap.get(date);
                     const promos = payload.campaigns.filter((item) => item.is_active && item.start_date <= date && item.end_date >= date && (item.branch_codes.length === 0 || item.branch_codes.includes(payload.branchCode)));
@@ -291,10 +295,11 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
                     const offs = payload.advanceRequests.filter((item) => activeAdvance(item) && item.primary_branch_code === payload.branchCode && date >= item.start_date && date <= item.end_date);
                     const crowded = offs.length > (payload.policy?.max_concurrent_off_per_branch ?? 2);
                     return (
-                      <th key={date} className={`group relative min-w-36 px-1 py-2 align-top font-medium ${weekend ? "bg-rose-50/80" : ""} ${outside ? "opacity-50" : ""}`}>
+                      <th key={date} className={`group relative px-0.5 py-1.5 align-top font-medium sm:px-1 ${weekend ? "bg-rose-50/80" : ""} ${outside ? "opacity-50" : ""}`}>
                         <div className="space-y-1">
                           {promos.map((item) => <div key={item.id} className="truncate rounded px-1 py-0.5 text-[10px] font-semibold text-slate-900" style={{ background: item.banner_color || "#FDE68A" }}>{item.campaign_title}</div>)}
-                          <div>{THAI_DOW[dow]} {dayText}/{monthText}</div>
+                          <div className="lg:hidden">{SHORT_DOW[dow]}. {Number(dayText)}/{Number(monthText)}</div>
+                          <div className="hidden lg:block">{THAI_DOW[dow]} {Number(dayText)}/{Number(monthText)}</div>
                           {(() => {
                             const offNames = home.filter((person) => person.weekly_availability[String(dow) as "0" | "1" | "2" | "3" | "4" | "5" | "6"] === "OFF").map((person) => person.nickname);
                             return offNames.length > 0 ? <div className="truncate text-[10px] font-semibold text-rose-800" title={offNames.join(" ")}>📌 หยุดประจำ: {offNames.join(" ")}</div> : null;
@@ -317,7 +322,7 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
                   const dashed = previous && previous.template.shift_code === template.shift_code;
                   return (
                     <tr key={`${template.shift_code}-${slot}`} className={zoneBreak ? "border-t-[3px] border-slate-400" : dashed ? "border-t border-dashed border-slate-200" : "border-t border-slate-100"}>
-                      <th className={`px-2 py-2 text-left ${ZONE_CLASS[zone]}`}>{zone === "morning" ? "☀️" : zone === "special" ? "⚡" : "🌤️"} {slotTitle(template, slot)}<div className="font-normal opacity-70">{template.start_time.slice(0, 5)}-{template.end_time.slice(0, 5)}</div></th>
+                      <th className={`w-[64px] px-1.5 py-1.5 text-left sm:w-[76px] lg:w-28 ${ZONE_CLASS[zone]}`}><span className="lg:hidden">{slotTitle(template, slot).replace(/^กะ/, "")}</span><span className="hidden lg:inline">{zone === "morning" ? "☀️" : zone === "special" ? "⚡" : "🌤️"} {slotTitle(template, slot)}</span><div className="text-[10px] font-normal opacity-70">{template.start_time.slice(0, 5)}-{template.end_time.slice(0, 5)}</div></th>
                       {week.days.map((date) => {
                         const open = slot <= slotLimit(template, date, extraDates, payload) || Boolean(findSlot(payload.assignments, payload.branchCode, date, template.shift_code, slot));
                         if (!open) return <td key={date} className="px-1 py-1 text-slate-300">—</td>;
@@ -332,7 +337,7 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
                           <td key={date} className={`px-1 py-1 ${resignedGap ? "bg-orange-50" : cover ? "bg-red-50" : ""} ${dim ? "opacity-20" : ""}`}>
                             <select
                               disabled={!payload.canManage || busy}
-                              className={`roster-pill w-full rounded border px-1 py-1 ${resignedGap ? "border-2 border-orange-600" : cover ? "border-red-500" : ""}`}
+                              className={`roster-pill w-full truncate rounded border px-0.5 py-1 text-[11px] leading-tight sm:text-xs ${resignedGap ? "border-2 border-orange-600" : cover ? "border-red-500" : ""}`}
                               style={painted ? { background: painted.pastel_bg_hex, color: painted.pastel_text_hex, borderColor: painted.pastel_border_hex } : undefined}
                               value={selected}
                               onChange={(event) => {
@@ -355,18 +360,15 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
                             >
                               <option value="">{resignedGap ? `[🚨 ว่าง - แทน ${former?.nickname || "พนักงานเดิม"}]` : cover ? "[ว่าง - รอจัดคนแทนลา]" : "ว่าง"}</option>
                               <optgroup label="พนักงานประจำสาขานี้">
-                                {[...home].sort((left, right) => optionRank(left, date, template, slot, payload) - optionRank(right, date, template, slot, payload) || left.nickname.localeCompare(right.nickname, "th")).map((person) => <option key={person.id} value={person.id} disabled={optionLocked(person, date, template, payload)}>{optionLabel(person, date, template, slot, payload)}</option>)}
+                                {[...home].sort((left, right) => optionRank(left, date, template, slot, payload) - optionRank(right, date, template, slot, payload) || left.nickname.localeCompare(right.nickname, "th")).map((person) => <option key={person.id} value={person.id} disabled={optionLocked(person, date, template, payload)}>{optionLabel(person, date, template, slot, payload, person.id === selected)}</option>)}
                               </optgroup>
                               <optgroup label="ยืมตัวข้ามสาขา (แบรนด์เดียวกัน)">
-                                {[...borrowed].sort((left, right) => optionRank(left, date, template, slot, payload) - optionRank(right, date, template, slot, payload) || left.nickname.localeCompare(right.nickname, "th")).map((person) => <option key={person.id} value={person.id} disabled={optionLocked(person, date, template, payload)}>{optionLabel(person, date, template, slot, payload)}</option>)}
+                                {[...borrowed].sort((left, right) => optionRank(left, date, template, slot, payload) - optionRank(right, date, template, slot, payload) || left.nickname.localeCompare(right.nickname, "th")).map((person) => <option key={person.id} value={person.id} disabled={optionLocked(person, date, template, payload)}>{optionLabel(person, date, template, slot, payload, person.id === selected)}</option>)}
                               </optgroup>
                             </select>
                             {painted && payload.canManage && !sameBranchMate(painted.id, date, template, slot, payload) && availabilityWarning(painted, date, template.start_time, template.shift_code) ? <p className="mt-1 text-[10px] font-semibold text-rose-800">📌 ลงวันหยุดประจำ</p> : null}
                             {painted && payload.canManage && sameBranchMate(painted.id, date, template, slot, payload) ? (
-                              <div className="mt-1 flex flex-wrap items-center gap-1">
-                                <span className="text-[10px] font-semibold text-amber-900">⚡ ควบกะ {(current?.start_time || template.start_time).slice(0, 5)}–{(current?.end_time || template.end_time).slice(0, 5)} (+{hourText(shiftNetMinutes(current?.start_time || template.start_time, current?.end_time || template.end_time, current?.break_minutes ?? template.break_minutes) / 60)} ชม.)</span>
-                                <button type="button" className="text-[10px] font-semibold text-slate-700 underline" onClick={() => setDoubleDraft({ employeeId: painted.id, workDate: date, shiftCode: template.shift_code, slotNo: slot, startTime: (current?.start_time || template.start_time).slice(0, 5), endTime: (current?.end_time || template.end_time).slice(0, 5), breakMinutes: current?.break_minutes ?? 0 })}>⏱️ แก้เวลา</button>
-                              </div>
+                              <div className="mt-0.5 flex items-center justify-between gap-0.5 text-[10px] font-semibold text-amber-900"><span className="truncate">⚡ควบ +{hourText(shiftNetMinutes(current?.start_time || template.start_time, current?.end_time || template.end_time, current?.break_minutes ?? template.break_minutes) / 60)}ชม.</span><button type="button" className="shrink-0 underline" onClick={() => setDoubleDraft({ employeeId: painted.id, workDate: date, shiftCode: template.shift_code, slotNo: slot, startTime: (current?.start_time || template.start_time).slice(0, 5), endTime: (current?.end_time || template.end_time).slice(0, 5), breakMinutes: current?.break_minutes ?? 0 })}>⏱️</button></div>
                             ) : null}
                             {cover && payload.canManage ? <button type="button" className="mt-1 text-[10px] font-semibold text-orange-800" onClick={() => setAdvisor(true)}>✨ แนะนำ</button> : null}
                             {(() => {
@@ -377,10 +379,10 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
                               const was = personName(payload, live?.replaced_employee_id || current?.planned_employee_id);
                               const clock = checkInClock(live?.checked_in_at || null);
                               if (live && waiting(live.approval_status)) {
-                                const label = `⏳ ${came || "พนักงาน"} เข้าแทน ${was || "เจ้าของกะ"} · เช็กอิน ${clock || "--:--"} (กดเพื่ออนุมัติ)`;
-                                return payload.canApprove && request ? <button type="button" className="mt-1 w-full rounded bg-amber-200 px-1 py-1 text-left text-[10px] font-semibold text-amber-950" onClick={() => setQuick(request)}>{label}</button> : <p className="mt-1 text-[10px] font-semibold text-amber-900">{label}</p>;
+                                const label = `⏳ ${came} แทน ${was} (${clock})`;
+                                return payload.canApprove && request ? <button type="button" className="mt-1 w-full truncate rounded bg-amber-200 px-1 py-1 text-left text-[10px] font-semibold text-amber-950" onClick={() => setQuick(request)}>{label}</button> : <p className="mt-1 truncate text-[10px] font-semibold text-amber-900">{label}</p>;
                               }
-                              return trace ? <><p className="mt-1 text-[10px] font-semibold">{painted?.nickname || came} · ประจำ</p><p className="text-[10px] font-semibold text-emerald-800">{trace}</p></> : null;
+                              return trace ? <p className="truncate text-[10px] font-semibold text-emerald-800">{trace}</p> : null;
                             })()}
                           </td>
                         );
@@ -534,7 +536,8 @@ function QuickSwapModal(props: {
     .sort((left, right) => left.start_time.localeCompare(right.start_time))[0] ?? null;
   const [doubleShift, setDoubleShift] = useState(props.request.request_type === "SHIFT_COVER" && Boolean(sameDay));
   const [, month, day] = props.request.target_date.split("-");
-  const note = sameDay ? "สลับที่นั่งในวันเดียวกัน" : "อนุมัติจากช่องตารางกะ";
+  const sameDayShift = sameDay && Number(sameDay.start_time.slice(0, 2)) >= 11 ? "กะบ่าย" : "กะเช้า";
+  const note = doubleShift ? "ยืนยันอยู่ควบ 2 กะแทนเพื่อนลา/ป่วย" : sameDay ? "สลับที่นั่งในวันเดียวกัน" : "อนุมัติจากช่องตารางกะ";
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" onClick={props.onClose}>
       <form className="w-full max-w-md space-y-3 rounded-2xl bg-white p-4" onClick={(event) => event.stopPropagation()} onSubmit={(event) => {
@@ -550,7 +553,7 @@ function QuickSwapModal(props: {
         });
       }}>
         <h3 className="font-semibold">อนุมัติจากช่องตาราง</h3>
-        {sameDay && partner ? <p className="rounded-md bg-sky-100 px-2 py-1 text-sm text-sky-950">💡 ตรวจพบว่า {partner.nickname} มีกะบ่าย ({sameDay.start_time.slice(0, 5)}–{sameDay.end_time.slice(0, 5)}) ในวันเดียวกัน ({day}/{month}) — ระบบตั้งค่าสลับที่นั่ง ({partner.nickname} ขึ้นกะเช้า ⇄ {owner?.nickname || "เจ้าของกะ"} ลงกะบ่าย) ให้พร้อมกดอนุมัติทันที</p> : <p className="text-sm">{owner?.nickname || "เจ้าของกะ"} · {props.request.target_date}</p>}
+        {sameDay && partner && doubleShift ? <p className="rounded-md bg-sky-100 px-2 py-1 text-sm text-sky-950">⚡ ยืนยันให้ {partner.nickname} อยู่ควบ 2 กะทั้งวัน (เช้า + บ่าย) แทนเพื่อนที่ลา/ป่วย — กดอนุมัติแล้วจะบันทึกเป็นแทนกะแบบควบ ไม่สลับที่นั่ง</p> : sameDay && partner ? <p className="rounded-md bg-sky-100 px-2 py-1 text-sm text-sky-950">💡 ตรวจพบว่า {partner.nickname} มี{sameDayShift} ({sameDay.start_time.slice(0, 5)}–{sameDay.end_time.slice(0, 5)}) ในวันเดียวกัน ({day}/{month}) — ระบบตั้งค่าสลับที่นั่งให้พร้อมกดอนุมัติทันที</p> : <p className="text-sm">{owner?.nickname || "เจ้าของกะ"} · {props.request.target_date}</p>}
         {sameDay && partner ? <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={doubleShift} onChange={(event) => setDoubleShift(event.target.checked)} />⚡ กรณีพิเศษ: ยืนยันให้ {partner.nickname} อยู่ควบ 2 กะทั้งวัน (เช้า + บ่าย) แทนเพื่อนที่ลาหยุด</label> : null}
         <div className="flex gap-2">
           <button className="rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50" disabled={props.busy} type="submit">อนุมัติ</button>

@@ -6,6 +6,7 @@ import { loadEodWasteBreakdown } from "@/lib/fnb/eod-waste-server";
 import { signFnbOperationsPhoto, signFnbOperationsPhotos } from "@/lib/fnb/sign-operations-photo";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
+import { notifyManagerRealtimeShiftChange } from "@/lib/line/fnb-wfm-line";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult, FnbCrewMember, FnbLiveSnapshot, FnbShiftRoster, FnbStageConfirmation } from "@/types/fnb";
@@ -478,9 +479,36 @@ export async function checkInShiftCrewAction(input: {
       return result({ ok: false, needsDeviationConfirm: true, provisionalDeviation: false, linkedRequestId: linked });
     }
     if (body.ok === false) return result({ ok: false, needsDeviationConfirm: needs, provisionalDeviation: false, linkedRequestId: linked }, text(body.error) || "ลงชื่อเข้ากะไม่สำเร็จ");
+    if (provisional) void notifyOffRosterCheckin(input, gate.displayActorName);
     return result({ ok: true, needsDeviationConfirm: false, provisionalDeviation: provisional, linkedRequestId: linked });
   } catch (error) {
     return caught(blank, error, "ลงชื่อเข้ากะไม่สำเร็จ");
+  }
+}
+
+async function notifyOffRosterCheckin(input: { branchCode: string; shiftSlot: string; replacedEmployeeId?: string; deviationReason?: string }, actorName: string) {
+  try {
+    const db = schemaAdmin().schema("fnb");
+    const [branch, replaced] = await Promise.all([
+      db.from("branches").select("brand_code").eq("branch_code", input.branchCode).maybeSingle(),
+      input.replacedEmployeeId ? db.from("employees").select("nickname").eq("id", input.replacedEmployeeId).maybeSingle() : Promise.resolve({ data: null }),
+    ]);
+    const brandCode = text((branch.data as { brand_code?: string } | null)?.brand_code);
+    const brand = brandCode === "CHATORN" ? "CHATORN" : "LUCKY_CUP";
+    const clock = new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
+    const replacedName = text((replaced.data as { nickname?: string } | null)?.nickname);
+    await notifyManagerRealtimeShiftChange({
+      brand,
+      heading: "เช็กอินนอกตาราง",
+      branchCode: input.branchCode,
+      lines: [
+        `${actorName} เช็กอิน ${input.shiftSlot === "SHIFT_2" ? "กะบ่าย" : "กะเช้า"} เวลา ${clock}`,
+        replacedName ? `เข้าแทน ${replacedName}` : "",
+        input.deviationReason ? `เหตุผล ${input.deviationReason}` : "",
+      ],
+    });
+  } catch {
+    return;
   }
 }
 

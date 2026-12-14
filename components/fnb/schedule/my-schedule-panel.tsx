@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { acknowledgeCheckinPartnerAction, getMyScheduleAndSwapWorkspaceAction, submitWfmAdvanceRequestAction, submitWfmShiftRequestAction } from "@/app/actions/fnb/schedule-actions";
@@ -48,6 +49,7 @@ export function MySchedulePanel({ brand }: { brand: string }) {
   }
   return (
     <div className="space-y-4">
+      {data.employee?.can_manage_schedule ? <Link href={`/fnb/schedule?brand=${brand}`} className="inline-flex rounded-xl bg-slate-900 px-3 py-2 text-sm font-semibold text-white">[ 📊 เปิดตารางกะทั้งร้าน (มุมมองแนวนอน 7 วัน) ]</Link> : null}
       <section className="space-y-3 rounded-2xl border bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-bold">📅 ตารางงาน</h2>

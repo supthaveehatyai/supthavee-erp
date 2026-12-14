@@ -59,6 +59,12 @@ export type WfmBrandPolicy = {
   default_shift_cover_pay_mode: string;
   line_notify_target_id: string | null;
   line_notify_target_label: string | null;
+  line_notify_channel_mode?: string;
+  manager_alert_enabled?: boolean;
+  manager_alert_channel_mode?: string;
+  manager_alert_target_id?: string | null;
+  manager_alert_target_label?: string | null;
+  last_daily_digest_date?: string | null;
 };
 
 export type WfmShiftTemplate = {
@@ -171,6 +177,7 @@ export type WfmShiftRequest = {
 export type WfmLineGroup = {
   group_id: string;
   group_name: string;
+  source?: "SUPTHAVEE_OA" | "BRAND_OA";
 };
 
 export type WfmBranchOption = {
