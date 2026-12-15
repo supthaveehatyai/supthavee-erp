@@ -75,7 +75,7 @@ export async function listBranchZonesAction(branchCode?: string): Promise<FnbAct
     if (listed.error) return fail([], listed.error, "อ่านจุดจัดเก็บไม่สำเร็จ");
     const stored = await schemaAdmin().schema("fnb").from("branch_storage_zones").select("branch_code,zone_name_th,mapped_location_code,allow_open_pack_weight,prefer_carton_input,is_active").eq("is_active", true).limit(80);
     const zoneRows = asRows(stored.data);
-    const core = new Set(["FRONT_DISPLAY", "BACKROOM", "WAREHOUSE"]);
+    const core = new Set(["FRONT_DISPLAY", "SUB_STOCK", "BACKROOM", "WAREHOUSE"]);
     const rows = asRows(listed.data).map(zoneOf).filter((row) => (!branchCode || row.branchCode === branchCode) && core.has(row.zoneType)).map((place) => {
       const zone = zoneRows.find((row) => text(row.branch_code) === place.branchCode && text(row.mapped_location_code) === place.locationCode);
       return {
@@ -104,6 +104,19 @@ export async function saveStorageZoneAction(input: {
   try {
     const ctx = await requireFnbModuleAccess("sop_shift_settings");
     if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะ Super Admin แก้ไขจุดจัดเก็บได้");
+    const zoneSort: Record<string, number> = { FRONT_DISPLAY: 10, SUB_STOCK: 15, BACKROOM: 20, WAREHOUSE: 30 };
+    const openPack = input.zoneType === "FRONT_DISPLAY" || input.zoneType === "SUB_STOCK";
+    let previousLocationCode = "";
+    let previousZoneType = "";
+    let resolvedSortOrder = zoneSort[input.zoneType] ?? 40;
+    if (input.id) {
+      const previous = await schemaAdmin().schema("fnb").from("storage_locations").select("location_code,sort_order,zone_type").eq("id", input.id).limit(1);
+      const previousRow = asRows(previous.data)[0];
+      previousLocationCode = text(previousRow?.location_code);
+      previousZoneType = text(previousRow?.zone_type);
+      const previousSort = num(previousRow?.sort_order);
+      resolvedSortOrder = previousZoneType && previousZoneType !== input.zoneType ? (zoneSort[input.zoneType] ?? (previousSort || 40)) : (previousSort || zoneSort[input.zoneType] || 40);
+    }
     const payload = {
       branch_code: input.branchCode,
       location_code: input.locationCode.trim().toUpperCase(),
@@ -113,6 +126,8 @@ export async function saveStorageZoneAction(input: {
       count_weekdays: input.countWeekdays,
       is_default_gr_target: input.isDefaultGrTarget,
       is_active: true,
+      sort_order: resolvedSortOrder,
+      allow_open_pack_weight: openPack,
       short_label: (input.shortLabel || "").trim() || null,
     };
     const write = async (body: Record<string, unknown>) => input.id
@@ -125,21 +140,25 @@ export async function saveStorageZoneAction(input: {
       saved = await write(rest);
     }
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกจุดจัดเก็บไม่สำเร็จ");
-    const zoneCode = payload.location_code;
-    const currentZone = await schemaAdmin().schema("fnb").from("branch_storage_zones").select("id").eq("branch_code", input.branchCode).eq("zone_code", zoneCode).limit(1);
+    const zoneRows = asRows((await schemaAdmin().schema("fnb").from("branch_storage_zones").select("id,zone_code,mapped_location_code").eq("branch_code", input.branchCode).limit(40)).data);
+    const classicZoneCode = input.zoneType === "FRONT_DISPLAY" ? "ZONE_1_BAR_DISPLAY" : input.zoneType === "BACKROOM" ? "ZONE_2_BACKROOM" : input.zoneType === "WAREHOUSE" ? "ZONE_3_FLOOR2_WAREHOUSE" : "";
+    const matched = zoneRows.find((row) => text(row.mapped_location_code) === payload.location_code)
+      || zoneRows.find((row) => previousLocationCode && text(row.mapped_location_code) === previousLocationCode)
+      || zoneRows.find((row) => text(row.zone_code) === payload.location_code)
+      || zoneRows.find((row) => classicZoneCode && text(row.zone_code) === classicZoneCode && !text(row.mapped_location_code));
     const zoneBody = {
       branch_code: input.branchCode,
-      zone_code: zoneCode,
       zone_name_th: payload.location_name_th,
-      allow_open_pack_weight: /หน้าบาร์|ตู้โชว์|FRONT/i.test(`${input.zoneType} ${input.locationNameTh}`),
-      prefer_carton_input: true,
+      mapped_location_code: payload.location_code,
+      allow_open_pack_weight: openPack,
+      prefer_carton_input: input.zoneType === "BACKROOM" || input.zoneType === "WAREHOUSE",
+      sort_order: resolvedSortOrder,
       is_active: true,
       updated_at: new Date().toISOString(),
     };
-    const zoneId = text(asRows(currentZone.data)[0]?.id);
-    const zoneSaved = zoneId
-      ? await schemaAdmin().schema("fnb").from("branch_storage_zones").update(zoneBody).eq("id", zoneId)
-      : await schemaAdmin().schema("fnb").from("branch_storage_zones").insert(zoneBody);
+    const zoneSaved = matched
+      ? await schemaAdmin().schema("fnb").from("branch_storage_zones").update(zoneBody).eq("id", text(matched.id))
+      : await schemaAdmin().schema("fnb").from("branch_storage_zones").insert({ ...zoneBody, zone_code: payload.location_code });
     if (zoneSaved.error) return fail({ ok: false }, zoneSaved.error, "บันทึกโซนนับสต็อกไม่สำเร็จ");
     return result({ ok: true });
   } catch (error) {

@@ -45,7 +45,7 @@ function discreteCountSummary(rows: { qty: number; label: string; multiplier: nu
 }
 
 export async function listZoneCountDeskAction(branchCode: string, countDate: string): Promise<FnbActionResult<{
-  zones: { code: string; name: string; allowOpen: boolean; mapped: string }[];
+  zones: { code: string; name: string; allowOpen: boolean; preferCarton: boolean; mapped: string }[];
   items: { id: string; code: string; name: string; category: string; image: string; countUom: string; recipeUom: string; recipePer: number; baseUomLabel: string; tracksExpiry: boolean; locked: boolean; walk: number; catchWeight: boolean; packsPerCarton: number; cartonUomLabel: string }[];
   conversions: { id: string; itemId: string; label: string; shortName: string; multiplier: number; zones: string[]; pending: boolean }[];
   saved: { itemId: string; zone: string; summary: string; total: number; at: string; rows: { qty: number; label: string; multiplier: number; isBaseUnit: boolean }[]; openWeight: number; lots: { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]; auditStatus: string; auditedBy: string; auditedAt: string }[];
@@ -60,7 +60,7 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
     const branch = await db.from("branches").select("brand_code").eq("branch_code", branchCode).maybeSingle();
     const brand = text((branch.data as { brand_code?: string } | null)?.brand_code);
     const [zones, items, conversions, saved, lotRows, moves, places] = await Promise.all([
-      db.from("branch_storage_zones").select("zone_code,zone_name_th,allow_open_pack_weight,mapped_location_code,sort_order,is_active").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
+      db.from("branch_storage_zones").select("zone_code,zone_name_th,allow_open_pack_weight,prefer_carton_input,mapped_location_code,sort_order,is_active").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
       db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,base_uom_label,requires_expiry_tracking,recipe_per_count_uom,recipe_per_purchase_uom,default_purchase_uom,has_carton_uom,packs_per_carton,carton_uom_label,is_uom_locked,is_active,brand_scope,display_walk_order,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,display_sub_group").eq("brand_scope", brand).eq("is_active", true).order("display_walk_order", { ascending: true }).limit(800),
       db.from("item_uom_conversions").select("id,item_id,uom_label,unit_short_name,multiplier_to_count_uom,default_zone_codes,is_active,approval_status").eq("is_active", true).limit(2000),
       db.from("zone_stock_counts").select("id,item_id,zone_code,location_code,count_stage,uom_breakdown_json,open_pack_weight_g,total_full_packs_qty,breakdown_summary_text,counted_at,counted_by_name,audit_status,audited_by_name,audited_at").eq("branch_code", branchCode).eq("count_date", countDate).limit(800),
@@ -78,7 +78,36 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
       ? await db.from("internal_zone_transfers").select("id,item_id,from_location_code,to_location_code,qty_in_count_uom,staff_name,created_at,notes").eq("branch_code", branchCode).eq("work_date", countDate).order("created_at", { ascending: false }).limit(200)
       : moves;
     const itemIds = new Set(itemRows.map((row) => text(row.id)));
-    const zoneRows = asRows(zones.data).map((row) => ({ code: text(row.zone_code), name: text(row.zone_name_th), allowOpen: row.allow_open_pack_weight === true, mapped: text(row.mapped_location_code) }));
+    const placeRows = asRows(places.data);
+    const placeCodes = new Set(placeRows.map((row) => text(row.location_code)));
+    const classicType: Record<string, string> = { ZONE_1_BAR_DISPLAY: "FRONT_DISPLAY", ZONE_2_BACKROOM: "BACKROOM", ZONE_3_FLOOR2_WAREHOUSE: "WAREHOUSE" };
+    const placeByType = new Map<string, string>();
+    for (const place of placeRows) {
+      const type = text(place.zone_type);
+      if (type && !placeByType.has(type)) placeByType.set(type, text(place.location_code));
+    }
+    const rankedZones = asRows(zones.data).map((row, index) => {
+      const code = text(row.zone_code);
+      const stored = text(row.mapped_location_code);
+      const classic = classicType[code];
+      const mapped = stored || (placeCodes.has(code) ? code : (classic ? placeByType.get(classic) || "" : ""));
+      return {
+        code,
+        name: text(row.zone_name_th),
+        allowOpen: row.allow_open_pack_weight === true,
+        preferCarton: row.prefer_carton_input === true,
+        mapped,
+        primary: Boolean(classic) || (Boolean(stored) && code !== mapped),
+        index,
+      };
+    });
+    const pickedZones = new Map<string, (typeof rankedZones)[number]>();
+    for (const row of rankedZones) {
+      const key = row.mapped || `unmapped:${row.code}`;
+      const current = pickedZones.get(key);
+      if (!current || (row.primary && !current.primary)) pickedZones.set(key, row);
+    }
+    const zoneRows = [...pickedZones.values()].sort((left, right) => left.index - right.index).map((row) => ({ code: row.code, name: row.name, allowOpen: row.allowOpen, preferCarton: row.preferCarton, mapped: row.mapped }));
     const countIds = new Set(asRows(saved.data).map((row) => text(row.id)));
     const lotsByCount = new Map<string, { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]>();
     for (const lot of asRows(lotRows.data)) {
@@ -169,7 +198,7 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
       }),
       existingLots: await (async () => {
         const stockLots = await db.from("inventory_expiry_lots").select("item_id,location_code,entry_mode,mfg_date,expiry_date,lot_qty_in_count_uom").eq("branch_code", branchCode).gt("lot_qty_in_count_uom", 0).limit(800);
-        const zoneByLocation = new Map(asRows(zones.data).map((row) => [text(row.mapped_location_code), text(row.zone_code)]));
+        const zoneByLocation = new Map(zoneRows.filter((row) => row.mapped).map((row) => [row.mapped, row.code]));
         return asRows(stockLots.error ? [] : stockLots.data).flatMap((row) => {
           const zoneCode = zoneByLocation.get(text(row.location_code));
           if (!zoneCode || num(row.lot_qty_in_count_uom) <= 0) return [];
@@ -222,7 +251,14 @@ export async function saveZoneItemCountAction(input: {
     const missing = tracksExpiry ? Math.max(0, total - (Number(input.lotPacks) || 0)) : 0;
     const incomplete = tracksExpiry && total > 0 && (Number(input.lotPacks) || 0) < total;
     const zone = await db.from("branch_storage_zones").select("mapped_location_code,zone_code").eq("branch_code", input.branchCode).eq("zone_code", input.zoneCode).limit(1);
-    const location = text(asRows(zone.data)[0]?.mapped_location_code);
+    let location = text(asRows(zone.data)[0]?.mapped_location_code);
+    if (!location) {
+      const place = await db.from("storage_locations").select("location_code").eq("branch_code", input.branchCode).eq("location_code", input.zoneCode).limit(1);
+      location = text(asRows(place.data)[0]?.location_code);
+      if (location) {
+        await db.from("branch_storage_zones").update({ mapped_location_code: location, updated_at: new Date().toISOString() }).eq("branch_code", input.branchCode).eq("zone_code", input.zoneCode);
+      }
+    }
     if (!location) return result(blank, "ไม่พบรหัสคลังของโซนนี้");
     const found = await db.from("zone_stock_counts").select("id,location_code,zone_code,count_stage").eq("branch_code", input.branchCode).eq("count_date", input.countDate).eq("item_id", input.itemId).limit(12);
     const stage = input.stage || "CLOSING";

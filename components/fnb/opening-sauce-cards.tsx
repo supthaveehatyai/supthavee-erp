@@ -63,13 +63,14 @@ export function OpeningSauceCards(props: {
   shortageCodes?: string[];
 }) {
   const sauces = props.sauces.filter((sauce) => sauce.code !== "LEM" && !sauce.nameTh.includes("เลมอน"));
-  const [zones, setZones] = useState<{ back: string; warehouse: string }>({ back: "", warehouse: "" });
+  const [zones, setZones] = useState<{ back: string; warehouse: string; subStock: string }>({ back: "", warehouse: "", subStock: "" });
   useEffect(() => {
     void listBranchZonesAction(props.branch).then((loaded) => {
       const rows = loaded.data ?? [];
       setZones({
         back: rows.find((row) => row.zoneType === "BACKROOM")?.locationCode || "",
         warehouse: rows.find((row) => row.zoneType === "WAREHOUSE")?.locationCode || "",
+        subStock: rows.find((row) => row.zoneType === "SUB_STOCK")?.locationCode || "",
       });
     });
   }, [props.branch]);
@@ -78,7 +79,7 @@ export function OpeningSauceCards(props: {
       <p className="text-[11px] leading-snug text-slate-500">💡 เช็กป้ายวันหมดอายุขวดเปิดหน้าบาร์: กด &quot;พร้อมใช้&quot; สำหรับขวดเดิม (ไม่ตัดสต็อกซ้ำ) · หากแกะขวดใหม่ ระบบจะย้ายสต็อกจากคลังที่เลือกมาตั้งไว้ที่โซนหน้าบาร์เพื่อรอตัดตามสูตรขาย POS</p>
       <div className="grid gap-2 md:grid-cols-2">
         {sauces.map((sauce) => (
-          <SauceLotCard key={sauce.code} sauce={sauce} backroomCode={zones.back} warehouseCode={zones.warehouse} {...props} />
+          <SauceLotCard key={sauce.code} sauce={sauce} backroomCode={zones.back} warehouseCode={zones.warehouse} subStockCode={zones.subStock} {...props} />
         ))}
       </div>
     </div>
@@ -91,7 +92,7 @@ function addDays(iso: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: string; actorSource: "desktop" | "liff"; brand: string; backroomCode: string; warehouseCode: string; onDone: () => void; shortageCodes?: string[] }) {
+function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: string; actorSource: "desktop" | "liff"; brand: string; backroomCode: string; warehouseCode: string; subStockCode?: string; onDone: () => void; shortageCodes?: string[] }) {
   const sauce = props.sauce;
   const lot = sauce.activeLot;
   const [mode, setMode] = useState<"VIEW" | "SEED" | "NEW" | "DUMP">(lot ? "VIEW" : "SEED");
@@ -164,6 +165,7 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
           {lot && previousMode === "EXPIRED_DUMPED" ? <input className="h-10 w-full rounded-md border px-2" inputMode="decimal" placeholder={`กรัม/มล. ที่เททิ้ง (${sauce.countUom})`} value={waste} onChange={(event) => setWaste(event.target.value)} /> : null}
           <div className="flex flex-wrap gap-1">
             <button type="button" className={`rounded-full border px-2 py-1 ${fromCode === props.backroomCode ? "bg-slate-900 text-white" : ""}`} onClick={() => setSourceCode(props.backroomCode)}>📦 คลังหลังร้าน</button>
+            {props.subStockCode ? <button type="button" className={`rounded-full border px-2 py-1 ${fromCode === props.subStockCode ? "bg-slate-900 text-white" : ""}`} onClick={() => setSourceCode(props.subStockCode || "")}>🧊 ใต้เคาน์เตอร์</button> : null}
             <button type="button" className={`rounded-full border px-2 py-1 ${fromCode === props.warehouseCode ? "bg-slate-900 text-white" : ""}`} disabled={!props.warehouseCode} onClick={() => setSourceCode(props.warehouseCode)}>🏢 ชั้น 2 / โกดัง</button>
           </div>
           <p className="text-sm">วันหมดอายุป้าย {formatFnbDateYYMMDD(autoExpiry)}</p>

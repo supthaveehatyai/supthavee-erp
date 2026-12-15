@@ -702,9 +702,12 @@ function resolveZoneLabel(zone: { locationCode?: string; zoneCode: string }, loc
   const codes = [zone.locationCode || "", zone.zoneCode].filter(Boolean);
   const named = storage.find((item) => codes.includes(item.locationCode));
   if (named?.shortLabel) return named.shortLabel;
-  if (named?.locationNameTh) return named.locationNameTh;
   const place = locations.find((item) => codes.includes(item.location_code));
   if (place?.short_label) return place.short_label;
+  const rawText = `${zone.locationCode || ""} ${zone.zoneCode} ${named?.locationNameTh || ""} ${place?.location_name_th || ""}`;
+  const rawUpper = rawText.toUpperCase();
+  if (rawText.includes("ใต้เคาน์เตอร์") || rawText.includes("เคาน์เตอร์") || rawUpper.includes("SUB_STOCK") || rawUpper.includes("-MID")) return "ใต้เคาน์เตอร์";
+  if (named?.locationNameTh) return named.locationNameTh;
   if (place?.location_name_th) return place.location_name_th;
   const raw = zone.locationCode || zone.zoneCode;
   const short = locationShortLabel(raw, "", "");

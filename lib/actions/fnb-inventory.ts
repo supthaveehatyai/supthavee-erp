@@ -394,7 +394,10 @@ export async function getFnbItemStockCardAction(input: {
     });
     const packRow = asRows((await schemaAdmin().schema("fnb").from("items").select("has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty,base_uom_label,reorder_point_count_qty,shelf_life_text,requires_expiry_tracking").eq("id", input.item_id).limit(1)).data)[0];
     const db = schemaAdmin().schema("fnb");
-    const showDisplay = !input.location_code || input.location_code === "ALL" || input.location_code.includes("FRONT");
+    const placeLookup = await db.from("storage_locations").select("location_code,zone_type").eq("branch_code", input.branch_code).limit(20);
+    const selectedCode = input.location_code || "";
+    const selectedType = text(asRows(placeLookup.data).find((row) => text(row.location_code) === selectedCode)?.zone_type);
+    const showDisplay = !selectedCode || selectedCode === "ALL" || selectedType === "FRONT_DISPLAY";
     const [lotRows, chillerRows, barRows, sauceRows] = await Promise.all([
       db.from("inventory_expiry_lots").select("location_code,entry_mode,mfg_date,expiry_date,lot_qty_in_count_uom,count_uom,recorded_by_name,last_counted_date").eq("branch_code", input.branch_code).eq("item_id", input.item_id).gt("lot_qty_in_count_uom", 0).order("expiry_date", { ascending: true }).limit(40),
       db.from("display_chiller_lots").select("remaining_qty,display_expiry_date,placed_by_name,lot_status").eq("branch_code", input.branch_code).eq("item_id", input.item_id).limit(40),
@@ -431,7 +434,7 @@ export async function getFnbItemStockCardAction(input: {
     const [grLines, grHeaders, places] = await Promise.all([
       lineIds.length > 0 ? db.from("goods_receipt_lines").select("id,gr_id,target_location_code").in("id", lineIds).limit(80) : Promise.resolve({ data: [], error: null }),
       receiptIds.length > 0 ? db.from("goods_receipts").select("id,target_location_code").in("id", receiptIds).limit(80) : Promise.resolve({ data: [], error: null }),
-      db.from("storage_locations").select("location_code,zone_type").eq("branch_code", input.branch_code).limit(20),
+      Promise.resolve(placeLookup),
     ]);
     const linePlace = new Map(asRows(grLines.data).map((row) => [text(row.id), text(row.target_location_code)]));
     const lineReceipt = new Map(asRows(grLines.data).map((row) => [text(row.id), text(row.gr_id)]));
@@ -464,7 +467,7 @@ export async function getFnbItemStockCardAction(input: {
       .filter((row) => text(row.batch_kind) === "OPEN_ITEM" && text(row.batch_status) === "ACTIVE" && row.is_voided_duplicate !== true)
       .sort((left, right) => text(right.opened_at).localeCompare(text(left.opened_at)))[0];
     const openedSource = sauce || wip;
-    const openedBarLot = openedSource ? {
+    const openedBarLot = showDisplay && openedSource ? {
       opened_date: (text(openedSource.opened_date) || text(openedSource.opened_at)).slice(0, 10),
       expiry_date: (text(openedSource.bar_expires_date) || text(openedSource.expires_at)).slice(0, 10),
       opened_by: text(openedSource.opened_by_name),
@@ -681,7 +684,9 @@ export async function submitManagerZoneAuditAction(input: { zoneCountId: string;
 }
 
 function slotLabel(slot: string, locationCode: string): string {
-  const blob = `${slot} ${locationCode}`.toUpperCase();
+  const raw = `${slot} ${locationCode}`;
+  const blob = raw.toUpperCase();
+  if (raw.includes("ใต้เคาน์เตอร์") || raw.includes("เคาน์เตอร์") || blob.includes("SUB_STOCK") || blob.includes("-MID")) return "ใต้เคาน์เตอร์";
   if (blob.includes("FRONT") || blob.includes("BAR") || blob.includes("ZONE_1")) return "ตู้หน้า";
   if (blob.includes("WAREHOUSE") || blob.includes("FLOOR") || blob.includes("ZONE_3")) return "ชั้น 2";
   if (blob.includes("BACK") || blob.includes("ZONE_2")) return "ด้านหลัง";

@@ -16,9 +16,10 @@ const DAYS = [
   { day: 0, label: "อา" },
 ];
 const ZONE_OPTIONS = [
-  ["FRONT_DISPLAY", "หน้าร้าน"],
+  ["FRONT_DISPLAY", "หน้าร้าน (ตู้โชว์)"],
+  ["SUB_STOCK", "คลังย่อย / ใต้เคาน์เตอร์"],
   ["BACKROOM", "คลังหลังร้าน"],
-  ["WAREHOUSE", "โกดัง"],
+  ["WAREHOUSE", "ชั้น 2 / โกดัง"],
 ] as const;
 const SCHEDULES = [
   ["DAILY_OPEN_CLOSE", "นับเปิดและปิดร้าน"],
@@ -166,7 +167,7 @@ function ZoneRow({ zone, branch, onDone }: { zone: FnbStorageZone | null; branch
       <td className="py-1 pr-2"><input className={`${input} w-32`} value={code} onChange={(event) => setCode(event.target.value)} placeholder="รหัสจุด" /></td>
       <td className="pr-2"><input className={`${input} w-full`} value={name} onChange={(event) => setName(event.target.value)} placeholder="ชื่อจุดจัดเก็บ" /></td>
       <td className="pr-2"><input className={`${input} w-24`} value={shortLabel} onChange={(event) => setShortLabel(event.target.value)} placeholder="ตู้หน้า" /></td>
-      <td><select className={`${input} w-36`} value={zoneType} onChange={(event) => setZoneType(event.target.value)}>{ZONE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></td>
+      <td><select className={`${input} w-52`} value={zoneType} onChange={(event) => setZoneType(event.target.value)}>{ZONE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></td>
       <td><select className={`${input} w-44`} value={schedule} onChange={(event) => setSchedule(event.target.value)}>{SCHEDULES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></td>
       <td>
         {weekly ? <div className="flex gap-1">{DAYS.map((day) => <button key={day.day} type="button" className={`rounded-full px-1.5 py-0.5 text-xs ${days.includes(day.day) ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setDays((current) => current.includes(day.day) ? current.filter((value) => value !== day.day) : [...current, day.day])}>{day.label}</button>)}</div> : <span className="text-slate-400">—</span>}

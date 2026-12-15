@@ -4,15 +4,9 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { listBranchZonesAction, replenishZoneAction } from "@/lib/actions/fnb-store-day";
 import { listZoneCountDeskAction } from "@/lib/actions/fnb-zone-uom";
+import { locationShortLabel } from "@/lib/utils/fnb-location-label";
 
-type Direction = "WH_TO_BACK" | "WH_TO_FRONT" | "BACK_TO_FRONT" | "BACK_TO_WH";
-
-const DIRECTIONS: { id: Direction; label: string; note: string }[] = [
-  { id: "WH_TO_BACK", label: "🏢 ชั้น 2/โกดัง ➡️ 📦 คลังหลังร้าน", note: "ย้ายชั้น 2 ไปหลังร้าน" },
-  { id: "WH_TO_FRONT", label: "🏢 ชั้น 2/โกดัง ➡️ 🏪 หน้าบาร์/ตู้โชว์", note: "ย้ายชั้น 2 ไปหน้าบาร์" },
-  { id: "BACK_TO_FRONT", label: "📦 คลังหลังร้าน ➡️ 🏪 หน้าบาร์/ตู้โชว์", note: "ย้ายหลังร้านไปหน้าบาร์" },
-  { id: "BACK_TO_WH", label: "📦 คลังหลังร้าน ➡️ 🏢 ชั้น 2/โกดัง", note: "ย้ายหลังร้านไปชั้น 2" },
-];
+type StorePlace = { code: string; name: string };
 
 export function WarehouseToBackroomButton(props: {
   branch: string;
@@ -26,7 +20,9 @@ export function WarehouseToBackroomButton(props: {
   const [itemId, setItemId] = useState(props.items[0]?.id || "");
   const [qty, setQty] = useState("");
   const [unit, setUnit] = useState("");
-  const [direction, setDirection] = useState<Direction>("WH_TO_BACK");
+  const [places, setPlaces] = useState<StorePlace[]>([]);
+  const [fromCode, setFromCode] = useState("");
+  const [toCode, setToCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [packs, setPacks] = useState<{ itemId: string; label: string; multiplier: number }[]>([]);
   const filtered = props.items.filter((row) => `${row.code} ${row.name}`.toLowerCase().includes(query.trim().toLowerCase()));
@@ -42,6 +38,14 @@ export function WarehouseToBackroomButton(props: {
     const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
     void listZoneCountDeskAction(props.branch, day).then((loaded) => {
       setPacks(loaded.data.conversions.map((row) => ({ itemId: row.itemId, label: row.label, multiplier: row.multiplier || 1 })));
+    });
+    void listBranchZonesAction(props.branch).then((loaded) => {
+      const rows = (loaded.data ?? []).map((row) => ({ code: row.locationCode, name: locationShortLabel(row.locationCode, row.locationNameTh, row.shortLabel) }));
+      const warehouse = loaded.data?.find((row) => row.zoneType === "WAREHOUSE")?.locationCode || rows[0]?.code || "";
+      const backroom = loaded.data?.find((row) => row.zoneType === "BACKROOM")?.locationCode || rows.find((row) => row.code !== warehouse)?.code || "";
+      setPlaces(rows);
+      setFromCode(warehouse);
+      setToCode(backroom && backroom !== warehouse ? backroom : rows.find((row) => row.code !== warehouse)?.code || "");
     });
   }, [open, props.branch]);
   useEffect(() => { setUnit(baseUom); }, [item?.id, baseUom]);
@@ -63,44 +67,43 @@ export function WarehouseToBackroomButton(props: {
             const typedQty = Number(qty) || 0;
             const baseQty = typedQty * factor;
             if (baseQty <= 0) { toast.error("กรอกจำนวนที่ย้าย"); return; }
-            const route = DIRECTIONS.find((row) => row.id === direction) || DIRECTIONS[0];
+            const from = places.find((row) => row.code === fromCode);
+            const to = places.find((row) => row.code === toCode);
+            if (!from || !to || from.code === to.code) { toast.error("เลือกคลังต้นทางและคลังปลายทางคนละจุด"); return; }
+            const note = `ย้าย ${from.name} ไป ${to.name}`;
             setBusy(true);
-            void listBranchZonesAction(props.branch).then(async (loaded) => {
-              const warehouse = loaded.data.find((row) => row.zoneType === "WAREHOUSE");
-              const backroom = loaded.data.find((row) => row.zoneType === "BACKROOM");
-              const front = loaded.data.find((row) => row.zoneType === "FRONT_DISPLAY");
-              const from = direction === "WH_TO_BACK" || direction === "WH_TO_FRONT" ? warehouse : backroom;
-              const to = direction === "WH_TO_BACK" ? backroom : direction === "BACK_TO_WH" ? warehouse : front;
-              if (!from || !to) {
-                setBusy(false);
-                toast.error(loaded.error || "ไม่พบคลังต้นทางหรือคลังปลายทาง");
-                return;
-              }
-              const saved = await replenishZoneAction({
-                branchCode: props.branch,
-                workDate: new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date()),
-                fromLocationCode: from.locationCode,
-                toLocationCode: to.locationCode,
-                itemId: item.id,
-                qty: baseQty,
-                actorSource: props.actorSource,
-                brandLock: props.brand,
-                notes: route.note,
-                eveningForTomorrow: false,
-              });
+            void replenishZoneAction({
+              branchCode: props.branch,
+              workDate: new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date()),
+              fromLocationCode: from.code,
+              toLocationCode: to.code,
+              itemId: item.id,
+              qty: baseQty,
+              actorSource: props.actorSource,
+              brandLock: props.brand,
+              notes: note,
+              eveningForTomorrow: false,
+            }).then((saved) => {
               setBusy(false);
               if (saved.error || !saved.data.ok) toast.error(saved.error || "ย้ายของไม่สำเร็จ");
               else {
-                toast.success(`${route.note}แล้ว ${typedQty} ${chosen?.label || baseUom} = ${baseQty} ${baseUom}`);
-                props.onMoved?.(item.id, { qty: baseQty, fromLocationCode: from.locationCode, toLocationCode: to.locationCode });
+                toast.success(`${note}แล้ว ${typedQty} ${chosen?.label || baseUom} = ${baseQty} ${baseUom}`);
+                props.onMoved?.(item.id, { qty: baseQty, fromLocationCode: from.code, toLocationCode: to.code });
                 setOpen(false);
                 setQty("");
               }
             });
           }}>
             <p className="font-semibold">ย้ายของระหว่างคลังในร้าน</p>
-            <div className="flex flex-col gap-2 text-sm">
-              {DIRECTIONS.map((row) => <button key={row.id} type="button" className={`rounded-lg px-3 py-2 text-left ${direction === row.id ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => setDirection(row.id)}>{row.label}</button>)}
+            <div className="space-y-2 text-sm">
+              <p className="text-xs font-semibold text-slate-500">จากคลังต้นทาง</p>
+              <div className="flex flex-wrap gap-2">
+                {places.map((row) => <button key={`from-${row.code}`} type="button" className={`rounded-full px-3 py-1 ${fromCode === row.code ? "bg-slate-900 text-white" : "bg-slate-100"} disabled:opacity-40`} disabled={row.code === toCode} onClick={() => setFromCode(row.code)}>{row.name}</button>)}
+              </div>
+              <p className="text-xs font-semibold text-slate-500">ไปคลังปลายทาง</p>
+              <div className="flex flex-wrap gap-2">
+                {places.map((row) => <button key={`to-${row.code}`} type="button" className={`rounded-full px-3 py-1 ${toCode === row.code ? "bg-slate-900 text-white" : "bg-slate-100"} disabled:opacity-40`} disabled={row.code === fromCode} onClick={() => setToCode(row.code)}>{row.name}</button>)}
+              </div>
             </div>
             <input className="h-10 w-full rounded-md border px-2" placeholder="🔍 พิมพ์ค้นหารหัส เช่น CJ หรือชื่อสินค้า" value={query} onChange={(event) => setQuery(event.target.value)} />
             <select className="h-10 w-full rounded-md border px-2" value={item?.id || ""} onChange={(event) => setItemId(event.target.value)}>{(filtered.length ? filtered : props.items).map((row) => <option key={row.id} value={row.id}>{row.code} {row.name}</option>)}</select>

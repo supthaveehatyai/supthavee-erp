@@ -117,8 +117,8 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
     if (raw) {
       try { return (JSON.parse(raw) as Line[]).map((row) => adoptLine(row, units, item.countUom)); } catch { /* fresh row */ }
     }
-    const front = zone === "ZONE_1_BAR_DISPLAY" || currentZone?.allowOpen === true;
-    if (front) return [{ qty: "", label: item.countUom, shortLabel: item.countUom, multiplier: 1, isBaseUnit: false }];
+    const preferSubUnit = zone === "ZONE_1_BAR_DISPLAY" || currentZone?.preferCarton === false || currentZone?.allowOpen === true;
+    if (preferSubUnit) return [{ qty: "", label: item.countUom, shortLabel: item.countUom, multiplier: 1, isBaseUnit: false }];
     const conversions = desk.conversions.filter((row) => row.itemId === item.id);
     const pack = conversions.find((row) => row.zones.includes(zone)) || conversions[0];
     const match = pack ? units.find((unit) => unit.label === pack.label) || units.find((unit) => !unit.isBaseUnit && Math.abs(unit.multiplier - pack.multiplier) < 0.001) : undefined;
@@ -234,7 +234,8 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
       <div className="flex flex-wrap gap-2">
         {desk.zones.map((row, index) => {
           const done = desk.saved.filter((item) => item.zone === row.code).length;
-          const label = /^\d+\.\s/.test(row.name) ? row.name : `${index + 1}. ${row.name}`;
+          const cleanName = row.name.replace(/^\d+\.\s*/, "");
+          const label = `${index + 1}. ${cleanName}`;
           return <button key={row.code} type="button" className={`rounded-full px-3 py-1 text-sm ${zone === row.code ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setZone(row.code)}>{label} · บันทึกแล้ว {done}/{desk.items.length}</button>;
         })}
       </div>
