@@ -13,7 +13,7 @@ function text(value: unknown): string {
   return String(value ?? "").trim();
 }
 
-function withExternalBrowser(url: string): string {
+export function withExternalBrowser(url: string): string {
   const trimmed = text(url);
   if (!trimmed) return trimmed;
   try {
@@ -268,7 +268,7 @@ function scheduleLink(brand: FnbBrandCode): string {
   const host = text(process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL);
   const origin = host ? (host.startsWith("http") ? host : `https://${host}`) : "";
   const path = `/fnb/schedule?brand=${brand}`;
-  return origin ? `${origin.replace(/\/$/, "")}${path}` : path;
+  return origin ? withExternalBrowser(`${origin.replace(/\/$/, "")}${path}`) : withExternalBrowser(path);
 }
 
 export async function buildAndSendDailyShiftChangeDigest(input: { brand: FnbBrandCode; workDate?: string; forceSendEvenIfNoChanges?: boolean; skipDateLock?: boolean }): Promise<{ ok: boolean; sent: boolean; messageText: string; warning?: string; error?: string }> {
@@ -303,7 +303,7 @@ export async function buildAndSendDailyShiftChangeDigest(input: { brand: FnbBran
   const add = (branch: string, line: string) => {
     if (!branch || (codes.size > 0 && !codes.has(branch))) return;
     const list = buckets.get(branch) || [];
-    list.push(line);
+    if (!list.includes(line)) list.push(line);
     buckets.set(branch, list);
   };
   for (const row of rowsOf(requests.data)) {

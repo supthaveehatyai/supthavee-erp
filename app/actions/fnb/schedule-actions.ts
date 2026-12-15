@@ -15,6 +15,7 @@ import {
   notifyManagerRealtimeShiftChange,
   pushFnbRosterCard,
   pushFnbWfmText,
+  withExternalBrowser,
   readFnbLineQuota,
   sendFnbCampaignFlex,
   wfmDecisionNotice,
@@ -366,7 +367,7 @@ function approveUrl(brand: FnbBrandCode): string {
   const host = text(process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL);
   const origin = host ? (host.startsWith("http") ? host : `https://${host}`) : "";
   const path = `/fnb/schedule?brand=${brand}&tab=requests`;
-  return origin ? `${origin.replace(/\/$/, "")}${path}` : path;
+  return withExternalBrowser(origin ? `${origin.replace(/\/$/, "")}${path}` : path);
 }
 
 function refresh() {
@@ -1650,7 +1651,7 @@ export async function submitWfmAdvanceRequestAction(input: {
         `สาขา ${input.branchCode || person.primary_branch_code}`,
         `ช่วง ${input.startDate} ถึง ${endDate}`,
         `เหตุผล ${reason}`,
-        `ตรวจที่ ${approveUrl(brand).replace("tab=requests", "tab=advance")}`,
+        `ตรวจที่ ${withExternalBrowser(approveUrl(brand).replace("tab=requests", "tab=advance"))}`,
       ].join("\n"), target.channelMode);
       if (!sent.ok) warning = sent.error || "ส่ง LINE ไม่สำเร็จ";
       else if (sent.warning) warning = sent.warning;
@@ -1755,7 +1756,7 @@ export async function nudgeEmptyRosterAction(input: { brand: string; year: numbe
       return `${code} ว่าง ${counted.empty}/${counted.total} ช่อง`;
     });
     const pending = rows(advances.data).filter((row) => openAdvance(text(row.status))).length;
-    const link = input.origin.startsWith("http") ? `${input.origin.replace(/\/$/, "")}/fnb/schedule?brand=${brand}&year=${input.year}&month=${input.month}` : approveUrl(brand);
+    const link = withExternalBrowser(input.origin.startsWith("http") ? `${input.origin.replace(/\/$/, "")}/fnb/schedule?brand=${brand}&year=${input.year}&month=${input.month}` : approveUrl(brand));
     const message = [`⏰ เตรียมตารางงานเดือน ${input.month}/${input.year}`, ...gaps, `แจ้งลาล่วงหน้ารอตรวจ ${pending} รายการ`, `เปิดจัดตาราง ${link}`].join("\n");
     const target = await lineTarget(brand);
     let warning: string | undefined;
@@ -1813,7 +1814,7 @@ export async function sendWfmRosterImagesAction(input: {
     const access = await requireManager(ctx, brand);
     if (!access.ok) return access;
     if (!input.origin.startsWith("http")) return { ok: false, error: "ไม่พบที่อยู่เว็บสำหรับปุ่มในข้อความ" };
-    const buttonUrl = `${input.origin.replace(/\/$/, "")}/fnb/schedule?brand=${brand}&year=${input.year}&month=${input.month}&view=mine`;
+    const buttonUrl = withExternalBrowser(`${input.origin.replace(/\/$/, "")}/fnb/schedule?brand=${brand}&year=${input.year}&month=${input.month}&view=mine`);
     let failed = 0;
     for (const card of input.cards) {
       const path = card.storagePath.replace(/[^A-Za-z0-9/_.-]/g, "");

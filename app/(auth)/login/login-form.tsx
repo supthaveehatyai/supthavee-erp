@@ -5,7 +5,7 @@
  * Loading via useTransition (no client-side Supabase).
  */
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { Loader2, LockKeyhole, Mail } from "lucide-react";
 import { signInWithPin } from "@/lib/actions/auth.actions";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,25 @@ export function LoginForm({
     deactivated ? "บัญชีนี้ถูกระงับสิทธิ์การเข้าใช้งานแล้ว กรุณาติดต่อผู้ดูแลระบบ" : null,
   );
   const [isPending, startTransition] = useTransition();
+  const [isLineInApp, setIsLineInApp] = useState(false);
+  const [externalUrl, setExternalUrl] = useState("");
+
+  useEffect(() => {
+    const agent = navigator.userAgent;
+    const inLine = agent.includes("Line/");
+    const path = nextPath && nextPath.startsWith("/") ? nextPath : `${window.location.pathname}${window.location.search}`;
+    const target = new URL(path, window.location.origin);
+    target.searchParams.set("openExternalBrowser", "1");
+    const url = target.toString();
+    setIsLineInApp(inLine);
+    setExternalUrl(url);
+    if (!inLine || !/Android/i.test(agent)) return;
+    const stamp = "stv-line-external-breakout";
+    if (sessionStorage.getItem(stamp)) return;
+    sessionStorage.setItem(stamp, "1");
+    const urlWithoutScheme = url.replace(/^https?:\/\//, "");
+    window.location.href = `intent://${urlWithoutScheme}#Intent;scheme=https;action=android.intent.action.VIEW;end`;
+  }, [nextPath]);
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -45,6 +64,16 @@ export function LoginForm({
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">
+      {isLineInApp && externalUrl ? (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-3">
+          <a
+            href={externalUrl}
+            className="flex min-h-12 w-full items-center justify-center rounded-xl bg-amber-500 px-4 py-3 text-center text-sm font-semibold leading-snug text-amber-950"
+          >
+            🚀 เปิดใน Safari / Chrome (ใช้บัญชีที่ล็อกอินไว้แล้ว ไม่ต้องกรอกรหัสใหม่)
+          </a>
+        </div>
+      ) : null}
       <div className="space-y-2">
         <Label htmlFor="login-email">ชื่อผู้ใช้ (เช่น nuttawat.lim) หรือ อีเมล</Label>
         <div className="relative">
@@ -54,6 +83,9 @@ export function LoginForm({
             name="email"
             type="text"
             autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             required
             disabled={isPending}
             placeholder="nuttawat.lim"

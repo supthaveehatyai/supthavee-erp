@@ -288,11 +288,19 @@ export async function signInWithPin(
     }
     if (ctx?.mustChangePin || resolved.mustChangePin) redirect("/change-pin");
     const requested = safeInternalPath(nextPath);
-    const destination = ctx
-      ? requested && accessRedirect(requested, ctx) === null && homeAfterLogin(ctx) === DASHBOARD_PATH
-        ? requested
-        : homeAfterLogin(ctx)
-      : requested || DASHBOARD_PATH;
+    const requestedPathname = requested ? requested.split("?")[0] : "";
+    const canHonorRequested = Boolean(
+      requested &&
+      requestedPathname &&
+      requestedPathname !== "/" &&
+      (requestedPathname !== DASHBOARD_PATH || (ctx && homeAfterLogin(ctx) === DASHBOARD_PATH)) &&
+      (!ctx || accessRedirect(requestedPathname, ctx) === null),
+    );
+    const destination = canHonorRequested && requested
+      ? requested
+      : ctx
+        ? homeAfterLogin(ctx)
+        : DASHBOARD_PATH;
     redirect(destination);
   } catch (err) {
     if (isRedirectError(err)) throw err;

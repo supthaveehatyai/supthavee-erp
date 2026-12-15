@@ -2,7 +2,7 @@
 
 import { addFnbCalendarDays } from "@/lib/fnb/date-format";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
-import { pushFnbWfmText } from "@/lib/line/fnb-wfm-line";
+import { pushFnbWfmText, withExternalBrowser } from "@/lib/line/fnb-wfm-line";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult, FnbBrandCode } from "@/types/fnb";
@@ -631,7 +631,7 @@ export async function nudgePendingBranchTransfersLineAction(input: { brand: stri
     }
     const host = text(input.origin).startsWith("http") ? text(input.origin).replace(/\/$/, "") : text(process.env.VERCEL_PROJECT_PRODUCTION_URL || process.env.VERCEL_URL);
     const origin = host ? (host.startsWith("http") ? host.replace(/\/$/, "") : `https://${host}`) : "";
-    const link = `${origin}${brand === "CHATORN" ? "/liff/chatorn" : "/liff/luckycup"}`;
+    const link = withExternalBrowser(`${origin}${brand === "CHATORN" ? "/liff/chatorn" : "/liff/luckycup"}`);
     const messageText = groups.size === 0
       ? "ไม่มีงานโอน/ยืมค้างในคิวนี้"
       : ["📦 แจ้งงานโอน/ยืมสินค้ารอดำเนินการ", ...[...groups.entries()].map(([branch, bucket]) => `สาขา ${branch} ${bucket.verb} ${bucket.lines.length} รายการ\n${bucket.lines.join("\n")}`), `เปิดมือถือ ${link}`].join("\n");
