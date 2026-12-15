@@ -36,6 +36,19 @@ function money(value: number): string {
   });
 }
 
+function orderTotal(order: EcommerceOrderDraft): number {
+  return order.items.reduce((sum, line) => sum + Number(line.line_total || 0), 0);
+}
+
+function sampleYyMm(orders: EcommerceOrderDraft[], selectedOrders: EcommerceOrderDraft[]): string {
+  const source = selectedOrders[0]?.doc_date || orders[0]?.doc_date || "";
+  const iso = /^\d{4}-\d{2}/.test(source)
+    ? source
+    : new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+  const [year, month] = iso.split("-");
+  return `${year.slice(2)}${month}`;
+}
+
 export default function EcommerceOrderImporter({
   open,
   onOpenChange,
@@ -56,6 +69,8 @@ export default function EcommerceOrderImporter({
     [orders, selected],
   );
   const busy = disabled || isReading || isIssuing;
+  const yyMm = sampleYyMm(orders, selectedOrders);
+  const seriesPrefix = (selectedOrders[0]?.sales_channel || orders[0]?.sales_channel || channel) === "LAZADA" ? "LZ" : "SP";
 
   function allowDrop(event: DragEvent<HTMLElement>) {
     event.preventDefault();
@@ -85,7 +100,7 @@ export default function EcommerceOrderImporter({
       setOrders(result.data);
       const next: Record<string, boolean> = {};
       for (const order of result.data) {
-        next[order.ecommerce_order_no] = !order.duplicate_doc_no;
+        next[order.ecommerce_order_no] = !order.duplicate_doc_no && orderTotal(order) > 0;
       }
       setSelected(next);
       if (result.detected_channel) setChannel(result.detected_channel);
@@ -113,6 +128,10 @@ export default function EcommerceOrderImporter({
     const queue = selectedOrders.filter((order) => !order.duplicate_doc_no);
     if (queue.length === 0) {
       toast.error("เลือกออเดอร์ที่ยังไม่ได้ออกบิลอย่างน้อย 1 รายการ");
+      return;
+    }
+    if (queue.some((order) => orderTotal(order) <= 0)) {
+      toast.error("ยอดรวมเป็น 0.00 บาท — กรุณากดปุ่ม \"เติมลงฟอร์มเปิดบิล (ABB)\" เพื่อระบุราคาสินค้าก่อนออกเลขภาษี");
       return;
     }
     setIsIssuing(true);
@@ -179,8 +198,8 @@ export default function EcommerceOrderImporter({
               className="flex h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
             >
               <option value="">ให้ระบบเดาจากไฟล์</option>
-              <option value="SHOPEE">Shopee (SP2610-0001)</option>
-              <option value="LAZADA">Lazada (LZ2610-0001)</option>
+              <option value="SHOPEE">Shopee (SP{yyMm}-0001)</option>
+              <option value="LAZADA">Lazada (LZ{yyMm}-0001)</option>
             </select>
           </label>
 
@@ -244,7 +263,7 @@ export default function EcommerceOrderImporter({
                 </thead>
                 <tbody>
                   {orders.map((order) => {
-                    const total = order.items.reduce((sum, line) => sum + line.line_total, 0);
+                    const total = orderTotal(order);
                     return (
                       <tr key={`${order.sales_channel}-${order.ecommerce_order_no}`} className="border-t">
                         <td className="px-3 py-2">
@@ -266,6 +285,8 @@ export default function EcommerceOrderImporter({
                         <td className="px-3 py-2">
                           {order.duplicate_doc_no ? (
                             <span className="text-amber-700">ออกแล้ว {order.duplicate_doc_no}</span>
+                          ) : total <= 0 ? (
+                            <span className="text-orange-700">ยอด 0.00 — เติมลงฟอร์มเพื่อใส่ราคา</span>
                           ) : (
                             <span className="text-emerald-700">ยังไม่ออกบิล</span>
                           )}
@@ -285,7 +306,7 @@ export default function EcommerceOrderImporter({
           </Button>
           <Button disabled={busy || selectedOrders.length === 0} onClick={() => void issueSelected()}>
             {isIssuing ? <Loader2 className="mr-2 size-4 animate-spin" /> : null}
-            สร้างและออกบิล ABB อัตโนมัติ (รันเลข SP2610-0001 หรือ LZ2610-0001)
+            สร้างและออกบิล ABB อัตโนมัติ (รันเลข {seriesPrefix}{yyMm}-xxxx ตามเดือนเอกสาร)
           </Button>
         </DialogFooter>
       </DialogContent>

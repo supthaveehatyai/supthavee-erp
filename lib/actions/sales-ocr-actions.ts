@@ -67,7 +67,11 @@ type MappingHit = {
 };
 
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+}
+
+function byDocumentChronology(a: { doc_date: string; ecommerce_order_no: string }, b: { doc_date: string; ecommerce_order_no: string }): number {
+  return a.doc_date.localeCompare(b.doc_date) || a.ecommerce_order_no.localeCompare(b.ecommerce_order_no);
 }
 
 function escapeOr(value: string): string {
@@ -583,6 +587,7 @@ async function markDuplicates(
         duplicateByKey.get(`${order.sales_channel}:${order.ecommerce_order_no}`) ?? null,
     });
   }
+  drafts.sort(byDocumentChronology);
   return drafts;
 }
 
@@ -680,8 +685,9 @@ export async function issueImportedEcommerceOrders(
     const issued: { order_no: string; doc_no: string }[] = [];
     const skipped: string[] = [];
     const failed: { order_no: string; error: string }[] = [];
+    const sortedOrders = [...orders].sort(byDocumentChronology);
 
-    for (const order of orders) {
+    for (const order of sortedOrders) {
       const duplicateDocNo = freshByNo.get(order.ecommerce_order_no);
       if (duplicateDocNo) {
         skipped.push(`${order.ecommerce_order_no} (${duplicateDocNo})`);
@@ -689,6 +695,11 @@ export async function issueImportedEcommerceOrders(
       }
       if (order.items.length === 0) {
         failed.push({ order_no: order.ecommerce_order_no, error: "ไม่มีรายการสินค้า" });
+        continue;
+      }
+      const orderTotal = order.items.reduce((sum, item) => sum + Number(item.line_total || 0), 0);
+      if (orderTotal <= 0) {
+        failed.push({ order_no: order.ecommerce_order_no, error: "ยอดรวมเป็น 0.00 บาท — กรุณากดเติมลงฟอร์มเพื่อระบุราคาก่อนออกบิล" });
         continue;
       }
 

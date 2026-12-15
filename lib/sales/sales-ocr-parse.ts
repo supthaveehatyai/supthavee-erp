@@ -17,20 +17,23 @@ export function isServiceSalesLabel(value: string): boolean {
   return SERVICE_ITEM_PATTERN.test(value);
 }
 
-/**
- * ซ่อมปีที่ OCR อ่านเพี้ยนจากแสงสะท้อน: พ.ศ. 2569 ถูกอ่านเป็น 2565–2568
- * จึงกลายเป็น ค.ศ. 2022–2025 คงเดือนและวันเดิม แล้วปรับปีเป็น 2026
- */
+function bangkokCalendarYear(): { ad: number; be: number; yy: string } {
+  const ad = Number(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date()).slice(0, 4));
+  const be = ad + 543;
+  return { ad, be, yy: String(be).slice(-2) };
+}
+
+/** แปลง พ.ศ. 25xx เป็น ค.ศ. โดยลบ 543 คงเดือนและวันเดิม ปี ค.ศ. ที่อ่านได้คงไว้ตามเอกสาร */
 export function sanitizeOcrDocumentDate(rawIsoDate: string): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(rawIsoDate.trim());
   if (!match) return rawIsoDate.trim();
-  const year = Number(match[1]);
+  let year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  const nextYear = year >= 2022 && year <= 2025 ? 2026 : year;
-  const lastDay = new Date(Date.UTC(nextYear, month, 0)).getUTCDate();
+  if (year >= 2400) year -= 543;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const safeDay = Math.min(Math.max(day, 1), lastDay || day);
-  return `${String(nextYear).padStart(4, "0")}-${match[2]}-${String(safeDay).padStart(2, "0")}`;
+  return `${String(year).padStart(4, "0")}-${match[2]}-${String(safeDay).padStart(2, "0")}`;
 }
 
 export function normalizeIsoDate(value: string): string | null {
@@ -84,7 +87,7 @@ const THAI_MONTHS: Record<string, number> = {
 function expandYear(year: number): number {
   if (year >= 2400) return year - 543;
   if (year < 100) {
-    // 69 = พ.ศ. 2569. Excel's yy format uses 00–39 for ค.ศ. 2000–2039.
+    // yy 40–99 คือ พ.ศ. 25xx แล้วลบ 543. Excel ใช้ 00–39 เป็น ค.ศ. 2000–2039.
     if (year >= 40) return 2500 + year - 543;
     return 2000 + year;
   }
@@ -147,11 +150,13 @@ export function parseJsonObject(rawText: string): Record<string, unknown> {
 }
 
 export function handwrittenBillPrompt(): string {
+  const year = bangkokCalendarYear();
   return `
 You read a handwritten Thai store sales bill (บิลเขียนมือหน้าร้านเสื้อผ้า/สกรีน/ปัก) from a photo or PDF.
 Return ONLY JSON, no markdown.
 Convert every Buddhist year (พ.ศ.) to Gregorian YYYY-MM-DD by subtracting 543.
-A 2-digit year such as 69 means พ.ศ. 2569, then 2569-543=2026. Never treat 69 as 1969.
+A 2-digit year such as ${year.yy} means พ.ศ. ${year.be}, then ${year.be}-543=${year.ad}. Never treat a Buddhist 2-digit year as a 19xx Gregorian year.
+Keep a Gregorian year that is already ${year.ad} or ${year.ad - 1}. Do not rewrite the document year across years.
 handwritten_doc_ref is the book/number printed on the bill, for example "เล่มที่ 21 เลขที่ 5" or "573032". Copy it exactly. Use "" if absent.
 customer_keyword is the customer name or nickname such as "พี่ก๊ก" or "พี่รัตน์". Use "" if absent.
 items: every product or charge. qty and unit_price are plain numbers.
@@ -163,11 +168,13 @@ vat_type is EXCLUSIVE, INCLUSIVE, or NONE.
 }
 
 export function transferSlipPrompt(): string {
+  const year = bangkokCalendarYear();
   return `
 You read a Thai bank transfer slip (สลิปโอนเงิน) from a photo or PDF.
 Return ONLY JSON, no markdown.
-transfer_date must be Gregorian YYYY-MM-DD. If the slip shows a Buddhist year such as "02 พ.ย. 2569", subtract 543 (2569-543=2026) and return 2026-11-02.
-reference_no is the slip reference or transaction id copied exactly, for example 202611022lglURDtdhTd9jfp. Use "" if absent.
+transfer_date must be Gregorian YYYY-MM-DD. If the slip shows a Buddhist year such as "02 พ.ย. ${year.be}", subtract 543 (${year.be}-543=${year.ad}) and return ${year.ad}-11-02.
+Keep a Gregorian year that is already ${year.ad} or ${year.ad - 1}. Do not rewrite the document year across years.
+reference_no is the slip reference or transaction id copied exactly, for example ${year.ad}11022lglURDtdhTd9jfp. Use "" if absent.
 amount is the transferred money as a plain number without commas. Use 0 if absent.
 payee_name is the recipient account name exactly as printed. Use "" if absent.
 payee_account is the recipient account number exactly as printed, for example 902-0-74651-0. Use "" if absent.

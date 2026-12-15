@@ -59,12 +59,15 @@ const HEADER_ALIASES: Record<string, string[]> = {
   item: ["ชื่อสินค้า", "product name", "item name", "สินค้า"],
   qty: ["จำนวน", "qty", "quantity"],
   price: [
-    "ราคาขาย",
     "ราคาขายสุทธิ",
+    "ราคาขาย",
     "ราคาสุทธิ",
+    "ราคาต่อหน่วย",
+    "ยอดรวมราคาสินค้า",
     "paid price",
-    "unit price",
+    "selling price",
     "deal price",
+    "unit price",
     "ราคา",
   ],
   sku: ["เลขอ้างอิง sku", "seller sku", "sku", "รหัสสินค้า", "sku reference no"],
@@ -76,9 +79,20 @@ function headerKey(value: string): string {
 
 function pickColumn(headers: string[], aliases: string[]): number {
   const normalized = headers.map(headerKey);
-  for (const alias of aliases) {
-    const key = headerKey(alias);
-    const index = normalized.findIndex((header) => header === key || header.includes(key));
+  const keys = aliases.map(headerKey).filter(Boolean);
+  for (const key of keys) {
+    const index = normalized.findIndex((header) => header === key);
+    if (index >= 0) return index;
+  }
+  const priceSearch = keys.some((key) => key.includes("ราคา") || key.includes("price"));
+  const qtySearch = keys.some((key) => key === "qty" || key === "quantity" || key === "จำนวน");
+  for (const key of keys) {
+    const index = normalized.findIndex((header) => {
+      if (!header.includes(key)) return false;
+      if (priceSearch && /ส่วนลด|discount|fee|ค่าธรรมเนียม/.test(header)) return false;
+      if (qtySearch && /คืน|return|cancel|เงิน/.test(header)) return false;
+      return true;
+    });
     if (index >= 0) return index;
   }
   return -1;
