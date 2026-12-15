@@ -127,6 +127,33 @@ export function formatShortDateTH(input: string | Date | null | undefined): stri
   return formatFnbDateTH(input);
 }
 
+export function formatFnbDateTimeTH(input: string | Date | null | undefined): string {
+  if (input == null) return "—";
+  if (typeof input === "string") {
+    const raw = input.trim();
+    if (!raw || raw === "-" || raw === "—" || raw === "–") return "—";
+    if (/^\d{4}[/-]\d{1,2}[/-]\d{1,2}$/.test(raw)) return formatFnbDateTH(raw);
+  }
+  if (input instanceof Date && Number.isNaN(input.getTime())) return "—";
+  const day = formatFnbDateTH(input);
+  const clock = formatTimeHHMM(input);
+  if (day === "—" || clock === "—") return "—";
+  return `${day} · ${clock} น.`;
+}
+
+export function formatFnbAgeBadgeTH(input: string | Date | null | undefined, nowMs = Date.now()): { label: string; tone: "fresh" | "warn" | "stale" } | null {
+  if (input == null || input === "") return null;
+  if (typeof input === "string" && (!input.trim() || input.trim() === "-" || input.trim() === "—" || input.trim() === "–")) return null;
+  const date = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(date.getTime())) return null;
+  const diffMin = Math.max(0, Math.floor((nowMs - date.getTime()) / 60000));
+  if (diffMin < 1) return { label: "เพิ่งส่งเมื่อสักครู่", tone: "fresh" };
+  if (diffMin <= 59) return { label: `เพิ่งส่ง ${diffMin} นาทีที่แล้ว`, tone: "fresh" };
+  if (diffMin <= 359) return { label: `ค้าง ${Math.floor(diffMin / 60)} ชม.`, tone: "fresh" };
+  if (diffMin <= 1439) return { label: `ค้าง ${Math.floor(diffMin / 60)} ชม.`, tone: "warn" };
+  return { label: `ค้าง ${Math.floor(diffMin / 1440)} วัน`, tone: "stale" };
+}
+
 export function formatTimeHHMM(input: string | Date | null | undefined): string {
   if (input == null || input === "") return "—";
   if (typeof input === "string") {

@@ -172,6 +172,7 @@ export type WfmShiftRequest = {
   origin_source: string;
   partner_acknowledged_at: string | null;
   actual_check_in_at: string | null;
+  created_at?: string | null;
 };
 
 export type WfmLineGroup = {
@@ -297,6 +298,7 @@ export type FnbRosterDeviationCard = {
   plannedName: string;
   actualName: string;
   checkInLabel: string;
+  createdAt?: string | null;
 };
 
 export type WfmPastelSwatch = {
@@ -324,6 +326,8 @@ export type WfmAdvanceRequest = {
   status: string;
   reviewed_by_name: string;
   review_note: string;
+  created_at?: string | null;
+  reviewed_at?: string | null;
 };
 
 export type WfmRosterGap = {

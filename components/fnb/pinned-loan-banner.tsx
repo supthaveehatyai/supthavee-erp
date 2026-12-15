@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { acknowledgeBranchLoanAction, cancelBranchStockRequestAction, confirmLoanReturnReceiptAction, dispatchBranchRequestAction, lenderDecideBranchRequestAction, listBranchLoanDeskAction, nudgePendingBranchTransfersLineAction, receiveBranchRequestAction, sendLoanReturnAction } from "@/lib/actions/fnb-branch-loans";
 import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
-import { formatFnbDateTH } from "@/lib/utils/fnb-format";
+import { formatFnbAgeBadgeTH, formatFnbDateTH, formatFnbDateTimeTH } from "@/lib/utils/fnb-format";
 
 type LoanRow = Awaited<ReturnType<typeof listBranchLoanDeskAction>>["data"][number];
 type Slot = "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE";
@@ -120,8 +120,31 @@ export function PinnedLoanBanner(props: { brand: string; branchCode: string; act
   );
 }
 
+function LoanAge({ at }: { at: string }) {
+  const age = formatFnbAgeBadgeTH(at);
+  if (!age) return null;
+  const tone = age.tone === "stale" ? "bg-red-800 text-white" : age.tone === "warn" ? "bg-amber-200 text-amber-950" : "bg-emerald-100 text-emerald-900";
+  return <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${tone}`}>{age.tone === "stale" ? "🔴 " : ""}{age.label}</span>;
+}
+
+function LoanClock({ row }: { row: LoanRow }) {
+  return (
+    <div className="space-y-1 text-xs">
+      <p className="font-semibold">{row.requestNo} · {row.mode === "LOAN" ? "ยืม" : "โอนขาด"}</p>
+      <p className="flex flex-wrap items-center gap-2">🕒 ขอเมื่อ {formatFnbDateTimeTH(row.requestedAt)} · โดย {row.requestedBy} ({row.toBranch}) <LoanAge at={row.requestedAt} /></p>
+      {row.lenderAt ? <p>✅ ต้นทางอนุมัติเมื่อ {formatFnbDateTimeTH(row.lenderAt)}{row.lenderName ? ` โดย ${row.lenderName}` : ""}</p> : null}
+      {row.dispatchedAt ? <p>🛵 ส่งออกเมื่อ {formatFnbDateTimeTH(row.dispatchedAt)}{row.dispatchedBy ? ` โดย ${row.dispatchedBy}` : ""}</p> : null}
+    </div>
+  );
+}
+
 function PassiveLine({ row }: { row: LoanRow }) {
-  return <p className="mt-1 text-xs text-slate-700">{row.fromBranch} → {row.toBranch} · {itemLabel(row)} {row.qty} {row.uom}</p>;
+  return (
+    <div className="mt-2 text-xs text-slate-700">
+      <LoanClock row={row} />
+      <p>{row.fromBranch} → {row.toBranch} · {itemLabel(row)} {row.qty} {row.uom}</p>
+    </div>
+  );
 }
 
 function LoanBannerCard(props: { row: LoanRow; branchCode: string; actorSource: "desktop" | "liff"; isManagerOrAdmin: boolean; onDone: (message: string) => void }) {
@@ -161,6 +184,7 @@ function LoanBannerCard(props: { row: LoanRow; branchCode: string; actorSource: 
   return (
     <article className={`rounded-xl border px-3 py-2 text-sm ${row.overdue ? "border-red-500 bg-red-50" : packingReady && execAcked ? "border-emerald-300 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
       <p className="font-semibold">{title}</p>
+      <LoanClock row={row} />
       <p>{row.fromBranch} → {row.toBranch} · {itemLabel(row)} {row.qty} {row.uom}{row.remaining > 0 ? ` · ค้างคืน ${row.remaining} ${row.uom}` : ""}</p>
       <div className="mt-2 flex flex-wrap gap-2">
         {waiting && lender ? <button type="button" className="rounded-md bg-emerald-700 px-2 py-1 text-xs text-white" onClick={() => { void lenderDecideBranchRequestAction({ requestId: row.id, branchCode: props.branchCode, decision: "APPROVE", approvedQty: row.originalQty || row.qty }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "อนุมัติไม่สำเร็จ") : props.onDone("อนุมัติให้ยืมแล้ว")); }}>[ ✅ ตกลงให้ยืม / อนุมัติต้นทาง ]</button> : null}

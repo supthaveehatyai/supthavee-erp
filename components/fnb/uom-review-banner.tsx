@@ -3,9 +3,12 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { listUomReviewQueueAction, lockItemUomAction } from "@/lib/actions/fnb-zone-uom";
+import { formatFnbDateTimeTH } from "@/lib/utils/fnb-format";
+
+type UomRow = Awaited<ReturnType<typeof listUomReviewQueueAction>>["data"][number];
 
 export function UomReviewBanner(props: { brand: string; admin: boolean }) {
-  const [rows, setRows] = useState<{ id: string; itemId: string; summary: string; reason: string; actor: string; branch: string; status: string }[]>([]);
+  const [rows, setRows] = useState<UomRow[]>([]);
   const [open, setOpen] = useState(false);
   function reload() {
     void listUomReviewQueueAction(props.brand).then((loaded) => setRows(loaded.data));
@@ -18,7 +21,8 @@ export function UomReviewBanner(props: { brand: string; admin: boolean }) {
       <button type="button" className="font-semibold" onClick={() => setOpen((value) => !value)}>🔔 รายการตั้งค่า/แก้ไขหน่วยนับจากหน้าร้านรอตรวจสอบ ({pending.length} รายการ)</button>
       {open ? pending.map((row) => (
         <div key={row.id} className="mt-2 rounded-lg bg-white p-2">
-          <p>{row.summary} · ตั้งค่าโดย {row.actor}</p>
+          <p>{row.itemLabel} · {row.summary}</p>
+          <p className="text-slate-700">🕒 {formatFnbDateTimeTH(row.createdAt)} · ตั้งค่าโดย {row.actor}</p>
           <p className="text-slate-600">เหตุผล: {row.reason}</p>
           {props.admin ? (
             <div className="mt-1 flex gap-2">

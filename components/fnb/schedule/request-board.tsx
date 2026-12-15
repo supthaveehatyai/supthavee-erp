@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { reviewWfmShiftRequestAction, submitWfmShiftRequestAction } from "@/app/actions/fnb/schedule-actions";
 import { addDays } from "@/lib/fnb/wfm-calculator";
 import { WFM_REQUEST_TYPES, wfmEmploymentLabel, wfmRequestLabel, type WfmRosterAssignment, type WfmScheduleWorkspace, type WfmShiftRequest } from "@/types/fnb-wfm";
+import { formatFnbDateTimeTH } from "@/lib/utils/fnb-format";
 
 const field = "mt-1 w-full rounded-lg border px-3 py-2 text-sm";
 
@@ -196,12 +197,12 @@ export function RequestBoard({ payload }: { payload: WfmScheduleWorkspace }) {
               return (
                 <tr key={row.id} className={`border-t align-top ${execQueue ? "bg-amber-50" : ""}`}>
                   <td className="px-3 py-2">{row.request_no}<div className="text-xs text-slate-500">{row.branch_code}</div></td>
-                  <td className="px-3 py-2">{requester ? `${requester.nickname} · ${requester.full_name}` : row.requester_employee_id}{partner ? <div className="text-xs">กับ {partner.nickname}</div> : null}<div className="text-xs text-slate-500">{row.reason}</div>
+                  <td className="px-3 py-2">{requester ? `${requester.nickname} · ${requester.full_name}` : row.requester_employee_id}{partner ? <div className="text-xs">กับ {partner.nickname}</div> : null}<div className="text-xs text-slate-500">🕒 ส่งคำขอเมื่อ {formatFnbDateTimeTH(row.created_at)}</div><div className="text-xs text-slate-500">{row.reason}</div>
                     {row.origin_source === "CHECKIN_DEVIATION" ? <div className="mt-1 text-xs font-semibold text-amber-900">🌅 เช็กอินหน้าร้านจริงเวลา {checkIn || "-"} น.<div>แผนเดิม: {requester?.nickname || "-"} ➡️ เข้าทำจริง: {partner?.nickname || requester?.nickname || "-"}</div></div> : null}
                   </td>
                   <td className="px-3 py-2">{wfmRequestLabel(row.request_type)}</td>
                   <td className="px-3 py-2">{row.target_date}{row.target_end_date ? ` – ${row.target_end_date}` : ""} {row.source_shift_code || ""}</td>
-                  <td className="px-3 py-2">{row.status}{row.review_note ? <div className="text-xs">{row.review_note}</div> : null}</td>
+                  <td className="px-3 py-2">{row.status}{!pending && row.reviewed_at ? <div className="text-xs">🕒 {formatFnbDateTimeTH(row.reviewed_at)}</div> : null}{row.review_note ? <div className="text-xs">{row.review_note}</div> : null}</td>
                   <td className="px-3 py-2">
                     {payload.canApprove && pending && (!execQueue || payload.isSuperAdmin) ? (
                       <ApprovalForm payload={payload} row={row} adjustable={adjustable} approveLabel={approveLabel} busy={busy} onSubmit={(input) => start(async () => {

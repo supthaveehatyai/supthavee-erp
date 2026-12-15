@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
 import { assignOrReturnMenuProposalAction, listAssignableBrandStaffAction } from "@/lib/actions/fnb-menu-proposals";
 import { decideFnbApprovalAction, listFnbApprovalCenterAction, resolvePosUnmappedQueueAction } from "@/lib/actions/fnb-approvals";
+import { formatFnbAgeBadgeTH } from "@/lib/utils/fnb-format";
 
 type Center = Awaited<ReturnType<typeof listFnbApprovalCenterAction>>["data"];
 type Card = Center["cards"][number];
@@ -30,6 +31,7 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
   const [busy, setBusy] = useState("");
   const [menuPreset, setMenuPreset] = useState<MenuPreset | null>(null);
   const [tabPinned, setTabPinned] = useState(false);
+  const [newestFirst, setNewestFirst] = useState(true);
   function load(next = brandFilter) {
     void listFnbApprovalCenterAction(next).then((loaded) => {
       if (loaded.error) toast.error(loaded.error);
@@ -47,7 +49,15 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
   const all = center?.cards || [];
   const visibleLane = (card: Card) => lane === "all_open" ? card.lane !== "done" : card.lane === lane;
   const inBranch = (card: Card) => scopeBranch === "ALL" || !scopeBranch || (card.kind === "LOAN" ? card.branch === scopeBranch || card.counterBranch === scopeBranch : !card.branch || card.branch === scopeBranch);
-  const cards = all.filter((card) => card.tab === tab && visibleLane(card) && inBranch(card));
+  const cards = all.filter((card) => card.tab === tab && visibleLane(card) && inBranch(card)).slice().sort((left, right) => {
+    const leftStamp = lane === "done" ? (left.reviewedAt || left.requestedAt || "") : (left.requestedAt || "");
+    const rightStamp = lane === "done" ? (right.reviewedAt || right.requestedAt || "") : (right.requestedAt || "");
+    if (!leftStamp && !rightStamp) return 0;
+    if (!leftStamp) return 1;
+    if (!rightStamp) return -1;
+    const newest = rightStamp.localeCompare(leftStamp);
+    return newestFirst ? newest : -newest;
+  });
   const execTotal = all.filter((card) => card.lane === "exec").length;
   const managerTotal = all.filter((card) => card.lane === "manager").length;
   const doneTotal = all.filter((card) => card.lane === "done").length;
@@ -107,18 +117,22 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
         <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "manager" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("manager")}>🟡 รอผู้จัดการขั้นที่ 1 / รอผูกสูตร ({managerTotal})</button>
         <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "done" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("done")}>✅ ประวัติที่พิจารณาแล้ว ({doneTotal})</button>
       </div>
-      <div className="flex flex-wrap gap-2">
-        {TABS.map((item) => (
-          <button key={item.id} type="button" className={`rounded-xl px-3 py-2 text-left text-sm ${tab === item.id ? "bg-[#7F1D1D] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab(item.id)}>
-            {item.label} <span className="ml-1 rounded-full bg-amber-200 px-1.5 text-xs text-amber-950">{tabCount(item.id)}</span>
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap gap-2">
+          {TABS.map((item) => (
+            <button key={item.id} type="button" className={`rounded-xl px-3 py-2 text-left text-sm ${tab === item.id ? "bg-[#7F1D1D] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab(item.id)}>
+              {item.label} <span className="ml-1 rounded-full bg-amber-200 px-1.5 text-xs text-amber-950">{tabCount(item.id)}</span>
+            </button>
+          ))}
+        </div>
+        <button type="button" className="rounded-full bg-white px-3 py-2 text-sm font-semibold text-slate-800 ring-1 ring-slate-200" onClick={() => setNewestFirst((current) => !current)}>{newestFirst ? "[ 🔽 เรียง: ขอใหม่สุดก่อน ]" : "[ ⏳ เรียง: ค้างนานสุดก่อน ]"}</button>
       </div>
       {center?.warning ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{center.warning}</p> : null}
       <div className="space-y-3">
         {cards.length === 0 ? <p className="rounded-xl bg-white p-4 text-sm text-slate-500">ไม่มีรายการในคิวนี้</p> : null}
         {cards.map((card) => (
           <article key={`${card.kind}-${card.id}`} className="space-y-2 rounded-xl border border-red-100 bg-white p-4">
+            <CardTimestampBar card={card} />
             {card.kind === "SHIFT" && card.shiftMeta ? <ShiftApprovalCard card={card} role={role} busy={busy !== ""} note={notes[card.id] || ""} onNote={(value) => setNotes((current) => ({ ...current, [card.id]: value }))} onDecide={(decision, shift) => void decide(card, decision, shift)} /> : null}
             {card.kind === "SHIFT" ? null : card.kind === "PENDING_BOM_MENU" ? <p className="text-sm font-semibold text-red-800">🆕 เมนูใหม่รอผูกสูตร BOM</p> : null}
             {card.kind === "UNMAPPED_SLIP" ? <p className="text-sm font-semibold text-amber-800">คิวสลิป POS รอจับคู่</p> : null}
@@ -167,6 +181,20 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
         ))}
       </div>
       {menuPreset ? <StoreMenuProposalModal brand={menuPreset.brand} branch={menuPreset.branch} preset={menuPreset} onClose={() => setMenuPreset(null)} onSaved={() => { setMenuPreset(null); load(); }} /> : null}
+    </div>
+  );
+}
+
+function CardTimestampBar({ card }: { card: Card }) {
+  const age = card.lane !== "done" ? formatFnbAgeBadgeTH(card.requestedAt) : null;
+  const tone = age?.tone === "stale" ? "bg-red-800 text-white" : age?.tone === "warn" ? "bg-amber-200 text-amber-950" : "bg-emerald-100 text-emerald-900";
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <span className="rounded-full bg-slate-100 px-2 py-1 text-slate-800">🕒 ขอเมื่อ {card.requestedAtLabel}{card.requestedBy ? ` · โดย ${card.requestedBy}` : ""}</span>
+      {card.branch ? <span className="rounded-full bg-slate-100 px-2 py-1 text-slate-700">{card.branch}</span> : null}
+      {card.effectiveDateLabel ? <span className="rounded-full bg-sky-100 px-2 py-1 text-sky-900">📅 {card.effectiveDateLabel}</span> : null}
+      {age ? <span className={`rounded-full px-2 py-1 font-semibold ${tone}`}>{age.tone === "stale" ? "🔴 " : ""}{age.label}</span> : null}
+      {card.lane === "done" && card.reviewedAtLabel ? <span className="rounded-full bg-emerald-50 px-2 py-1 font-semibold text-emerald-900">✅ พิจารณาเมื่อ {card.reviewedAtLabel}{card.reviewedBy ? ` · โดย ${card.reviewedBy}` : ""}</span> : null}
     </div>
   );
 }

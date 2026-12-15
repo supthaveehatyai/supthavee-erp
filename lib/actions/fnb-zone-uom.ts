@@ -394,20 +394,27 @@ export async function saveItemUomLadderAction(input: {
   }
 }
 
-export async function listUomReviewQueueAction(brand: string): Promise<FnbActionResult<{ id: string; itemId: string; summary: string; reason: string; actor: string; branch: string; status: string }[]>> {
+export async function listUomReviewQueueAction(brand: string): Promise<FnbActionResult<{ id: string; itemId: string; itemLabel: string; summary: string; reason: string; actor: string; branch: string; status: string; createdAt: string }[]>> {
   try {
     const ctx = await requireAnyFnbModule(["store_portal", "master_items_bom", "branch_inventory_transfer"]);
     if (!ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result([]);
-    const listed = await schemaAdmin().schema("fnb").from("item_uom_conversion_logs").select("id,item_id,change_summary_th,reason,actor_name,branch_code,review_status,brand_code").eq("brand_code", brand).order("created_at", { ascending: false }).limit(40);
+    const db = schemaAdmin().schema("fnb");
+    const listed = await db.from("item_uom_conversion_logs").select("id,item_id,change_summary_th,reason,actor_name,branch_code,review_status,brand_code,created_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(40);
     if (listed.error) return fail([], listed.error, "อ่านประวัติหน่วยนับไม่สำเร็จ");
-    return result(asRows(listed.data).map((row) => ({
+    const logs = asRows(listed.data);
+    const itemIds = [...new Set(logs.map((row) => text(row.item_id)).filter(Boolean))];
+    const named = itemIds.length > 0 ? await db.from("items").select("id,short_code,name_th").in("id", itemIds).limit(80) : { data: [] };
+    const itemLabel = new Map(asRows(named.data).map((row) => [text(row.id), `${text(row.short_code)} ${text(row.name_th)}`.trim() || "วัตถุดิบ"]));
+    return result(logs.map((row) => ({
       id: text(row.id),
       itemId: text(row.item_id),
+      itemLabel: itemLabel.get(text(row.item_id)) || "วัตถุดิบ",
       summary: text(row.change_summary_th),
       reason: text(row.reason),
       actor: text(row.actor_name),
       branch: text(row.branch_code),
       status: text(row.review_status),
+      createdAt: text(row.created_at),
     })));
   } catch (error) {
     return caught([], error, "อ่านประวัติหน่วยนับไม่สำเร็จ");

@@ -7,7 +7,7 @@ import { reviewStoreMenuProposalAction } from "@/lib/actions/fnb-menu-proposals"
 import { reviewShiftChangeAction } from "@/lib/actions/fnb-operations";
 import { addFnbCalendarDays } from "@/lib/fnb/date-format";
 import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
-import { formatFnbDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
+import { formatFnbDateTH, formatFnbDateTimeTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
 import type { FnbActionResult } from "@/types/fnb";
@@ -47,12 +47,8 @@ async function listAll(run: (from: number, to: number) => PromiseLike<{ data: un
 }
 
 function thaiStamp(value: unknown): string {
-  const raw = text(value);
-  const date = new Date(raw || Date.now());
-  if (Number.isNaN(date.getTime())) return raw.slice(0, 16).replace("T", " ");
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
-  const pick = (kind: string) => parts.find((part) => part.type === kind)?.value || "00";
-  return `${pick("day")}/${pick("month")} ${pick("hour")}:${pick("minute")} น.`;
+  if (!text(value)) return "—";
+  return formatFnbDateTimeTH(text(value));
 }
 
 function bomLineLabel(row: Record<string, unknown>, itemsById: Map<string, string>, itemsByCode: Map<string, string>, bases: Map<string, string>): string {
@@ -239,10 +235,46 @@ type ApprovalCard = {
     reviewedByName: string;
     reviewNote: string;
   };
+  requestedAt: string;
+  requestedAtLabel: string;
+  requestedBy: string;
+  effectiveDateLabel: string;
+  reviewedAt: string;
+  reviewedAtLabel: string;
+  reviewedBy: string;
 };
 
 function blankCard(partial: Pick<ApprovalCard, "id" | "tab" | "kind" | "brand" | "branch" | "title" | "detail" | "status" | "lane"> & Partial<ApprovalCard>): ApprovalCard {
-  return { photo: "", beforeText: "", afterText: "", year: 0, month: 0, itemId: "", menuCode: "", cupSize: "", retailPrice: 0, targetMenuId: "", counterBranch: "", ...partial };
+  const card: ApprovalCard = {
+    photo: "",
+    beforeText: "",
+    afterText: "",
+    year: 0,
+    month: 0,
+    itemId: "",
+    menuCode: "",
+    cupSize: "",
+    retailPrice: 0,
+    targetMenuId: "",
+    counterBranch: "",
+    requestedAt: "",
+    requestedAtLabel: "—",
+    requestedBy: "",
+    effectiveDateLabel: "",
+    reviewedAt: "",
+    reviewedAtLabel: "",
+    reviewedBy: "",
+    ...partial,
+  };
+  card.requestedAtLabel = card.requestedAt ? formatFnbDateTimeTH(card.requestedAt) : "—";
+  card.reviewedAtLabel = card.reviewedAt ? formatFnbDateTimeTH(card.reviewedAt) : "";
+  return card;
+}
+
+function uomBeforeText(value: unknown): string {
+  const rows = Array.isArray(value) ? value.filter((row) => row && typeof row === "object") as Record<string, unknown>[] : [];
+  const labels = rows.map((row) => text(row.uom_label) || text(row.unit_short_name)).filter(Boolean);
+  return labels.length > 0 ? labels.join(", ") : "ตั้งค่าครั้งแรก (ยังไม่มีหน่วยใหญ่)";
 }
 
 async function readDomain(label: string, run: () => Promise<{ data: unknown; error: { message?: string } | null }>, map: (rows: Record<string, unknown>[]) => ApprovalCard[]): Promise<{ cards: ApprovalCard[]; warning: string }> {
@@ -309,15 +341,19 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
     const nameWarning = [itemPages.error ? `วัตถุดิบ: ${itemPages.error}` : "", basePages.error ? `น้ำเบส: ${basePages.error}` : "", employeeRows.error ? `พนักงาน: ${employeeRows.error.message}` : "", assignmentRows.error ? `ตารางกะ: ${assignmentRows.error.message}` : ""].filter(Boolean).join(" · ");
     const openMenu = new Set([...MANAGER_OPEN, ...EXEC_OPEN]);
     const domains = await Promise.all([
-      readDomain("คำขอเมนู", () => db.from("store_menu_proposals").select("id,brand_code,branch_code,proposal_type,menu_name_th,menu_code,change_reason,status,requested_by_name,last_submitted_by_name,target_linked_item_id,target_menu_id,proposed_bom_json,activity_timeline_json,assigned_staff_name,created_at").limit(160), (rows) => rows.map((row) => blankCard({
+      readDomain("คำขอเมนู", () => db.from("store_menu_proposals").select("id,brand_code,branch_code,proposal_type,menu_name_th,menu_code,change_reason,status,requested_by_name,last_submitted_by_name,last_submitted_at,assigned_at,manager_reviewed_by_name,manager_reviewed_at,exec_reviewed_by_name,exec_reviewed_at,approved_by_name,approved_at,target_linked_item_id,target_menu_id,proposed_bom_json,activity_timeline_json,assigned_staff_name,created_at,updated_at").order("created_at", { ascending: false }).limit(160), (rows) => rows.map((row) => blankCard({
         id: text(row.id), tab: "menu", kind: "MENU", brand: text(row.brand_code), branch: text(row.branch_code) || homeBranch(text(row.brand_code)),
         title: `${text(row.proposal_type)} · ${text(row.menu_name_th) || text(row.menu_code)}`,
         detail: [`ผู้ขอตั้งต้น: ${text(row.requested_by_name) || "—"}`, `ผู้ส่งสูตรล่าสุด: ${text(row.last_submitted_by_name) || text(row.requested_by_name) || "—"}`, text(row.assigned_staff_name) ? `มอบหมายให้: ${text(row.assigned_staff_name)}` : "", text(row.change_reason), bomStory(row.proposed_bom_json, itemsById, itemsByCode, bases), "📜 ประวัติผู้ดำเนินการทั้งหมด (Chain of Custody)", custodyStory(row.activity_timeline_json, text(row.requested_by_name), row.created_at)].filter(Boolean).join("\n"),
         status: text(row.status), lane: laneOf(text(row.status)), itemId: text(row.target_linked_item_id), menuCode: text(row.menu_code), targetMenuId: text(row.target_menu_id),
+        requestedAt: text(row.last_submitted_at) || text(row.created_at),
+        requestedBy: text(row.last_submitted_by_name) || text(row.requested_by_name),
+        reviewedAt: text(row.exec_reviewed_at) || text(row.approved_at) || text(row.manager_reviewed_at),
+        reviewedBy: text(row.exec_reviewed_by_name) || text(row.approved_by_name) || text(row.manager_reviewed_by_name),
       }))),
       readDomain("เมนูรอสูตร", async () => {
         const [menuRows, proposalRows] = await Promise.all([
-          db.from("menus").select("id,brand_code,menu_code,menu_name_th,cup_size,retail_price,is_active,is_bom_pending,is_provisional_hidden,created_by_name").eq("is_active", true).eq("is_bom_pending", true).limit(200),
+          db.from("menus").select("id,brand_code,menu_code,menu_name_th,cup_size,retail_price,is_active,is_bom_pending,is_provisional_hidden,created_by_name,created_at,updated_at").eq("is_active", true).eq("is_bom_pending", true).limit(200),
           db.from("store_menu_proposals").select("target_menu_id,status").limit(300),
         ]);
         if (menuRows.error) return menuRows;
@@ -328,14 +364,18 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
         title: text(row.menu_name_th),
         detail: `ผู้ตั้งเรื่อง: ${text(row.created_by_name) || "รายการเมนูตั้งต้น POS"} · ไซส์ ${text(row.cup_size) || "—"} · ราคาขาย ฿${num(row.retail_price).toLocaleString("th-TH")}`,
         status: "PENDING_BOM", lane: "manager", menuCode: text(row.menu_code), targetMenuId: text(row.id),
+        requestedAt: text(row.created_at) || text(row.updated_at),
+        requestedBy: text(row.created_by_name) || "รายการเมนูตั้งต้น POS",
       }))),
-      readDomain("สลิปยังจับคู่", () => db.from("pos_unmapped_menu_queue").select("id,brand_code,branch_code,slip_item_label,qty_sold,status,pos_cat_code").limit(80), (rows) => rows.filter((row) => text(row.status) !== "RESOLVED").map((row) => blankCard({
+      readDomain("สลิปยังจับคู่", () => db.from("pos_unmapped_menu_queue").select("id,brand_code,branch_code,slip_item_label,qty_sold,status,pos_cat_code,work_date,sales_amount,created_at,resolved_at").order("created_at", { ascending: false }).limit(80), (rows) => rows.filter((row) => text(row.status) !== "RESOLVED").map((row) => blankCard({
         id: text(row.id), tab: "menu", kind: "UNMAPPED_SLIP", brand: text(row.brand_code), branch: text(row.branch_code) || homeBranch(text(row.brand_code)),
         title: text(row.slip_item_label),
         detail: `${text(row.branch_code)} · ขาย ${num(row.qty_sold)} · หมวด ${text(row.pos_cat_code) || "—"}`,
         status: text(row.status) || "OPEN", lane: "manager",
+        requestedAt: text(row.created_at),
+        effectiveDateLabel: text(row.work_date) ? `สลิปขายวันที่ ${formatFnbDateTH(text(row.work_date))}` : "",
       }))),
-      readDomain("คำขอวัตถุดิบ", () => db.from("item_master_proposals").select("id,proposal_no,brand_code,branch_code,proposal_type,item_name_th,short_code,item_category,reason,status,requested_by_name,before_snapshot_json,proposed_payload_json,photo_urls,target_item_id,created_at").order("created_at", { ascending: false }).limit(120), (rows) => rows.map((row) => {
+      readDomain("คำขอวัตถุดิบ", () => db.from("item_master_proposals").select("id,proposal_no,brand_code,branch_code,proposal_type,item_name_th,short_code,item_category,reason,status,requested_by_name,before_snapshot_json,proposed_payload_json,photo_urls,target_item_id,created_at,manager_reviewed_by_name,manager_reviewed_at,exec_reviewed_by_name,exec_reviewed_at,updated_at").order("created_at", { ascending: false }).limit(120), (rows) => rows.map((row) => {
         const before = payloadOf(row.before_snapshot_json);
         const after = payloadOf(row.proposed_payload_json);
         return blankCard({
@@ -346,15 +386,26 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
           beforeText: text(before.name_th) ? `${text(before.name_th)} · ${text(before.count_uom)} · ${text(before.recipe_per_count_uom)}` : "วัตถุดิบใหม่",
           afterText: `${text(after.name) || text(row.item_name_th)} · ${text(after.countUom)}`,
           itemId: text(row.target_item_id),
+          requestedAt: text(row.created_at),
+          requestedBy: text(row.requested_by_name),
+          reviewedAt: text(row.exec_reviewed_at) || text(row.manager_reviewed_at),
+          reviewedBy: text(row.exec_reviewed_by_name) || text(row.manager_reviewed_by_name),
         });
       })),
-      readDomain("หน่วยแพ็ค", () => db.from("item_uom_conversion_logs").select("id,brand_code,branch_code,item_id,change_summary_th,reason,actor_name,review_status").order("created_at", { ascending: false }).limit(80), (rows) => rows.map((row) => blankCard({
-        id: text(row.id), tab: "item", kind: "UOM", brand: text(row.brand_code) || brand, branch: text(row.branch_code),
-        title: `ล็อกหน่วยแพ็ค · ${text(row.change_summary_th)}`,
-        detail: `${text(row.actor_name)} · ${text(row.reason)}`,
-        status: text(row.review_status), lane: laneOf(text(row.review_status)), afterText: text(row.change_summary_th), itemId: text(row.item_id),
-      }))),
-      readDomain("คำขอกะ", () => db.from("wfm_shift_requests").select("id,brand_code,branch_code,request_no,request_type,status,reason,target_date,target_end_date,source_shift_code,requester_employee_id,swap_with_employee_id,source_assignment_id,swap_target_assignment_id,origin_source,actual_check_in_at,check_in_shift_slot,cover_pay_mode,cover_deduction_mode,reviewed_by_name,review_note,created_at").order("created_at", { ascending: false }).limit(80), (rows) => rows.map((row) => {
+      readDomain("หน่วยแพ็ค", () => db.from("item_uom_conversion_logs").select("id,brand_code,branch_code,item_id,change_summary_th,reason,actor_name,review_status,before_json,created_at,manager_reviewed_by_name,manager_reviewed_at,reviewed_by_name,reviewed_at").order("created_at", { ascending: false }).limit(80), (rows) => rows.map((row) => {
+        const itemLabel = itemsById.get(text(row.item_id)) || "วัตถุดิบ";
+        return blankCard({
+          id: text(row.id), tab: "item", kind: "UOM", brand: text(row.brand_code) || brand, branch: text(row.branch_code),
+          title: `ล็อกหน่วยแพ็ค · ${itemLabel} → ${text(row.change_summary_th)}`,
+          detail: `${text(row.actor_name)} · ${text(row.reason)}`,
+          status: text(row.review_status), lane: laneOf(text(row.review_status)), beforeText: uomBeforeText(row.before_json), afterText: text(row.change_summary_th), itemId: text(row.item_id),
+          requestedAt: text(row.created_at),
+          requestedBy: text(row.actor_name),
+          reviewedAt: text(row.reviewed_at) || text(row.manager_reviewed_at),
+          reviewedBy: text(row.reviewed_by_name) || text(row.manager_reviewed_by_name),
+        });
+      })),
+      readDomain("คำขอกะ", () => db.from("wfm_shift_requests").select("id,brand_code,branch_code,request_no,request_type,status,reason,target_date,target_end_date,source_shift_code,requester_employee_id,swap_with_employee_id,source_assignment_id,swap_target_assignment_id,origin_source,actual_check_in_at,check_in_shift_slot,cover_pay_mode,cover_deduction_mode,reviewed_by_name,review_note,created_at,reviewed_at,manager_pre_approved_name,manager_pre_approved_at").order("created_at", { ascending: false }).limit(80), (rows) => rows.map((row) => {
         const meta = shiftMetaOf(row, rows, people, branchBook, assignments);
         return blankCard({
           id: text(row.id), tab: "shift", kind: "SHIFT", brand: text(row.brand_code), branch: text(row.branch_code),
@@ -362,22 +413,35 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
           detail: `${meta.dateLabel} · ${meta.shiftLabel} · ${meta.cleanReason}`,
           status: text(row.status), lane: laneOf(text(row.status)),
           shiftMeta: meta,
+          requestedAt: text(row.created_at),
+          requestedBy: text(row.origin_source) === "CHECKIN_DEVIATION" ? meta.actualStaffLabel : staffLabel(people.get(text(row.requester_employee_id))),
+          effectiveDateLabel: `กะวันที่ ${meta.dateLabel}`,
+          reviewedAt: text(row.reviewed_at) || text(row.manager_pre_approved_at),
+          reviewedBy: text(row.reviewed_by_name) || text(row.manager_pre_approved_name),
         });
       })),
-      readDomain("ตารางกะ", () => db.from("wfm_monthly_rosters").select("id,brand_code,branch_code,roster_year,roster_month,status").limit(40), (rows) => rows.filter((row) => text(row.status) === "PENDING_APPROVAL").map((row) => blankCard({
+      readDomain("ตารางกะ", () => db.from("wfm_monthly_rosters").select("id,brand_code,branch_code,roster_year,roster_month,status,submitted_at,approved_at,created_at,updated_at").limit(40), (rows) => rows.filter((row) => text(row.status) === "PENDING_APPROVAL").map((row) => blankCard({
         id: text(row.id), tab: "shift", kind: "ROSTER", brand: text(row.brand_code), branch: text(row.branch_code),
         title: `ตารางกะ ${text(row.branch_code)} ${text(row.roster_month)}/${text(row.roster_year)}`,
         detail: "รอประกาศตารางกะรายเดือน",
         status: text(row.status), lane: "exec", year: Number(row.roster_year) || 0, month: Number(row.roster_month) || 0,
+        requestedAt: text(row.submitted_at) || text(row.updated_at) || text(row.created_at),
+        effectiveDateLabel: `งวดเดือน ${text(row.roster_month)}/${Number(row.roster_year) + 543}`,
+        reviewedAt: text(row.approved_at),
       }))),
-      readDomain("แก้ยอดปิดกะ", () => db.from("operation_change_requests").select("id,request_no,branch_code,work_date,shift_type,requested_by_name,edit_reason,approval_status").limit(80), (rows) => rows.map((row) => blankCard({
+      readDomain("แก้ยอดปิดกะ", () => db.from("operation_change_requests").select("id,request_no,branch_code,work_date,shift_type,requested_by_name,edit_reason,approval_status,created_at,reviewed_by_name,reviewed_at,review_comment").order("created_at", { ascending: false }).limit(80), (rows) => rows.map((row) => blankCard({
         id: text(row.id), tab: "ops", kind: "OPERATION", brand, branch: text(row.branch_code),
         title: `${text(row.request_no)} · แก้ยอดปิดกะ ${text(row.shift_type)}`,
-        detail: `${text(row.work_date)} · ${text(row.requested_by_name)} · ${text(row.edit_reason)}`,
+        detail: `${text(row.work_date)} · ${text(row.requested_by_name)} · ${text(row.edit_reason)}${text(row.review_comment) ? ` · ${text(row.review_comment)}` : ""}`,
         status: text(row.approval_status), lane: laneOf(text(row.approval_status) === "PENDING" ? "PENDING" : text(row.approval_status)),
+        requestedAt: text(row.created_at),
+        requestedBy: text(row.requested_by_name),
+        effectiveDateLabel: text(row.work_date) ? `ยอดปิดกะวันที่ ${formatFnbDateTH(text(row.work_date))}` : "",
+        reviewedAt: text(row.reviewed_at),
+        reviewedBy: text(row.reviewed_by_name),
       }))),
       readDomain("ยืมสาขา", async () => {
-        const listed = await db.from("branch_stock_requests").select("id,doc_no,request_no,brand_code,transfer_mode,request_mode,status,governance_status,from_branch_code,to_branch_code,item_id,item_code,item_name_th,original_requested_qty,requested_qty,approved_qty,count_uom,display_uom,requested_input_qty,requested_input_uom,requested_by_name,created_by_name,lender_approved_by_name,lender_approved_at,lender_note,dispatched_qty,dispatched_by_name,received_good_qty,note,request_note,created_at,uom_to_recipe_factor,is_catch_weight_piece").order("created_at", { ascending: false }).limit(80);
+        const listed = await db.from("branch_stock_requests").select("id,doc_no,request_no,brand_code,transfer_mode,request_mode,status,governance_status,from_branch_code,to_branch_code,item_id,item_code,item_name_th,original_requested_qty,requested_qty,approved_qty,count_uom,display_uom,requested_input_qty,requested_input_uom,requested_by_name,created_by_name,lender_approved_by_name,lender_approved_at,lender_note,dispatched_qty,dispatched_by_name,dispatched_at,received_good_qty,received_by_name,received_at,note,request_note,created_at,requested_at,exec_ack_by_name,exec_ack_at,rejected_by_name,rejected_at,reject_reason,uom_to_recipe_factor,is_catch_weight_piece").order("created_at", { ascending: false }).limit(80);
         if (listed.error) return listed;
         const source = asRows(listed.data);
         const stockRows = source.flatMap((row) => [text(row.from_branch_code), text(row.to_branch_code)].filter(Boolean).map((branch) => ({
@@ -400,9 +464,13 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
         const inputLabel = num(row.requested_input_qty) > 0 ? ` (กรอก ${num(row.requested_input_qty)} ${text(row.requested_input_uom)})` : "";
         const lenderName = text(row.lender_approved_by_name);
         const lenderLine = lenderName
-          ? `✅ สาขา ${fromBranch} อนุมัติแล้วโดย: ${lenderName}${approvedQty < origQty ? ` (ปรับลดจำนวนจาก ${origQty} ➡️ ให้ยืมได้จริง ${approvedQty} ${uom})` : ` (ให้ครบ ${approvedQty} ${uom})`}${text(row.lender_note) ? ` · หมายเหตุ: ${text(row.lender_note)}` : ""}`
+          ? `✅ สาขา ${fromBranch} อนุมัติแล้วโดย: ${lenderName} · ${formatFnbDateTimeTH(text(row.lender_approved_at))}${approvedQty < origQty ? ` (ปรับลดจำนวนจาก ${origQty} ➡️ ให้ยืมได้จริง ${approvedQty} ${uom})` : ` (ให้ครบ ${approvedQty} ${uom})`}${text(row.lender_note) ? ` · หมายเหตุ: ${text(row.lender_note)}` : ""}`
           : `⏳ รอสาขา ${fromBranch} กดอนุมัติ`;
-        const shipped = num(row.received_good_qty) > 0 ? "ปลายทางรับของแล้ว" : num(row.dispatched_qty) > 0 ? "ตัดสต็อกส่งออกแล้ว" : "รอแพ็กส่ง";
+        const shipped = num(row.received_good_qty) > 0
+          ? `ปลายทางรับเข้าคลังเมื่อ ${formatFnbDateTimeTH(text(row.received_at))}${text(row.received_by_name) ? ` โดย ${text(row.received_by_name)}` : ""}`
+          : num(row.dispatched_qty) > 0
+            ? `ตัดสต็อกส่งออกเมื่อ ${formatFnbDateTimeTH(text(row.dispatched_at))}${text(row.dispatched_by_name) ? ` โดย ${text(row.dispatched_by_name)}` : ""}`
+            : "รอแพ็กส่ง";
         const requestStatus = text(row.status);
         const governance = text(row.governance_status);
         const lane = requestStatus === "CANCELLED" || requestStatus === "REJECTED" || requestStatus === "COMPLETED" || governance === "CANCELLED" || governance === "REJECTED" || governance === "EXEC_ACKNOWLEDGED"
@@ -413,12 +481,17 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
         return blankCard({
           id: text(row.id), tab: "ops", kind: "LOAN", brand: text(row.brand_code), branch: fromBranch, counterBranch: toBranch,
           title: `${text(row.doc_no) || text(row.request_no)} · ${mode === "LOAN" ? "ขอยืมสินค้า" : "โอนขาด"} · ${text(row.item_code)} ${text(row.item_name_th)}`,
-          detail: `ผู้ขอ: ${requester} (${toBranch}) ขอจาก ${fromBranch} · ขอ ${origQty} ${uom}${inputLabel}\n${lenderLine}\n${text(row.lender_stock_text)}\nสต็อกสาขาผู้ยืม ${toBranch}: ${text(row.borrower_stock_text).replace(/^📦 สต็อกคงเหลือที่ .*? ตอนนี้: /, "")}\nสถานะส่งของ: ${shipped}${text(row.dispatched_by_name) ? ` · ผู้ส่ง ${text(row.dispatched_by_name)}` : ""}`,
+          detail: `ผู้ขอ: ${requester} (${toBranch}) ขอจาก ${fromBranch} · ขอ ${origQty} ${uom}${inputLabel}\n${lenderLine}\n${text(row.lender_stock_text)}\nสต็อกสาขาผู้ยืม ${toBranch}: ${text(row.borrower_stock_text).replace(/^📦 สต็อกคงเหลือที่ .*? ตอนนี้: /, "")}\nสถานะส่งของ: ${shipped}${text(row.dispatched_by_name) ? ` · ผู้ส่ง ${text(row.dispatched_by_name)}` : ""}${text(row.reject_reason) ? `\n✕ ปฏิเสธโดย ${text(row.rejected_by_name)} เมื่อ ${formatFnbDateTimeTH(text(row.rejected_at))}: ${text(row.reject_reason)}` : ""}`,
           status: governance, lane,
+          requestedAt: text(row.requested_at) || text(row.created_at),
+          requestedBy: `${requester} (${toBranch})`,
+          reviewedAt: text(row.exec_ack_at) || text(row.rejected_at) || text(row.lender_approved_at),
+          reviewedBy: text(row.exec_ack_by_name) || text(row.rejected_by_name) || text(row.lender_approved_by_name),
         });
       })),
     ]);
     const cards = domains.flatMap((domain) => domain.cards).filter((card) => !brand || brand === "ALL" || !card.brand || card.brand === brand);
+    cards.sort((left, right) => (right.requestedAt || "").localeCompare(left.requestedAt || ""));
     return result({
       role: exec ? "exec" : ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits ? "manager" : "viewer",
       canViewCost: ctx.fnbGuardrailPermissions.can_view_cost_price === true,

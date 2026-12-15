@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { reviewWfmAdvanceRequestAction, submitWfmAdvanceRequestAction } from "@/app/actions/fnb/schedule-actions";
 import { WFM_ADVANCE_TYPES, WFM_LEAVE_SUBTYPES, WFM_UNAVAILABLE_SCOPES, wfmAdvanceLabel, wfmLeaveSubtypeLabel, type WfmScheduleWorkspace } from "@/types/fnb-wfm";
+import { formatFnbDateTimeTH } from "@/lib/utils/fnb-format";
 
 const field = "mt-1 w-full rounded-lg border px-3 py-2 text-sm";
 
@@ -87,11 +88,11 @@ export function AdvanceBoard({ payload }: { payload: WfmScheduleWorkspace }) {
               const open = !["APPROVED", "ACKNOWLEDGED", "REJECTED", "CANCELLED"].includes(row.status.toUpperCase());
               return (
                 <tr key={row.id} className="border-t align-top">
-                  <td className="px-3 py-2">{person?.nickname || row.employee_id}</td>
+                  <td className="px-3 py-2">{person?.nickname || row.employee_id}<div className="text-xs text-slate-500">🕒 ส่งคำขอเมื่อ {formatFnbDateTimeTH(row.created_at)}</div></td>
                   <td className="px-2 py-2">{wfmAdvanceLabel(row.advance_type)} {wfmLeaveSubtypeLabel(row.leave_subtype)}</td>
                   <td className="px-2 py-2">{row.start_date} – {row.end_date}</td>
                   <td className="px-2 py-2">{row.reason}</td>
-                  <td className="px-2 py-2">{row.status}</td>
+                  <td className="px-2 py-2">{row.status}{!open && row.reviewed_at ? <div className="text-xs">🕒 {formatFnbDateTimeTH(row.reviewed_at)}</div> : null}</td>
                   <td className="px-2 py-2">
                     {payload.canApprove && open ? (
                       <form className="flex flex-wrap gap-1" onSubmit={(event) => {

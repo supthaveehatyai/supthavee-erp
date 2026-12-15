@@ -249,6 +249,8 @@ function mapAdvance(row: Record<string, unknown>): WfmAdvanceRequest {
     status: text(row.status) || "PENDING",
     reviewed_by_name: text(row.reviewed_by_name),
     review_note: text(row.review_note),
+    created_at: text(row.created_at) || null,
+    reviewed_at: text(row.reviewed_at) || null,
   };
 }
 
@@ -291,6 +293,7 @@ function mapRequest(row: Record<string, unknown>): WfmShiftRequest {
     origin_source: text(row.origin_source),
     partner_acknowledged_at: text(row.partner_acknowledged_at) || null,
     actual_check_in_at: text(row.actual_check_in_at) || null,
+    created_at: text(row.created_at) || null,
   };
 }
 
@@ -515,10 +518,10 @@ export async function getFnbScheduleWorkspaceAction(input: {
       schemaAdmin().schema("fnb").from("wfm_marketing_campaigns").select("id, brand_code, branch_codes, campaign_title, campaign_type, start_date, end_date, banner_color, staff_prep_note, alert_days_before, requires_extra_staff, poster_image_url, poster_storage_path, customer_line_message, line_channel_code, line_broadcast_status, line_broadcast_sent_at, is_active").eq("brand_code", brand).order("start_date", { ascending: true }),
       schemaAdmin().schema("fnb").from("wfm_monthly_rosters").select("id, brand_code, branch_code, roster_year, roster_month, status, extra_slots_enabled_dates, approval_note, approved_at").eq("brand_code", brand).eq("roster_year", year).eq("roster_month", month),
       schemaAdmin().schema("fnb").from("wfm_roster_assignments").select("id, roster_id, branch_code, work_date, shift_code, slot_no, start_time, end_time, break_minutes, shift_weight, planned_employee_id, vacated_from_employee_id, actual_employee_id, assignment_status, note, actual_check_in_at").gte("work_date", window.gridStart).lte("work_date", window.gridEnd),
-      schemaAdmin().schema("fnb").from("wfm_shift_requests").select("id, request_no, brand_code, branch_code, request_type, requester_employee_id, source_assignment_id, target_date, target_end_date, source_shift_code, swap_with_employee_id, swap_target_assignment_id, leave_days_count, reason, status, reviewed_by_name, review_note, reviewed_at, cover_pay_mode, cover_deduction_mode, origin_source, partner_acknowledged_at, actual_check_in_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(300),
+      schemaAdmin().schema("fnb").from("wfm_shift_requests").select("id, request_no, brand_code, branch_code, request_type, requester_employee_id, source_assignment_id, target_date, target_end_date, source_shift_code, swap_with_employee_id, swap_target_assignment_id, leave_days_count, reason, status, reviewed_by_name, review_note, reviewed_at, cover_pay_mode, cover_deduction_mode, origin_source, partner_acknowledged_at, actual_check_in_at, created_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(300),
       loadBrandPolicyRow(brand),
       loadWfmLineTargets(brand),
-      schemaAdmin().schema("fnb").from("wfm_advance_requests").select("id, request_no, brand_code, primary_branch_code, employee_id, advance_type, leave_subtype, start_date, end_date, unavailable_scope, days_count, reason, status, reviewed_by_name, review_note").eq("brand_code", brand).order("created_at", { ascending: false }).limit(400),
+      schemaAdmin().schema("fnb").from("wfm_advance_requests").select("id, request_no, brand_code, primary_branch_code, employee_id, advance_type, leave_subtype, start_date, end_date, unavailable_scope, days_count, reason, status, reviewed_by_name, review_note, created_at, reviewed_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(400),
       schemaAdmin().schema("fnb").from("wfm_pastel_palette").select("pastel_code, pastel_name_th, bg_hex, text_hex, border_hex, sort_order").order("sort_order", { ascending: true }),
       schemaAdmin().schema("fnb").from("wfm_roster_assignments").select("id, roster_id, branch_code, work_date, shift_code, slot_no, start_time, end_time, break_minutes, shift_weight, planned_employee_id, vacated_from_employee_id, actual_employee_id, assignment_status, note, actual_check_in_at").gte("work_date", alertWindow.monthStart).lte("work_date", alertWindow.monthEnd),
       schemaAdmin().schema("fnb").from("wfm_attendance_checkins").select("branch_code, work_date, shift_slot, employee_id, staff_name, checked_in_at, match_status, replaced_employee_id, deviation_type, linked_request_id, deviation_reason, approval_status").gte("work_date", window.gridStart).lte("work_date", window.gridEnd).limit(2000),
@@ -1499,9 +1502,9 @@ export async function getMyScheduleAndSwapWorkspaceAction(input?: { year?: numbe
     const allowedCodes = new Set((allowed.length > 0 ? allowed : branchRows).map((item) => item.code));
     const [assignments, requests, templates, advances, rosters] = await Promise.all([
       schemaAdmin().schema("fnb").from("wfm_roster_assignments").select("id, roster_id, branch_code, work_date, shift_code, slot_no, start_time, end_time, break_minutes, shift_weight, planned_employee_id, vacated_from_employee_id, actual_employee_id, assignment_status, note, actual_check_in_at").gte("work_date", window.monthStart).lte("work_date", window.monthEnd),
-      schemaAdmin().schema("fnb").from("wfm_shift_requests").select("id, request_no, brand_code, branch_code, request_type, requester_employee_id, source_assignment_id, target_date, target_end_date, source_shift_code, swap_with_employee_id, swap_target_assignment_id, leave_days_count, reason, status, reviewed_by_name, review_note, reviewed_at, cover_pay_mode, cover_deduction_mode, origin_source, partner_acknowledged_at, actual_check_in_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(400),
+      schemaAdmin().schema("fnb").from("wfm_shift_requests").select("id, request_no, brand_code, branch_code, request_type, requester_employee_id, source_assignment_id, target_date, target_end_date, source_shift_code, swap_with_employee_id, swap_target_assignment_id, leave_days_count, reason, status, reviewed_by_name, review_note, reviewed_at, cover_pay_mode, cover_deduction_mode, origin_source, partner_acknowledged_at, actual_check_in_at, created_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(400),
       schemaAdmin().schema("fnb").from("wfm_shift_templates").select("id, branch_code, shift_code, shift_name_th, start_time, end_time, break_minutes, normal_slot_count, max_promo_slot_count, is_special_only, badge_color, sort_order, is_active").eq("is_active", true),
-      schemaAdmin().schema("fnb").from("wfm_advance_requests").select("id, request_no, brand_code, primary_branch_code, employee_id, advance_type, leave_subtype, start_date, end_date, unavailable_scope, days_count, reason, status, reviewed_by_name, review_note").eq("brand_code", brand).order("created_at", { ascending: false }).limit(200),
+      schemaAdmin().schema("fnb").from("wfm_advance_requests").select("id, request_no, brand_code, primary_branch_code, employee_id, advance_type, leave_subtype, start_date, end_date, unavailable_scope, days_count, reason, status, reviewed_by_name, review_note, created_at, reviewed_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(200),
       schemaAdmin().schema("fnb").from("wfm_monthly_rosters").select("id, brand_code, branch_code, roster_year, roster_month, status, extra_slots_enabled_dates, approval_note, approved_at").eq("brand_code", brand).eq("roster_year", year).eq("roster_month", month),
     ]);
     const assignmentRows = rows(assignments.data).map(mapAssignment).filter((row) => allowedCodes.has(row.branch_code));
@@ -1556,7 +1559,7 @@ export async function listRosterDeviationCardsAction(brandCode: string): Promise
     const brand = lockedBrand(ctx, brandCode);
     const [people, requests] = await Promise.all([
       loadPeople(brand),
-      schemaAdmin().schema("fnb").from("wfm_shift_requests").select("id, request_no, brand_code, branch_code, request_type, requester_employee_id, source_assignment_id, target_date, target_end_date, source_shift_code, swap_with_employee_id, swap_target_assignment_id, leave_days_count, reason, status, reviewed_by_name, review_note, reviewed_at, cover_pay_mode, cover_deduction_mode, origin_source, partner_acknowledged_at, actual_check_in_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(80),
+      schemaAdmin().schema("fnb").from("wfm_shift_requests").select("id, request_no, brand_code, branch_code, request_type, requester_employee_id, source_assignment_id, target_date, target_end_date, source_shift_code, swap_with_employee_id, swap_target_assignment_id, leave_days_count, reason, status, reviewed_by_name, review_note, reviewed_at, cover_pay_mode, cover_deduction_mode, origin_source, partner_acknowledged_at, actual_check_in_at, created_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(80),
     ]);
     const flags = actorFlags(ctx, people.employees);
     if (!flags.canApprove && !ctx.isSuperAdmin) return { data: [], error: null };
@@ -1580,6 +1583,7 @@ export async function listRosterDeviationCardsAction(brandCode: string): Promise
         plannedName: planned?.nickname || "-",
         actualName: actual?.nickname || planned?.nickname || "-",
         checkInLabel: when,
+        createdAt: row.created_at,
       };
     });
     return { data: cards, error: requests.error?.message ?? null };

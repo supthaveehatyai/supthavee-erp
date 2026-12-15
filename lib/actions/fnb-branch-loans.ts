@@ -1,6 +1,7 @@
 "use server";
 
 import { addFnbCalendarDays } from "@/lib/fnb/date-format";
+import { formatFnbDateTimeTH } from "@/lib/utils/fnb-format";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { pushFnbWfmText, withExternalBrowser } from "@/lib/line/fnb-wfm-line";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -169,13 +170,13 @@ async function refreshQuorum(requestId: string) {
   return { total, managers, approved };
 }
 
-export async function listBranchLoanDeskAction(brand: string, branchCode: string, manager: boolean): Promise<FnbActionResult<{ id: string; requestNo: string; mode: string; status: string; governance: string; fromBranch: string; toBranch: string; itemCode: string; itemName: string; qty: number; originalQty: number; approvedQty: number; inputQty: number; inputUom: string; uom: string; note: string; approvers: number; managers: number; remaining: number; due: string; overdue: boolean; allowFront: boolean; lenderName: string; lenderAt: string; lenderNote: string; rejectedBy: string; rejectReason: string; execAckBy: string; execAckAt: string; lenderStock: string }[]>> {
+export async function listBranchLoanDeskAction(brand: string, branchCode: string, manager: boolean): Promise<FnbActionResult<{ id: string; requestNo: string; mode: string; status: string; governance: string; fromBranch: string; toBranch: string; itemCode: string; itemName: string; qty: number; originalQty: number; approvedQty: number; inputQty: number; inputUom: string; uom: string; note: string; approvers: number; managers: number; remaining: number; due: string; overdue: boolean; allowFront: boolean; lenderName: string; lenderAt: string; lenderNote: string; rejectedBy: string; rejectReason: string; execAckBy: string; execAckAt: string; lenderStock: string; requestedAt: string; requestedBy: string; dispatchedBy: string; dispatchedAt: string; receivedBy: string; receivedAt: string; rejectedAt: string }[]>> {
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result([], access.error);
     const db = schemaAdmin().schema("fnb");
     const [requests, votes] = await Promise.all([
-      db.from("branch_stock_requests").select("id,request_no,request_mode,status,governance_status,from_branch_code,to_branch_code,brand_code,item_id,item_code,item_name_th,requested_qty,original_requested_qty,approved_qty,requested_input_qty,requested_input_uom,count_uom,note,remaining_loan_qty,due_return_date,allow_direct_front_receive,uom_to_recipe_factor,is_catch_weight_piece,lender_approved_by_name,lender_approved_at,lender_note,rejected_by_name,reject_reason,exec_ack_by_name,exec_ack_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(80),
+      db.from("branch_stock_requests").select("id,request_no,request_mode,status,governance_status,from_branch_code,to_branch_code,brand_code,item_id,item_code,item_name_th,requested_qty,original_requested_qty,approved_qty,requested_input_qty,requested_input_uom,count_uom,note,remaining_loan_qty,due_return_date,allow_direct_front_receive,uom_to_recipe_factor,is_catch_weight_piece,lender_approved_by_name,lender_approved_at,lender_note,rejected_by_name,reject_reason,exec_ack_by_name,exec_ack_at,requested_at,created_at,requested_by_name,created_by_name,dispatched_by_name,dispatched_at,received_by_name,received_at,rejected_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(80),
       db.from("branch_stock_request_approvals").select("request_id,approver_role,approver_user_id").limit(400),
     ]);
     if (requests.error) return fail([], requests.error, "อ่านรายการยืมไม่สำเร็จ");
@@ -227,6 +228,13 @@ export async function listBranchLoanDeskAction(brand: string, branchCode: string
         execAckBy: text(row.exec_ack_by_name),
         execAckAt: text(row.exec_ack_at),
         lenderStock: stockPhrase(stock.get(`${fromBranch}|${text(row.item_id)}`), fromBranch, uom),
+        requestedAt: text(row.requested_at) || text(row.created_at),
+        requestedBy: text(row.requested_by_name) || text(row.created_by_name) || "พนักงาน",
+        dispatchedBy: text(row.dispatched_by_name),
+        dispatchedAt: text(row.dispatched_at),
+        receivedBy: text(row.received_by_name),
+        receivedAt: text(row.received_at),
+        rejectedAt: text(row.rejected_at),
       };
     }));
   } catch (error) {
@@ -607,7 +615,7 @@ export async function nudgePendingBranchTransfersLineAction(input: { brand: stri
     if (!manager) return result(blank, "เฉพาะผู้จัดการหรือผู้บริหารส่งตามงานได้");
     const brand: FnbBrandCode = input.brand === "CHATORN" ? "CHATORN" : "LUCKY_CUP";
     const db = schemaAdmin().schema("fnb");
-    const listed = await db.from("branch_stock_requests").select("request_no,status,from_branch_code,to_branch_code,item_code,item_name_th,requested_qty,approved_qty,count_uom,brand_code").eq("brand_code", brand).in("status", ["REQUESTED", "IN_TRANSIT", "RETURN_IN_TRANSIT"]).order("created_at", { ascending: false }).limit(200);
+    const listed = await db.from("branch_stock_requests").select("request_no,status,from_branch_code,to_branch_code,item_code,item_name_th,requested_qty,approved_qty,count_uom,brand_code,requested_at,created_at,requested_by_name,created_by_name").eq("brand_code", brand).in("status", ["REQUESTED", "IN_TRANSIT", "RETURN_IN_TRANSIT"]).order("created_at", { ascending: false }).limit(200);
     if (listed.error) return fail(blank, listed.error, "อ่านงานโอนค้างไม่สำเร็จ");
     const focus = text(input.branchCode);
     const rows = asRows(listed.data).filter((row) => !focus || text(row.from_branch_code) === focus || text(row.to_branch_code) === focus);
@@ -625,7 +633,7 @@ export async function nudgePendingBranchTransfersLineAction(input: { brand: stri
       const name = text(row.item_name_th).trim();
       const item = code && name && code !== name ? `${code} ${name}` : (name || code || "สินค้า");
       const qty = num(row.approved_qty) || num(row.requested_qty);
-      bucket.lines.push(`- ${text(row.request_no)} ${item} ${qty} ${text(row.count_uom) || "ชิ้น"}`);
+      bucket.lines.push(`- ${text(row.request_no)} ${item} ${qty} ${text(row.count_uom) || "ชิ้น"} (ขอเมื่อ ${formatFnbDateTimeTH(text(row.requested_at) || text(row.created_at))} โดย ${text(row.requested_by_name) || text(row.created_by_name) || "พนักงาน"})`);
       if (!groups.has(next.branch)) groups.set(next.branch, bucket);
       else if (!bucket.verb.includes(next.verb)) bucket.verb = `${bucket.verb} / ${next.verb}`;
     }

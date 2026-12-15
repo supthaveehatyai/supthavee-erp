@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
 import { cancelBranchStockRequestAction, confirmLoanReturnReceiptAction, convertLoanToPermanentTransferAction, createBranchStockRequestAction, dispatchBranchRequestAction, lenderDecideBranchRequestAction, listBranchLoanDeskAction, receiveBranchRequestAction, sendLoanReturnAction } from "@/lib/actions/fnb-branch-loans";
 import { listZoneCountDeskAction } from "@/lib/actions/fnb-zone-uom";
-import { formatFnbDateTH } from "@/lib/utils/fnb-format";
+import { formatFnbAgeBadgeTH, formatFnbDateTH, formatFnbDateTimeTH } from "@/lib/utils/fnb-format";
 
 type Card = Awaited<ReturnType<typeof listBranchLoanDeskAction>>["data"][number];
 type Slot = "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE";
@@ -119,6 +119,8 @@ function LoanCard(props: { row: Card; branch: string; manager: boolean; onDone: 
   const showLogistics = (lender && row.status === "REQUESTED" && lenderReady) || (borrower && row.status === "IN_TRANSIT") || (borrower && row.status === "ACTIVE_LOAN") || (lender && row.status === "RETURN_IN_TRANSIT");
   useEffect(() => { setQty(String(row.approvedQty || row.qty)); setApprovedQty(String(row.originalQty || row.qty)); }, [row.qty, row.approvedQty, row.originalQty]);
   const front = row.allowFront;
+  const age = formatFnbAgeBadgeTH(row.requestedAt);
+  const ageTone = age?.tone === "stale" ? "bg-red-800 text-white" : age?.tone === "warn" ? "bg-amber-200 text-amber-950" : "bg-emerald-100 text-emerald-900";
   async function upload(file: File | undefined, setter: (url: string) => void) {
     if (!file) return;
     const blob = file.type.startsWith("image/") ? await compressToWebpBlob(file) : file;
@@ -132,6 +134,11 @@ function LoanCard(props: { row: Card; branch: string; manager: boolean; onDone: 
   return (
     <article className={`space-y-2 rounded-xl border p-3 text-sm ${row.overdue ? "border-red-400 bg-red-50" : "bg-white"}`}>
       <p className="font-semibold">{row.requestNo} · {row.mode === "LOAN" ? "ยืม" : "โอนขาด"} · {row.status}</p>
+      <p className="flex flex-wrap items-center gap-2 text-xs">🕒 ขอเมื่อ {formatFnbDateTimeTH(row.requestedAt)} · โดย {row.requestedBy} {age ? <span className={`rounded-full px-2 py-0.5 font-semibold ${ageTone}`}>{age.tone === "stale" ? "🔴 " : ""}{age.label}</span> : null}</p>
+      {row.lenderAt ? <p className="text-xs text-emerald-800">✅ ต้นทางอนุมัติเมื่อ {formatFnbDateTimeTH(row.lenderAt)}{row.lenderName ? ` โดย ${row.lenderName}` : ""}</p> : null}
+      {row.dispatchedAt ? <p className="text-xs">🛵 ส่งออกเมื่อ {formatFnbDateTimeTH(row.dispatchedAt)}{row.dispatchedBy ? ` โดย ${row.dispatchedBy}` : ""}</p> : null}
+      {row.receivedAt ? <p className="text-xs">📥 รับเข้าเมื่อ {formatFnbDateTimeTH(row.receivedAt)}{row.receivedBy ? ` โดย ${row.receivedBy}` : ""}</p> : null}
+      {row.rejectedAt ? <p className="text-xs text-red-800">✕ ยกเลิก/ปฏิเสธเมื่อ {formatFnbDateTimeTH(row.rejectedAt)}{row.rejectedBy ? ` โดย ${row.rejectedBy}` : ""}</p> : null}
       <p>{row.toBranch} ขอ {row.itemCode} {row.itemName} {row.originalQty || row.qty} {row.uom} จาก {row.fromBranch}{row.inputQty > 0 ? ` · กรอก ${row.inputQty} ${row.inputUom}` : ""}{row.note ? ` · ${row.note}` : ""}</p>
       {row.lenderName ? <p className="text-emerald-800">✅ สาขาต้นทางอนุมัติแล้วโดย {row.lenderName}{row.approvedQty > 0 && row.approvedQty < (row.originalQty || row.qty) ? ` (ปรับลดจาก ${row.originalQty || row.qty} ➡️ ให้ยืมได้จริง ${row.approvedQty} ${row.uom})` : ` (ให้ครบ ${row.approvedQty || row.qty} ${row.uom})`}{row.lenderNote ? ` · ${row.lenderNote}` : ""}</p> : null}
       {row.execAckBy || row.governance === "EXEC_ACKNOWLEDGED" ? <p className="font-semibold text-emerald-900">👁️✅ ผู้บริหารรับทราบแล้ว{row.execAckBy ? ` โดย ${row.execAckBy}` : ""}</p> : null}
