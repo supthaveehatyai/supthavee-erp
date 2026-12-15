@@ -647,28 +647,30 @@ export async function confirmSauceLotAction(input: {
     if (text((item.data as { short_code?: string } | null)?.short_code) === "LEM") return result(blank, "เลมอนสดไม่อยู่ในหมวดซอสหน้าบาร์");
     const openedDays = positiveShelfDays(config?.opened_shelf_life_days, 7);
     const unopenedDays = positiveShelfDays(config?.unopened_shelf_life_days, openedDays);
-    const active = await db.from("bar_active_sauce_lots").select("*").eq("branch_code", input.branchCode).eq("item_id", input.itemId).eq("lot_status", "ACTIVE").limit(1);
+    const active = await db.from("bar_active_sauce_lots").select("*").eq("branch_code", input.branchCode).eq("item_id", input.itemId).eq("lot_status", "ACTIVE").order("opened_at", { ascending: false }).limit(5);
     const lot = asRows(active.data)[0] ?? null;
     const today = input.workDate || todayBangkok();
     if (input.mode === "READY") {
       if (!lot) return result(blank, "ยังไม่มีขวดที่เปิดค้าง");
-      if (text(lot.bar_expires_date) && text(lot.bar_expires_date) <= today) return result(blank, "ขวดเดิมหมดอายุแล้ว ห้ามใช้ขาย");
+      const effectiveExpires = correctOpenedExpiry(text(lot.opened_date), text(lot.bar_expires_date), openedDays);
+      if (effectiveExpires && effectiveExpires <= today) return result(blank, "ขวดเดิมหมดอายุแล้ว ห้ามใช้ขาย");
       await db.from("bar_sauce_lot_logs").insert({
         branch_code: input.branchCode,
         business_date: today,
         item_id: input.itemId,
         lot_id: text(lot.id),
         action_code: "MORNING_READY_SAME_BOTTLE",
-        bar_expires_date: text(lot.bar_expires_date) || null,
+        bar_expires_date: effectiveExpires || null,
         acted_by_user_id: actor.actor.userId,
         acted_by_name: actor.actor.name,
       });
       await db.from("bar_active_sauce_lots").update({
+        bar_expires_date: effectiveExpires || null,
         last_checked_date: today,
         last_checked_at: new Date().toISOString(),
         last_checked_by_name: actor.actor.name,
       }).eq("id", text(lot.id));
-      return result({ ok: true, expiresDate: text(lot.bar_expires_date) });
+      return result({ ok: true, expiresDate: effectiveExpires });
     }
     if (input.mode === "DUMP") {
       if (!lot) return result(blank, "ไม่พบขวดที่ต้องเททิ้ง");
@@ -686,7 +688,7 @@ export async function confirmSauceLotAction(input: {
       const dumpBody = dumped.data && typeof dumped.data === "object" ? dumped.data as Record<string, unknown> : {};
       if (dumpBody.ok === false) return result(blank, text(dumpBody.error) || "บันทึกเททิ้งซอสไม่สำเร็จ");
       await db.from("bar_active_sauce_lots").update({
-        lot_status: "EXPIRED_DUMPED",
+        lot_status: "EXPIRED_DISCARDED",
         waste_discarded_base_qty: qty,
         closed_at: new Date().toISOString(),
         closed_by_name: actor.actor.name,
@@ -697,7 +699,7 @@ export async function confirmSauceLotAction(input: {
         business_date: today,
         item_id: input.itemId,
         lot_id: text(lot.id),
-        action_code: "EXPIRED_DUMP",
+        action_code: "DISCARD_EXPIRED_BOTTLE",
         waste_base_qty: qty,
         acted_by_user_id: actor.actor.userId,
         acted_by_name: actor.actor.name,
@@ -706,10 +708,8 @@ export async function confirmSauceLotAction(input: {
     }
     if (input.mode === "SEED") {
       const opened = input.openedDate || today;
-      const expires = input.stickerExpiry || addDays(opened, openedDays);
-      if (lot) {
-        await db.from("bar_active_sauce_lots").update({ lot_status: "CONSUMED", closed_at: new Date().toISOString(), closed_by_name: actor.actor.name, close_note: "ตั้งค่าขวดเริ่มต้นใหม่" }).eq("id", text(lot.id));
-      }
+      const expires = correctOpenedExpiry(opened, text(input.stickerExpiry), openedDays) || addDays(opened, openedDays);
+      await db.from("bar_active_sauce_lots").update({ lot_status: "CONSUMED", closed_at: new Date().toISOString(), closed_by_name: actor.actor.name, close_note: "ตั้งค่าขวดเริ่มต้นใหม่" }).eq("branch_code", input.branchCode).eq("item_id", input.itemId).eq("lot_status", "ACTIVE");
       const inserted = await db.from("bar_active_sauce_lots").insert({
         brand_code: input.brandCode,
         branch_code: input.branchCode,
@@ -730,7 +730,7 @@ export async function confirmSauceLotAction(input: {
         business_date: today,
         item_id: input.itemId,
         lot_id: null,
-        action_code: "BASELINE_SEED",
+        action_code: "INITIAL_SETUP_NO_DEDUCT",
         bar_expires_date: expires,
         stock_deducted_base_qty: 0,
         acted_by_user_id: actor.actor.userId,
@@ -776,15 +776,13 @@ export async function confirmSauceLotAction(input: {
     if (issued.error) return fail(blank, issued.error, "เบิกขวดใหม่ไม่สำเร็จ");
     const body = issued.data && typeof issued.data === "object" ? issued.data as Record<string, unknown> : {};
     if (body.ok === false) return result(blank, text(body.error) || "เบิกขวดใหม่ไม่สำเร็จ");
-    if (lot && input.mode !== "DUMP") {
-      const expired = input.previousBottleMode === "EXPIRED_DUMPED";
-      await db.from("bar_active_sauce_lots").update({
-        lot_status: expired ? "EXPIRED_DUMPED" : "CONSUMED",
-        closed_at: new Date().toISOString(),
-        closed_by_name: actor.actor.name,
-        close_note: expired ? "ขวดเดิมหมดอายุ" : "ขวดเดิมใช้หมดปกติ",
-      }).eq("id", text(lot.id));
-    }
+    const closingExpired = input.mode === "DUMP" || input.previousBottleMode === "EXPIRED_DUMPED";
+    await db.from("bar_active_sauce_lots").update({
+      lot_status: closingExpired ? "EXPIRED_DISCARDED" : "CONSUMED",
+      closed_at: new Date().toISOString(),
+      closed_by_name: actor.actor.name,
+      close_note: closingExpired ? "ขวดเดิมหมดอายุ" : "ขวดเดิมใช้หมดปกติ",
+    }).eq("branch_code", input.branchCode).eq("item_id", input.itemId).eq("lot_status", "ACTIVE");
     const baseQty = num(config?.qty_base_per_container) || 1;
     const inserted = await db.from("bar_active_sauce_lots").insert({
       brand_code: input.brandCode,
@@ -808,7 +806,7 @@ export async function confirmSauceLotAction(input: {
       business_date: today,
       item_id: input.itemId,
       lot_id: null,
-      action_code: "OPEN_NEW_BOTTLE",
+      action_code: "OPEN_NEW_BOTTLE_DEDUCT",
       mfg_date: mfg,
       bar_expires_date: expires,
       stock_deducted_base_qty: baseQty,

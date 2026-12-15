@@ -24,24 +24,36 @@ async function onHandQty(branchCode: string, itemIds: string[]): Promise<number>
   return asRows(listed.data).reduce((sum, row) => wanted.has(text(row.item_id)) ? sum + num(row.qty_delta) : sum, 0);
 }
 
-async function otherBranchHint(brandCode: string, branchCode: string, workDate: string, targetCode: string, itemId: string): Promise<string> {
+function normalizeShortageSection(section: string, hasItemId: boolean): string {
+  const raw = section.trim().toUpperCase();
+  if (raw === "SEC_3" || raw === "CAT3_BAR_SAUCE") return "CAT3_BAR_SAUCE";
+  if (raw === "MIDDAY" || raw === "MIDDAY_PREP") return "MIDDAY_PREP";
+  if (raw === "SEC_1") return hasItemId ? "CAT1_FRESH_FRUIT" : "CAT1_PREP_BASE";
+  if (raw) return raw;
+  return hasItemId ? "CAT3_BAR_SAUCE" : "CAT1_PREP_BASE";
+}
+
+async function otherBranchHint(brandCode: string, branchCode: string, workDate: string, targetCode: string, itemIds: string[]): Promise<string> {
   const db = schemaAdmin().schema("fnb");
   const branches = await db.from("branches").select("branch_code").eq("brand_code", brandCode).limit(20);
   const others = asRows(branches.data).map((row) => text(row.branch_code)).filter((code) => code && code !== branchCode);
   if (others.length === 0) return "";
-  const [brews, lots] = await Promise.all([
+  const [brews, lots, stocked] = await Promise.all([
     db.from("bar_wip_batches").select("branch_code,prep_base_code,item_id,batch_status,voided_at").eq("work_date", workDate).limit(500),
     db.from("bar_active_sauce_lots").select("branch_code,item_id,lot_status").eq("lot_status", "ACTIVE").limit(200),
+    Promise.all(others.map(async (branch) => ((await onHandQty(branch, itemIds)) > 0 ? branch : ""))),
   ]);
+  const wanted = new Set(itemIds);
   const ready = new Set<string>();
+  for (const branch of stocked) if (branch) ready.add(branch);
   for (const row of asRows(brews.data)) {
     const branch = text(row.branch_code);
     if (!others.includes(branch) || text(row.voided_at) || ["VOID", "VOIDED"].includes(text(row.batch_status).toUpperCase())) continue;
-    if ((targetCode && text(row.prep_base_code).toUpperCase() === targetCode) || (itemId && text(row.item_id) === itemId)) ready.add(branch);
+    if ((targetCode && text(row.prep_base_code).toUpperCase() === targetCode) || (wanted.size > 0 && wanted.has(text(row.item_id)))) ready.add(branch);
   }
   for (const row of asRows(lots.data)) {
     const branch = text(row.branch_code);
-    if (itemId && others.includes(branch) && text(row.item_id) === itemId) ready.add(branch);
+    if (wanted.size > 0 && others.includes(branch) && wanted.has(text(row.item_id))) ready.add(branch);
   }
   if (ready.size === 0) return "";
   return `💡 สถานะอีกสาขา: ${[...ready].join(", ")} มีของใช้งานปกติวันนี้ -> พิจารณาโอนของข้ามสาขาหรือสั่งซื้อด่วน`;
@@ -78,21 +90,24 @@ export async function reportBranchShortageAction(input: {
       const id = text(asRows(item.data)[0]?.id);
       if (id) itemIds.push(id);
     }
-    const stockQty = await onHandQty(input.branchCode, [...new Set(itemIds)]);
+    const uniqueItemIds = [...new Set(itemIds)];
+    const resolvedItemId = input.itemId || uniqueItemIds[0] || "";
+    const normalizedSection = normalizeShortageSection(input.sourceSection, Boolean(resolvedItemId));
+    const stockQty = await onHandQty(input.branchCode, uniqueItemIds);
     const crosscheck = policy.enable_stock_shortage_crosscheck === true;
     const mismatch = crosscheck && stockQty > 0;
-    const menus = await findAffectedMenusByShortage({ brandCode: input.brandCode, prepBaseCode: code, itemId: input.itemId || itemIds[0] || "", itemCode: code });
-    const hint = await otherBranchHint(input.brandCode, input.branchCode, input.workDate || todayBangkok(), code, input.itemId || "");
+    const menus = await findAffectedMenusByShortage({ brandCode: input.brandCode, prepBaseCode: code, itemId: resolvedItemId, itemCode: code });
+    const hint = await otherBranchHint(input.brandCode, input.branchCode, input.workDate || todayBangkok(), code, uniqueItemIds);
     const branch = await db.from("branches").select("branch_line_group_id,branch_line_channel_code").eq("branch_code", input.branchCode).maybeSingle();
     const branchGroup = text((branch.data as { branch_line_group_id?: string } | null)?.branch_line_group_id);
     const branchChannel = text((branch.data as { branch_line_channel_code?: string } | null)?.branch_line_channel_code);
-    const inserted = await db.from("branch_daily_shortages").insert({
+    const inserted = await db.from("branch_daily_shortages").upsert({
       brand_code: input.brandCode,
       branch_code: input.branchCode,
       business_date: input.workDate || todayBangkok(),
-      source_section: input.sourceSection,
+      source_section: normalizedSection,
       target_key: input.targetKey,
-      item_id: input.itemId || null,
+      item_id: resolvedItemId || null,
       target_code: code,
       target_name_th: input.targetName,
       shortage_reason: input.reason,
@@ -102,12 +117,23 @@ export async function reportBranchShortageAction(input: {
       stock_mismatch_warning: mismatch,
       other_branch_has_stock: Boolean(hint),
       other_branch_hint: hint || null,
-      status: "OPEN",
+      status: "SHORTAGE_ACTIVE",
+      reported_at: new Date().toISOString(),
+      resolved_at: null,
+      resolved_by_name: null,
       reported_by_user_id: actor.actor.userId,
       reported_by_name: actor.actor.name,
-    });
+    }, { onConflict: "branch_code,business_date,target_key" });
     if (inserted.error) return fail(blank, inserted.error, "บันทึกของขาดไม่สำเร็จ");
-    if (input.sourceSection === "SEC_3") {
+    if (normalizedSection === "CAT3_BAR_SAUCE" && resolvedItemId) {
+      await db.from("bar_active_sauce_lots").update({
+        lot_status: "CONSUMED",
+        closed_at: new Date().toISOString(),
+        closed_by_name: actor.actor.name,
+        close_note: "ขวดเดิมใช้หมดและแจ้งของหมดคลังสาขา",
+      }).eq("branch_code", input.branchCode).eq("item_id", resolvedItemId).eq("lot_status", "ACTIVE");
+    }
+    if (normalizedSection === "CAT3_BAR_SAUCE") {
       await db.from("bar_sauce_lot_logs").insert({
         branch_code: input.branchCode,
         business_date: input.workDate || todayBangkok(),

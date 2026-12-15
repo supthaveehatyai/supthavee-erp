@@ -24,6 +24,10 @@ export type SchemaTable = {
     data: unknown;
     error: QueryError;
   }>;
+  upsert: (
+    row: Record<string, unknown> | Record<string, unknown>[],
+    options?: { onConflict?: string; ignoreDuplicates?: boolean },
+  ) => Promise<{ data: unknown; error: QueryError }>;
   update: (values: Record<string, unknown>) => FilterBuilder;
   delete: () => FilterBuilder;
 };

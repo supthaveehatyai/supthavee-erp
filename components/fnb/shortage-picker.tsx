@@ -32,6 +32,7 @@ export function ShortagePicker(props: {
   code: string;
   name: string;
   label?: string;
+  onReported?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("OUT_OF_BRANCH_STOCK");
@@ -71,6 +72,7 @@ export function ShortagePicker(props: {
               setMenus(saved.data.menus);
               setExtra({ mismatch: saved.data.mismatch, stockQty: saved.data.stockQty, hint: saved.data.hint });
               toast.success("บันทึกของหมดคลังสาขาแล้ว");
+              props.onReported?.();
             });
           }}>{busy ? "กำลังบันทึก..." : "ยืนยันของหมด"}</button>
         </div>

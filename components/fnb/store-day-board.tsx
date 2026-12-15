@@ -301,7 +301,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
                 </button>
               ))}
               </div>
-              {paused ? null : <ShortagePicker branch={props.branch} brand={brand} workDate={props.workDate} actorSource={props.actorSource} section="SEC_1" targetKey={base.base_code} code={base.base_code} name={base.base_name_th || base.base_code} />}
+              {paused ? null : <ShortagePicker branch={props.branch} brand={brand} workDate={props.workDate} actorSource={props.actorSource} section="SEC_1" targetKey={base.base_code} code={base.base_code} name={base.base_name_th || base.base_code} onReported={() => { void live.refresh(); bump(); }} />}
               {shortage ? <ShortageMenuBox menus={shortage.menus} mismatch={shortage.mismatch} stockQty={shortage.stockQty} hint={shortage.hint} /> : null}
             </div>
             );
@@ -326,7 +326,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
                   onPieces={(value) => setSlices((current) => ({ ...current, [item.id]: { pieces: value, grams: current[item.id]?.grams ?? "" } }))}
                   onGrams={(value) => setSlices((current) => ({ ...current, [item.id]: { pieces: current[item.id]?.pieces ?? "0", grams: value } }))}
                 />
-                <ShortagePicker branch={props.branch} brand={brand} workDate={props.workDate} actorSource={props.actorSource} section="SEC_1" targetKey={item.short_code} itemId={item.id} code={item.short_code} name={item.name_th} />
+                <ShortagePicker branch={props.branch} brand={brand} workDate={props.workDate} actorSource={props.actorSource} section="CAT1_FRESH_FRUIT" targetKey={item.short_code} itemId={item.id} code={item.short_code} name={item.name_th} onReported={() => { void live.refresh(); bump(); }} />
               </div>
             );
           })}
@@ -428,7 +428,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
       </SectionFold>
       <SectionFold title="หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์" open={isOpen(3)} status={sectionStatus(sectionDone(3) ? sauceSaved : null)} onToggle={() => setCollapsedOpen((current) => ({ ...current, 3: isOpen(3) }))} anchorRef={(node) => { sectionRefs.current[3] = node; }}>
         {sauceSaved && reopen !== "SEC_3_SAUCE" ? <LockedSectionCard hideTitle row={sauceSaved} summary={<SauceZebraList rows={sauceDeskRows(board?.sauces ?? [], props.workDate, (live.snapshot?.shortages ?? []).filter((row) => row.status !== "RESTOCKED_RESOLVED").map((row) => row.targetCode))} />} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_3_SAUCE"); } : undefined} /> : <>
-        <OpeningSauceCards sauces={board?.sauces ?? []} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} onDone={bump} />
+        <OpeningSauceCards sauces={board?.sauces ?? []} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} shortageCodes={(live.snapshot?.shortages ?? []).filter((row) => row.status !== "RESTOCKED_RESOLVED").map((row) => row.targetCode)} onDone={() => { void live.refresh(); bump(); }} />
         <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => start(async () => {
           const saved = await confirmStageSectionAction({ branchCode: props.branch, workDate: props.workDate, stageCode: "OPENING", sectionKey: "SEC_3_SAUCE", sectionTitle: "หมวดที่ 3: ซอสและวัตถุดิบเปิดใช้หน้าบาร์", actorSource: props.actorSource, brandLock: brand, shiftSlot: "SHIFT_1", clientShiftSlot: live.shiftSlot, enteredByName: authorName, payload: { sauces: (board?.sauces ?? []).map((sauce) => ({ code: sauce.code, name: sauce.nameTh, expiresAt: sauce.expiresAt })) }, ...assist() });
           if (saved.error || !saved.data.ok) toast.error(saved.error || "ยืนยันหมวด 3 ไม่สำเร็จ");

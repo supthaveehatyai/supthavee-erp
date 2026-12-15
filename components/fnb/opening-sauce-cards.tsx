@@ -60,6 +60,7 @@ export function OpeningSauceCards(props: {
   brand: string;
   staffName: string;
   onDone: () => void;
+  shortageCodes?: string[];
 }) {
   const sauces = props.sauces.filter((sauce) => sauce.code !== "LEM" && !sauce.nameTh.includes("เลมอน"));
   const [zones, setZones] = useState<{ back: string; warehouse: string }>({ back: "", warehouse: "" });
@@ -90,7 +91,7 @@ function addDays(iso: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
-function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: string; actorSource: "desktop" | "liff"; brand: string; backroomCode: string; warehouseCode: string; onDone: () => void }) {
+function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: string; actorSource: "desktop" | "liff"; brand: string; backroomCode: string; warehouseCode: string; onDone: () => void; shortageCodes?: string[] }) {
   const sauce = props.sauce;
   const lot = sauce.activeLot;
   const [mode, setMode] = useState<"VIEW" | "SEED" | "NEW" | "DUMP">(lot ? "VIEW" : "SEED");
@@ -102,6 +103,10 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
   const [sourceCode, setSourceCode] = useState("");
   const fromCode = sourceCode || props.backroomCode;
   const autoExpiry = addDays(props.workDate, sauce.openDays || 1);
+  const shortageCodes = props.shortageCodes ?? [];
+  const flagged = shortageCodes.includes(sauce.code) || Boolean(sauce.itemId && shortageCodes.includes(sauce.itemId));
+  const freshlyOpened = Boolean(lot && lot.openedDate === props.workDate && (lot.openMode === "NEW_BOTTLE_STOCK_DEDUCT" || lot.openMode === "FRESH_ISSUE"));
+  const shortageHold = flagged && !freshlyOpened;
   const [busy, setBusy] = useState(false);
   const name = `${sauce.code} · ${sauce.nameTh}`;
   if (sauce.availabilityMode === "FRANCHISE_SHORTAGE_PAUSED") {
@@ -137,8 +142,9 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
       <p className="font-semibold">{name}</p>
       {lot?.expired ? <p className="rounded-md bg-red-100 px-2 py-1 text-red-900">⚠️ ขวดเดิมหมดอายุแล้ว — ห้ามใช้ขาย</p> : null}
       {lot && !lot.expired ? <p>เปิดเมื่อ {formatFnbDateYYMMDD(lot.openedDate)} • หมดอายุ {formatFnbDateYYMMDD(lot.expiresDate)} (เหลืออีก {lot.daysLeft} วัน)</p> : null}
-      {!lot ? <p className="text-slate-600">🛠️ ตั้งค่าขวดที่เปิดค้างอยู่หน้าบาร์เริ่มต้น (ไม่ตัดสต็อกคลังซ้ำ)</p> : null}
-      {mode === "SEED" || !lot ? (
+      {!lot && !shortageHold ? <p className="text-slate-600">🛠️ ตั้งค่าขวดที่เปิดค้างอยู่หน้าบาร์เริ่มต้น (ไม่ตัดสต็อกคลังซ้ำ)</p> : null}
+      {shortageHold ? <p className="rounded-md bg-red-50 px-2 py-1 text-red-900">🚫 แจ้งวัตถุดิบหมดคลังสาขาแล้ววันนี้ — เมื่อของเข้าหรือรับโอนแล้ว กด &quot;🔄 แกะขวด/ถุงใหม่ 1 หน่วย&quot; ได้ทันที</p> : null}
+      {!shortageHold && (mode === "SEED" || !lot) ? (
         <div className="grid gap-2">
           <label>วันที่แกะเปิดขวดนี้<input className="mt-1 h-10 w-full rounded-md border px-2" type="date" value={openedDate} onChange={(event) => setOpenedDate(event.target.value)} /></label>
           <label>วันหมดอายุบนสติกเกอร์ขวดปัจจุบัน<input className="mt-1 h-10 w-full rounded-md border px-2" type="date" value={sticker} onChange={(event) => setSticker(event.target.value)} /></label>
@@ -166,7 +172,7 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
           <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void run("NEW")}>ยืนยันแกะขวดใหม่</button>
         </div>
       ) : null}
-      <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="SEC_3" targetKey={sauce.itemId || sauce.code} itemId={sauce.itemId || undefined} code={sauce.code} name={sauce.nameTh} />
+      <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="SEC_3" targetKey={sauce.itemId || sauce.code} itemId={sauce.itemId || undefined} code={sauce.code} name={sauce.nameTh} onReported={props.onDone} />
       {lot?.expired ? (
         <div className="grid gap-2">
           <label>ปริมาณที่เหลือทิ้งโดยประมาณ<input className="mt-1 h-10 w-full rounded-md border px-2" type="number" min="0.1" step="0.1" value={waste} onChange={(event) => setWaste(event.target.value)} /></label>
