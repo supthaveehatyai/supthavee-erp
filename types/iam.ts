@@ -92,9 +92,10 @@ export type FnbEmployeeCard = {
   exitHandoverNote: string;
 };
 
-export type FnbBranchChoice = { code: string; name: string; brand: string };
+export type FnbBranchChoice = { code: string; name: string; brand: string; status?: string };
 
 export type FnbPeoplePayload = {
+  activeBrand: "LUCKY_CUP" | "CHATORN";
   brands: Array<"LUCKY_CUP" | "CHATORN">;
   branches: FnbBranchChoice[];
   employees: FnbEmployeeCard[];

@@ -238,9 +238,37 @@ export function LinkDialog({
   );
 }
 
-export function EmployeeEditor({ payload, editing, onClose }: { payload: FnbPeoplePayload; editing: FnbEmployeeCard | null; onClose: () => void }) {
+function branchesOf(payload: FnbPeoplePayload, target: "LUCKY_CUP" | "CHATORN") {
+  return payload.branches.filter((item) => item.brand === target);
+}
+
+function pickDefaultBranch(payload: FnbPeoplePayload, targetBrand: "LUCKY_CUP" | "CHATORN", preferredScope?: string) {
+  const list = branchesOf(payload, targetBrand);
+  if (preferredScope && preferredScope !== "ALL" && list.some((item) => item.code === preferredScope)) return preferredScope;
+  return list[0]?.code ?? "";
+}
+
+function roleForBrand(payload: FnbPeoplePayload, target: "LUCKY_CUP" | "CHATORN", current?: string) {
+  const matches = (roleCode: string) => payload.roles.some((role) => role.isActive && role.roleCode === roleCode && (!role.brandCode || role.brandCode === target));
+  if (current && matches(current)) return current;
+  return payload.roles.find((role) => role.isActive && (!role.brandCode || role.brandCode === target))?.roleCode || "FNB_STORE_STAFF";
+}
+
+export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBranch }: { payload: FnbPeoplePayload; editing: FnbEmployeeCard | null; onClose: () => void; activeBrand: "LUCKY_CUP" | "CHATORN"; scopeBranch?: string }) {
   const router = useRouter();
-  const [brand, setBrand] = useState(editing?.brandCode || (payload.brands.length === 1 ? payload.brands[0] : "LUCKY_CUP"));
+  const startingBrand: "LUCKY_CUP" | "CHATORN" = editing?.brandCode === "CHATORN" ? "CHATORN" : editing?.brandCode === "LUCKY_CUP" ? "LUCKY_CUP" : activeBrand;
+  const startingPrimary = editing && branchesOf(payload, startingBrand).some((item) => item.code === editing.primaryBranchCode)
+    ? editing.primaryBranchCode
+    : pickDefaultBranch(payload, startingBrand, scopeBranch);
+  const [brand, setBrand] = useState<"LUCKY_CUP" | "CHATORN">(startingBrand);
+  const [primaryBranch, setPrimaryBranch] = useState(startingPrimary);
+  const [allowedBranches, setAllowedBranches] = useState<string[]>(() => {
+    const codes = new Set(branchesOf(payload, startingBrand).map((item) => item.code));
+    const kept = (editing?.allowedBranchCodes ?? []).filter((code) => codes.has(code));
+    const base = editing && kept.length > 0 ? kept : startingPrimary ? [startingPrimary] : [];
+    return startingPrimary && !base.includes(startingPrimary) ? [startingPrimary, ...base] : base;
+  });
+  const [systemRole, setSystemRole] = useState(editing?.systemRole || roleForBrand(payload, startingBrand));
   const [pending, setPending] = useState(false);
   const [scanning, setScanning] = useState("");
   const [identity, setIdentity] = useState<FnbIdentityCheck | null>(null);
@@ -273,6 +301,37 @@ export function EmployeeEditor({ payload, editing, onClose }: { payload: FnbPeop
   });
 
   useEffect(() => blockWindowFileDrop(), []);
+
+  useEffect(() => {
+    if (editing) return;
+    setBrand(activeBrand);
+    const nextPrimary = pickDefaultBranch(payload, activeBrand, scopeBranch);
+    setPrimaryBranch(nextPrimary);
+    setAllowedBranches(nextPrimary ? [nextPrimary] : []);
+    setSystemRole((current) => roleForBrand(payload, activeBrand, current));
+    if (!form.national_id && !form.full_name_th) return;
+    void checkFnbIdentityAction({ brand: activeBrand, nationalId: form.national_id, fullNameTh: form.full_name_th }).then((result) => setIdentity(result.data));
+  }, [activeBrand]);
+
+  function onBrandChange(next: "LUCKY_CUP" | "CHATORN") {
+    setBrand(next);
+    const nextPrimary = pickDefaultBranch(payload, next, scopeBranch);
+    setPrimaryBranch(nextPrimary);
+    setAllowedBranches(nextPrimary ? [nextPrimary] : []);
+    setSystemRole((current) => roleForBrand(payload, next, current));
+    if (!form.national_id && !form.full_name_th) return;
+    void checkFnbIdentityAction({ brand: next, nationalId: form.national_id, fullNameTh: form.full_name_th, excludeEmployeeId: editing?.id }).then((result) => setIdentity(result.data));
+  }
+
+  function onPrimaryBranchChange(nextCode: string) {
+    setAllowedBranches((current) => {
+      if (!editing && current.length <= 1) return nextCode ? [nextCode] : [];
+      const next = current.filter((code) => code !== nextCode);
+      if (nextCode) next.push(nextCode);
+      return next;
+    });
+    setPrimaryBranch(nextCode);
+  }
 
   function setField(key: keyof typeof form, value: string) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -344,7 +403,10 @@ export function EmployeeEditor({ payload, editing, onClose }: { payload: FnbPeop
     body.set("user_id", editing?.userId ?? "");
     body.set("keep_username", editing?.username ?? "");
     body.set("brand_code", brand);
-    body.set("primary_branch_code", String(body.get("primary_branch_code") || ""));
+    body.set("primary_branch_code", primaryBranch);
+    body.set("system_role", systemRole);
+    for (const code of allowedBranches) body.append("allowed_branch_codes", code);
+    if (primaryBranch && !allowedBranches.includes(primaryBranch)) body.append("allowed_branch_codes", primaryBranch);
     body.set("id_card_vault_path", idPath);
     body.set("bank_book_vault_path", bankPath);
     body.set("is_bank_book_pending", deferBank ? "true" : "false");
@@ -356,11 +418,10 @@ export function EmployeeEditor({ payload, editing, onClose }: { payload: FnbPeop
     const formNode = document.getElementById("fnb-employee-form");
     if (formNode instanceof HTMLFormElement) {
       const extra = new FormData(formNode);
-      ["primary_branch_code", "system_role", "employment_type", "hire_date", "base_pay_rate", "diligence_allowance", "position_allowance", "compensation_tier", "is_sso_enrolled", "open_login", "is_lifetime_id_card"].forEach((key) => {
+      ["employment_type", "hire_date", "base_pay_rate", "diligence_allowance", "position_allowance", "compensation_tier", "is_sso_enrolled", "open_login", "is_lifetime_id_card"].forEach((key) => {
         const value = extra.get(key);
         if (value) body.set(key, String(value));
       });
-      extra.getAll("allowed_branch_codes").forEach((value) => body.append("allowed_branch_codes", String(value)));
     }
     const saved = await saveFnbEmployeeAction(body);
     setPending(false);
@@ -376,7 +437,8 @@ export function EmployeeEditor({ payload, editing, onClose }: { payload: FnbPeop
     }
   }
 
-  const branches = payload.branches.filter((item) => item.brand === brand);
+  const branches = branchesOf(payload, brand);
+  const activeRoles = payload.roles.filter((role) => role.isActive && (!role.brandCode || role.brandCode === brand));
   return (
     <form id="fnb-employee-form" className="grid gap-3 rounded-2xl border bg-white p-4 md:grid-cols-2" onSubmit={(event) => { event.preventDefault(); void submit(false); }}>
       <div className="grid gap-3 md:col-span-2 md:grid-cols-2">
@@ -430,28 +492,31 @@ export function EmployeeEditor({ payload, editing, onClose }: { payload: FnbPeop
       <label className="text-sm">ความสัมพันธ์<input value={form.emergency_contact_relation} onChange={(event) => setField("emergency_contact_relation", event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
       {payload.brands.length > 1 ? (
         <label className="text-sm">แบรนด์
-          <select value={brand} onChange={(event) => setBrand(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2">
+          <select value={brand} onChange={(event) => onBrandChange(event.target.value === "CHATORN" ? "CHATORN" : "LUCKY_CUP")} className="mt-1 w-full rounded-lg border px-3 py-2">
             {payload.brands.map((item) => <option key={item} value={item}>{item === "LUCKY_CUP" ? "Lucky Cup" : "ชาทรตะโหมด"}</option>)}
           </select>
         </label>
       ) : null}
       <input type="hidden" name="brand_code" value={brand} />
       <label className="text-sm">สาขาหลัก
-        <select key={brand} name="primary_branch_code" defaultValue={editing?.primaryBranchCode || branches[0]?.code} className="mt-1 w-full rounded-lg border px-3 py-2">
-          {branches.map((item) => <option key={item.code} value={item.code}>{item.code} {item.name}</option>)}
+        <select name="primary_branch_code" value={primaryBranch} onChange={(event) => onPrimaryBranchChange(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2">
+          {branches.map((item) => <option key={item.code} value={item.code}>{item.code} {item.name}{item.status === "PRE_OPENING" ? " (เตรียมเปิดร้าน)" : item.status === "PIPELINE" ? " (แผนขยายสาขา)" : ""}</option>)}
         </select>
       </label>
       <div className="text-sm md:col-span-2">สาขาที่อนุญาตให้ส่งงาน
         <div className="mt-1 flex flex-wrap gap-3">
           {branches.map((item) => (
-            <label key={item.code}><input type="checkbox" name="allowed_branch_codes" value={item.code} defaultChecked={editing?.allowedBranchCodes.includes(item.code) || item.code === (editing?.primaryBranchCode || branches[0]?.code)} /> {item.code}</label>
+            <label key={item.code}><input type="checkbox" name="allowed_branch_codes" value={item.code} checked={allowedBranches.includes(item.code)} onChange={(event) => {
+              if (item.code === primaryBranch) return;
+              setAllowedBranches((current) => event.target.checked ? [...current, item.code] : current.filter((code) => code !== item.code));
+            }} /> {item.code}</label>
           ))}
         </div>
       </div>
       <label className="text-sm">วันเริ่มงานจริง<input type="date" name="hire_date" defaultValue={editing?.hireDate || new Date().toISOString().slice(0, 10)} className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
       <label className="text-sm">บทบาท
-        <select name="system_role" defaultValue={editing?.systemRole || payload.roles.find((role) => role.isActive)?.roleCode || "FNB_STORE_STAFF"} className="mt-1 w-full rounded-lg border px-3 py-2">
-          {(payload.roles.filter((role) => role.isActive).length > 0 ? payload.roles.filter((role) => role.isActive) : [{ roleCode: "FNB_STORE_STAFF", roleNameTh: "พนักงานหน้าร้าน" }]).map((role) => (
+        <select name="system_role" value={systemRole} onChange={(event) => setSystemRole(event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2">
+          {(activeRoles.length > 0 ? activeRoles : [{ roleCode: "FNB_STORE_STAFF", roleNameTh: "พนักงานหน้าร้าน" }]).map((role) => (
             <option key={role.roleCode} value={role.roleCode}>{role.roleNameTh}</option>
           ))}
         </select>

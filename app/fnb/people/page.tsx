@@ -17,7 +17,7 @@ export default async function FnbPeoplePage({ searchParams }: { searchParams: Pr
   return (
     <div className={`space-y-4 ${fnbToneClass(brand)}`}>
       <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} branches={branches} allowAll /></Suspense>
-      <FnbPeopleWorkspace payload={payload.data} scopeBranch={params.branch || "ALL"} />
+      <FnbPeopleWorkspace payload={payload.data} activeBrand={brand} scopeBranch={params.branch || "ALL"} />
     </div>
   );
 }

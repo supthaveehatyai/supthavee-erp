@@ -129,6 +129,23 @@ async function jasmineId(): Promise<string | null> {
   return text((listed.data as { id?: string } | null)?.id) || null;
 }
 
+async function resolveEntityIdForBranchAndBrand(brand: "LUCKY_CUP" | "CHATORN", primaryBranchCode?: string): Promise<string | null> {
+  if (primaryBranchCode) {
+    const branch = await schemaAdmin().schema("fnb").from("branches").select("legal_entity_id").eq("branch_code", primaryBranchCode).maybeSingle();
+    const fromBranch = text((branch.data as { legal_entity_id?: string } | null)?.legal_entity_id);
+    if (fromBranch) return fromBranch;
+  }
+  const listed = await schemaAdmin().schema("fnb").from("branches").select("legal_entity_id").eq("brand_code", brand).neq("branch_status", "INACTIVE").order("sort_order", { ascending: true }).limit(1);
+  const first = (Array.isArray(listed.data) ? listed.data as { legal_entity_id?: string }[] : [])[0];
+  const fromBrand = text(first?.legal_entity_id);
+  if (fromBrand) return fromBrand;
+  const entityCode = brand === "CHATORN" ? "LIMWONWIWAT" : "JASMINE_PLUS";
+  const entity = await schemaAdmin().schema("holding").from("legal_entities").select("id").eq("entity_code", entityCode).maybeSingle();
+  const fromEntity = text((entity.data as { id?: string } | null)?.id);
+  if (fromEntity) return fromEntity;
+  return jasmineId();
+}
+
 async function usernameFor(first: string, last: string, exclude: string | null): Promise<string> {
   const rpc = await (createClient() as unknown as {
     schema: (name: "holding") => {
@@ -147,8 +164,8 @@ export async function getFnbPeoplePayloadAction(activeBrand?: string): Promise<{
     const ctx = await requireFnbPeopleAccess();
     await enforceDueResignations();
     const allowed = brandsOf(ctx);
-    const picked = activeBrand === "CHATORN" || activeBrand === "LUCKY_CUP" ? activeBrand : allowed[0] ?? "LUCKY_CUP";
-    const brands = allowed.includes(picked) || ctx.isSuperAdmin ? [picked] : allowed.slice(0, 1);
+    const picked: "LUCKY_CUP" | "CHATORN" = (activeBrand === "CHATORN" || activeBrand === "LUCKY_CUP") && (ctx.isSuperAdmin || allowed.includes(activeBrand)) ? activeBrand : (allowed[0] ?? "LUCKY_CUP");
+    const brands = allowed.length > 0 ? allowed : [picked];
     const branches = await schemaAdmin().schema("fnb").from("branches").select("branch_code, branch_name_th, brand_code, branch_status").neq("branch_status", "INACTIVE").order("sort_order", { ascending: true });
     const fullColumns = "id, emp_code, user_id, full_name_th, nickname, first_name_en, last_name_en, username, brand_code, primary_branch_code, allowed_branch_codes, hire_date, employment_type, compensation_tier, base_pay_rate, position_allowance, diligence_allowance_default, is_sso_enrolled, bank_account_no, bank_name, bank_account_name, has_system_login, employment_status, system_role, phone, email, registered_address, emergency_contact_name, emergency_contact_phone, emergency_contact_relation, national_id, citizen_id, line_user_id, line_display_name, id_card_vault_path, bank_book_vault_path, id_card_storage_path, bank_book_storage_path, is_bank_book_pending, scheduled_last_work_date, exit_uniform_returned, exit_handover_note";
     const basicColumns = "id, emp_code, user_id, full_name_th, nickname, first_name_en, last_name_en, username, brand_code, primary_branch_code, allowed_branch_codes, hire_date, employment_type, compensation_tier, base_pay_rate, position_allowance, diligence_allowance_default, is_sso_enrolled, bank_account_no, bank_name, bank_account_name, has_system_login, employment_status, system_role, phone, email, line_user_id";
@@ -157,7 +174,7 @@ export async function getFnbPeoplePayloadAction(activeBrand?: string): Promise<{
     if (employees.error) return { data: null, error: employees.error.message || "อ่านทะเบียนพนักงานไม่สำเร็จ" };
     const seePrivate = canSeePrivatePay(ctx);
     const cards: FnbEmployeeCard[] = (Array.isArray(employees.data) ? employees.data as Record<string, unknown>[] : [])
-      .filter((row) => brands.includes(text(row.brand_code) as "LUCKY_CUP"))
+      .filter((row) => text(row.brand_code) === picked)
       .filter((row) => seePrivate || !PRIVATE_TIERS.has(text(row.compensation_tier)) || text(row.user_id) === ctx.userId)
       .map((row) => {
         const hidePay = !seePrivate && (PRIVATE_TIERS.has(text(row.compensation_tier)) || text(row.user_id) === ctx.userId && PRIVATE_TIERS.has(text(row.compensation_tier)));
@@ -205,13 +222,14 @@ export async function getFnbPeoplePayloadAction(activeBrand?: string): Promise<{
           exitHandoverNote: text(row.exit_handover_note),
         };
       });
-    const roles = await readFnbRoles(brands[0]);
+    const roles = (await readFnbRoles()).filter((row) => !row.brandCode || allowed.includes(row.brandCode as "LUCKY_CUP" | "CHATORN"));
     return {
       data: {
+        activeBrand: picked,
         brands,
         branches: (Array.isArray(branches.data) ? branches.data as Record<string, unknown>[] : [])
-          .filter((row) => brands.includes(text(row.brand_code) as "LUCKY_CUP"))
-          .map((row) => ({ code: text(row.branch_code), name: text(row.branch_name_th), brand: text(row.brand_code) })),
+          .filter((row) => brands.includes(text(row.brand_code) as "LUCKY_CUP" | "CHATORN"))
+          .map((row) => ({ code: text(row.branch_code), name: text(row.branch_name_th), brand: text(row.brand_code), status: text(row.branch_status) })),
         employees: cards,
         canSetTier: seePrivate,
         canApprovePayroll: ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_approve_financial_edits,
@@ -244,11 +262,14 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
     const first = text(formData.get("first_name_en"));
     const last = text(formData.get("last_name_en"));
     const primary = text(formData.get("primary_branch_code"));
-    const allowed = formData.getAll("allowed_branch_codes").map((item) => text(item)).filter(Boolean);
     if (!fullName || !nickname || !first || !last || !primary) return { success: false, error: "กรอกชื่อ ชื่อเล่น ชื่ออังกฤษ และสาขาให้ครบ" };
+    const branchRows = await schemaAdmin().schema("fnb").from("branches").select("branch_code").eq("brand_code", brand).neq("branch_status", "INACTIVE");
+    const brandBranches = new Set((Array.isArray(branchRows.data) ? branchRows.data as Record<string, unknown>[] : []).map((row) => text(row.branch_code)));
+    if (!brandBranches.has(primary)) return { success: false, error: "สาขาหลักที่เลือกไม่ตรงกับแบรนด์ กรุณาเลือกสาขาใหม่" };
+    const allowed = formData.getAll("allowed_branch_codes").map((item) => text(item)).filter((code) => brandBranches.has(code));
     if (!allowed.includes(primary)) allowed.unshift(primary);
-    const entityId = await jasmineId();
-    if (!entityId) return { success: false, error: "ไม่พบบริษัทจัสมิน พลัส" };
+    const entityId = await resolveEntityIdForBranchAndBrand(brand, primary);
+    if (!entityId) return { success: false, error: "ไม่พบข้อมูลนิติบุคคลของสาขาที่เลือก" };
     const existingId = text(formData.get("id"));
     const nationalId = text(formData.get("national_id")).replace(/\D/g, "");
     const identity = await findFnbIdentityMatches({ brand, nationalId, fullNameTh: fullName, excludeEmployeeId: existingId || null });
@@ -339,7 +360,7 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
       const saved = await schemaAdmin().schema("fnb").from("employees").insert({
         ...payload,
         id: employeeId,
-        emp_code: `LC-STF-${Date.now().toString().slice(-6)}`,
+        emp_code: `${brand === "CHATORN" ? "CT" : "LC"}-STF-${Date.now().toString().slice(-6)}`,
         has_system_login: false,
       });
       if (saved.error) return { success: false, error: saved.error.message ?? "สร้างพนักงานไม่สำเร็จ" };
@@ -662,8 +683,8 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
   try {
     const ctx = await requireFnbPeopleAccess();
     if (!brandsOf(ctx).includes(brandCode)) return { data: null, error: "ไม่มีสิทธิ์แบรนด์นี้" };
-    const entityId = await jasmineId();
-    if (!entityId) return { data: null, error: "ไม่พบบริษัทจัสมิน พลัส" };
+    const entityId = await resolveEntityIdForBranchAndBrand(brandCode);
+    if (!entityId) return { data: null, error: "ไม่พบข้อมูลนิติบุคคลของแบรนด์นี้" };
     const seePrivate = canSeePrivatePay(ctx);
     const monthKey = `${year}-${String(month).padStart(2, "0")}`;
     const monthStart = `${monthKey}-01`;
@@ -671,7 +692,7 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
     const inMonth = (iso: string) => iso.slice(0, 7) === monthKey;
     const [employees, period, policy, assignments, covers] = await Promise.all([
       schemaAdmin().schema("fnb").from("employees").select("id, full_name_th, nickname, employment_type, compensation_tier, base_pay_rate, diligence_allowance_default, position_allowance, is_sso_enrolled, primary_branch_code, employment_status, brand_code, hire_date, resigned_date, scheduled_last_work_date").eq("brand_code", brandCode).limit(400),
-      schemaAdmin().schema("fnb").from("payroll_periods").select("id, status").eq("legal_entity_id", entityId).eq("brand_code", brandCode).eq("period_year", year).eq("period_month", month).maybeSingle(),
+      schemaAdmin().schema("fnb").from("payroll_periods").select("id, status").eq("brand_code", brandCode).eq("period_year", year).eq("period_month", month).maybeSingle(),
       schemaAdmin().schema("fnb").from("wfm_brand_policies").select("weekly_rest_days").eq("brand_code", brandCode).maybeSingle(),
       schemaAdmin().schema("fnb").from("wfm_roster_assignments").select("planned_employee_id, actual_employee_id, assignment_status, work_date, start_time, end_time, break_minutes").gte("work_date", monthStart).lte("work_date", monthEnd).limit(3000),
       schemaAdmin().schema("fnb").from("wfm_shift_requests").select("requester_employee_id, swap_with_employee_id, request_type, status, target_date, cover_pay_mode, cover_deduction_mode").eq("brand_code", brandCode).limit(800),
@@ -802,7 +823,7 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
         diligenceBonus: prior ? num(prior.diligence_bonus) : num(row.diligence_allowance_default),
         positionAllowance: prior ? num(prior.position_allowance) : num(row.position_allowance),
         otherDeduction: prior ? num(prior.other_deduction) : coverDeduction,
-        branchCode: text(row.primary_branch_code) || "LC-HDY",
+        branchCode: text(row.primary_branch_code) || (brandCode === "CHATORN" ? "CT-KLN" : "LC-HDY"),
         compensationTier: text(row.compensation_tier) || "GENERAL_STAFF",
         payNote,
       };
@@ -819,8 +840,8 @@ export async function submitFnbPayrollAction(input: { year: number; month: numbe
     const ctx = await requireFnbPeopleAccess();
     if (!ctx.isSuperAdmin && !ctx.hrCanPreparePayroll) return { success: false, error: "ไม่มีสิทธิ์เตรียมเงินเดือน" };
     if (!brandsOf(ctx).includes(input.brandCode)) return { success: false, error: "ไม่มีสิทธิ์แบรนด์นี้" };
-    const entityId = await jasmineId();
-    if (!entityId) return { success: false, error: "ไม่พบบริษัทจัสมิน พลัส" };
+    const entityId = await resolveEntityIdForBranchAndBrand(input.brandCode);
+    if (!entityId) return { success: false, error: "ไม่พบข้อมูลนิติบุคคลของแบรนด์นี้" };
     const loaded = await loadFnbPayrollAction(input.year, input.month, input.brandCode);
     if (!loaded.data) return { success: false, error: loaded.error ?? "โหลดงวดไม่สำเร็จ" };
     if (loaded.data.status === "APPROVED_LOCKED" || loaded.data.status === "PAID") return { success: false, error: "งวดนี้ถูกล็อกแล้ว" };
@@ -853,7 +874,7 @@ export async function submitFnbPayrollAction(input: { year: number; month: numbe
       return {
         period_id: periodId,
         employee_id: line.employeeId,
-        branch_code: base.branchCode || "LC-HDY",
+        branch_code: base.branchCode || (input.brandCode === "CHATORN" ? "CT-KLN" : "LC-HDY"),
         compensation_tier: base.compensationTier || "GENERAL_STAFF",
         employment_type: base.employmentType,
         base_rate: base.baseRate,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -16,7 +16,7 @@ import { formatFnbDateTH } from "@/lib/utils/fnb-format";
 import type { FnbEmployeeCard, FnbPayrollDraftLine, FnbPeoplePayload } from "@/types/iam";
 import { FnbRoleMatrix } from "./role-matrix";
 
-export function FnbPeopleWorkspace({ payload, scopeBranch = "ALL" }: { payload: FnbPeoplePayload; scopeBranch?: string }) {
+export function FnbPeopleWorkspace({ payload, activeBrand = payload.activeBrand, scopeBranch = "ALL" }: { payload: FnbPeoplePayload; activeBrand?: "LUCKY_CUP" | "CHATORN"; scopeBranch?: string }) {
   const [tab, setTab] = useState<"people" | "payroll" | "roles">("people");
   return (
     <div className="space-y-4">
@@ -30,9 +30,9 @@ export function FnbPeopleWorkspace({ payload, scopeBranch = "ALL" }: { payload: 
         <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "payroll" ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setTab("payroll")}>เตรียมเงินเดือนและชั่วโมงพาร์ทไทม์</button>
         <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "roles" ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setTab("roles")}>🛡️ จัดการสิทธิ์ระดับบทบาท (Role Permissions)</button>
       </div>
-      {tab === "people" ? <PeopleTab payload={payload} scopeBranch={scopeBranch} /> : null}
-      {tab === "payroll" ? <PayrollTab payload={payload} /> : null}
-      {tab === "roles" ? <FnbRoleMatrix roles={payload.roles} canEdit={payload.canEditRolePermissions} brandCode={payload.brands[0] === "CHATORN" ? "CHATORN" : "LUCKY_CUP"} /> : null}
+      {tab === "people" ? <PeopleTab payload={payload} activeBrand={activeBrand} scopeBranch={scopeBranch} /> : null}
+      {tab === "payroll" ? <PayrollTab payload={payload} activeBrand={activeBrand} /> : null}
+      {tab === "roles" ? <FnbRoleMatrix roles={payload.roles.filter((role) => !role.brandCode || role.brandCode === activeBrand)} canEdit={payload.canEditRolePermissions} brandCode={activeBrand} /> : null}
     </div>
   );
 }
@@ -51,7 +51,7 @@ function nextDate(iso: string): string {
   return thaiDate(date.toISOString().slice(0, 10));
 }
 
-function PeopleTab({ payload, scopeBranch }: { payload: FnbPeoplePayload; scopeBranch: string }) {
+function PeopleTab({ payload, activeBrand, scopeBranch }: { payload: FnbPeoplePayload; activeBrand: "LUCKY_CUP" | "CHATORN"; scopeBranch: string }) {
   const people = scopeBranch && scopeBranch !== "ALL"
     ? payload.employees.filter((row) => row.allowedBranchCodes.length === 0 || row.allowedBranchCodes.includes(scopeBranch))
     : payload.employees;
@@ -61,7 +61,13 @@ function PeopleTab({ payload, scopeBranch }: { payload: FnbPeoplePayload; scopeB
   const [link, setLink] = useState<{ mode: FnbOnboardingMode; employee: FnbEmployeeCard | null } | null>(null);
   const [resigning, setResigning] = useState<FnbEmployeeCard | null>(null);
   const [preview, setPreview] = useState<FnbVaultPreview | null>(null);
-  const brand = payload.brands.length === 1 ? payload.brands[0] : "LUCKY_CUP";
+  const brand = activeBrand;
+  useEffect(() => {
+    if (editing && editing.brandCode !== brand) {
+      setEditing(null);
+      setOpen(false);
+    }
+  }, [brand, editing]);
 
   return (
     <div className="space-y-4">
@@ -70,7 +76,7 @@ function PeopleTab({ payload, scopeBranch }: { payload: FnbPeoplePayload; scopeB
         <button type="button" className="rounded-xl border px-4 py-2 text-sm font-semibold" onClick={() => setLink({ mode: "NEW_HIRE", employee: null })}>📲 ส่งลิงก์ให้พนักงานกรอกเองผ่าน LINE OA</button>
       </div>
       <OnboardingQueue brand={brand} />
-      {open ? <EmployeeEditor key={editing?.id || "new"} payload={payload} editing={editing} onClose={() => setOpen(false)} /> : null}
+      {open ? <EmployeeEditor key={editing?.id || "new"} payload={payload} editing={editing} activeBrand={brand} scopeBranch={scopeBranch} onClose={() => setOpen(false)} /> : null}
       <div className="overflow-x-auto rounded-2xl border bg-white">
         <table className="w-full text-left text-sm">
           <thead className="bg-red-50 text-slate-600"><tr><th className="px-3 py-2">พนักงาน</th><th className="px-3 py-2">Username</th><th className="px-3 py-2">สาขา</th><th className="px-3 py-2">จัดการ</th></tr></thead>
@@ -113,15 +119,16 @@ function PeopleTab({ payload, scopeBranch }: { payload: FnbPeoplePayload; scopeB
   );
 }
 
-function PayrollTab({ payload }: { payload: FnbPeoplePayload }) {
+function PayrollTab({ payload, activeBrand }: { payload: FnbPeoplePayload; activeBrand: "LUCKY_CUP" | "CHATORN" }) {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
-  const [brand, setBrand] = useState<"LUCKY_CUP" | "CHATORN">(payload.brands[0] ?? "LUCKY_CUP");
+  const [brand, setBrand] = useState<"LUCKY_CUP" | "CHATORN">(activeBrand);
   const [lines, setLines] = useState<FnbPayrollDraftLine[]>([]);
   const [status, setStatus] = useState("DRAFT_HR");
   const [periodId, setPeriodId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  useEffect(() => { setBrand(activeBrand); setLoaded(false); }, [activeBrand]);
   const [pendingShifts, setPendingShifts] = useState(0);
   const locked = status === "APPROVED_LOCKED" || status === "PAID";
 
