@@ -12,9 +12,35 @@ export function thaiNationalIdChecksumOk(value: string): boolean {
   return check === Number(digits[12]);
 }
 
+export function stripEnglishHonorific(value: string): string {
+  return String(value ?? "")
+    .trim()
+    .replace(/^(?:(?:miss|mrs|mr|ms|master|mstr|mister|dr|prof)(?:\.\s*|\s+))+/i, "")
+    .replace(/^(?:Miss|Mrs|Mr|Ms|Master)(?=[A-Z][a-z])/, "")
+    .trim();
+}
+
+export function stripThaiHonorific(value: string): string {
+  return String(value ?? "")
+    .trim()
+    .replace(/^(?:นางสาว\s*|น\.ส\.\s*|ด\.ช\.\s*|ด\.ญ\.\s*|(?:นาย|นาง|เด็กชาย|เด็กหญิง)\s+)/, "")
+    .trim();
+}
+
+export function sanitizeStaffUsername(value: string): string {
+  return String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, "")
+    .replace(/^[._-]+|[._-]+$/g, "")
+    .slice(0, 32);
+}
+
 export function staffUsernameBase(firstNameEn: string, lastNameEn: string): string {
-  const first = firstNameEn.toLowerCase().replace(/[^a-z]/g, "");
-  const last = lastNameEn.toLowerCase().replace(/[^a-z]/g, "").slice(0, 3);
+  const cleanFirst = stripEnglishHonorific(firstNameEn);
+  const cleanLast = stripEnglishHonorific(lastNameEn);
+  const first = cleanFirst.toLowerCase().replace(/[^a-z]/g, "");
+  const last = cleanLast.toLowerCase().replace(/[^a-z]/g, "").slice(0, 3);
   if (!first || !last) return "";
   return `${first}.${last}`;
 }

@@ -72,7 +72,31 @@ export async function findFnbIdentityMatches(input: {
   };
 }
 
-export async function usernameTaken(username: string, excludeEmployeeId: string | null): Promise<boolean> {
-  const listed = await schemaAdmin().schema("fnb").from("employees").select("id, username").eq("username", username).limit(5);
-  return (Array.isArray(listed.data) ? listed.data as Record<string, unknown>[] : []).some((row) => text(row.id) !== text(excludeEmployeeId));
+export async function usernameTaken(username: string, excludeEmployeeId: string | null, excludeUserId: string | null = null): Promise<boolean> {
+  const clean = text(username).toLowerCase();
+  if (!clean) return false;
+  const listed = await schemaAdmin().schema("fnb").from("employees").select("id, user_id, username").eq("username", clean).limit(8);
+  const employeeHit = (Array.isArray(listed.data) ? listed.data as Record<string, unknown>[] : []).some((row) => {
+    if (excludeEmployeeId && text(row.id) === text(excludeEmployeeId)) return false;
+    if (excludeUserId && text(row.user_id) === text(excludeUserId)) return false;
+    return true;
+  });
+  if (employeeHit) return true;
+  const grants = await schemaAdmin().schema("holding").from("user_workspace_grants").select("user_id, username").eq("username", clean).limit(8);
+  return (Array.isArray(grants.data) ? grants.data as Record<string, unknown>[] : []).some((row) => {
+    if (excludeUserId && text(row.user_id) === text(excludeUserId)) return false;
+    return true;
+  });
+}
+
+export async function nextAvailableUsername(baseUsername: string, excludeEmployeeId: string | null, excludeUserId: string | null = null): Promise<{ taken: boolean; suggested: string }> {
+  const base = text(baseUsername).toLowerCase();
+  if (!base) return { taken: false, suggested: "" };
+  if (!(await usernameTaken(base, excludeEmployeeId, excludeUserId))) return { taken: false, suggested: base };
+  const stem = base.replace(/\d+$/, "") || base;
+  for (let suffix = 2; suffix <= 99; suffix += 1) {
+    const candidate = `${stem}${suffix}`.slice(0, 32);
+    if (!(await usernameTaken(candidate, excludeEmployeeId, excludeUserId))) return { taken: true, suggested: candidate };
+  }
+  return { taken: true, suggested: `${stem}99`.slice(0, 32) };
 }

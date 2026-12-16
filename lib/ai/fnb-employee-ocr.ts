@@ -1,5 +1,5 @@
 import { runUnifiedOcrGenerate } from "@/lib/ai/ocr-gateway";
-import { bankNameMatchesId, staffUsernameBase, thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
+import { bankNameMatchesId, staffUsernameBase, stripEnglishHonorific, stripThaiHonorific, thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
 import type { FnbBankBookOcr, FnbIdCardOcr } from "@/types/fnb-onboarding";
 
 const ID_PROMPT = `อ่านบัตรประจำตัวประชาชนไทยจากรูป ตอบเป็น JSON เท่านั้น ห้ามใส่ศาสนาและหมู่โลหิต
@@ -15,6 +15,7 @@ const ID_PROMPT = `อ่านบัตรประจำตัวประช�
   "is_lifetime_id_card": false,
   "registered_address": ""
 }
+"first_name_th" และ "first_name_en" ต้องเป็นชื่อตัวล้วน ห้ามใส่คำนำหน้าชื่อ (นาย, นาง, นางสาว, น.ส., Mr., Mrs., Miss, Ms., Master) ปนเข้ามาเด็ดขาด
 ถ้าวันเกิดเป็น พ.ศ. ให้แปลงเป็น ค.ศ. ก่อนตอบ ถ้าอ่านไม่ได้ให้ใส่สตริงว่าง`;
 
 const BANK_PROMPT = `อ่านหน้าสมุดบัญชีธนาคารไทยจากรูป ตอบเป็น JSON เท่านั้น
@@ -68,14 +69,16 @@ async function readImage(base64: string, prompt: string): Promise<Record<string,
 
 export async function extractThaiIdCardOcr(base64: string): Promise<FnbIdCardOcr> {
   const body = await readImage(base64, ID_PROMPT);
-  const firstEn = text(body.first_name_en);
-  const lastEn = text(body.last_name_en);
+  const firstTh = stripThaiHonorific(text(body.first_name_th));
+  const lastTh = text(body.last_name_th);
+  const firstEn = stripEnglishHonorific(text(body.first_name_en));
+  const lastEn = stripEnglishHonorific(text(body.last_name_en));
   const nationalId = text(body.national_id).replace(/\D/g, "");
   return {
     national_id: nationalId,
     title_th: text(body.title_th),
-    first_name_th: text(body.first_name_th),
-    last_name_th: text(body.last_name_th),
+    first_name_th: firstTh,
+    last_name_th: lastTh,
     first_name_en: firstEn,
     last_name_en: lastEn,
     suggested_username: staffUsernameBase(firstEn, lastEn),

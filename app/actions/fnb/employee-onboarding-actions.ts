@@ -3,8 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { extractBankBookOcr, extractThaiIdCardOcr } from "@/lib/ai/fnb-employee-ocr";
-import { findFnbIdentityMatches, usernameTaken } from "@/lib/fnb/employee-identity";
-import { staffUsernameBase, thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
+import { findFnbIdentityMatches, nextAvailableUsername } from "@/lib/fnb/employee-identity";
+import { sanitizeStaffUsername, staffUsernameBase, stripEnglishHonorific, thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
 import { requireFnbPeopleAccess } from "@/lib/holding/workspace-access";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { pushFnbWfmText } from "@/lib/line/fnb-wfm-line";
@@ -388,15 +388,15 @@ export async function approveFnbOnboardingAction(input: {
     const payload = payloadOf(link.submitted_payload_json);
     const targetId = text(link.target_employee_id);
     const fullName = text(payload.full_name_th);
-    const first = text(payload.first_name_en);
-    const last = text(payload.last_name_en);
-    let username = text(payload.username) || staffUsernameBase(first, last);
+    const first = stripEnglishHonorific(text(payload.first_name_en));
+    const last = stripEnglishHonorific(text(payload.last_name_en));
+    let username = staffUsernameBase(first, last) || sanitizeStaffUsername(text(payload.username));
     if (!targetId && username) {
-      const taken = await usernameTaken(username, null);
-      if (taken && !input.acceptUsernameSuffix) {
-        return { ok: false, error: "ชื่อผู้ใช้ซ้ำกับพนักงานคนอื่น", needsUsernameConfirm: true, suggestedUsername: `${username}2` };
+      const availability = await nextAvailableUsername(username, targetId || null);
+      if (availability.taken && !input.acceptUsernameSuffix) {
+        return { ok: false, error: "ชื่อผู้ใช้ซ้ำกับพนักงานคนอื่น", needsUsernameConfirm: true, suggestedUsername: availability.suggested };
       }
-      if (taken) username = `${username}2`;
+      if (availability.taken) username = availability.suggested;
     }
     const present = (key: string) => Object.prototype.hasOwnProperty.call(payload, key);
     const keep = (key: string) => (present(key) ? text(payload[key]) || undefined : undefined);
@@ -567,9 +567,11 @@ export async function openEmployeeVaultPreviewAction(employeeId: string, kind: "
   }
 }
 
-export async function previewStaffUsernameAction(firstNameEn: string, lastNameEn: string, excludeEmployeeId: string | null): Promise<{ username: string; collision: boolean }> {
+export async function previewStaffUsernameAction(firstNameEn: string, lastNameEn: string, excludeEmployeeId: string | null, customUsername?: string | null): Promise<{ username: string; collision: boolean; suggested: string }> {
   await requireFnbPeopleAccess();
-  const username = staffUsernameBase(firstNameEn, lastNameEn);
-  if (!username) return { username: "", collision: false };
-  return { username, collision: await usernameTaken(username, excludeEmployeeId) };
+  const custom = sanitizeStaffUsername(customUsername ?? "");
+  const username = custom || staffUsernameBase(firstNameEn, lastNameEn);
+  if (!username) return { username: "", collision: false, suggested: "" };
+  const availability = await nextAvailableUsername(username, excludeEmployeeId);
+  return { username, collision: availability.taken, suggested: availability.suggested };
 }

@@ -2,8 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
-import { findFnbIdentityMatches, usernameTaken } from "@/lib/fnb/employee-identity";
-import { staffUsernameBase } from "@/lib/fnb/thai-national-id";
+import { findFnbIdentityMatches, nextAvailableUsername } from "@/lib/fnb/employee-identity";
+import { sanitizeStaffUsername, staffUsernameBase, stripEnglishHonorific } from "@/lib/fnb/thai-national-id";
 import { enforceDueResignations } from "@/lib/fnb/due-resignations";
 import { payrollAmounts, standardMonthlyShifts } from "@/lib/fnb/payroll-math";
 import { computeDoubleShiftWindow } from "@/lib/fnb/wfm-calculator";
@@ -259,8 +259,8 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
     if (!brands.includes(brand)) return { success: false, error: "ไม่มีสิทธิ์ข้ามแบรนด์ร้านน้ำ" };
     const fullName = text(formData.get("full_name_th"));
     const nickname = text(formData.get("nickname"));
-    const first = text(formData.get("first_name_en"));
-    const last = text(formData.get("last_name_en"));
+    const first = stripEnglishHonorific(text(formData.get("first_name_en")));
+    const last = stripEnglishHonorific(text(formData.get("last_name_en")));
     const primary = text(formData.get("primary_branch_code"));
     if (!fullName || !nickname || !first || !last || !primary) return { success: false, error: "กรอกชื่อ ชื่อเล่น ชื่ออังกฤษ และสาขาให้ครบ" };
     const branchRows = await schemaAdmin().schema("fnb").from("branches").select("branch_code").eq("brand_code", brand).neq("branch_status", "INACTIVE");
@@ -271,20 +271,32 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
     const entityId = await resolveEntityIdForBranchAndBrand(brand, primary);
     if (!entityId) return { success: false, error: "ไม่พบข้อมูลนิติบุคคลของสาขาที่เลือก" };
     const existingId = text(formData.get("id"));
+    let existingUserId = "";
+    let existingUsername = "";
+    let existingBrand = "";
+    if (existingId) {
+      const prior = await schemaAdmin().schema("fnb").from("employees").select("id, user_id, username, brand_code").eq("id", existingId).maybeSingle();
+      const priorRow = prior.data as { user_id?: string; username?: string; brand_code?: string } | null;
+      existingUserId = text(priorRow?.user_id);
+      existingUsername = sanitizeStaffUsername(text(priorRow?.username));
+      existingBrand = text(priorRow?.brand_code);
+    }
     const nationalId = text(formData.get("national_id")).replace(/\D/g, "");
     const identity = await findFnbIdentityMatches({ brand, nationalId, fullNameTh: fullName, excludeEmployeeId: existingId || null });
     if (identity.same_brand_active) return { success: false, error: `เลขบัตรหรือชื่อนี้เป็นพนักงานที่ยังทำงานอยู่: ${identity.same_brand_active.full_name}` };
     if (!existingId && identity.same_brand_former) return { success: false, error: "พบประวัติลาออกในแบรนด์นี้ ให้ใช้ปุ่มเปิดกลับเข้าทำงานใหม่ ห้ามสร้างแถวใหม่" };
-    const keptUsername = text(formData.get("keep_username"));
-    let username = keptUsername || staffUsernameBase(first, last);
-    if (!username) username = await usernameFor(first, last, text(formData.get("user_id")) || null);
-    if (!username) return { success: false, error: "สร้างชื่อผู้ใช้ไม่สำเร็จ" };
-    if (!keptUsername && await usernameTaken(username, existingId || null)) {
-      const suggestedUsername = `${username}2`;
-      if (formData.get("accept_username_suffix") !== "true") {
-        return { success: false, error: "ชื่อผู้ใช้ภาษาอังกฤษชนกับพนักงานคนอื่น", needsUsernameConfirm: true, suggestedUsername };
+    const requestedUsername = sanitizeStaffUsername(text(formData.get("custom_username")));
+    const keptUsername = sanitizeStaffUsername(text(formData.get("keep_username")));
+    const linkedUserId = text(formData.get("user_id")) || existingUserId;
+    let username = requestedUsername || keptUsername || staffUsernameBase(first, last);
+    if (!username) username = sanitizeStaffUsername(await usernameFor(first, last, linkedUserId || null));
+    if (!username || username.length < 3 || !/[a-z0-9]{2}/.test(username)) return { success: false, error: "ชื่อผู้ใช้ต้องมีอย่างน้อย 3 ตัวอักษร" };
+    if (!existingId || username !== existingUsername) {
+      const availability = await nextAvailableUsername(username, existingId || null, linkedUserId || null);
+      if (availability.taken && formData.get("accept_username_suffix") !== "true") {
+        return { success: false, error: "ชื่อผู้ใช้นี้ซ้ำกับพนักงานคนอื่น", needsUsernameConfirm: true, suggestedUsername: availability.suggested };
       }
-      username = text(formData.get("suggested_username")) || suggestedUsername;
+      if (availability.taken) username = availability.suggested;
     }
     const systemRole = text(formData.get("system_role")).toUpperCase() || "FNB_STORE_STAFF";
     if (!/^FNB_[A-Z0-9_]+$/.test(systemRole)) return { success: false, error: "บทบาทต้องขึ้นต้นด้วย FNB_" };
@@ -367,15 +379,26 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
     }
     await storePrivateFile(employeeId, "idcard", formData.get("id_card"));
     await storePrivateFile(employeeId, "bankbook", formData.get("bank_book"));
-    let linkedUser = text(formData.get("user_id"));
-    if (!linkedUser && existingId) {
-      const currentUser = await schemaAdmin().schema("fnb").from("employees").select("user_id").eq("id", existingId).maybeSingle();
-      linkedUser = text((currentUser.data as { user_id?: string } | null)?.user_id);
-    }
+    const linkedUser = linkedUserId;
     const branchCodes = Array.from(new Set([...allowed, primary]));
     if (linkedUser) {
       await syncWorkspaceGrant(linkedUser, username, nickname, brand, systemRole, branchCodes);
-      await createClient().from("user_profiles").update({ role_code: chosen?.appRoleCode || systemRole.toLowerCase(), updated_at: new Date().toISOString() }).eq("id", linkedUser);
+      const admin = createClient();
+      const profilePatch: { role_code: string; updated_at: string; email?: string } = { role_code: chosen?.appRoleCode || systemRole.toLowerCase(), updated_at: new Date().toISOString() };
+      const brandChanged = Boolean(existingBrand) && existingBrand !== brand;
+      if (username !== existingUsername || brandChanged) {
+        const profile = await admin.from("user_profiles").select("email").eq("id", linkedUser).maybeSingle();
+        const currentEmail = text((profile.data as { email?: string } | null)?.email).toLowerCase();
+        if (currentEmail.endsWith("@luckycup.local") || currentEmail.endsWith("@chatorn.local")) {
+          const nextEmail = `${username}@${brand === "CHATORN" ? "chatorn.local" : "luckycup.local"}`;
+          if (nextEmail !== currentEmail) {
+            const auth = await admin.auth.admin.updateUserById(linkedUser, { email: nextEmail, email_confirm: true });
+            if (auth.error) return { success: false, error: auth.error.message || "อัปเดตอีเมลล็อกอินไม่สำเร็จ" };
+            profilePatch.email = nextEmail;
+          }
+        }
+      }
+      await admin.from("user_profiles").update(profilePatch).eq("id", linkedUser);
     }
     if (formData.get("open_login") === "true") {
       const opened = await ensureLogin(ctx, employeeId, username, fullName, nickname, brand, primary, branchCodes, text(payload.hire_date), systemRole, chosen?.appRoleCode || systemRole.toLowerCase());
@@ -393,6 +416,7 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
 async function syncWorkspaceGrant(userId: string, username: string, nickname: string, brand: string, role: string, branches: string[]) {
   const codes = Array.from(new Set(branches.filter(Boolean)));
   const patch = {
+    username,
     allowed_branch_codes: codes,
     assigned_brand_code: brand,
     staff_nickname: nickname,
@@ -405,7 +429,6 @@ async function syncWorkspaceGrant(userId: string, username: string, nickname: st
   }
   await schemaAdmin().schema("holding").from("user_workspace_grants").insert({
     user_id: userId,
-    username,
     must_change_pin: false,
     is_super_admin: false,
     primary_workspace: "fnb",

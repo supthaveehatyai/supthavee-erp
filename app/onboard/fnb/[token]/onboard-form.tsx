@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { scanPublicOnboardingImageAction, submitPublicOnboardingAction } from "@/app/actions/fnb/employee-onboarding-actions";
 import { blockWindowFileDrop, fileToWebp } from "@/lib/fnb/client-webp";
-import { staffUsernameBase, thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
+import { staffUsernameBase, stripEnglishHonorific, thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
 
 function stopDrag(event: React.DragEvent) {
   event.preventDefault();
@@ -73,8 +73,8 @@ export function PublicOnboardForm({ token, mode, brand, branch, branchNameTh, br
         national_id: read.data && "national_id" in read.data ? read.data.national_id : current.national_id,
         title_th: read.data && "title_th" in read.data ? read.data.title_th : current.title_th,
         full_name_th: read.data && "first_name_th" in read.data ? `${read.data.first_name_th} ${read.data.last_name_th}`.trim() : current.full_name_th,
-        first_name_en: read.data && "first_name_en" in read.data ? read.data.first_name_en : current.first_name_en,
-        last_name_en: read.data && "last_name_en" in read.data ? read.data.last_name_en : current.last_name_en,
+        first_name_en: read.data && "first_name_en" in read.data ? stripEnglishHonorific(read.data.first_name_en) : current.first_name_en,
+        last_name_en: read.data && "last_name_en" in read.data ? stripEnglishHonorific(read.data.last_name_en) : current.last_name_en,
         username: read.data && "suggested_username" in read.data ? read.data.suggested_username : current.username,
         birth_date: read.data && "birth_date" in read.data ? read.data.birth_date : current.birth_date,
         id_card_expiry_date: read.data && "id_card_expiry_date" in read.data ? read.data.id_card_expiry_date : current.id_card_expiry_date,
@@ -116,10 +116,14 @@ export function PublicOnboardForm({ token, mode, brand, branch, branchNameTh, br
           return;
         }
         setPending(true);
-        const username = form.username || staffUsernameBase(form.first_name_en, form.last_name_en);
+        const cleanFirst = stripEnglishHonorific(form.first_name_en);
+        const cleanLast = stripEnglishHonorific(form.last_name_en);
+        const username = staffUsernameBase(cleanFirst, cleanLast);
         const payload: Record<string, string | boolean> = {
           link_mode: mode,
           ...form,
+          first_name_en: cleanFirst,
+          last_name_en: cleanLast,
           username,
           primary_branch_code: branch || branchCode,
           id_card_vault_path: idPath,
@@ -160,7 +164,7 @@ export function PublicOnboardForm({ token, mode, brand, branch, branchNameTh, br
           <input className="w-full rounded-lg border px-3 py-2" placeholder="ชื่อเล่น" required={hiring} value={form.nickname} onChange={(event) => setForm({ ...form, nickname: event.target.value })} />
           {hiring ? (
             <>
-              <input className="w-full rounded-lg border px-3 py-2" placeholder="ชื่อจริงภาษาอังกฤษ (First Name EN)" required value={form.first_name_en} onChange={(event) => setForm({ ...form, first_name_en: event.target.value })} />
+              <input className="w-full rounded-lg border px-3 py-2" placeholder="ชื่อจริงภาษาอังกฤษ (First Name EN)" required value={form.first_name_en} onChange={(event) => setForm({ ...form, first_name_en: event.target.value })} onBlur={() => setForm((current) => ({ ...current, first_name_en: stripEnglishHonorific(current.first_name_en) }))} />
               <input className="w-full rounded-lg border px-3 py-2" placeholder="นามสกุลภาษาอังกฤษ (Last Name EN)" required value={form.last_name_en} onChange={(event) => setForm({ ...form, last_name_en: event.target.value })} />
               <p className="text-sm text-slate-600">ตัวอย่าง Username <strong>{staffUsernameBase(form.first_name_en, form.last_name_en) || "firstname.las"}</strong></p>
             </>

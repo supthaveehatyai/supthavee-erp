@@ -11,6 +11,7 @@ import {
   listFnbOnboardingQueueAction,
   openEmployeeVaultPreviewAction,
   rehireFnbEmployeeAction,
+  previewStaffUsernameAction,
   scanFnbBankBookAction,
   scanFnbIdCardAction,
   sendOnboardingLinkViaLineOaAction,
@@ -18,7 +19,7 @@ import {
 import { saveFnbEmployeeAction } from "@/lib/actions/fnb-people";
 import { blockWindowFileDrop } from "@/lib/fnb/client-webp";
 import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
-import { thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
+import { sanitizeStaffUsername, staffUsernameBase, stripEnglishHonorific, thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
 import type { FnbEmployeeCard, FnbPeoplePayload } from "@/types/iam";
 import type { FnbIdentityCheck, FnbOaChannelStatus, FnbOaKnownUser, FnbOnboardingLinkCard, FnbOnboardingMode, FnbOnboardingQueueItem, FnbVaultPreview } from "@/types/fnb-onboarding";
 import { FNB_REHIRE_LABEL } from "@/types/fnb-onboarding";
@@ -278,6 +279,9 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
   const [idPath, setIdPath] = useState("");
   const [bankPath, setBankPath] = useState("");
   const [suffix, setSuffix] = useState("");
+  const [manualUsername, setManualUsername] = useState(Boolean(editing?.username));
+  const [editingUsername, setEditingUsername] = useState(false);
+  const [usernameHint, setUsernameHint] = useState("");
   const [form, setForm] = useState({
     full_name_th: editing?.fullNameTh ?? "",
     nickname: editing?.nickname ?? "",
@@ -300,7 +304,26 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
     bank_account_name: editing?.bankAccountName ?? "",
   });
 
+  const autoUsername = staffUsernameBase(form.first_name_en, form.last_name_en);
+  const effectiveUsername = manualUsername ? (sanitizeStaffUsername(form.username) || autoUsername) : autoUsername;
+
   useEffect(() => blockWindowFileDrop(), []);
+
+  useEffect(() => {
+    const candidate = suffix || effectiveUsername;
+    if (!candidate) {
+      setUsernameHint("");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void previewStaffUsernameAction(form.first_name_en, form.last_name_en, editing?.id ?? null, manualUsername ? effectiveUsername : null)
+        .then((result) => {
+          setUsernameHint(result.collision && result.suggested && result.suggested !== result.username ? `ซ้ำในระบบ — แนะนำ ${result.suggested}` : "");
+        })
+        .catch(() => setUsernameHint(""));
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [effectiveUsername, manualUsername, form.first_name_en, form.last_name_en, editing?.id, suffix]);
 
   useEffect(() => {
     if (editing) return;
@@ -364,14 +387,16 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
           national_id: read.data.national_id || form.national_id,
           title_th: read.data.title_th,
           full_name_th: `${read.data.first_name_th} ${read.data.last_name_th}`.trim() || form.full_name_th,
-          first_name_en: read.data.first_name_en || form.first_name_en,
-          last_name_en: read.data.last_name_en || form.last_name_en,
-          username: read.data.suggested_username || form.username,
+          first_name_en: stripEnglishHonorific(read.data.first_name_en || form.first_name_en),
+          last_name_en: stripEnglishHonorific(read.data.last_name_en || form.last_name_en),
+          username: staffUsernameBase(stripEnglishHonorific(read.data.first_name_en || form.first_name_en), stripEnglishHonorific(read.data.last_name_en || form.last_name_en)) || form.username,
           birth_date: read.data.birth_date,
           id_card_expiry_date: read.data.id_card_expiry_date,
           registered_address: read.data.registered_address || form.registered_address,
         };
         setForm(next);
+        setSuffix("");
+        if (!editing) setManualUsername(false);
         setChecksum(read.data.checksum_ok);
         await inspect(next.national_id, next.full_name_th);
       } else {
@@ -401,7 +426,16 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
     Object.entries(form).forEach(([key, value]) => body.set(key, value));
     body.set("id", editing?.id ?? "");
     body.set("user_id", editing?.userId ?? "");
-    body.set("keep_username", editing?.username ?? "");
+    body.set("first_name_en", stripEnglishHonorific(form.first_name_en));
+    body.set("last_name_en", stripEnglishHonorific(form.last_name_en));
+    if (manualUsername && effectiveUsername) {
+      body.set("custom_username", effectiveUsername);
+      body.set("keep_username", "");
+    } else if (editing?.username && manualUsername) {
+      body.set("keep_username", editing.username);
+    } else {
+      body.set("keep_username", "");
+    }
     body.set("brand_code", brand);
     body.set("primary_branch_code", primaryBranch);
     body.set("system_role", systemRole);
@@ -480,9 +514,36 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
       ) : null}
       <label className="text-sm">ชื่อ-นามสกุล (ไทย)<input value={form.full_name_th} onChange={(event) => setField("full_name_th", event.target.value)} onBlur={() => void inspect()} className="mt-1 w-full rounded-lg border px-3 py-2" required /></label>
       <label className="text-sm">ชื่อเล่นในร้าน<input value={form.nickname} onChange={(event) => setField("nickname", event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" required /></label>
-      <label className="text-sm">ชื่อจริงภาษาอังกฤษ<input value={form.first_name_en} onChange={(event) => setField("first_name_en", event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" required /></label>
-      <label className="text-sm">นามสกุลภาษาอังกฤษ<input value={form.last_name_en} onChange={(event) => setField("last_name_en", event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" required /></label>
-      <p className="text-sm md:col-span-2">Username: <strong>{suffix || form.username || editing?.username || "firstname.las"}</strong></p>
+      <label className="text-sm">ชื่อจริงภาษาอังกฤษ<input value={form.first_name_en} onChange={(event) => {
+        setSuffix("");
+        const value = event.target.value;
+        setForm((current) => ({ ...current, first_name_en: value, username: manualUsername ? current.username : staffUsernameBase(value, current.last_name_en) }));
+      }} onBlur={() => {
+        setForm((current) => {
+          const first = stripEnglishHonorific(current.first_name_en);
+          return { ...current, first_name_en: first, username: manualUsername ? current.username : staffUsernameBase(first, current.last_name_en) };
+        });
+      }} className="mt-1 w-full rounded-lg border px-3 py-2" required /></label>
+      <label className="text-sm">นามสกุลภาษาอังกฤษ<input value={form.last_name_en} onChange={(event) => {
+        setSuffix("");
+        const value = event.target.value;
+        setForm((current) => ({ ...current, last_name_en: value, username: manualUsername ? current.username : staffUsernameBase(current.first_name_en, value) }));
+      }} className="mt-1 w-full rounded-lg border px-3 py-2" required /></label>
+      <div className="text-sm md:col-span-2">
+        {editingUsername ? (
+          <label>Username
+            <input value={form.username} onChange={(event) => { setManualUsername(true); setSuffix(""); setField("username", event.target.value); }} className="mt-1 w-full rounded-lg border px-3 py-2" />
+            <button type="button" className="mt-1 text-xs text-blue-700" onClick={() => setEditingUsername(false)}>เสร็จสิ้น</button>
+          </label>
+        ) : (
+          <p>
+            Username: <strong>{suffix || effectiveUsername || "firstname.las"}</strong>
+            <button type="button" className="ml-2 text-xs text-blue-700" onClick={() => { setEditingUsername(true); setManualUsername(true); setSuffix(""); }}>✏️ แก้ไขเอง</button>
+            {manualUsername && autoUsername && effectiveUsername !== autoUsername ? <button type="button" className="ml-2 text-xs text-blue-700" onClick={() => { setManualUsername(false); setSuffix(""); setEditingUsername(false); setForm((current) => ({ ...current, username: autoUsername })); }}>🔄 ใช้ตามชื่ออังกฤษ ({autoUsername})</button> : null}
+          </p>
+        )}
+        {usernameHint ? <p className="text-xs text-amber-700">{usernameHint}</p> : null}
+      </div>
       <label className="text-sm">เลขบัตรประชาชน<input value={form.national_id} onChange={(event) => setField("national_id", event.target.value)} onBlur={() => void inspect()} className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
       <label className="text-sm">เบอร์ติดต่อ<input value={form.phone} onChange={(event) => setField("phone", event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
       <label className="text-sm">อีเมล<input value={form.email} onChange={(event) => setField("email", event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
