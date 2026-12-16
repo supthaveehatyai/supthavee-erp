@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { getLiveBranchShiftSnapshotAction, swapShiftCrewSeatAction } from "@/lib/actions/fnb-live-sync";
 import { RosterCheckInButton } from "@/components/fnb/roster-checkin-dialog";
@@ -68,23 +68,43 @@ export function LiveBranchProvider(props: {
   const [assistArmed, setAssistArmed] = useState(false);
   const [askAssist, setAskAssist] = useState(false);
   const [viewSlot, setViewSlot] = useState(props.shiftSlot);
+  const inFlightRef = useRef<Promise<void> | null>(null);
   const refresh = useCallback(async () => {
     if (!props.branch) return;
-    const loaded = await getLiveBranchShiftSnapshotAction({ branchCode: props.branch, workDate: props.workDate });
-    if (loaded.data.branchCode === props.branch) {
-      setSnapshot(loaded.data);
-      setLastSyncedAt(new Date());
-    }
-    if (loaded.error) toast.error(loaded.error);
+    if (inFlightRef.current) return inFlightRef.current;
+    const run = (async () => {
+      try {
+        const loaded = await getLiveBranchShiftSnapshotAction({ branchCode: props.branch, workDate: props.workDate });
+        if (loaded.data.branchCode === props.branch) {
+          setSnapshot(loaded.data);
+          setLastSyncedAt(new Date());
+        }
+        if (loaded.error) toast.error(loaded.error);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "โหลดข้อมูลสาขาไม่สำเร็จ");
+      } finally {
+        inFlightRef.current = null;
+      }
+    })();
+    inFlightRef.current = run;
+    return run;
   }, [props.branch, props.workDate]);
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
     const liff = window.location.pathname.includes("/liff");
     const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       if (shouldSkipFnbBackgroundSync()) return;
       void refresh();
     }, liff ? 20000 : 10000);
-    return () => window.clearInterval(timer);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [refresh]);
   useEffect(() => { setViewSlot(props.shiftSlot); }, [props.shiftSlot]);
   const seatSlot = props.pinSlot || props.shiftSlot;

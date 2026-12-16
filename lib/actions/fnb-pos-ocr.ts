@@ -2,7 +2,6 @@
 
 import { generateWithGeminiFallback, resolveGeminiApiKey } from "@/lib/ai/gemini-client";
 import { OCR_MODEL_CASCADE } from "@/lib/ai/ocr-quota";
-import { extractScannedPdfPagesToWebp } from "@/lib/fnb/pdf-raster-extract";
 import { fnbOperationsStoragePath } from "@/lib/fnb/sign-operations-photo";
 import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -110,9 +109,10 @@ async function mediaPartsFromUrl(url: string): Promise<{ inlineData: { mimeType:
     const mime = loaded.mime.startsWith("image/") ? loaded.mime : "image/jpeg";
     return [{ inlineData: { mimeType: mime, data: loaded.buffer.toString("base64") } }];
   }
-  const pages = await extractScannedPdfPagesToWebp(loaded.buffer);
+  const { extractScannedPdfPages } = await import("@/lib/fnb/pdf-raster-extract");
+  const pages = await extractScannedPdfPages(loaded.buffer);
   if (pages.length > 0) {
-    return pages.slice(0, 4).map((page) => ({ inlineData: { mimeType: "image/webp", data: page.toString("base64") } }));
+    return pages.slice(0, 4).map((page) => ({ inlineData: { mimeType: page.contentType, data: page.buffer.toString("base64") } }));
   }
   if (loaded.buffer.length <= 4 * 1024 * 1024) {
     return [{ inlineData: { mimeType: "application/pdf", data: loaded.buffer.toString("base64") } }];

@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
 import { extractExifCaptureTime } from "@/lib/fnb/exif-time";
-import { convertSingleOrStitchedPdfToWebp } from "@/lib/fnb/pdf-raster-extract";
 import { toServerWebp } from "@/lib/fnb/server-webp";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { createClient as createAdminClient } from "@/lib/supabase/server-admin";
@@ -83,8 +82,9 @@ export async function processFnbPhoto(input: FnbPhotoProcessInput): Promise<{ ok
   const isSlipStage = /SLIP|POS|RECEIPT/i.test(`${input.stage} ${input.taskKey}`);
   let prepared: { buffer: Buffer; contentType: string; ext: string };
   if (mimeType === "application/pdf") {
-    const webpBuffer = await convertSingleOrStitchedPdfToWebp(input.raw);
-    if (webpBuffer) prepared = { buffer: webpBuffer, contentType: "image/webp", ext: "webp" };
+    const { convertSingleOrStitchedPdfToImage } = await import("@/lib/fnb/pdf-raster-extract");
+    const converted = await convertSingleOrStitchedPdfToImage(input.raw);
+    if (converted) prepared = { buffer: converted.buffer, contentType: converted.contentType, ext: converted.ext };
     else if (input.raw.length > 6 * 1024 * 1024) return { ok: false, error: "ไฟล์ PDF นี้มีขนาดใหญ่เกิน 6 MB กรุณาแคปหน้าจอสลิปเป็นรูปภาพแล้วแนบใหม่", status: 422 };
     else prepared = { buffer: input.raw, contentType: "application/pdf", ext: "pdf" };
   } else if (!image) prepared = { buffer: input.raw, contentType: mimeType || "application/octet-stream", ext: "bin" };

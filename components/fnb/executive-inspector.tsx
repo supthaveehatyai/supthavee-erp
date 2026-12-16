@@ -189,10 +189,12 @@ export function ExecutiveInspector(props: {
   const [detail, setDetail] = useState<FnbInspectorDetail | null>(null);
   const [anomalies, setAnomalies] = useState<{ branchCode: string; kind: string; detail: string }[]>([]);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
   const [showCost, setShowCost] = useState(false);
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let active = true;
+    setLoading(true);
     void getExecutiveInspectorAction(props.brand, props.workDate, props.branch).then((loaded) => {
       if (!active) return;
       setMatrix(loaded.data.matrix);
@@ -200,14 +202,17 @@ export function ExecutiveInspector(props: {
       setAnomalies(loaded.data.anomalies);
       setShowCost(loaded.data.showCost);
       setError(loaded.error ?? "");
-    });
+    }).catch((err) => {
+      if (!active) return;
+      setError(err instanceof Error ? err.message : "โหลดข้อมูลปฏิบัติการไม่สำเร็จ กรุณากดโหลดใหม่");
+    }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [props.brand, props.workDate, props.branch, tick]);
   const tone = props.brand === "CHATORN" ? "border-[#6B0F1A]" : "border-[#DC2626]";
   return (
     <section className="space-y-4">
       <DeviationApprovalBanner brand={props.brand} />
-      {error ? <p className="text-sm text-red-700">{error}</p> : null}
+      {error ? <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800"><p>{error}</p><button type="button" className="mt-2 rounded-md border border-red-300 bg-white px-3 py-1" onClick={() => setTick((value) => value + 1)}>🔄 โหลดข้อมูลใหม่</button></div> : null}
       <div className={`overflow-x-auto rounded-xl border bg-white ${tone}`}>
         <p className="px-3 pt-3 text-sm font-semibold">ภาพรวมสถานะปฏิบัติการทุกสาขา</p>
         <table className="min-w-full text-left text-sm">
@@ -222,6 +227,7 @@ export function ExecutiveInspector(props: {
             </tr>
           </thead>
           <tbody>
+            {loading && matrix.length === 0 ? <tr><td className="px-3 py-4 text-slate-600" colSpan={6}>⏳ กำลังโหลดข้อมูลปฏิบัติการทุกสาขา...</td></tr> : null}
             {matrix.map((row) => (
               <tr key={row.branchCode} className={`cursor-pointer border-t ${row.branchCode === props.branch ? "bg-amber-50" : ""}`} onClick={() => props.onPickBranch(row.branchCode)}>
                 <td className="px-3 py-2 font-semibold">{row.branchCode}<div className="text-xs font-normal text-slate-600">☀️ กะเช้า: {row.shift1Crew.join(", ") || "ยังไม่ลงชื่อ"}</div><div className="text-xs font-normal text-slate-600">🌤️ กะบ่าย: {row.shift2Crew.join(", ") || "ยังไม่ลงชื่อ"}</div></td>

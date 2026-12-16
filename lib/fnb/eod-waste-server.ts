@@ -19,7 +19,7 @@ export async function loadEodWasteBreakdown(branchCode: string, workDate: string
   const detailed = await callFnbRpc("get_eod_waste_detailed_breakdown", { p_branch_code: branchCode, p_work_date: workDate });
   if (!detailed.error) {
     const parsed = parseEodWasteBreakdown(detailed.data);
-    if (parsed) return withSignedPhotos(parsed);
+    return parsed ? withSignedPhotos(parsed) : null;
   }
   const fast = await callFnbRpc("get_branch_live_snapshot_fast", { p_branch_code: branchCode, p_work_date: workDate });
   if (fast.error) return null;
