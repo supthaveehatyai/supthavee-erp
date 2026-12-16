@@ -136,12 +136,20 @@ export async function POST(
       replyError = system.error;
     }
     if (replyStatus === "SKIPPED" && event.type === "message" && event.replyToken && accessToken && bankCommand) {
+      let preferredBranchCode: string | null = null;
+      if (event.source?.groupId) {
+        const route = await admin.schema("holding").from("line_group_routings").select("default_branch_code").eq("channel_code", channel_code).eq("group_id", event.source.groupId).limit(1);
+        const routed = Array.isArray(route.data) ? route.data[0] as { default_branch_code?: string } : null;
+        preferredBranchCode = routed?.default_branch_code?.trim() || null;
+      }
       const reply = await replyHoldingBankQr({
         token: accessToken,
         replyToken: event.replyToken,
         workspaceKey: workspace,
         query: (bankCommand[2] ?? "").trim(),
         bankAccountId: row.default_bank_account_id,
+        channelCode: channel_code,
+        preferredBranchCode,
       });
       replyStatus = reply.status;
       replyError = reply.error;

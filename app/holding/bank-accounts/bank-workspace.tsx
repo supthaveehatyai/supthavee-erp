@@ -16,13 +16,16 @@ export function HoldingBankWorkspace({
   entities,
   schemaMessage,
   initialWorkspace,
+  fnbBranches = [],
 }: {
   accounts: HoldingBankAccountRow[];
   entities: LegalEntityRow[];
   schemaMessage: string | null;
   initialWorkspace: string;
+  fnbBranches?: { branch_code: string; branch_name: string }[];
 }) {
   const [pending, startTransition] = useTransition();
+  const [draftWorkspace, setDraftWorkspace] = useState(initialWorkspace || "holding");
 
   useEffect(() => {
     const block = (event: DragEvent) => event.preventDefault();
@@ -46,7 +49,7 @@ export function HoldingBankWorkspace({
     <div className="space-y-4">
       {schemaMessage ? <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{schemaMessage}</div> : null}
       <form action={save} className="grid gap-2 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-3">
-        <select name="workspace_key" defaultValue={initialWorkspace || "holding"} className="h-10 rounded border border-slate-200 px-3 text-sm">
+        <select name="workspace_key" value={draftWorkspace} onChange={(event) => setDraftWorkspace(event.target.value)} className="h-10 rounded border border-slate-200 px-3 text-sm">
           {WORKSPACES.map((key) => <option key={key} value={key}>{WORKSPACE_THEMES[key].label}</option>)}
         </select>
         <select name="legal_entity_id" className="h-10 rounded border border-slate-200 px-3 text-sm" defaultValue="">
@@ -57,6 +60,7 @@ export function HoldingBankWorkspace({
         <input name="account_no" required placeholder="เลขบัญชีเต็ม" className="h-10 rounded border border-slate-200 px-3 text-sm" />
         <input name="account_name" required placeholder="ชื่อบัญชี" className="h-10 rounded border border-slate-200 px-3 text-sm" />
         <input name="branch_name" placeholder="สาขา" className="h-10 rounded border border-slate-200 px-3 text-sm" />
+        {draftWorkspace === "fnb" ? <FnbOwnerFields branches={fnbBranches} branchCode="" businessUnit="" /> : null}
         <input name="payment_instruction" placeholder="หมายเหตุพร้อมเพย์/การโอน" className="h-10 rounded border border-slate-200 px-3 text-sm" />
         <input name="sort_order" type="number" defaultValue={10} className="h-10 rounded border border-slate-200 px-3 text-sm" />
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="is_default_receiving" value="true" /> บัญชีรับเงินหลัก</label>
@@ -79,8 +83,10 @@ export function HoldingBankWorkspace({
             <input name="account_name" defaultValue={account.account_name} className="h-10 rounded border border-slate-200 px-3 text-sm" />
             <input name="branch_name" defaultValue={account.branch_name ?? ""} className="h-10 rounded border border-slate-200 px-3 text-sm" />
             <input name="bank_code" defaultValue={account.bank_code ?? ""} placeholder="รหัสธนาคาร" className="h-10 rounded border border-slate-200 px-3 text-sm" />
+            {account.workspace_key === "fnb" ? <FnbOwnerFields branches={fnbBranches} branchCode={account.branch_code ?? ""} businessUnit={account.business_unit_code ?? ""} /> : <>
             <input name="business_unit_code" defaultValue={account.business_unit_code ?? ""} placeholder="รหัสหน่วยธุรกิจ" className="h-10 rounded border border-slate-200 px-3 text-sm" />
             <input name="branch_code" defaultValue={account.branch_code ?? ""} placeholder="รหัสสาขา" className="h-10 rounded border border-slate-200 px-3 text-sm" />
+            </>}
             <input name="promptpay_id" defaultValue={account.promptpay_id ?? ""} placeholder="พร้อมเพย์" className="h-10 rounded border border-slate-200 px-3 text-sm" />
             <input name="payment_instruction" defaultValue={account.payment_instruction ?? ""} className="h-10 rounded border border-slate-200 px-3 text-sm" />
             <input name="sort_order" type="number" defaultValue={account.sort_order} className="h-10 rounded border border-slate-200 px-3 text-sm" />
@@ -101,6 +107,20 @@ export function HoldingBankWorkspace({
     </div>
   );
 
+}
+
+function FnbOwnerFields({ branches, branchCode, businessUnit }: { branches: { branch_code: string; branch_name: string }[]; branchCode: string; businessUnit: string }) {
+  const [code, setCode] = useState(branchCode);
+  const unit = code.startsWith("CT-") ? "BU_CHATORN" : code.startsWith("LC-") ? "BU_LUCKY_CUP" : businessUnit;
+  return (
+    <>
+      <select name="branch_code" value={code} onChange={(event) => setCode(event.target.value)} className="h-10 rounded border border-slate-200 px-3 text-sm">
+        <option value="">เลือกสาขาเจ้าของบัญชี</option>
+        {branches.map((branch) => <option key={branch.branch_code} value={branch.branch_code}>{branch.branch_code} · {branch.branch_name}</option>)}
+      </select>
+      <input type="hidden" name="business_unit_code" value={unit} />
+    </>
+  );
 }
 
 function HoldingAccountQr({ account }: { account: HoldingBankAccountRow }) {

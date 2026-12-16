@@ -17,6 +17,7 @@ export {
   thaiNationalIdChecksumOk,
 } from "@/lib/system/pure/thai-identity";
 export { calculateHarvestProfitShare, calculateProRataPeriodPay, calculateThaiSsoContribution } from "@/lib/system/pure/payroll-sso-math";
+export { formatJasmineBranchTaxHeader } from "@/lib/system/pure/fnb-branch-tax-profile";
 export { buildTransferSlipFingerprint, evaluateSlipToBillMatch } from "@/lib/system/pure/slip-reconcile-math";
 export {
   SYSTEM_VENDOR_TAX_TIER_LABELS,

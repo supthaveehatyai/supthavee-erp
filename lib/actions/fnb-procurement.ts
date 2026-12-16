@@ -490,6 +490,10 @@ export async function submitBlindGoodsReceiptAction(formData: FormData): Promise
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
     if (body.ok === false) return result({ gr_no: "", line_count: 0 }, text(body.error) || "บันทึกรับของไม่สำเร็จ");
     const grNo = text(body.gr_no);
+    const paidBank = text(formData.get("paid_from_bank_account_id"));
+    if (grNo && paidBank) {
+      await schemaAdmin().schema("fnb").from("goods_receipts").update({ paid_bank_account_id: paidBank }).eq("gr_no", grNo);
+    }
     const stamped = await stampCatchWeightReceipt(grNo, prepared.stamps);
     if (stamped) return result({ gr_no: grNo, line_count: safeLines.length }, stamped);
     const target = text(formData.get("target_location_code"));
@@ -819,6 +823,7 @@ export async function markReimbursementsPaidAction(formData: FormData): Promise<
     const slip = formData.get("slip");
     const branch = text(formData.get("branch_code")) || "HQ";
     const slipUrl = slip instanceof File && slip.size > 0 ? await storeFile(branch, "payout", slip) : null;
+    const paidBank = text(formData.get("paid_from_bank_account_id"));
     let paid = 0;
     for (const id of ids) {
       const updated = await schemaAdmin().schema("fnb").from("store_reimbursements").update({
@@ -826,6 +831,7 @@ export async function markReimbursementsPaidAction(formData: FormData): Promise<
         paid_at: new Date().toISOString(),
         paid_by_name: admin.userId,
         payout_slip_url: slipUrl,
+        ...(paidBank ? { paid_from_bank_id: paidBank } : {}),
       }).eq("id", id);
       if (updated.error) return fail({ paid }, updated.error, "บันทึกการโอนไม่สำเร็จ");
       paid += 1;

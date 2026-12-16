@@ -121,6 +121,8 @@ export type FnbPayrollDraftLine = {
   branchCode: string;
   compensationTier: string;
   payNote: string;
+  paidFromBankAccountId?: string | null;
+  paidFromBankLabel?: string;
 };
 
 export type FnbPayrollBundle = {

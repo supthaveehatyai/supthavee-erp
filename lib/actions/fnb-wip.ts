@@ -584,6 +584,16 @@ export async function issueOpeningPrepFromSopAction(input: {
   const template = await db.from("sop_templates").select("task_code, input_type, linked_prep_base_code").eq("id", input.template_id).maybeSingle();
   const row = template.data && typeof template.data === "object" ? template.data as Record<string, unknown> : null;
   if (!row || text(row.input_type) !== "PREP_BATCH" || !OPENING_PREP.has(text(row.task_code))) return null;
+  const branchRow = await db.from("branches").select("brand_code").eq("branch_code", input.branch_code).maybeSingle();
+  const brand = text((branchRow.data as { brand_code?: string } | null)?.brand_code);
+  let prepCode = text(row.linked_prep_base_code);
+  if (brand === "CHATORN" && prepCode === "MMK") {
+    const [mmk, ml] = await Promise.all([
+      db.from("prep_bases").select("base_code").eq("brand_code", "CHATORN").eq("base_code", "MMK").limit(1),
+      db.from("prep_bases").select("base_code").eq("brand_code", "CHATORN").eq("base_code", "ML").limit(1),
+    ]);
+    if (asRows(mmk.data).length === 0 && asRows(ml.data).length > 0) prepCode = "ML";
+  }
   const submission = await db.from("sop_task_submissions").select("id").eq("branch_code", input.branch_code).eq("work_date", input.work_date).eq("stage_instance", input.stage_instance).eq("template_id", input.template_id).maybeSingle();
   const submissionId = text((submission.data as Record<string, unknown> | null)?.id);
   if (!submissionId) return "บันทึกงานเปิดร้านแล้ว แต่ยังหาเลขรายการเพื่อตัดสต็อกเบสไม่พบ";
@@ -592,7 +602,7 @@ export async function issueOpeningPrepFromSopAction(input: {
     p_work_date: input.work_date,
     p_shift_instance: "SHIFT_1",
     p_batch_kind: "PREP_BASE",
-    p_prep_base_code: text(row.linked_prep_base_code),
+    p_prep_base_code: prepCode,
     p_item_id: null,
     p_brew_portion_mode: "FULL_RECIPE",
     p_pack_qty: 1,

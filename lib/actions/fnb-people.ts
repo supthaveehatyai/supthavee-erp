@@ -782,6 +782,20 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
         worker.notes.push(`เสริมกะ ${dayLabel} ที่อนุมัติแล้ว`);
       }
     }
+    const [branchBanks, holdingBanks] = await Promise.all([
+      schemaAdmin().schema("fnb").from("branches").select("branch_code, default_bank_account_id").limit(20),
+      schemaAdmin().schema("holding").from("bank_accounts").select("id, branch_code, bank_name, account_no, account_name").eq("workspace_key", "fnb").eq("is_active", true).limit(40),
+    ]);
+    const bankRows = Array.isArray(holdingBanks.data) ? holdingBanks.data as Record<string, unknown>[] : [];
+    const bankById = new Map(bankRows.map((row) => [text(row.id), row]));
+    const bankByBranch = new Map<string, Record<string, unknown>>();
+    for (const row of Array.isArray(branchBanks.data) ? branchBanks.data as Record<string, unknown>[] : []) {
+      const linked = bankById.get(text(row.default_bank_account_id));
+      if (linked) bankByBranch.set(text(row.branch_code), linked);
+    }
+    for (const row of bankRows) {
+      if (text(row.branch_code) && !bankByBranch.has(text(row.branch_code))) bankByBranch.set(text(row.branch_code), row);
+    }
     const staff = (Array.isArray(employees.data) ? employees.data as Record<string, unknown>[] : []).filter((row) => {
       const id = text(row.id);
       const active = text(row.employment_status) === "ACTIVE";
@@ -834,6 +848,9 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
       const extraNote = payableExtra > 0 ? `⚡ ค่ากะพิเศษ ${payableExtra} กะจากแทนกะ/เสริมกะที่อนุมัติแล้ว` : "";
       const doubleNote = doubleParts.length > 0 ? `⚡ ควบกะ ${doubleParts.length} ครั้ง รวม ${hourText(doubleMinutes)} ชม. (${doubleParts.join(", ")}) × ${hourlyRate.toFixed(2)} บ./ชม. = ${doubleShiftPay.toFixed(2)} บ.` : "";
       const payNote = [baseNote, ...adjust.notes, extraNote, doubleNote].filter(Boolean).join("\n");
+      const staffBranch = text(row.primary_branch_code) || (brandCode === "CHATORN" ? "CT-KLN" : "LC-HDY");
+      const paying = bankByBranch.get(staffBranch);
+      const paidFromBankLabel = paying ? `${staffBranch} · ${text(paying.bank_name) || text(paying.account_name)} ${text(paying.account_no)}` : staffBranch;
       return {
         employeeId: id,
         name: `${text(row.nickname) || text(row.full_name_th)}`,
@@ -846,9 +863,11 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
         diligenceBonus: prior ? num(prior.diligence_bonus) : num(row.diligence_allowance_default),
         positionAllowance: prior ? num(prior.position_allowance) : num(row.position_allowance),
         otherDeduction: prior ? num(prior.other_deduction) : coverDeduction,
-        branchCode: text(row.primary_branch_code) || (brandCode === "CHATORN" ? "CT-KLN" : "LC-HDY"),
+        branchCode: staffBranch,
         compensationTier: text(row.compensation_tier) || "GENERAL_STAFF",
         payNote,
+        paidFromBankAccountId: paying ? text(paying.id) || null : null,
+        paidFromBankLabel,
       };
     });
     return { data: { periodId: periodRow?.id ?? null, status: periodRow?.status ?? "DRAFT_HR", lines, pendingShiftRequestsCount }, error: null };
@@ -914,10 +933,17 @@ export async function submitFnbPayrollAction(input: { year: number; month: numbe
         wht_amount: 0,
         net_pay: amounts.net,
         payout_status: "UNPAID",
+        ...(base.paidFromBankAccountId ? { paid_from_bank_account_id: base.paidFromBankAccountId } : {}),
       };
     });
     if (rows.length > 0) {
-      const inserted = await schemaAdmin().schema("fnb").from("payroll_items").insert(rows);
+      let inserted = await schemaAdmin().schema("fnb").from("payroll_items").insert(rows);
+      if (inserted.error && /paid_from_bank_account_id/.test(inserted.error.message ?? "")) {
+        inserted = await schemaAdmin().schema("fnb").from("payroll_items").insert(rows.map((row) => {
+          const { paid_from_bank_account_id: _bank, ...rest } = row as { paid_from_bank_account_id?: string };
+          return rest;
+        }));
+      }
       if (inserted.error) return { success: false, error: inserted.error.message ?? "บันทึกรายการเงินเดือนไม่สำเร็จ" };
     }
     await audit(ctx, "PAYROLL_SUBMITTED", `${input.brandCode} ${input.year}-${input.month}`, { count: rows.length });

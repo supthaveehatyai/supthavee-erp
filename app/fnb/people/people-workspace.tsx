@@ -169,7 +169,7 @@ function PayrollTab({ payload, activeBrand }: { payload: FnbPeoplePayload; activ
                   const amounts = payrollAmounts(line);
                   return (
                     <tr key={line.employeeId} className="border-t">
-                      <td className="px-2 py-1">{line.name}{line.payNote ? <div className="whitespace-pre-line text-[11px] font-semibold text-amber-800">{line.payNote}</div> : null}</td>
+                      <td className="px-2 py-1">{line.name}<div className="text-[11px] text-slate-500">{line.branchCode} · {line.paidFromBankLabel || "ยังไม่ผูกบัญชีสาขา"}</div>{line.payNote ? <div className="whitespace-pre-line text-[11px] font-semibold text-amber-800">{line.payNote}</div> : null}</td>
                       {(["hoursOrDays", "otPay", "salesCommission", "diligenceBonus", "positionAllowance", "otherDeduction"] as const).map((key) => (
                         <td key={key} className="px-1 py-1"><input disabled={locked} className="w-20 rounded border px-1" type="number" value={line[key]} onChange={(event) => {
                           const next = [...lines];
@@ -186,6 +186,11 @@ function PayrollTab({ payload, activeBrand }: { payload: FnbPeoplePayload; activ
               </tbody>
             </table>
           </div>
+          <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm">แยกยอดโอนตามบัญชีสาขา: {Object.entries(lines.reduce<Record<string, number>>((sum, line) => {
+            const key = line.paidFromBankLabel || line.branchCode;
+            sum[key] = (sum[key] ?? 0) + payrollAmounts(line).net;
+            return sum;
+          }, {})).map(([key, amount]) => `${key} ฿${amount.toLocaleString("th-TH", { minimumFractionDigits: 2 })}`).join(" | ")}</p>
           <div className="flex flex-wrap gap-2">
             {!locked ? <button type="button" className="rounded-lg bg-[var(--fnb-brand)] px-3 py-2 text-sm font-semibold text-white" onClick={async () => {
               const saved = await submitFnbPayrollAction({ year, month, brandCode: brand, lines });
@@ -207,10 +212,20 @@ function PayrollTab({ payload, activeBrand }: { payload: FnbPeoplePayload; activ
               const XLSX = await import("xlsx");
               const sheet = XLSX.utils.json_to_sheet(lines.map((line) => {
                 const amounts = payrollAmounts(line);
-                return { พนักงาน: line.name, ประเภท: line.employmentType, ฐาน: line.baseRate, ชั่วโมงหรือวัน: line.hoursOrDays, OT: line.otPay, คอมมิชชัน: line.salesCommission, เบี้ยขยัน: line.diligenceBonus, ค่าตำแหน่ง: line.positionAllowance, หักอื่น: line.otherDeduction, Gross: amounts.gross, ประกันสังคม: amounts.ssoEmployee, โอนสุทธิ: amounts.net };
+                return { พนักงาน: line.name, สาขา: line.branchCode, โอนจากบัญชีสาขา: line.paidFromBankLabel || "", ประเภท: line.employmentType, ฐาน: line.baseRate, ชั่วโมงหรือวัน: line.hoursOrDays, OT: line.otPay, คอมมิชชัน: line.salesCommission, เบี้ยขยัน: line.diligenceBonus, ค่าตำแหน่ง: line.positionAllowance, หักอื่น: line.otherDeduction, Gross: amounts.gross, ประกันสังคม: amounts.ssoEmployee, โอนสุทธิ: amounts.net };
               }));
+              const grouped = new Map<string, { people: number; net: number }>();
+              for (const line of lines) {
+                const key = line.paidFromBankLabel || line.branchCode;
+                const current = grouped.get(key) ?? { people: 0, net: 0 };
+                current.people += 1;
+                current.net += payrollAmounts(line).net;
+                grouped.set(key, current);
+              }
+              const summary = XLSX.utils.json_to_sheet([...grouped.entries()].map(([account, row]) => ({ บัญชีสาขา: account, จำนวนคน: row.people, ยอดโอนสุทธิ: Math.round(row.net * 100) / 100 })));
               const book = XLSX.utils.book_new();
-              XLSX.utils.book_append_sheet(book, sheet, "payroll");
+              XLSX.utils.book_append_sheet(book, sheet, "รายละเอียดรายคน");
+              XLSX.utils.book_append_sheet(book, summary, "สรุปโอนแยกบัญชีสาขา");
               XLSX.writeFile(book, `payroll-${brand}-${year}-${month}.xlsx`);
             }}>ส่งออก Excel</button>
           </div>

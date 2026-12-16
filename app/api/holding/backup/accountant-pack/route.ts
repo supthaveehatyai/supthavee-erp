@@ -90,17 +90,28 @@ export async function GET(request: Request) {
       ...expenses.flatMap((row) => [row.attachment_url, row.receipt_url, row.payment_slip_url].filter((item) => typeof item === "string" && item).map((item) => ({ name: fileName(String(row.expense_date ?? start), String(row.expense_no || row.doc_no || ""), String(row.vendor_name ?? ""), Number(row.grand_total) || 0, String(item)), url: String(item) }))),
     ];
   } else if (entity === "JASMINE_PLUS") {
-    const [closings, receipts, reimbursements, branches] = await Promise.all([
+    const [closings, receipts, reimbursements, branches, banks] = await Promise.all([
       pages((from, to) => admin.schema("fnb").from("shift_closings").select("work_date, branch_code, shift_type, gross_sales, net_sales_inc_vat, vat_amount, status, slip_image_urls").gte("work_date", start).lte("work_date", end).range(from, to)),
-      pages((from, to) => admin.schema("fnb").from("goods_receipts").select("gr_no, received_date, receiving_branch_code, vendor_name, grand_total, invoice_file_urls, payment_slip_url, tax_invoice_branch_code").gte("received_date", start).lte("received_date", end).range(from, to)),
-      pages((from, to) => admin.schema("fnb").from("store_reimbursements").select("reimb_no, expense_date, branch_code, staff_name, vendor_or_purpose, total_amount, bill_image_urls, payout_slip_url").gte("expense_date", start).lte("expense_date", end).range(from, to)),
-      pages((from, to) => admin.schema("fnb").from("branches").select("branch_code, vat_branch_code").range(from, to)),
+      pages((from, to) => admin.schema("fnb").from("goods_receipts").select("gr_no, received_date, receiving_branch_code, vendor_name, grand_total, invoice_file_urls, payment_slip_url, tax_invoice_branch_code, paid_bank_account_id").gte("received_date", start).lte("received_date", end).range(from, to)),
+      pages((from, to) => admin.schema("fnb").from("store_reimbursements").select("reimb_no, expense_date, branch_code, staff_name, vendor_or_purpose, total_amount, bill_image_urls, payout_slip_url, paid_from_bank_id").gte("expense_date", start).lte("expense_date", end).range(from, to)),
+      pages((from, to) => admin.schema("fnb").from("branches").select("branch_code, vat_branch_code, address, default_bank_account_id").range(from, to)),
+      pages((from, to) => admin.schema("holding").from("bank_accounts").select("id, bank_name, account_no, account_name").eq("workspace_key", "fnb").range(from, to)),
     ]);
-    const vat = new Map(branches.map((row) => [String(row.branch_code), String(row.vat_branch_code ?? "")]));
+    const bankLabel = new Map(banks.map((row) => [String(row.id), `${row.bank_name ?? ""} ${row.account_no ?? ""}`.trim()]));
+    const branchMeta = new Map(branches.map((row) => [String(row.branch_code), row]));
+    const describe = (branchCode: string, paidId: unknown) => {
+      const meta = branchMeta.get(branchCode);
+      const code = String(meta?.vat_branch_code ?? "");
+      return {
+        vat_branch_code: !code || code === "00000" ? "รอระบุ" : code,
+        branch_address: String(meta?.address ?? ""),
+        paid_from_bank_account: bankLabel.get(String(paidId ?? "")) || bankLabel.get(String(meta?.default_bank_account_id ?? "")) || "",
+      };
+    };
     sheets = {
       shift_closings: closings,
-      goods_receipts: receipts.map((row) => ({ ...row, vat_branch_code: vat.get(String(row.receiving_branch_code)) || row.tax_invoice_branch_code || "" })),
-      reimbursements,
+      goods_receipts: receipts.map((row) => ({ ...row, ...describe(String(row.receiving_branch_code ?? ""), row.paid_bank_account_id) })),
+      reimbursements: reimbursements.map((row) => ({ ...row, ...describe(String(row.branch_code ?? ""), row.paid_from_bank_id) })),
       slips: slips.filter((row) => row.workspace_key === "fnb"),
     };
     files = (sheets.slips ?? []).flatMap((row) => urlsOf(row.slip_image_urls).map((item) => ({ name: fileName(String(row.transfer_date ?? start), String(row.draft_no ?? ""), String(row.matched_vendor_name || row.vendor_hint || ""), Number(row.slip_amount) || 0, item), url: item })));

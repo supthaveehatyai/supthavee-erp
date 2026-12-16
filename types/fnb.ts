@@ -175,6 +175,11 @@ export type FnbBranchOption = {
   espresso_time_max_s?: number | null;
   espresso_yield_min_g?: number | null;
   espresso_yield_max_g?: number | null;
+  address?: string | null;
+  phone?: string | null;
+  pos_system?: string | null;
+  default_bank_account_id?: string | null;
+  vat_branch_status?: string | null;
 };
 
 export type FnbBrandCode = "LUCKY_CUP" | "CHATORN";

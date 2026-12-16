@@ -127,12 +127,20 @@ export async function handleSystemLineCommand(input: {
   }
   if (custom?.system_handler_code === "BANK_QR" || (!custom && BANK_VERBS.test(parsed.verb))) {
     const workspace = (["supthavee", "fnb", "agri", "prop", "holding"].includes(input.workspaceKey) ? input.workspaceKey : "holding") as WorkspaceKey;
+    let preferredBranchCode: string | null = null;
+    if (input.groupId) {
+      const route = await schemaAdmin().schema("holding").from("line_group_routings").select("default_branch_code").eq("channel_code", input.channelCode).eq("group_id", input.groupId).limit(1);
+      const row = Array.isArray(route.data) ? route.data[0] as { default_branch_code?: string } : null;
+      preferredBranchCode = row?.default_branch_code?.trim() || null;
+    }
     const sent = await replyHoldingBankQr({
       token: input.token,
       replyToken: input.replyToken,
       workspaceKey: workspace,
       query: parsed.rest,
       bankAccountId: null,
+      channelCode: input.channelCode,
+      preferredBranchCode,
     });
     return { status: sent.status === "SKIPPED" ? "SKIPPED" : sent.status === "FAILED" ? "FAILED" : "REPLIED_OK", error: sent.error };
   }

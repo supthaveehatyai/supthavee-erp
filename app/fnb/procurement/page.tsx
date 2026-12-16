@@ -6,6 +6,7 @@ import { fnbToneClass, resolveActiveBrand } from "@/lib/fnb/active-brand";
 import { requireFnbProcurementOffice } from "@/lib/holding/workspace-access";
 import { ProcurementWorkspace } from "@/app/fnb/procurement/procurement-workspace";
 import { getLinePaymentSlipDraftByIdAction } from "@/lib/actions/holding-line-commands";
+import { schemaAdmin } from "@/lib/holding/schema-db";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +16,7 @@ export default async function FnbProcurementPage({ searchParams }: { searchParam
   const brand = resolveActiveBrand(ctx.isSuperAdmin, ctx.assignedBrandCode, params.brand);
   const slip = params.slip_draft ? await getLinePaymentSlipDraftByIdAction(params.slip_draft) : { data: null, error: null };
   const activeSlipDraft = slip.data?.status === "DRAFT_PENDING_BILL" && slip.data.workspace_key === "fnb" ? slip.data : null;
+  const banks = await schemaAdmin().schema("holding").from("bank_accounts").select("id, branch_code, bank_name, account_no, account_name").eq("workspace_key", "fnb").eq("is_active", true).limit(40);
   const [branches, queue, items, expiry] = await Promise.all([
     listFnbBranchOptionsAction(),
     listProcurementQueueAction(),
@@ -38,6 +40,10 @@ export default async function FnbProcurementPage({ searchParams }: { searchParam
       showPayout={ctx.isSuperAdmin || ctx.fnbModulePermissions.hq_tax_reimburse}
       revealCost={ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price}
       brand={brand}
+      bankAccounts={(Array.isArray(banks.data) ? banks.data : []).map((row) => {
+        const item = row as { id?: string; branch_code?: string; bank_name?: string; account_no?: string; account_name?: string };
+        return { id: String(item.id ?? ""), branch_code: String(item.branch_code ?? ""), bank_name: String(item.bank_name ?? ""), account_no: String(item.account_no ?? ""), account_name: String(item.account_name ?? "") };
+      })}
     />
     </div>
   );

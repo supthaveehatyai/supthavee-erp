@@ -15,6 +15,7 @@ import { ActiveLineSlipDraftBar, LineSlipDraftsInbox } from "@/components/procur
 import type { LinePaymentSlipDraftRow } from "@/types/holding";
 import { listBranchZonesAction } from "@/lib/actions/fnb-store-day";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
+import { formatJasmineBranchTaxHeader } from "@/lib/system/pure/fnb-branch-tax-profile";
 import { VendorClaimPanel, WriteOffButton } from "@/components/fnb/write-off-panel";
 import { branchForBrand } from "@/lib/fnb/brand-branch";
 import { itemMatches } from "@/lib/fnb/item-search";
@@ -25,6 +26,33 @@ import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
 import type { FnbBranchOption, FnbBrandCode, FnbExpiryLotRow, FnbItemRow, FnbReimbursementRow, FnbUnpackLine, FnbVendorSheetRow } from "@/types/fnb";
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
+type FnbBankChoice = { id: string; branch_code: string; bank_name: string; account_no: string; account_name: string };
+
+function branchPay(branches: FnbBranchOption[], banks: FnbBankChoice[], branchCode: string) {
+  const branch = branches.find((item) => item.branch_code === branchCode);
+  const bank = banks.find((item) => item.id === branch?.default_bank_account_id) || banks.find((item) => item.branch_code === branchCode);
+  const header = formatJasmineBranchTaxHeader({
+    branchCode,
+    branchNameTh: branch?.branch_name_th || branchCode,
+    vatBranchCode: branch?.vat_branch_code,
+    vatBranchStatus: branch?.vat_branch_status || (branch?.vat_branch_code && branch.vat_branch_code !== "00000" ? "CONFIRMED" : "PENDING_REGISTRATION"),
+    address: branch?.address,
+  });
+  return { branch, bank, header };
+}
+
+function stampBranchPay(form: FormData, branches: FnbBranchOption[], banks: FnbBankChoice[], branchCode: string) {
+  const { branch, bank } = branchPay(branches, banks, branchCode);
+  const code = branch?.vat_branch_code && branch.vat_branch_code !== "00000" ? branch.vat_branch_code : "";
+  if (code) form.set("tax_invoice_branch_code", code);
+  if (bank) form.set("paid_from_bank_account_id", bank.id);
+}
+
+function BranchPayBar({ branches, banks, branchCode }: { branches: FnbBranchOption[]; banks: FnbBankChoice[]; branchCode: string }) {
+  if (!branchCode) return null;
+  const { bank, header } = branchPay(branches, banks, branchCode);
+  return <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">{header.singleLineSummary} · สมุดบัญชีโอนจ่าย {bank ? `${bank.bank_name} ${bank.account_no}` : "ยังไม่ผูกบัญชีสาขา"}</p>;
+}
 
 export function ProcurementWorkspace({
   branches,
@@ -38,6 +66,7 @@ export function ProcurementWorkspace({
   brand,
   scopeBranch = "ALL",
   activeSlipDraft = null,
+  bankAccounts = [],
 }: {
   branches: FnbBranchOption[];
   items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean })[];
@@ -50,6 +79,7 @@ export function ProcurementWorkspace({
   showPayout?: boolean;
   revealCost?: boolean;
   activeSlipDraft?: LinePaymentSlipDraftRow | null;
+  bankAccounts?: FnbBankChoice[];
 }) {
   const scope = scopeBranch && scopeBranch !== "ALL" ? scopeBranch : "";
   const pendingView = scope ? pending.filter((row) => row.branch_code === scope) : pending;
@@ -78,10 +108,10 @@ export function ProcurementWorkspace({
         {showGoods ? <Tab active={tab === "lots"} onClick={() => setTab("lots")}>แกะกล่องลงวันหมดอายุ</Tab> : null}
         {showPayout ? <Tab active={tab === "pay"} onClick={() => setTab("pay")}>คิวโอนคืนพนักงาน</Tab> : null}
       </div>
-      {tab === "scan" && showGoods ? <ScanTab branches={branches} items={items} brand={brand} preferredBranch={scope} setMessage={setMessage} slipDraft={activeSlipDraft} /> : null}
-      {tab === "manual" && showGoods ? <ManualReceive branches={branches} items={items} brandLock={brand} revealCost={revealCost} branchCode={scope} setMessage={setMessage} slipDraft={activeSlipDraft} /> : null}
+      {tab === "scan" && showGoods ? <ScanTab branches={branches} items={items} brand={brand} preferredBranch={scope} setMessage={setMessage} slipDraft={activeSlipDraft} bankAccounts={bankAccounts} /> : null}
+      {tab === "manual" && showGoods ? <ManualReceive branches={branches} items={items} brandLock={brand} revealCost={revealCost} branchCode={scope} setMessage={setMessage} slipDraft={activeSlipDraft} bankAccounts={bankAccounts} /> : null}
       {tab === "lots" && showGoods ? <ExpiryPanel pending={pendingView} lots={lotView} brandLock={brand} /> : null}
-      {tab === "pay" && showPayout ? <PayoutQueue payouts={payoutView} setMessage={setMessage} /> : null}
+      {tab === "pay" && showPayout ? <PayoutQueue payouts={payoutView} setMessage={setMessage} bankAccounts={bankAccounts} branches={branches} /> : null}
       <WriteOffButton branch={scope || branches[0]?.branch_code || ""} workDate={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date())} actorSource="desktop" brand={brand} staffName="" locations={[]} />
       <VendorClaimPanel brand={brand} />
     </div>
@@ -95,6 +125,7 @@ function ScanTab({
   preferredBranch = "",
   setMessage,
   slipDraft = null,
+  bankAccounts = [],
 }: {
   branches: FnbBranchOption[];
   items: Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom">[];
@@ -102,6 +133,7 @@ function ScanTab({
   preferredBranch?: string;
   setMessage: (message: string) => void;
   slipDraft?: LinePaymentSlipDraftRow | null;
+  bankAccounts?: FnbBankChoice[];
 }) {
   const [rows, setRows] = useState<FnbVendorSheetRow[]>([]);
   const [branch, setBranch] = useState(preferredBranch || branches[0]?.branch_code || "");
@@ -119,6 +151,7 @@ function ScanTab({
     <section className="space-y-3 rounded-xl border bg-white p-4" onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const file = event.dataTransfer.files?.[0]; if (file) read(file); }}>
       <p className="text-sm text-slate-600">วางรูปบิลหรือไฟล์ Excel เช่น 19 店 - SuperDan</p>
       <input type="file" accept="image/*,.pdf,.xlsx,.xls" onChange={(event) => { const file = event.target.files?.[0]; if (file) read(file); }} />
+      <BranchPayBar branches={branches} banks={bankAccounts} branchCode={branch} />
       <div className="grid gap-2 md:grid-cols-2">
         <select className={field} value={branch} onChange={(event) => setBranch(event.target.value)}>{branches.map((item) => <option key={item.branch_code} value={item.branch_code}>{item.branch_code}</option>)}</select>
         <input className={field} value={vendor} placeholder="ผู้ขาย" onChange={(event) => setVendor(event.target.value)} />
@@ -133,6 +166,7 @@ function ScanTab({
       <SaveButton busy={busy} onClick={() => {
         const body = new FormData();
         body.set("receiving_branch_code", branch);
+        stampBranchPay(body, branches, bankAccounts, branch);
         body.set("actor_source", "desktop");
         body.set("vendor_name", vendor);
         if (slipDraft?.slip_image_urls.length) body.set("photo_urls", slipDraft.slip_image_urls.join("|"));
@@ -212,6 +246,7 @@ export function ManualReceive({
   onSwitchToInternalMove,
   onViewStock,
   slipDraft = null,
+  bankAccounts = [],
 }: {
   branches: FnbBranchOption[];
   items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean })[];
@@ -223,6 +258,7 @@ export function ManualReceive({
   onSwitchToInternalMove?: () => void;
   onViewStock?: () => void;
   slipDraft?: LinePaymentSlipDraftRow | null;
+  bankAccounts?: FnbBankChoice[];
 }) {
   const blankLine = { item_id: items[0]?.id ?? "", qty: "", uom: items[0]?.default_purchase_uom ?? "", mode: "WEIGHT" as "WEIGHT" | "PIECE", pieces: "", grams: "", gramUnit: "kg" as "g" | "kg", lots: [] as ExpiryLotDraft[], storeSlot: "BACKROOM" as "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE", split: false, splitQty: "", splitSlot: "WAREHOUSE" as "BACKROOM" | "WAREHOUSE" };
   const [lines, setLines] = useState([blankLine]);
@@ -324,6 +360,7 @@ export function ManualReceive({
         };
       })));
       form.set("receiving_branch_code", receiveBranch || branchCode || branches[0]?.branch_code || "");
+      stampBranchPay(form, branches, bankAccounts, receiveBranch || branchCode || branches[0]?.branch_code || "");
       form.set("target_location_code", location);
       setBusy(true);
       start(async () => {
@@ -359,6 +396,7 @@ export function ManualReceive({
       ) : null}
       <h2 className="font-semibold">รับวัตถุดิบเข้าด่วน</h2>
       <div className="grid gap-2 md:grid-cols-2">
+        <BranchPayBar branches={branches} banks={bankAccounts} branchCode={receiveBranch} />
         <select className={field} name="receiving_branch_code" value={receiveBranch} disabled={branches.length <= 1} onChange={(event) => setReceiveBranch(event.target.value)}>{branches.map((branch) => <option key={branch.branch_code} value={branch.branch_code}>{branch.branch_code} {branch.branch_name_th}</option>)}</select>
         <select className={field} name="target_location_code" value={location} onChange={(event) => setLocation(event.target.value)}>{zones.map((zone) => <option key={zone.locationCode} value={zone.locationCode}>รับเข้าเก็บที่ {zone.locationNameTh}</option>)}</select>
         <input className={`${field} md:col-span-2`} value={query} placeholder="ค้นรหัสย่อ รหัสเรียก หรือชื่อสินค้า" onChange={(event) => setQuery(event.target.value)} />
@@ -550,15 +588,22 @@ function LotSplitter({
   );
 }
 
-function PayoutQueue({ payouts, setMessage }: { payouts: FnbReimbursementRow[]; setMessage: (message: string) => void }) {
+function PayoutQueue({ payouts, setMessage, bankAccounts, branches }: { payouts: FnbReimbursementRow[]; setMessage: (message: string) => void; bankAccounts: FnbBankChoice[]; branches: FnbBranchOption[] }) {
   const [picked, setPicked] = useState<string[]>([]);
+  const [bankId, setBankId] = useState("");
   const [busy, setBusy] = useState(false);
   const [, start] = useTransition();
+  const pickedBranch = payouts.find((row) => picked.includes(row.id))?.branch_code || "";
+  useEffect(() => {
+    const match = branchPay(branches, bankAccounts, pickedBranch).bank;
+    if (match) setBankId(match.id);
+  }, [pickedBranch, bankAccounts, branches]);
   return (
     <form className="space-y-3 rounded-xl border bg-white p-4" onSubmit={(event) => {
       event.preventDefault();
       const body = new FormData(event.currentTarget);
       body.set("ids", picked.join(","));
+      if (bankId) body.set("paid_from_bank_account_id", bankId);
       setBusy(true);
       start(async () => {
         const saved = await markReimbursementsPaidAction(body);
@@ -569,6 +614,12 @@ function PayoutQueue({ payouts, setMessage }: { payouts: FnbReimbursementRow[]; 
     }}>
       <h2 className="font-semibold">คิวโอนคืน 7-Eleven 15 บาท และเบิกซื้อด่วน</h2>
       {payouts.map((row) => <label key={row.id} className="flex gap-2 text-sm"><input type="checkbox" checked={picked.includes(row.id)} onChange={(event) => setPicked((current) => event.target.checked ? [...current, row.id] : current.filter((id) => id !== row.id))} />{row.reimb_no} · {row.staff_name} · {row.reimb_mode} · {row.total_amount.toFixed(2)}</label>)}
+      <label className="block text-sm">โอนจ่ายจากบัญชีธนาคารสาขา
+        <select className={field} value={bankId} onChange={(event) => setBankId(event.target.value)}>
+          <option value="">เลือกบัญชีสาขา</option>
+          {bankAccounts.map((row) => <option key={row.id} value={row.id}>{row.branch_code} · {row.bank_name} {row.account_no}</option>)}
+        </select>
+      </label>
       <input name="slip" type="file" accept="image/jpeg,image/png,image/webp" className="text-base" onChange={(event) => { const input = event.currentTarget; const file = input.files?.[0]; if (!file || !file.type.startsWith("image/")) return; void compressToWebpBlob(file).then((blob) => { const next = new DataTransfer(); next.items.add(new File([blob], "slip.jpg", { type: blob.type || "image/jpeg" })); input.files = next.files; }); }} />
       <SaveButton busy={busy}>ทำเครื่องหมายว่าโอนแล้ว</SaveButton>
     </form>

@@ -6,7 +6,7 @@ import { resolveFnbActor } from "@/lib/fnb/actor";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { issueOpeningPrepFromSopAction } from "@/lib/actions/fnb-wip";
-import { requireAnyFnbModule, requireFnbModuleAccess } from "@/lib/holding/workspace-access";
+import { requireAnyFnbModule, requireFnbModuleAccess, requireSuperAdmin } from "@/lib/holding/workspace-access";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import type {
   FnbActionResult,
@@ -326,6 +326,21 @@ export async function getSopBoardAction(input: {
         } : null,
       };
     });
+    if (brand === "CHATORN" && tasks.some((task) => task.linked_item_id)) {
+      const ids = tasks.map((task) => task.linked_item_id).filter((id): id is string => Boolean(id));
+      const linked = await db.from("items").select("id, short_code, brand_scope").in("id", ids).limit(200);
+      const lucky = asRows(linked.data).filter((row) => text(row.brand_scope) === "LUCKY_CUP" && text(row.short_code));
+      if (lucky.length > 0) {
+        const codes = lucky.map((row) => text(row.short_code));
+        const swapped = await db.from("items").select("id, short_code").eq("brand_scope", "CHATORN").in("short_code", codes).limit(200);
+        const byCode = new Map(asRows(swapped.data).map((row) => [text(row.short_code), text(row.id)]));
+        const remap = new Map(lucky.map((row) => [text(row.id), byCode.get(text(row.short_code)) || ""]));
+        for (const task of tasks) {
+          const next = task.linked_item_id ? remap.get(task.linked_item_id) : "";
+          if (next) task.linked_item_id = next;
+        }
+      }
+    }
     const mandatory = tasks.filter((task) => task.is_mandatory);
     const sessionRow = session.data && typeof session.data === "object" ? session.data as Record<string, unknown> : null;
     const contributors = Array.isArray(sessionRow?.contributor_summary_json)
@@ -601,6 +616,52 @@ export async function listEarlyWarningsAction(): Promise<FnbActionResult<{ par: 
     });
   } catch (error) {
     return caught(empty, error, "อ่านจุดเตือนไม่สำเร็จ");
+  }
+}
+
+export async function saveBranchTaxAndLaunchSettingsAction(formData: FormData): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    await requireSuperAdmin();
+    const branchCode = text(formData.get("branch_code"));
+    const status = text(formData.get("branch_status"));
+    const pos = text(formData.get("pos_system"));
+    const vatStatus = text(formData.get("vat_branch_status"));
+    const rawCode = text(formData.get("vat_branch_code")).replace(/\D/g, "");
+    if (!branchCode) return result({ ok: false }, "ไม่พบรหัสสาขา");
+    if (!["ACTIVE", "PRE_OPENING", "PIPELINE"].includes(status)) return result({ ok: false }, "สถานะสาขาไม่ถูกต้อง");
+    if (!["LUCKY_CUP_CN", "WONGNAI_POS", "QUICK_SUMMARY"].includes(pos)) return result({ ok: false }, "ระบบ POS ไม่ถูกต้อง");
+    if (!["CONFIRMED", "PENDING_REGISTRATION"].includes(vatStatus)) return result({ ok: false }, "สถานะเลขสาขาภาษีไม่ถูกต้อง");
+    const confirmed = vatStatus === "CONFIRMED";
+    if (confirmed && !/^\d{5}$/.test(rawCode)) return result({ ok: false }, "เลขสาขาภาษีต้องเป็นตัวเลข 5 หลัก");
+    const current = await schemaAdmin().schema("fnb").from("branches").select("legal_entity_id").eq("branch_code", branchCode).maybeSingle();
+    if (current.error || !current.data) return result({ ok: false }, "ไม่พบสาขา");
+    const legalId = text((current.data as { legal_entity_id?: string }).legal_entity_id);
+    if (confirmed) {
+      const dup = await schemaAdmin().schema("fnb").from("branches").select("branch_code, branch_name_th").eq("legal_entity_id", legalId).eq("vat_branch_code", rawCode).neq("branch_code", branchCode).limit(1);
+      const other = asRows(dup.data)[0];
+      if (other) return result({ ok: false }, `เลขสาขาภาษี ${rawCode} ถูกใช้กับ ${text(other.branch_name_th) || text(other.branch_code)} อยู่แล้ว`);
+    }
+    const payload: Record<string, string | null> = {
+      branch_status: status,
+      target_open_date: text(formData.get("target_open_date")) || null,
+      pos_system: pos,
+      vat_branch_status: vatStatus,
+      vat_branch_code: confirmed ? rawCode : null,
+      address: text(formData.get("address")) || null,
+      phone: text(formData.get("phone")) || null,
+      default_bank_account_id: text(formData.get("default_bank_account_id")) || null,
+    };
+    let saved = await schemaAdmin().schema("fnb").from("branches").update(payload).eq("branch_code", branchCode);
+    if (saved.error && /vat_branch_status|vat_branch_code/.test(saved.error.message || "")) {
+      const { vat_branch_status: _status, vat_branch_code: code, ...rest } = payload;
+      saved = await schemaAdmin().schema("fnb").from("branches").update({ ...rest, vat_branch_code: code || "00000" }).eq("branch_code", branchCode);
+    }
+    if (saved.error) return fail({ ok: false }, saved.error, "บันทึกข้อมูลสาขาไม่สำเร็จ");
+    revalidatePath("/fnb/sop-settings");
+    revalidatePath("/fnb/procurement");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกข้อมูลสาขาไม่สำเร็จ");
   }
 }
 

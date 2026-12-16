@@ -6,7 +6,8 @@ import { CleaningSpotBoard, StorageZoneBoard } from "@/components/fnb/branch-pla
 import { OpeningPrecisionSettings } from "@/components/fnb/opening-precision-settings";
 import { StoreOpsLineSettings } from "@/components/fnb/store-ops-line-settings";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
-import { listParLevelsAction, saveBranchShiftSettingsAction, saveDisplayShelfDaysAction, saveParLevelAction } from "@/lib/actions/fnb-sop";
+import { listParLevelsAction, saveBranchShiftSettingsAction, saveBranchTaxAndLaunchSettingsAction, saveDisplayShelfDaysAction, saveParLevelAction } from "@/lib/actions/fnb-sop";
+import { formatJasmineBranchTaxHeader } from "@/lib/system/pure/fnb-branch-tax-profile";
 import { listOpenShelfRulesAction, saveOpenShelfRuleAction } from "@/lib/actions/fnb-wip";
 import type { FnbBranchOption, FnbBrandCode, FnbOpenShelfRule, FnbParLevelRow } from "@/types/fnb";
 
@@ -24,12 +25,16 @@ export function SopSettingsWorkspace({
   schemaMessage,
   brand,
   initialBranch = "",
+  isSuperAdmin = false,
+  bankAccounts = [],
 }: {
   branches: FnbBranchOption[];
   items: CatalogItem[];
   schemaMessage: string | null;
   brand: FnbBrandCode;
   initialBranch?: string;
+  isSuperAdmin?: boolean;
+  bankAccounts?: { id: string; branch_code: string; bank_name: string; account_no: string; account_name: string }[];
 }) {
   const [tab, setTab] = useState<Tab>("shift");
   const [branchCode, setBranchCode] = useState(initialBranch && branches.some((item) => item.branch_code === initialBranch) ? initialBranch : branches[0]?.branch_code ?? "");
@@ -50,7 +55,7 @@ export function SopSettingsWorkspace({
         <TabButton active={tab === "zone"} onClick={() => setTab("zone")}>🏢 จุดจัดเก็บสินค้า & รอบนับสต็อก</TabButton>
         <TabButton active={tab === "stock"} onClick={() => setTab("stock")}>📦 จุดเตือนของใกล้หมด & อายุวัตถุดิบหลังเปิดใช้</TabButton>
       </div>
-      {branch && tab === "shift" ? <><ShiftCard key={branch.branch_code} branch={branch} /><OpeningPrecisionSettings brand={brand} branch={branch.branch_code} items={items} /><StoreOpsLineSettings brand={brand} branch={branch.branch_code} /></> : null}
+      {branch && tab === "shift" ? <><BranchTaxCard key={`tax-${branch.branch_code}`} branch={branch} isSuperAdmin={isSuperAdmin} bankAccounts={bankAccounts} /><ShiftCard key={branch.branch_code} branch={branch} /><OpeningPrecisionSettings brand={brand} branch={branch.branch_code} items={items} /><StoreOpsLineSettings brand={brand} branch={branch.branch_code} /></> : null}
       {branch && tab === "clean" ? <CleaningSpotBoard branch={branch.branch_code} siblingBranches={branches} /> : null}
       {branch && tab === "zone" ? <StorageZoneBoard branch={branch.branch_code} /> : null}
       {branch && tab === "stock" ? <StockTabs branch={branch.branch_code} brand={brand} items={items} /> : null}
@@ -60,6 +65,54 @@ export function SopSettingsWorkspace({
 
 function TabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {
   return <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${active ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={onClick}>{children}</button>;
+}
+
+function BranchTaxCard({ branch, isSuperAdmin, bankAccounts }: { branch: FnbBranchOption; isSuperAdmin: boolean; bankAccounts: { id: string; branch_code: string; bank_name: string; account_no: string; account_name: string }[] }) {
+  const header = formatJasmineBranchTaxHeader({
+    branchCode: branch.branch_code,
+    branchNameTh: branch.branch_name_th,
+    vatBranchCode: branch.vat_branch_code,
+    vatBranchStatus: branch.vat_branch_status || (branch.vat_branch_code && branch.vat_branch_code !== "00000" ? "CONFIRMED" : "PENDING_REGISTRATION"),
+    address: branch.address,
+  });
+  const [vatStatus, setVatStatus] = useState(header.isConfirmed ? "CONFIRMED" : "PENDING_REGISTRATION");
+  const [vatCode, setVatCode] = useState(header.isConfirmed ? branch.vat_branch_code : "");
+  const [busy, start] = useTransition();
+  const branchBanks = bankAccounts.filter((row) => !row.branch_code || row.branch_code === branch.branch_code);
+  return (
+    <form className="space-y-3 rounded-xl border bg-white p-4" onSubmit={(event) => {
+      event.preventDefault();
+      const body = new FormData(event.currentTarget);
+      start(async () => {
+        const saved = await saveBranchTaxAndLaunchSettingsAction(body);
+        if (saved.error) toast.error(saved.error);
+        else toast.success("บันทึกข้อมูลใบกำกับภาษีและสถานะสาขาแล้ว");
+      });
+    }}>
+      <h2 className="font-semibold">🏛️ ข้อมูลใบกำกับภาษี · สมุดบัญชีประจำสาขา & สถานะเปิดร้าน</h2>
+      <p className="text-sm font-semibold">{header.badgeLabel}</p>
+      <pre className="whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-sm">{header.copyableTaxBlock}</pre>
+      <button type="button" className="rounded-lg border px-3 py-2 text-sm" onClick={() => { void navigator.clipboard.writeText(header.copyableTaxBlock); toast.success("คัดลอกหัวใบกำกับภาษีแล้ว"); }}>[ 📋 คัดลอกหัวใบกำกับภาษีสาขานี้ส่งซัพพลายเออร์ ]</button>
+      {isSuperAdmin ? (
+        <div className="grid gap-2 md:grid-cols-2">
+          <input type="hidden" name="branch_code" value={branch.branch_code} />
+          <select name="branch_status" defaultValue={branch.branch_status || "ACTIVE"} className={field}><option value="ACTIVE">ACTIVE</option><option value="PRE_OPENING">PRE_OPENING</option><option value="PIPELINE">PIPELINE</option></select>
+          <input name="target_open_date" type="date" defaultValue={branch.target_open_date ?? ""} className={field} />
+          <select name="pos_system" defaultValue={branch.pos_system || "LUCKY_CUP_CN"} className={field}><option value="LUCKY_CUP_CN">LUCKY_CUP_CN</option><option value="WONGNAI_POS">WONGNAI_POS</option><option value="QUICK_SUMMARY">QUICK_SUMMARY</option></select>
+          <select name="vat_branch_status" value={vatStatus} onChange={(event) => setVatStatus(event.target.value)} className={field}><option value="PENDING_REGISTRATION">⏳ รอเซ็นสัญญา 00003–00005</option><option value="CONFIRMED">✅ ยืนยันเลขสาขาภาษีแล้ว</option></select>
+          <input name="vat_branch_code" value={vatCode} onChange={(event) => setVatCode(event.target.value)} placeholder="เลขสาขา 5 หลัก" className={field} disabled={vatStatus !== "CONFIRMED"} />
+          {branch.branch_code.startsWith("CT-") ? <div className="flex gap-2">{["00003", "00004", "00005"].map((code) => <button key={code} type="button" className="rounded border px-2 py-1 text-xs" onClick={() => { setVatStatus("CONFIRMED"); setVatCode(code); }}>{code}</button>)}</div> : null}
+          <input name="address" defaultValue={branch.address ?? ""} placeholder="ที่อยู่ตามใบกำกับภาษี" className={field} />
+          <input name="phone" defaultValue={branch.phone ?? ""} placeholder="โทรศัพท์" className={field} />
+          <select name="default_bank_account_id" defaultValue={branch.default_bank_account_id ?? ""} className={field}>
+            <option value="">สมุดบัญชีหลักประจำสาขา</option>
+            {branchBanks.map((row) => <option key={row.id} value={row.id}>{row.bank_name} {row.account_no} {row.account_name}</option>)}
+          </select>
+          <button type="submit" disabled={busy} className="rounded-lg bg-[var(--fnb-brand)] px-3 py-2 text-sm font-semibold text-white">บันทึกข้อมูลสาขา</button>
+        </div>
+      ) : null}
+    </form>
+  );
 }
 
 function ShiftCard({ branch }: { branch: FnbBranchOption }) {

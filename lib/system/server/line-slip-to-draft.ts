@@ -390,11 +390,16 @@ async function buildDraft(input: {
   const legalEntityId = String((rowsOf(entity.data)[0] as { id?: string } | undefined)?.id ?? "") || null;
   const draftNo = await nextHoldingDocumentNo(input.route.workspaceKey, "SLIP", transferDate, legalEntityId);
   const fileName = driveName(transferDate, ocr?.transferTime ?? null, vendor.name || input.route.vendorHint || "vendor", amount, ocr?.transRef ?? null);
+  let paidFromBank: string | null = null;
+  if (input.route.workspaceKey === "fnb" && input.route.branchCode) {
+    const branchBank = await schemaAdmin().schema("fnb").from("branches").select("default_bank_account_id").eq("branch_code", input.route.branchCode).maybeSingle();
+    paidFromBank = String((branchBank.data as { default_bank_account_id?: string | null } | null)?.default_bank_account_id ?? "") || null;
+  }
   const drive = await archiveSlipToGoogleDrive({
     buffer: first.buffer,
     mimeType: first.mimeType,
     fileName,
-    entityFolderName: input.route.entityFolder,
+    entityFolderName: input.route.branchCode ? `${input.route.entityFolder} / ${input.route.branchCode}` : input.route.entityFolder,
     yearMonthFolder: transferDate.slice(0, 7),
   });
   const inserted = await schemaAdmin().schema("holding").from("line_payment_slip_drafts").insert({
@@ -431,6 +436,9 @@ async function buildDraft(input: {
     status: "DRAFT_PENDING_BILL",
   });
   if (inserted.error) return reply(input.token, input.replyToken, `บันทึกร่างสลิปไม่สำเร็จ: ${inserted.error.message || "ตารางร่างยังไม่พร้อม"}`);
+  if (paidFromBank) {
+    await schemaAdmin().schema("holding").from("line_payment_slip_drafts").update({ paid_from_bank_account_id: paidFromBank }).eq("draft_no", draftNo);
+  }
   const saved = await schemaAdmin().schema("holding").from("line_payment_slip_drafts").select("id, draft_no").eq("draft_no", draftNo).limit(1);
   const id = String((rowsOf(saved.data)[0] as { id?: string } | undefined)?.id ?? "");
   const base = resolveCanonicalProductionBaseUrl() || "https://supthavee-erp.vercel.app";

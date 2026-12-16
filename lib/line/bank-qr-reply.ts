@@ -12,6 +12,8 @@ type BankQrRow = {
   qr_image_url: string | null;
   account_channel: string | null;
   is_primary_company: boolean;
+  branch_code?: string | null;
+  business_unit_code?: string | null;
 };
 
 export type BankQrReplyResult = {
@@ -60,6 +62,8 @@ function mapRows(data: unknown): BankQrRow[] {
       qr_image_url: row.qr_image_url == null ? null : String(row.qr_image_url),
       account_channel: accountChannel,
       is_primary_company: row.is_primary_company === true || row.is_default_receiving === true,
+      branch_code: row.branch_code == null ? null : String(row.branch_code),
+      business_unit_code: row.business_unit_code == null ? null : String(row.business_unit_code),
     }];
   });
 }
@@ -70,11 +74,30 @@ function bankHeading(name: string): string {
 
 function accountLines(row: BankQrRow): string {
   return [
+    row.branch_code ? `สาขา ${row.branch_code}` : "",
     bankHeading(row.bank_name),
     `ชื่อบัญชี: ${row.account_name}`,
     `เลขที่บัญชี: ${row.account_no}`,
     row.promptpay_note ?? "",
   ].filter(Boolean).join("\n");
+}
+
+const BRANCH_HINTS: { code: string; words: string[] }[] = [
+  { code: "LC-HDY", words: ["หาดใหญ่", "เพชรเกษม", "hdy", "00001"] },
+  { code: "LC-PSU", words: ["psu", "มอ", "ม.อ.", "ทุ่งรี", "โรงช้าง", "00002"] },
+  { code: "CT-KLN", words: ["คลองแงะ", "kln"] },
+  { code: "CT-BNP", words: ["บ้านพรุ", "bnp"] },
+  { code: "CT-NMM", words: ["นาหม่อม", "nmm"] },
+];
+
+function hintedBranch(query: string): string | null {
+  const raw = query.trim().toLowerCase();
+  if (!raw) return null;
+  const compact = normalizeQrQuery(raw);
+  for (const hint of BRANCH_HINTS) {
+    if (hint.words.some((word) => raw.includes(word.toLowerCase()) || compact.includes(normalizeQrQuery(word)))) return hint.code;
+  }
+  return null;
 }
 
 function accountDigits(accountNo: string): string {
@@ -160,11 +183,14 @@ export async function replyHoldingBankQr(params: {
   workspaceKey: WorkspaceKey;
   query?: string;
   bankAccountId?: string | null;
+  channelCode?: string | null;
+  businessUnitCode?: string | null;
+  preferredBranchCode?: string | null;
 }): Promise<BankQrReplyResult> {
   const listed = await schemaAdmin()
     .schema("holding")
     .from("bank_accounts")
-    .select("id, bank_name, account_name, account_no, payment_instruction, qr_label, qr_image_url, is_default_receiving, is_qr_customer_visible, sort_order")
+    .select("id, bank_name, account_name, account_no, payment_instruction, qr_label, qr_image_url, is_default_receiving, is_qr_customer_visible, sort_order, branch_code, business_unit_code")
     .eq("is_active", true)
     .eq("is_qr_customer_visible", true)
     .eq("workspace_key", params.workspaceKey)
@@ -177,9 +203,24 @@ export async function replyHoldingBankQr(params: {
       : "อ่านสมุดบัญชีไม่สำเร็จ";
     return sendOnce(params.token, params.replyToken, [textMessage(message)]);
   }
-  const rows = mapRows(listed.data).map((row) => ({
-    ...row,
-    is_primary_company: row.is_primary_company || row.id === params.bankAccountId,
-  }));
-  return sendOnce(params.token, params.replyToken, customerMessages(rows, params.query ?? ""));
+  const chatorn = params.channelCode === "FNB_CHATORN" || params.businessUnitCode === "BU_CHATORN";
+  const lucky = params.channelCode === "FNB_LUCKY_CUP" || params.businessUnitCode === "BU_LUCKY_CUP";
+  let rows = mapRows(listed.data).filter((row) => !row.account_no.includes("รอระบุ"));
+  if (chatorn) rows = rows.filter((row) => row.business_unit_code === "BU_CHATORN" || String(row.branch_code || "").startsWith("CT-"));
+  if (lucky) rows = rows.filter((row) => row.business_unit_code === "BU_LUCKY_CUP" || String(row.branch_code || "").startsWith("LC-"));
+  rows = rows.map((row) => ({ ...row, is_primary_company: row.is_primary_company || row.id === params.bankAccountId }));
+  const query = params.query ?? "";
+  const hinted = hintedBranch(query);
+  if (hinted) {
+    rows = rows.filter((row) => row.branch_code === hinted);
+    return sendOnce(params.token, params.replyToken, customerMessages(rows, "ทั้งหมด"));
+  }
+  if (!query.trim() && params.preferredBranchCode) {
+    const preferred = rows.filter((row) => row.branch_code === params.preferredBranchCode);
+    if (preferred.length > 0) rows = preferred;
+  }
+  if (!query.trim() && (chatorn || lucky)) {
+    return sendOnce(params.token, params.replyToken, customerMessages(rows.slice(0, 4), "ทั้งหมด"));
+  }
+  return sendOnce(params.token, params.replyToken, customerMessages(rows, query));
 }

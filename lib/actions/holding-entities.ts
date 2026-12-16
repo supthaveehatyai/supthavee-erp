@@ -205,10 +205,23 @@ export async function saveHoldingBankAccountAction(
     if (!payload.bank_name || !payload.account_no || !payload.account_name) {
       return empty({ ok: false }, "กรุณาระบุธนาคาร เลขบัญชี และชื่อบัญชี");
     }
+    if (payload.workspace_key === "fnb" && payload.branch_code?.startsWith("LC-")) payload.business_unit_code = "BU_LUCKY_CUP";
+    if (payload.workspace_key === "fnb" && payload.branch_code?.startsWith("CT-")) payload.business_unit_code = "BU_CHATORN";
     const table = schemaAdmin().schema("holding").from("bank_accounts");
     const saved = id ? await table.update(payload).eq("id", id) : await table.insert(payload);
     if (saved.error) {
       return empty({ ok: false }, schemaErrorMessage(saved.error, "บันทึกบัญชีไม่สำเร็จ"), !isSchemaUnavailable(saved.error));
+    }
+    if (payload.workspace_key === "fnb" && payload.branch_code && payload.is_default_receiving) {
+      let accountId = id;
+      if (!accountId) {
+        const found = await table.select("id").eq("workspace_key", "fnb").eq("account_no", payload.account_no).limit(1);
+        const row = Array.isArray(found.data) ? found.data[0] as { id?: string } : null;
+        accountId = String(row?.id ?? "");
+      }
+      if (accountId) {
+        await schemaAdmin().schema("fnb").from("branches").update({ default_bank_account_id: accountId }).eq("branch_code", payload.branch_code);
+      }
     }
     revalidatePath("/holding/bank-accounts");
     return empty({ ok: true });

@@ -1,4 +1,4 @@
-import { listHoldingBankAccountsAction, listLegalEntitiesAction } from "@/lib/actions/holding-entities";
+import { listFnbBranchesAction, listHoldingBankAccountsAction, listLegalEntitiesAction } from "@/lib/actions/holding-entities";
 import { requireSuperAdmin } from "@/lib/holding/workspace-access";
 import { HoldingBankWorkspace } from "@/app/holding/bank-accounts/bank-workspace";
 
@@ -11,9 +11,10 @@ export default async function HoldingBankAccountsPage({
 }) {
   await requireSuperAdmin();
   const params = await searchParams;
-  const [accounts, entities] = await Promise.all([
+  const [accounts, entities, branches] = await Promise.all([
     listHoldingBankAccountsAction(params.workspace),
     listLegalEntitiesAction(),
+    listFnbBranchesAction(),
   ]);
   const schemaMessage = accounts.error || entities.error;
   return (
@@ -27,6 +28,7 @@ export default async function HoldingBankAccountsPage({
         entities={entities.data}
         schemaMessage={schemaMessage}
         initialWorkspace={params.workspace ?? ""}
+        fnbBranches={branches.data.map((row) => ({ branch_code: row.branch_code, branch_name: row.branch_name }))}
       />
     </div>
   );

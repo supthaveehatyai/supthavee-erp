@@ -3,6 +3,7 @@ import { FnbBrandBar } from "@/components/fnb/fnb-brand-bar";
 import { listFnbItemsAction } from "@/lib/actions/fnb-items";
 import { listFnbBranchOptionsAction } from "@/lib/actions/fnb-operations";
 import { fnbToneClass, resolveActiveBrand } from "@/lib/fnb/active-brand";
+import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbModuleAccess } from "@/lib/holding/workspace-access";
 import { SopSettingsWorkspace } from "@/app/fnb/sop-settings/sop-settings-workspace";
 
@@ -12,9 +13,12 @@ export default async function SopSettingsPage({ searchParams }: { searchParams: 
   const ctx = await requireFnbModuleAccess("sop_shift_settings");
   const params = await searchParams;
   const brand = resolveActiveBrand(ctx.isSuperAdmin, ctx.assignedBrandCode, params.brand);
-  const [branches, items] = await Promise.all([
+  const [branches, items, banks] = await Promise.all([
     listFnbBranchOptionsAction(),
     listFnbItemsAction(),
+    ctx.isSuperAdmin
+      ? schemaAdmin().schema("holding").from("bank_accounts").select("id, branch_code, bank_name, account_no, account_name").eq("workspace_key", "fnb").eq("is_active", true).limit(40)
+      : Promise.resolve({ data: [] }),
   ]);
   const visible = branches.data.filter((item) => item.brand_code === brand);
   return (
@@ -34,6 +38,11 @@ export default async function SopSettingsPage({ searchParams }: { searchParams: 
       }))}
       schemaMessage={branches.error || items.error}
       brand={brand}
+      isSuperAdmin={ctx.isSuperAdmin}
+      bankAccounts={(Array.isArray(banks.data) ? banks.data : []).map((row) => {
+        const item = row as { id?: string; branch_code?: string; bank_name?: string; account_no?: string; account_name?: string };
+        return { id: String(item.id ?? ""), branch_code: String(item.branch_code ?? ""), bank_name: String(item.bank_name ?? ""), account_no: String(item.account_no ?? ""), account_name: String(item.account_name ?? "") };
+      })}
     />
     </div>
   );
