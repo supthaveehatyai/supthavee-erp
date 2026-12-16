@@ -417,7 +417,8 @@ export async function previewFnbPriceExcelAction(formData: FormData): Promise<Fn
     await requireFnbModuleAccess("master_items_bom");
     const file = formData.get("file");
     if (!(file instanceof File) || file.size === 0) return result([], "ไม่พบไฟล์ Excel");
-    const listed = await schemaAdmin().schema("fnb").from("items").select("external_code,short_code,alias_codes").limit(1000);
+    const brandScope = text(formData.get("brand_scope")) === "CHATORN" ? "CHATORN" : "LUCKY_CUP";
+    const listed = await schemaAdmin().schema("fnb").from("items").select("external_code,short_code,alias_codes").eq("brand_scope", brandScope).limit(1000);
     if (listed.error) return fail([], listed.error, "อ่านรหัสวัตถุดิบไม่สำเร็จ");
     const known = new Set(
       asRows(listed.data).flatMap((row) => [text(row.external_code), text(row.short_code), ...(Array.isArray(row.alias_codes) ? row.alias_codes.map((code) => text(code)) : [])].filter(Boolean).map((code) => code.toUpperCase())),
@@ -428,11 +429,11 @@ export async function previewFnbPriceExcelAction(formData: FormData): Promise<Fn
   }
 }
 
-export async function commitFnbPriceExcelAction(rows: FnbExcelPriceRow[]): Promise<FnbActionResult<{ saved: number }>> {
+export async function commitFnbPriceExcelAction(rows: FnbExcelPriceRow[], brandScope: "LUCKY_CUP" | "CHATORN" = "LUCKY_CUP"): Promise<FnbActionResult<{ saved: number }>> {
   try {
     await requireFnbModuleAccess("master_items_bom");
     const db = schemaAdmin().schema("fnb");
-    const listed = await db.from("items").select("id,external_code,short_code,alias_codes").limit(1000);
+    const listed = await db.from("items").select("id,external_code,short_code,alias_codes").eq("brand_scope", brandScope).limit(1000);
     if (listed.error) return fail({ saved: 0 }, listed.error, "อ่านวัตถุดิบไม่สำเร็จ");
     const byCode = new Map<string, string>();
     for (const row of asRows(listed.data)) {
@@ -449,7 +450,7 @@ export async function commitFnbPriceExcelAction(rows: FnbExcelPriceRow[]): Promi
         : await db.from("items").insert({
             short_code: code.slice(0, 32),
             external_code: code,
-            brand_scope: "LUCKY_CUP",
+            brand_scope: brandScope,
             item_category: "RAW_MATERIAL",
             name_th: row.name_th || code,
             recipe_uom: "g",
@@ -470,6 +471,132 @@ export async function commitFnbPriceExcelAction(rows: FnbExcelPriceRow[]): Promi
     return result({ saved });
   } catch (error) {
     return caught({ saved: 0 }, error, "บันทึกราคาจาก Excel ไม่สำเร็จ");
+  }
+}
+
+function cleanLuckyItemName(name: string): string {
+  return name.replace(/LUCKY\s+/g, "").replace(/\(Lucky\)/g, "").replace(/\s{2,}/g, " ").trim();
+}
+
+const STARTER_COLUMNS = "id,short_code,name_th,item_category,count_uom,default_purchase_uom,recipe_uom,base_uom_label,recipe_per_count_uom,recipe_per_purchase_uom,has_carton_uom,packs_per_carton,carton_uom_label,default_vat_mode,requires_expiry_tracking,shelf_life_value,shelf_life_unit,shelf_life_months,shelf_life_text,default_date_stamp_mode,backroom_count_schedule,backroom_count_weekdays,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,usage_tolerance_pct,specific_gravity,tare_weight_g,allow_direct_front_receive,brand_scope";
+
+async function pagedItemRows(columns: string, brand: string, activeOnly: boolean) {
+  const rows: Record<string, unknown>[] = [];
+  for (let page = 0; page < 8; page += 1) {
+    let query = schemaAdmin().schema("fnb").from("items").select(columns).eq("brand_scope", brand);
+    if (activeOnly) query = query.eq("is_active", true);
+    const loaded = await query.range(page * 1000, page * 1000 + 999);
+    if (loaded.error) return { rows, error: loaded.error.message || "อ่านวัตถุดิบไม่สำเร็จ" };
+    const chunk = asRows(loaded.data);
+    rows.push(...chunk);
+    if (chunk.length < 1000) break;
+  }
+  return { rows, error: null as string | null };
+}
+
+export async function listCopyableStarterItemsAction(targetBrand: "LUCKY_CUP" | "CHATORN"): Promise<FnbActionResult<{ id: string; short_code: string; name_th: string; clean_name_th: string; item_category: string; count_uom: string; default_purchase_uom: string; recipe_uom: string; base_uom_label: string }[]>> {
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result([], "เฉพาะผู้บริหารคัดลอกวัตถุดิบข้ามแบรนด์ได้");
+    const sourceBrand = targetBrand === "CHATORN" ? "LUCKY_CUP" : "CHATORN";
+    const [source, target] = await Promise.all([
+      pagedItemRows("id,short_code,name_th,item_category,count_uom,default_purchase_uom,recipe_uom,base_uom_label", sourceBrand, true),
+      pagedItemRows("short_code", targetBrand, false),
+    ]);
+    if (source.error || target.error) return result([], source.error || target.error || "อ่านวัตถุดิบไม่สำเร็จ");
+    const owned = new Set(target.rows.map((row) => text(row.short_code).toUpperCase()));
+    const data = source.rows
+      .filter((row) => !["MERCHANDISE", "BAKERY_FROZEN"].includes(text(row.item_category)))
+      .filter((row) => !owned.has(text(row.short_code).toUpperCase()))
+      .map((row) => ({
+        id: text(row.id),
+        short_code: text(row.short_code),
+        name_th: text(row.name_th),
+        clean_name_th: cleanLuckyItemName(text(row.name_th)),
+        item_category: text(row.item_category),
+        count_uom: text(row.count_uom),
+        default_purchase_uom: text(row.default_purchase_uom),
+        recipe_uom: text(row.recipe_uom),
+        base_uom_label: text(row.base_uom_label),
+      }));
+    return result(data);
+  } catch (error) {
+    return caught([], error, "อ่านวัตถุดิบต้นแบบไม่สำเร็จ");
+  }
+}
+
+export async function copySelectedItemsToBrandAction(input: { targetBrand: "LUCKY_CUP" | "CHATORN"; itemIds: string[] }): Promise<FnbActionResult<{ copied: number; skipped: number }>> {
+  const empty = { copied: 0, skipped: 0 };
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result(empty, "เฉพาะผู้บริหารคัดลอกวัตถุดิบข้ามแบรนด์ได้");
+    const ids = [...new Set(input.itemIds.map((id) => id.trim()).filter(Boolean))];
+    if (ids.length === 0) return result(empty, "ยังไม่ได้เลือกรายการ");
+    const target = await pagedItemRows("short_code", input.targetBrand, false);
+    if (target.error) return result(empty, target.error);
+    const owned = new Set(target.rows.map((row) => text(row.short_code).toUpperCase()));
+    const db = schemaAdmin().schema("fnb");
+    let copied = 0;
+    let skipped = 0;
+    for (let index = 0; index < ids.length; index += 100) {
+      const loaded = await db.from("items").select(STARTER_COLUMNS).in("id", ids.slice(index, index + 100));
+      if (loaded.error) return fail({ copied, skipped }, loaded.error, "อ่านวัตถุดิบต้นทางไม่สำเร็จ");
+      for (const row of asRows(loaded.data)) {
+        const code = text(row.short_code).toUpperCase();
+        if (!code || text(row.brand_scope) === input.targetBrand || owned.has(code)) {
+          skipped += 1;
+          continue;
+        }
+        const life = num(row.shelf_life_value);
+        const months = num(row.shelf_life_months);
+        const inserted = await db.from("items").insert({
+          short_code: code.slice(0, 32),
+          item_category: text(row.item_category) || "RAW_MATERIAL",
+          name_th: cleanLuckyItemName(text(row.name_th)) || code,
+          recipe_uom: text(row.recipe_uom) || "g",
+          base_uom_label: text(row.base_uom_label) || "g",
+          count_uom: text(row.count_uom) || "ชิ้น",
+          recipe_per_count_uom: num(row.recipe_per_count_uom) || 1,
+          default_purchase_uom: text(row.default_purchase_uom) || "ชิ้น",
+          recipe_per_purchase_uom: num(row.recipe_per_purchase_uom) || 1,
+          has_carton_uom: row.has_carton_uom === true,
+          packs_per_carton: num(row.packs_per_carton) > 0 ? num(row.packs_per_carton) : null,
+          carton_uom_label: text(row.carton_uom_label) || null,
+          default_vat_mode: text(row.default_vat_mode) || "EX_VAT",
+          requires_expiry_tracking: row.requires_expiry_tracking !== false,
+          shelf_life_value: life > 0 ? life : null,
+          shelf_life_unit: text(row.shelf_life_unit) || null,
+          shelf_life_months: months > 0 ? months : null,
+          shelf_life_text: text(row.shelf_life_text) || null,
+          default_date_stamp_mode: text(row.default_date_stamp_mode) || null,
+          backroom_count_schedule: text(row.backroom_count_schedule) || "WEEKLY_2X",
+          backroom_count_weekdays: Array.isArray(row.backroom_count_weekdays) ? row.backroom_count_weekdays : [],
+          is_catch_weight_produce: row.is_catch_weight_produce === true,
+          piece_uom_label: text(row.piece_uom_label) || null,
+          avg_gross_grams_per_piece: num(row.avg_gross_grams_per_piece) || null,
+          prep_yield_pct: num(row.prep_yield_pct) || null,
+          usage_tolerance_pct: num(row.usage_tolerance_pct) || null,
+          specific_gravity: num(row.specific_gravity) || 1,
+          tare_weight_g: num(row.tare_weight_g) || 0,
+          allow_direct_front_receive: row.allow_direct_front_receive === true,
+          brand_scope: input.targetBrand,
+          reference_purchase_price: 0,
+          moving_avg_cost_per_recipe_unit: 0,
+          image_urls: [],
+          image_url: null,
+          image_storage_path: null,
+          external_code: null,
+          is_active: true,
+          approval_status: "APPROVED",
+        });
+        if (inserted.error) return fail({ copied, skipped }, inserted.error, "คัดลอกวัตถุดิบไม่สำเร็จ");
+        owned.add(code);
+        copied += 1;
+      }
+    }
+    return result({ copied, skipped });
+  } catch (error) {
+    return caught(empty, error, "คัดลอกวัตถุดิบไม่สำเร็จ");
   }
 }
 

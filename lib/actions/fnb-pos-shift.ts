@@ -22,6 +22,17 @@ const FALLBACK_CATEGORIES = [
   ["MERCH", "ของสะสม Lucky (ลัคกี้มินิบล็อก / พัดเจ้าโคโค / แก้วสแตนเลสเก็บความเย็น)", "ของสะสม"],
 ] as const;
 
+const CHATORN_FALLBACK_CATEGORIES = [
+  ["CT_SIGNATURE_TEA", "ชาไทย & ชาต้นตำรับ", "ชาไทย"],
+  ["CT_GREEN_MATCHA", "ชาเขียว & มัทฉะ", "ชาเขียว"],
+  ["CT_COFFEE", "กาแฟสด & กาแฟโบราณ", "กาแฟ"],
+  ["CT_MILK_COCOA", "นมสด โกโก้ & ช็อกโกแลต", "นมสด"],
+  ["CT_FRUIT_SODA", "ชาผลไม้ & อิตาเลียนโซดา", "ชาผลไม้"],
+  ["CT_FRAPPE_SMOOTHIE", "เมนูปั่น & สมูทตี้", "ปั่น"],
+  ["CT_BAKERY_SNACK", "ขนม & เบเกอรี่", "ขนม"],
+  ["CT_TOPPING_ADDON", "ท็อปปิ้ง & อื่นๆ", "ท็อปปิ้ง"],
+] as const;
+
 type PosCatalogRow = {
   key: string;
   categoryCode: string;
@@ -51,13 +62,26 @@ export async function listPosSlipCatalogAction(brand: string): Promise<FnbAction
       db.from("store_menu_proposals").select("target_menu_id,assigned_approver_name,status").order("created_at", { ascending: false }).limit(200),
     ]);
     const categoryRows = categories.error ? [] : asRows(categories.data);
+    const fallbackCategories = brand === "CHATORN" ? CHATORN_FALLBACK_CATEGORIES : FALLBACK_CATEGORIES;
     const cats = categoryRows.length > 0
       ? categoryRows.map((row) => ({ code: text(row.pos_cat_code), header: text(row.slip_header_text) || text(row.display_name_th), name: text(row.display_name_th), groupType: text(row.category_group_type) }))
-      : FALLBACK_CATEGORIES.map(([code, header, name]) => ({ code, header, name, groupType: "" }));
+      : fallbackCategories.map(([code, header, name]) => ({ code, header, name, groupType: "" }));
     function findCat(codes: string[], pattern: RegExp): string {
       return cats.find((cat) => codes.includes(cat.code) || pattern.test(`${cat.name} ${cat.header}`))?.code || cats[cats.length - 1]?.code || cats[0].code;
     }
     function pick(blob: string): string {
+      if (brand === "CHATORN") {
+        if (/ชาไทย|ชาใต้/.test(blob)) return findCat(["CT_SIGNATURE_TEA"], /ชาไทย|ชาใต้/);
+        if (/ชาเขียว|มัทฉะ/.test(blob)) return findCat(["CT_GREEN_MATCHA"], /ชาเขียว|มัทฉะ/);
+        if (/ปั่น|สมูทตี้/.test(blob)) return findCat(["CT_FRAPPE_SMOOTHIE"], /ปั่น|สมูท/);
+        if (/โซดา|ชาผลไม้/.test(blob)) return findCat(["CT_FRUIT_SODA"], /โซดา|ชาผลไม้/);
+        if (/กาแฟ/.test(blob)) return findCat(["CT_COFFEE"], /กาแฟ/);
+        if (/นมสด|โกโก้|ช็อกโกแลต|ช็อก/.test(blob)) return findCat(["CT_MILK_COCOA"], /นมสด|โกโก้/);
+        if (/ขนม|เบเกอรี่|ครัวซอง/.test(blob)) return findCat(["CT_BAKERY_SNACK"], /ขนม|เบเกอรี่/);
+        if (/ท็อปปิ้ง|ไข่มุก|บุก|วิปครีม/.test(blob)) return findCat(["CT_TOPPING_ADDON"], /ท็อปปิ้ง/);
+        const named = cats.find((cat) => blob.includes(cat.name) || (cat.header && blob.includes(cat.header)));
+        return named?.code || cats[0]?.code || "CT_SIGNATURE_TEA";
+      }
       const lower = blob.toLowerCase();
       if (/无分类/.test(blob)) return findCat(["LUCKY_BAKERY", "SNACK"], /ขนม/);
       if (/พัฟครีมชีส|พัฟถั่วแดง/.test(blob)) return findCat(["LUCKY_BAKERY", "SNACK"], /ขนม|พัฟ/);

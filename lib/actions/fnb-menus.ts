@@ -323,6 +323,105 @@ export async function updateMenuChannelPricesAction(menuId: string, retailPrice:
   }
 }
 
+function chatornPosCode(name: string): string {
+  if (/ชาไทย|ชาใต้/.test(name)) return "CT_SIGNATURE_TEA";
+  if (/ชาเขียว|มัทฉะ/.test(name)) return "CT_GREEN_MATCHA";
+  if (/กาแฟ/.test(name)) return "CT_COFFEE";
+  if (/นม|โกโก้|ช็อก/.test(name)) return "CT_MILK_COCOA";
+  if (/ชาผลไม้|โซดา/.test(name)) return "CT_FRUIT_SODA";
+  if (/ปั่น|สมูท/.test(name)) return "CT_FRAPPE_SMOOTHIE";
+  if (/ขนม|เบเกอรี่/.test(name)) return "CT_BAKERY_SNACK";
+  return "";
+}
+
+async function brandItemIndex(brand: string): Promise<{ byId: Map<string, string>; byCode: Map<string, string> }> {
+  const byId = new Map<string, string>();
+  const byCode = new Map<string, string>();
+  const db = schemaAdmin().schema("fnb");
+  for (let page = 0; page < 8; page += 1) {
+    const loaded = await db.from("items").select("id,short_code").eq("brand_scope", brand).range(page * 1000, page * 1000 + 999);
+    const chunk = asRows(loaded.data);
+    for (const row of chunk) {
+      const id = text(row.id);
+      const code = text(row.short_code);
+      if (!id || !code) continue;
+      byId.set(id, code);
+      byCode.set(code, id);
+    }
+    if (chunk.length < 1000) break;
+  }
+  return { byId, byCode };
+}
+
+function remapPrepBase(code: string, targetBrand: string, owned: Set<string>): string | null {
+  if (targetBrand === "CHATORN" && code === "MMK") return owned.has("ML") ? "ML" : null;
+  return owned.has(code) ? code : null;
+}
+
+async function copyIsolatedBomLines(sourceMenuId: string, targetMenuId: string, targetBrand: string, sourceItems: Map<string, string>, targetItems: Map<string, string>, prepCodes: Set<string>): Promise<boolean> {
+  const db = schemaAdmin().schema("fnb");
+  const lines = await db.from("menu_bom_lines").select("component_type,item_id,prep_base_code,utility_code,usage_qty,usage_uom,note,is_packaging").eq("menu_id", sourceMenuId).limit(100);
+  let pending = false;
+  for (const line of asRows(lines.data)) {
+    const kind = text(line.component_type);
+    if (kind === "UTILITY") {
+      const inserted = await db.from("menu_bom_lines").insert({
+        menu_id: targetMenuId,
+        brand_code: targetBrand,
+        component_type: kind,
+        item_id: null,
+        prep_base_code: null,
+        utility_code: text(line.utility_code) || "WATER",
+        usage_qty: num(line.usage_qty),
+        usage_uom: "ml",
+        note: line.note,
+        is_packaging: false,
+      });
+      if (inserted.error) pending = true;
+      continue;
+    }
+    if (kind === "PREP_BASE") {
+      const code = remapPrepBase(text(line.prep_base_code), targetBrand, prepCodes);
+      if (!code) { pending = true; continue; }
+      const inserted = await db.from("menu_bom_lines").insert({
+        menu_id: targetMenuId,
+        brand_code: targetBrand,
+        component_type: kind,
+        item_id: null,
+        prep_base_code: code,
+        utility_code: null,
+        usage_qty: num(line.usage_qty),
+        usage_uom: text(line.usage_uom) || "ml",
+        note: line.note,
+        is_packaging: line.is_packaging === true,
+      });
+      if (inserted.error) pending = true;
+      continue;
+    }
+    if (kind === "RAW_ITEM") {
+      const shortCode = sourceItems.get(text(line.item_id));
+      const targetItemId = shortCode ? targetItems.get(shortCode) || "" : "";
+      if (!targetItemId) { pending = true; continue; }
+      const inserted = await db.from("menu_bom_lines").insert({
+        menu_id: targetMenuId,
+        brand_code: targetBrand,
+        component_type: kind,
+        item_id: targetItemId,
+        prep_base_code: null,
+        utility_code: null,
+        usage_qty: num(line.usage_qty),
+        usage_uom: text(line.usage_uom) || "g",
+        note: line.note,
+        is_packaging: line.is_packaging === true,
+      });
+      if (inserted.error) pending = true;
+      continue;
+    }
+    pending = true;
+  }
+  return pending;
+}
+
 export async function copyMenuToChatornAction(menuId: string): Promise<FnbActionResult<{ menu_code: string }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
@@ -331,8 +430,19 @@ export async function copyMenuToChatornAction(menuId: string): Promise<FnbAction
     const menu = await db.from("menus").select("*").eq("id", menuId).maybeSingle();
     if (menu.error || !menu.data) return fail({ menu_code: "" }, menu.error, "ไม่พบเมนูต้นทาง");
     const source = menu.data as Record<string, unknown>;
+    const sourceBrand = text(source.brand_code) || "LUCKY_CUP";
     const code = `${text(source.menu_code)}-CT`;
     const id = crypto.randomUUID();
+    const [sourceItems, targetItems, categories, bases] = await Promise.all([
+      brandItemIndex(sourceBrand),
+      brandItemIndex("CHATORN"),
+      db.from("pos_slip_categories").select("pos_cat_code").eq("brand_code", "CHATORN").limit(40),
+      db.from("prep_bases").select("base_code").eq("brand_code", "CHATORN").limit(80),
+    ]);
+    const targetCodes = new Set(asRows(categories.data).map((row) => text(row.pos_cat_code)));
+    const sourceCat = text(source.pos_cat_code);
+    const mappedCat = targetCodes.has(sourceCat) ? sourceCat : chatornPosCode(text(source.menu_name_th));
+    const posCat = mappedCat && targetCodes.has(mappedCat) ? mappedCat : null;
     const copied = await db.from("menus").insert({
       id,
       brand_code: "CHATORN",
@@ -341,26 +451,12 @@ export async function copyMenuToChatornAction(menuId: string): Promise<FnbAction
       cup_size: text(source.cup_size) || "R",
       temperature: text(source.temperature) || "ICE",
       retail_price: num(source.retail_price),
+      pos_cat_code: posCat,
       is_active: true,
     });
     if (copied.error) return fail({ menu_code: "" }, copied.error, "คัดลอกเมนูไม่สำเร็จ");
-    const lines = await db.from("menu_bom_lines").select("*").eq("menu_id", menuId).limit(100);
-    if (lines.error) return fail({ menu_code: code }, lines.error, "อ่านสูตรต้นทางไม่สำเร็จ");
-    for (const line of asRows(lines.data)) {
-      const utility = text(line.component_type) === "UTILITY";
-      const inserted = await db.from("menu_bom_lines").insert({
-        menu_id: id,
-        component_type: text(line.component_type),
-        item_id: utility ? null : line.item_id,
-        prep_base_code: utility ? null : line.prep_base_code,
-        utility_code: utility ? (text(line.utility_code) || "WATER") : null,
-        usage_qty: num(line.usage_qty),
-        usage_uom: utility ? "ml" : text(line.usage_uom),
-        note: line.note,
-        is_packaging: utility ? false : line.is_packaging === true,
-      });
-      if (inserted.error) return fail({ menu_code: code }, inserted.error, "คัดลอกสูตรไม่สำเร็จ");
-    }
+    const pending = await copyIsolatedBomLines(menuId, id, "CHATORN", sourceItems.byId, targetItems.byCode, new Set(asRows(bases.data).map((row) => text(row.base_code))));
+    if (pending) await db.from("menus").update({ is_bom_pending: true }).eq("id", id);
     return result({ menu_code: code });
   } catch (error) {
     return caught({ menu_code: "" }, error, "คัดลอกเมนูไม่สำเร็จ");
@@ -396,9 +492,20 @@ export async function copyBrandStarterAction(fromBrand: string, toBrand: string)
       bases += 1;
     }
     let menus = 0;
-    const fullMenus = await db.from("menus").select("id,menu_code,menu_name_th,cup_size,temperature,retail_price").eq("brand_code", fromBrand).eq("is_active", true).limit(400);
+    const [sourceItems, targetItems, categories, prepNow] = await Promise.all([
+      brandItemIndex(fromBrand),
+      brandItemIndex(toBrand),
+      db.from("pos_slip_categories").select("pos_cat_code").eq("brand_code", toBrand).limit(40),
+      db.from("prep_bases").select("base_code").eq("brand_code", toBrand).limit(80),
+    ]);
+    const targetCodes = new Set(asRows(categories.data).map((row) => text(row.pos_cat_code)));
+    const prepCodes = new Set(asRows(prepNow.data).map((row) => text(row.base_code)));
+    const fullMenus = await db.from("menus").select("id,menu_code,menu_name_th,cup_size,temperature,retail_price,pos_cat_code").eq("brand_code", fromBrand).eq("is_active", true).limit(400);
     for (const row of asRows(fullMenus.data)) {
       const id = crypto.randomUUID();
+      const sourceCat = text(row.pos_cat_code);
+      const mappedCat = targetCodes.has(sourceCat) ? sourceCat : toBrand === "CHATORN" ? chatornPosCode(text(row.menu_name_th)) : "";
+      const posCat = mappedCat && targetCodes.has(mappedCat) ? mappedCat : null;
       const inserted = await db.from("menus").insert({
         id,
         brand_code: toBrand,
@@ -407,23 +514,12 @@ export async function copyBrandStarterAction(fromBrand: string, toBrand: string)
         cup_size: text(row.cup_size) || "R",
         temperature: text(row.temperature) || "ICE",
         retail_price: num(row.retail_price),
+        pos_cat_code: posCat,
         is_active: true,
       });
       if (inserted.error) continue;
-      const lines = await db.from("menu_bom_lines").select("component_type,item_id,prep_base_code,utility_code,usage_qty,usage_uom,note").eq("menu_id", text(row.id)).limit(40);
-      for (const line of asRows(lines.data)) {
-        const utility = text(line.component_type) === "UTILITY";
-        await db.from("menu_bom_lines").insert({
-          menu_id: id,
-          component_type: text(line.component_type),
-          item_id: utility ? null : line.item_id,
-          prep_base_code: utility ? null : line.prep_base_code,
-          utility_code: utility ? (text(line.utility_code) || "WATER") : null,
-          usage_qty: num(line.usage_qty),
-          usage_uom: utility ? "ml" : (text(line.usage_uom) || "g"),
-          note: line.note,
-        });
-      }
+      const pending = await copyIsolatedBomLines(text(row.id), id, toBrand, sourceItems.byId, targetItems.byCode, prepCodes);
+      if (pending) await db.from("menus").update({ is_bom_pending: true }).eq("id", id);
       menus += 1;
     }
     return result({ bases, menus });

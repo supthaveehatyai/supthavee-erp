@@ -83,7 +83,7 @@ export async function saveEquipmentHeadAction(input: {
     const db = schemaAdmin().schema("fnb");
     const headCode = input.headCode.trim().toUpperCase();
     const item = input.linkedItemCode
-      ? await db.from("items").select("id").eq("short_code", input.linkedItemCode).limit(1)
+      ? await db.from("items").select("id").eq("brand_scope", input.brandCode).eq("short_code", input.linkedItemCode).limit(1)
       : null;
     const payload = {
       brand_code: input.brandCode,

@@ -11,7 +11,7 @@ import { StoreItemProposalModal } from "@/components/fnb/store-item-proposal-mod
 import { UomLadderModal } from "@/components/fnb/uom-ladder-modal";
 import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
 import { QuickAddUomButton } from "@/components/fnb/quick-add-uom-button";
-import { commitFnbPriceExcelAction, deleteFnbItemPermanentlyAction, inspectFnbItemLifecycleImpactAction, listFnbMasterUomsAction, previewFnbPriceExcelAction, saveFnbItemAction, saveFnbVendorPackAction, setFnbItemActiveStatusAction, toggleDirectFrontReceiveAction, uploadFnbItemPhotoAction } from "@/lib/actions/fnb-items";
+import { commitFnbPriceExcelAction, copySelectedItemsToBrandAction, deleteFnbItemPermanentlyAction, inspectFnbItemLifecycleImpactAction, listCopyableStarterItemsAction, listFnbMasterUomsAction, previewFnbPriceExcelAction, saveFnbItemAction, saveFnbVendorPackAction, setFnbItemActiveStatusAction, toggleDirectFrontReceiveAction, uploadFnbItemPhotoAction } from "@/lib/actions/fnb-items";
 import { dateStampMode, shelfLifeLabel, shelfLifeUnit } from "@/lib/utils/fnb-expiry";
 import { itemMatches } from "@/lib/fnb/item-search";
 import { produceProfile } from "@/lib/utils/fnb-format";
@@ -139,6 +139,8 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
   const [message, setMessage] = useState("");
   const [pending, start] = useTransition();
   const [proposalOpen, setProposalOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [cloneOpen, setCloneOpen] = useState(false);
   const [uoms, setUoms] = useState<FnbMasterUomRow[]>([]);
   const [uomAdmin, setUomAdmin] = useState(false);
   useEffect(() => {
@@ -169,6 +171,7 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
     return extra.length ? [...listed, { key: "OTHER", label: "หมวดอื่น", rows: extra }] : listed;
   }, [visible]);
   const item = items.find((row) => row.id === selected) ?? null;
+  const editorItem = creating ? blankAdminItem(brand) : item;
   const itemPacks = packs.filter((pack) => pack.item_id === selected);
   const statusCounts: Record<StatusFilter, number> = {
     all: activePool.length,
@@ -215,6 +218,8 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
         <div className="flex flex-wrap items-center gap-2">
           <input className="h-10 min-w-[16rem] flex-1 rounded-md border border-slate-200 px-3 text-sm" value={query} placeholder="ค้นรหัสย่อ, รหัสคลังจีน X..., หรือชื่อสินค้า" onChange={(event) => setQuery(event.target.value)} />
           <button type="button" className="rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setProposalOpen(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button>
+          {admin ? <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white" onClick={() => { setSelected(""); setCreating(true); }}>⚡ เพิ่มวัตถุดิบใหม่ตรง (Admin)</button> : null}
+          {admin && brand === "CHATORN" ? <button type="button" className="rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold" onClick={() => setCloneOpen(true)}>📋 คัดลอกของใช้/วัตถุดิบพื้นฐานจากต้นแบบ</button> : null}
           <button type="button" className={`rounded-md border px-3 py-2 text-sm ${excelOpen ? "border-red-700 bg-red-50 text-red-900" : "border-slate-200"}`} onClick={() => setExcelOpen((open) => !open)}>📥 นำเข้าราคา Excel</button>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -253,13 +258,13 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
               if (file) readExcel(file);
             }}
           >
-            <p className="text-sm font-semibold">นำเข้าราคา Excel Lucky Cup</p>
+            <p className="text-sm font-semibold">นำเข้ารายการและราคา Excel ({brand === "CHATORN" ? "ชาทรตะโหมด" : "Lucky Cup"})</p>
             <input className="mt-2 text-sm" type="file" accept=".xlsx,.xls" onChange={(event) => { const file = event.target.files?.[0]; if (file) readExcel(file); }} />
             {preview.length > 0 ? (
               <div className="mt-3 space-y-2">
                 {preview.slice(0, 20).map((row) => <p key={row.external_code} className="text-sm">{row.action === "insert" ? "ใหม่" : "อัปเดต"} {row.external_code} {row.unit_price.toFixed(2)}</p>)}
                 <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-4 py-2 text-sm text-white disabled:opacity-60" disabled={pending} onClick={() => start(async () => {
-                  const saved = await commitFnbPriceExcelAction(preview);
+                  const saved = await commitFnbPriceExcelAction(preview, brand);
                   if (saved.error) toast.error(saved.error);
                   else { toast.success(`ยืนยันอัปเดตราคา ${saved.data.saved} รายการแล้ว`); router.refresh(); }
                   setMessage(saved.error ?? `บันทึก ${saved.data.saved} รายการ`);
@@ -353,12 +358,12 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
         {groups.length === 0 ? <p className="rounded-xl border bg-white px-4 py-8 text-center text-sm text-slate-500">ไม่พบวัตถุดิบตามตัวกรองนี้</p> : null}
       </div>
       </> : null}
-      <Sheet open={Boolean(item)} onOpenChange={(open) => { if (!open) setSelected(""); }}>
+      <Sheet open={Boolean(editorItem)} onOpenChange={(open) => { if (!open) { setSelected(""); setCreating(false); } }}>
         <SheetContent side="right" className="w-full p-0 sm:max-w-3xl flex flex-col">
-          {item ? (
+          {editorItem ? (
             <ItemEditor
-              key={item.id}
-              item={item}
+              key={editorItem.id || "new"}
+              item={editorItem}
               packs={itemPacks}
               brand={brand}
               admin={admin}
@@ -368,23 +373,25 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
               uoms={uoms}
               uomAdmin={uomAdmin}
               onUom={(row) => setUoms((current) => [...current, row])}
-              onClose={() => setSelected("")}
+              onClose={() => { setSelected(""); setCreating(false); }}
               onZoom={setZoom}
               onRefresh={() => router.refresh()}
-              onAsk={(mode) => setLife({ item, mode })}
-              onActivate={() => activateItem(item.id)}
+              onAsk={(mode) => { if (item) setLife({ item, mode }); }}
+              onActivate={() => { if (item) activateItem(item.id); }}
             />
           ) : <SheetTitle className="sr-only">วัตถุดิบ</SheetTitle>}
         </SheetContent>
       </Sheet>
       {zoom ? <PhotoLightbox zoom={zoom} onClose={() => setZoom(null)} onIndex={(index) => setZoom((current) => current ? { ...current, index } : current)} /> : null}
       {life ? <ItemLifecycleDialog item={life.item} mode={life.mode} onClose={() => setLife(null)} onDone={(removed) => { setLife(null); if (removed) setSelected(""); router.refresh(); }} /> : null}
+      {cloneOpen ? <StarterCloneModal brand={brand} onClose={() => setCloneOpen(false)} onDone={() => { setCloneOpen(false); router.refresh(); }} /> : null}
     </div>
   );
 
   function readExcel(file: File) {
     const body = new FormData();
     body.set("file", file);
+    body.set("brand_scope", brand);
     start(async () => {
       const parsed = await previewFnbPriceExcelAction(body);
       setPreview(parsed.data);
@@ -393,6 +400,109 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
       setMessage(parsed.error ?? `พบ ${parsed.data.length} รหัส`);
     });
   }
+}
+
+function blankAdminItem(brand: "LUCKY_CUP" | "CHATORN"): FnbItemRow {
+  return {
+    id: "",
+    short_code: "",
+    external_code: null,
+    brand_scope: brand,
+    item_category: "RAW_MATERIAL",
+    name_th: "",
+    name_cn: null,
+    recipe_uom: "g",
+    base_uom_label: "g",
+    count_uom: "ถุง",
+    recipe_per_count_uom: 1000,
+    default_purchase_uom: "ลัง",
+    recipe_per_purchase_uom: 12000,
+    specific_gravity: 1,
+    tare_weight_g: 0,
+    reference_purchase_price: 0,
+    default_vat_mode: "INC_VAT",
+    moving_avg_cost_per_recipe_unit: 0,
+    is_front_back_checked: false,
+    front_back_group: null,
+    is_active: true,
+    shelf_life_months: 12,
+    requires_expiry_tracking: true,
+    alias_codes: [],
+    track_front_display_daily: false,
+    backroom_count_schedule: "WEEKLY_2X",
+    backroom_count_weekdays: [],
+    allow_decimal_count_qty: false,
+    display_shelf_life_days: null,
+    display_sub_group: null,
+    display_walk_order: 100,
+    is_catch_weight_produce: false,
+    piece_uom_label: "ลูก",
+    avg_gross_grams_per_piece: 110,
+    prep_yield_pct: 80,
+    default_date_stamp_mode: "MFD",
+    shelf_life_value: 12,
+    shelf_life_unit: "MONTHS",
+    shelf_life_text: "",
+    usage_tolerance_pct: 5,
+    image_urls: [],
+    image_captions: [],
+    approval_status: "APPROVED",
+  };
+}
+
+const STARTER_GROUPS = ["RAW_MATERIAL", "PACKAGING", "CLEANING_SUPPLY", "EQUIPMENT_CAPEX"] as const;
+
+function StarterCloneModal({ brand, onClose, onDone }: { brand: "LUCKY_CUP" | "CHATORN"; onClose: () => void; onDone: () => void }) {
+  const [rows, setRows] = useState<{ id: string; short_code: string; name_th: string; clean_name_th: string; item_category: string; count_uom: string }[]>([]);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [keyword, setKeyword] = useState("");
+  const [pending, start] = useTransition();
+  useEffect(() => {
+    void listCopyableStarterItemsAction(brand).then((loaded) => {
+      if (loaded.error) toast.error(loaded.error);
+      setRows(loaded.data);
+      setPicked(loaded.data.filter((row) => row.item_category === "RAW_MATERIAL" || row.item_category === "EQUIPMENT_CAPEX").map((row) => row.id));
+    });
+  }, [brand]);
+  const visible = rows.filter((row) => `${row.short_code} ${row.clean_name_th} ${row.name_th}`.toLocaleLowerCase("th").includes(keyword.trim().toLocaleLowerCase("th")));
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
+      <div className="max-h-[85vh] w-full max-w-3xl space-y-3 overflow-y-auto rounded-xl bg-white p-4">
+        <h2 className="text-lg font-semibold">คัดลอกของใช้และวัตถุดิบพื้นฐานเข้าชาทร</h2>
+        <div className="flex flex-wrap gap-2">
+          <input className="h-10 min-w-48 flex-1 rounded border px-3 text-sm" value={keyword} placeholder="ค้นรหัสหรือชื่อ" onChange={(event) => setKeyword(event.target.value)} />
+          <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => setPicked(rows.filter((row) => row.item_category === "PACKAGING" || row.item_category === "CLEANING_SUPPLY").map((row) => row.id))}>เลือกหมวดบรรจุภัณฑ์ & ความสะอาดทั้งหมด</button>
+        </div>
+        {STARTER_GROUPS.map((group) => {
+          const list = visible.filter((row) => row.item_category === group);
+          if (list.length === 0) return null;
+          return (
+            <section key={group}>
+              <h3 className="text-sm font-semibold">{FNB_CATEGORY_LABEL[group] || group}</h3>
+              <div className="mt-1 space-y-1">
+                {list.map((row) => (
+                  <label key={row.id} className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={picked.includes(row.id)} onChange={() => setPicked((current) => current.includes(row.id) ? current.filter((id) => id !== row.id) : [...current, row.id])} />
+                    <span className="font-semibold">{row.short_code}</span>
+                    <span>{row.clean_name_th || row.name_th}</span>
+                    <span className="text-slate-500">{row.count_uom}</span>
+                  </label>
+                ))}
+              </div>
+            </section>
+          );
+        })}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={onClose}>ปิด</button>
+          <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-60" disabled={pending || picked.length === 0} onClick={() => start(async () => {
+            const saved = await copySelectedItemsToBrandAction({ targetBrand: brand, itemIds: picked });
+            if (saved.error || !saved.data) toast.error(saved.error || "คัดลอกไม่สำเร็จ");
+            else { toast.success(`คัดลอก ${saved.data.copied} รายการ ข้ามซ้ำ ${saved.data.skipped}`); onDone(); }
+          })}>{pending ? "กำลังคัดลอก..." : `ยืนยันคัดลอก ${picked.length} รายการ`}</button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function openingBase(item: FnbItemRow) {
@@ -549,14 +659,14 @@ function ItemEditor({
             <span className="rounded bg-red-50 px-1.5 py-0.5 text-red-800">{FNB_CATEGORY_LABEL[item.item_category as keyof typeof FNB_CATEGORY_LABEL] || item.item_category}</span>
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={() => setLadderOpen(true)}>{item.is_uom_locked && !admin ? "🔒 ล็อกหน่วยนับมาตรฐานแล้ว" : "⚙️ ตั้งค่า/แก้หน่วยนับ"}</button>
-            {admin ? <label className="inline-flex items-center gap-1 text-xs"><input type="checkbox" checked={allowFront} onChange={(event) => { const next = event.target.checked; setAllowFront(next); void toggleDirectFrontReceiveAction(item.id, next).then((saved) => { if (saved.error) { setAllowFront(!next); toast.error(saved.error); return; } toast.success(next ? "เปิดรับเข้าหน้าบาร์แล้ว" : "ปิดรับเข้าหน้าบาร์แล้ว"); onRefresh(); }); }} />🏪 อนุญาตรับของเข้าหน้าบาร์โดยตรง</label> : null}
+            {item.id ? <button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={() => setLadderOpen(true)}>{item.is_uom_locked && !admin ? "🔒 ล็อกหน่วยนับมาตรฐานแล้ว" : "⚙️ ตั้งค่า/แก้หน่วยนับ"}</button> : null}
+            {admin && item.id ? <label className="inline-flex items-center gap-1 text-xs"><input type="checkbox" checked={allowFront} onChange={(event) => { const next = event.target.checked; setAllowFront(next); void toggleDirectFrontReceiveAction(item.id, next).then((saved) => { if (saved.error) { setAllowFront(!next); toast.error(saved.error); return; } toast.success(next ? "เปิดรับเข้าหน้าบาร์แล้ว" : "ปิดรับเข้าหน้าบาร์แล้ว"); onRefresh(); }); }} />🏪 อนุญาตรับของเข้าหน้าบาร์โดยตรง</label> : null}
           </div>
         </div>
       </header>
       <div className="flex flex-wrap gap-1 border-b px-4 py-2">
         <button type="button" className={tabClass("main")} onClick={() => setEditorTab("main")}>📐 ข้อมูลหลัก · หน่วยนับ & ราคาทุน</button>
-        <button type="button" className={tabClass("packs")} onClick={() => setEditorTab("packs")}>🏪 แหล่งซื้อหลายซัพพลายเออร์ ({packs.length})</button>
+        {item.id ? <button type="button" className={tabClass("packs")} onClick={() => setEditorTab("packs")}>🏪 แหล่งซื้อหลายซัพพลายเออร์ ({packs.length})</button> : null}
         <button type="button" className={tabClass("ops")} onClick={() => setEditorTab("ops")}>⚙️ วันหมดอายุ · ตู้โชว์ & รอบนับสต็อก</button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -565,7 +675,7 @@ function ItemEditor({
       const form = new FormData(event.currentTarget);
       start(async () => {
         const saved = await saveFnbItemAction({
-          id: item.id,
+          id: item.id || undefined,
           short_code: String(form.get("short_code") ?? ""),
           external_code: String(form.get("external_code") ?? ""),
           brand_scope: brand,
@@ -610,6 +720,7 @@ function ItemEditor({
           setPhotoBaseline(shotKey(next));
           toast.success("บันทึกวัตถุดิบแล้ว");
           onRefresh();
+          if (!item.id) onClose();
         }
         setMessage(saved.error ?? "บันทึกวัตถุดิบแล้ว");
       });
@@ -771,9 +882,9 @@ function ItemEditor({
         {photosDirty ? <p className="mb-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">⚠️ มีการแก้ไขรูปภาพ — กดปุ่มบันทึกสีแดงด้านล่างเพื่อยืนยัน</p> : null}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-2">
-            {admin && item.is_active !== false ? <button type="button" className="rounded-md bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-900" onClick={() => onAsk("suspend")}>⏸️ ระงับการใช้</button> : null}
-            {admin && item.is_active === false ? <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm font-semibold text-white" onClick={onActivate}>▶️ เปิดใช้งานสินค้า</button> : null}
-            {admin ? <button type="button" className="rounded-md border border-red-300 px-3 py-2 text-sm font-semibold text-red-700" onClick={() => onAsk("delete")}>🗑️ ลบสินค้า</button> : null}
+            {admin && item.id && item.is_active !== false ? <button type="button" className="rounded-md bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-900" onClick={() => onAsk("suspend")}>⏸️ ระงับการใช้</button> : null}
+            {admin && item.id && item.is_active === false ? <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm font-semibold text-white" onClick={onActivate}>▶️ เปิดใช้งานสินค้า</button> : null}
+            {admin && item.id ? <button type="button" className="rounded-md border border-red-300 px-3 py-2 text-sm font-semibold text-red-700" onClick={() => onAsk("delete")}>🗑️ ลบสินค้า</button> : null}
           </div>
           <div className="flex gap-2">
             <button type="button" className="rounded-md border px-4 py-2 text-sm" onClick={onClose}>ปิด</button>

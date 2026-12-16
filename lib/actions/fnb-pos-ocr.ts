@@ -35,6 +35,34 @@ const MENU_PROMPT = [
   "หากบนสลิปมีวันที่พิมพ์รูปแบบ YYYY-MM-DD เช่น 2026-12-09 ให้ใส่ slipDate เป็นวันนั้น หากไม่พบให้ใส่ \"\"",
 ].join("\n");
 
+const WONGNAI_FINANCIAL_PROMPT = [
+  "อ่านใบสรุปปิดกะหรือรายงานยอดขายรายวันจากเครื่อง Wongnai POS (FoodStory) แล้วตอบ JSON เท่านั้น",
+  "คีย์: windowDateText, windowStart, windowEnd, isFullDayCumulative, orderCount, grossSales, discountTotal, promoCouponDiscount, deliveryPriceDiffDiscount, storeManualDiscount, cashAmount, thaiQrAmount, linemanAmount, grabfoodAmount, webAppAmount, slipDate",
+  "จำนวนบิล หรือจำนวนใบเสร็จ หรือ Orders หรือ Bills = orderCount",
+  "ยอดขายรวมก่อนหักส่วนลด หรือ Gross Sales หรือ Sub Total = grossSales หากสลิปพิมพ์เฉพาะยอดสุทธิหลังลด ให้ใช้ยอดสุทธิบวกส่วนลด",
+  "ส่วนลดรวม หรือ Discount หรือ โปรโมชั่น = discountTotal",
+  "เงินสด หรือ Cash = cashAmount",
+  "โอนเงิน หรือ QR PromptPay หรือ Thai QR หรือ K+ หรือ Mae Manee หรือ SCB = thaiQrAmount",
+  "LINE MAN = linemanAmount",
+  "GrabFood หรือ Grab = grabfoodAmount",
+  "ShopeeFood หรือ Robinhood หรือเดลิเวอรีอื่น หรือ Web & App = webAppAmount",
+  "promoCouponDiscount, deliveryPriceDiffDiscount และ storeManualDiscount ให้แยกจากส่วนลดถ้ามี ไม่งั้นใส่ 0",
+  "แปลงวันที่ พ.ศ. เช่น 17/12/2569 หรือ 17 ธ.ค. 69 เป็น ค.ศ. YYYY-MM-DD ใน slipDate หากไม่พบให้ใส่ \"\"",
+  "windowStart และ windowEnd เป็นเวลาบนใบสรุป ถ้าเป็นยอดทั้งวันให้ตั้ง isFullDayCumulative=true",
+  "ไม่พบตัวเลขให้ใส่ 0 และข้อความว่าง",
+].join("\n");
+
+const WONGNAI_MENU_PROMPT = [
+  "อ่านใบรายงานยอดขายตามสินค้าหรือรายการขายของ Wongnai POS (FoodStory) แล้วตอบ JSON เท่านั้น",
+  "รูปแบบ: { windowDateText, isFullDaySlip, lines: [{ lineNo, rawMenuName, cupSize, qtySold, salesAmount, posCategoryName, isToppingAddon }], categorySubtotals: [{ categoryName, reportedQty, reportedAmount }], productQtyReported, toppingQtyReported, totalAmountReported, isCategoryOnlyWarning, slipDate }",
+  "cupSize: ถ้าชื่อมี (L) หรือ แก้วใหญ่ หรือ 22 oz หรือไซส์ใหญ่ให้ใส่ L ถ้ามี (ร้อน) หรือ Hot ให้ใส่ 16A ถ้าเป็นขนม เบเกอรี่ หรือท็อปปิ้งให้ใส่ SINGLE นอกนั้นเครื่องดื่มเย็นมาตรฐานให้ใส่ R",
+  "รายการท็อปปิ้งเพิ่มเงิน เช่น ไข่มุก บุก วิปครีม เพิ่มช็อต ให้ตั้ง isToppingAddon=true",
+  "ห้ามใส่บรรทัดยอดรวมหมวดลงใน lines ให้ใส่ categorySubtotals",
+  "แปลงวันที่ พ.ศ. เช่น 17/12/2569 หรือ 17 ธ.ค. 69 เป็น ค.ศ. YYYY-MM-DD ใน slipDate หากไม่พบให้ใส่ \"\"",
+  "ถ้าภาพเป็นสรุปหมวดอย่างเดียวไม่มีชื่อสินค้า ให้ตั้ง isCategoryOnlyWarning=true และ lines เป็น []",
+  "ตั้ง isFullDaySlip=true เมื่อเป็นยอดสะสมทั้งวัน",
+].join("\n");
+
 function emptyExtract(slipKind: "FINANCIAL_SUMMARY" | "MENU_SALES"): FnbPosSlipExtract {
   return {
     slipKind,
@@ -381,10 +409,20 @@ async function readSlip(input: { imageUrls: string[]; slipKind: "FINANCIAL_SUMMA
   const blank = emptyExtract(input.slipKind);
   const images = (await Promise.all(input.imageUrls.filter(Boolean).slice(0, 6).map((url) => mediaPartsFromUrl(url)))).flat();
   if (images.length === 0) throw new Error("ไม่พบรูปสลิปที่อ่านได้");
+  let menuPrompt = MENU_PROMPT;
+  let financialPrompt = FINANCIAL_PROMPT;
+  if (input.branchCode) {
+    const branch = await schemaAdmin().schema("fnb").from("branches").select("brand_code,pos_system").eq("branch_code", input.branchCode).limit(1);
+    const profile = asRows(branch.data)[0];
+    if (text(profile?.pos_system) === "WONGNAI_POS" || text(profile?.brand_code) === "CHATORN") {
+      menuPrompt = WONGNAI_MENU_PROMPT;
+      financialPrompt = WONGNAI_FINANCIAL_PROMPT;
+    }
+  }
   const generated = await runUnifiedOcrGenerate({
     fastOcr: true,
     timeoutMs: 22_000,
-    parts: [{ text: input.slipKind === "MENU_SALES" ? MENU_PROMPT : FINANCIAL_PROMPT }, ...images],
+    parts: [{ text: input.slipKind === "MENU_SALES" ? menuPrompt : financialPrompt }, ...images],
   });
   const body = jsonObject(generated.text);
   const slipDate = slipDateOf(body);
