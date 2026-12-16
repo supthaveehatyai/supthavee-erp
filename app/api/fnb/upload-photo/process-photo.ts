@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { extractExifCaptureTime } from "@/lib/fnb/exif-time";
+import { convertSingleOrStitchedPdfToWebp } from "@/lib/fnb/pdf-raster-extract";
 import { toServerWebp } from "@/lib/fnb/server-webp";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { createClient as createAdminClient } from "@/lib/supabase/server-admin";
@@ -79,11 +80,17 @@ export async function processFnbPhoto(input: FnbPhotoProcessInput): Promise<{ ok
   const shot = capturedMs > 0 ? bangkokParts(new Date(capturedMs)) : null;
   const server = bangkokParts(now);
   const label = image ? `${server.day} ${server.hm} | SHOT ${shot?.hm || "--:--"} | ${branch} | ${stage}` : "";
+  const isSlipStage = /SLIP|POS|RECEIPT/i.test(`${input.stage} ${input.taskKey}`);
   let prepared: { buffer: Buffer; contentType: string; ext: string };
-  if (!image) prepared = { buffer: input.raw, contentType: mimeType || "application/octet-stream", ext: mimeType === "application/pdf" ? "pdf" : "bin" };
+  if (mimeType === "application/pdf") {
+    const webpBuffer = await convertSingleOrStitchedPdfToWebp(input.raw);
+    if (webpBuffer) prepared = { buffer: webpBuffer, contentType: "image/webp", ext: "webp" };
+    else if (input.raw.length > 6 * 1024 * 1024) return { ok: false, error: "ไฟล์ PDF นี้มีขนาดใหญ่เกิน 6 MB กรุณาแคปหน้าจอสลิปเป็นรูปภาพแล้วแนบใหม่", status: 422 };
+    else prepared = { buffer: input.raw, contentType: "application/pdf", ext: "pdf" };
+  } else if (!image) prepared = { buffer: input.raw, contentType: mimeType || "application/octet-stream", ext: "bin" };
   else {
     try {
-      prepared = await toServerWebp(input.raw, mimeType, { maxEdge: 1280, quality: 78, label });
+      prepared = await toServerWebp(input.raw, mimeType, { maxEdge: 1280, quality: 78, label, slip: isSlipStage });
     } catch {
       return { ok: false, error: "ฟอร์แมตรูปจากคลัง iPhone นี้แปลงไม่ได้ กรุณาแคปหน้าจอรูปสลิปหรือถ่ายจากกล้องโดยตรง", status: 422 };
     }

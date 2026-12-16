@@ -1523,6 +1523,7 @@ export type FnbPosSlipExtract = {
   windowDateText: string;
   isFullDaySlip: boolean;
   isCategoryOnlyWarning: boolean;
+  slipDate?: string;
 };
 
 export type FnbFullDaySlipAudit = {

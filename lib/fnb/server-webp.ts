@@ -7,7 +7,7 @@ function escapeXml(value: string): string {
 export async function toServerWebp(
   input: Buffer,
   mimeType = "image/jpeg",
-  opts?: { maxEdge?: number; quality?: number; label?: string },
+  opts?: { maxEdge?: number; quality?: number; label?: string; slip?: boolean },
 ): Promise<{ buffer: Buffer; contentType: string; ext: string }> {
   if (!mimeType.startsWith("image/") || mimeType === "image/svg+xml") {
     const ext = mimeType === "application/pdf" ? "pdf" : "bin";
@@ -17,9 +17,15 @@ export async function toServerWebp(
     const mod = await import("sharp");
     const sharpFn = mod.default ?? (mod as unknown as typeof import("sharp"));
     const edge = opts?.maxEdge ?? 1280;
-    const resized = await sharpFn(input, { failOn: "none" })
-      .rotate()
-      .resize({ width: edge, height: edge, fit: "inside", withoutEnlargement: true })
+    const oriented = await sharpFn(input, { failOn: "none" }).rotate().toBuffer();
+    const orientedMeta = await sharpFn(oriented).metadata();
+    const orientedWidth = orientedMeta.width || edge;
+    const orientedHeight = orientedMeta.height || edge;
+    const tallSlip = opts?.slip === true || orientedHeight > orientedWidth * 1.8;
+    const resized = await sharpFn(oriented)
+      .resize(tallSlip
+        ? { width: 1150, height: 4800, fit: "inside", withoutEnlargement: true }
+        : { width: edge, height: edge, fit: "inside", withoutEnlargement: true })
       .toBuffer();
     let stamped = resized;
     const label = (opts?.label || "").replace(/[^\x20-\x7E]/g, "").trim();

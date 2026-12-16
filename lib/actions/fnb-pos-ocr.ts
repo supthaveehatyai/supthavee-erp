@@ -2,6 +2,7 @@
 
 import { generateWithGeminiFallback, resolveGeminiApiKey } from "@/lib/ai/gemini-client";
 import { OCR_MODEL_CASCADE } from "@/lib/ai/ocr-quota";
+import { extractScannedPdfPagesToWebp } from "@/lib/fnb/pdf-raster-extract";
 import { fnbOperationsStoragePath } from "@/lib/fnb/sign-operations-photo";
 import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -18,6 +19,7 @@ const FINANCIAL_PROMPT = [
   "เวลาเริ่มต้น=windowStart, เวลาสิ้นสุด=windowEnd, ข้อความช่วงเวลาบนหัวสลิป=windowDateText",
   "ตั้ง isFullDayCumulative=true เมื่อเวลาเริ่มต้นขึ้นต้นด้วย 00:00:00 หรือหัวสลิปคือรายงานยอดขายแบบสะสมทั้งวัน",
   "ไม่พบตัวเลขให้ใส่ 0 และข้อความว่าง",
+  "หากบนสลิปมีวันที่พิมพ์รูปแบบ YYYY-MM-DD เช่น 2026-12-09 ให้ใส่ slipDate เป็นวันนั้น หากไม่พบให้ใส่ \"\"",
 ].join("\n");
 
 const MENU_PROMPT = [
@@ -32,6 +34,7 @@ const MENU_PROMPT = [
   "ท้ายสลิปแยก 3 ค่า: productQtyReported คือจำนวนสินค้ารวม, toppingQtyReported คือจำนวนท็อปปิ้งรวม, totalAmountReported คือยอดรวมสินค้า",
   "ตั้ง isFullDaySlip=true เมื่อหัวสลิปเริ่มตั้งแต่ 00:00",
   "ถ้าภาพเป็นรายงานสรุปหมวดอย่างเดียวไม่มีชื่อเครื่องดื่มรายตัว ให้ตั้ง isCategoryOnlyWarning=true และ lines เป็น []",
+  "หากบนสลิปมีวันที่พิมพ์รูปแบบ YYYY-MM-DD เช่น 2026-12-09 ให้ใส่ slipDate เป็นวันนั้น หากไม่พบให้ใส่ \"\"",
 ].join("\n");
 
 function emptyExtract(slipKind: "FINANCIAL_SUMMARY" | "MENU_SALES"): FnbPosSlipExtract {
@@ -47,7 +50,74 @@ function emptyExtract(slipKind: "FINANCIAL_SUMMARY" | "MENU_SALES"): FnbPosSlipE
     windowDateText: "",
     isFullDaySlip: false,
     isCategoryOnlyWarning: false,
+    slipDate: "",
   };
+}
+
+function slipDateOf(body: Record<string, unknown>): string {
+  const raw = text(body.slipDate).slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : "";
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("timeout")), ms);
+    work.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); },
+    );
+  });
+}
+
+async function bytesFromUrl(url: string): Promise<{ buffer: Buffer; mime: string } | null> {
+  const path = fnbOperationsStoragePath(url);
+  if (path) {
+    try {
+      const downloaded = await withTimeout(createClient().storage.from("fnb_operations").download(path), 12_000);
+      if (!downloaded.error && downloaded.data) {
+        return { buffer: Buffer.from(await downloaded.data.arrayBuffer()), mime: (downloaded.data.type || "").split(";")[0] || "" };
+      }
+    } catch {
+      /* try the public URL next */
+    }
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || !parsed.hostname.endsWith("supabase.co")) return null;
+  try {
+    const response = await fetch(parsed, { signal: AbortSignal.timeout(12_000) });
+    if (!response.ok) return null;
+    return { buffer: Buffer.from(await response.arrayBuffer()), mime: (response.headers.get("content-type") || "").split(";")[0] || "" };
+  } catch {
+    return null;
+  }
+}
+
+async function mediaPartsFromUrl(url: string): Promise<{ inlineData: { mimeType: string; data: string } }[]> {
+  if (url.startsWith("data:image/")) {
+    const match = url.match(/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i);
+    if (!match?.[1] || !match[2]) return [];
+    return [{ inlineData: { mimeType: match[1], data: match[2].replace(/\s/g, "") } }];
+  }
+  const loaded = await bytesFromUrl(url);
+  if (!loaded) return [];
+  const pdf = loaded.mime === "application/pdf" || loaded.buffer.subarray(0, 4).toString("ascii") === "%PDF";
+  if (!pdf) {
+    const mime = loaded.mime.startsWith("image/") ? loaded.mime : "image/jpeg";
+    return [{ inlineData: { mimeType: mime, data: loaded.buffer.toString("base64") } }];
+  }
+  const pages = await extractScannedPdfPagesToWebp(loaded.buffer);
+  if (pages.length > 0) {
+    return pages.slice(0, 4).map((page) => ({ inlineData: { mimeType: "image/webp", data: page.toString("base64") } }));
+  }
+  if (loaded.buffer.length <= 4 * 1024 * 1024) {
+    return [{ inlineData: { mimeType: "application/pdf", data: loaded.buffer.toString("base64") } }];
+  }
+  throw new Error("ไฟล์ PDF มีขนาดใหญ่เกินไป กรุณาแคปหน้าจอสลิปเป็นรูปภาพแล้วแนบใหม่");
 }
 
 function asciiBranch(code: string): string {
@@ -183,33 +253,6 @@ async function geminiApiKey(): Promise<string> {
     if (typeof value === "string" && value.trim().length > 20) return value.trim();
   }
   return "";
-}
-
-async function imagePart(url: string): Promise<{ inlineData: { mimeType: string; data: string } } | null> {
-  if (url.startsWith("data:image/")) {
-    const match = url.match(/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i);
-    if (!match?.[1] || !match[2]) return null;
-    return { inlineData: { mimeType: match[1], data: match[2].replace(/\s/g, "") } };
-  }
-  const path = fnbOperationsStoragePath(url);
-  if (path) {
-    const downloaded = await createClient().storage.from("fnb_operations").download(path);
-    if (!downloaded.error && downloaded.data) {
-      const mime = downloaded.data.type || "image/jpeg";
-      return { inlineData: { mimeType: mime.split(";")[0] || "image/jpeg", data: Buffer.from(await downloaded.data.arrayBuffer()).toString("base64") } };
-    }
-  }
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== "https:" || !parsed.hostname.endsWith("supabase.co")) return null;
-  const response = await fetch(parsed);
-  if (!response.ok) return null;
-  const mime = (response.headers.get("content-type") || "image/jpeg").split(";")[0] || "image/jpeg";
-  return { inlineData: { mimeType: mime, data: Buffer.from(await response.arrayBuffer()).toString("base64") } };
 }
 
 function lineView(line: FnbPosMenuSlipLine, hit: { menuId: string | null; itemId: string | null; code: string; name: string; size: string; category: string }, tier: "EXACT" | "ALIAS" | "FUZZY" | "UNMAPPED"): FnbPosMenuSlipLine {
@@ -353,15 +396,18 @@ async function readSlip(input: { imageUrls: string[]; slipKind: "FINANCIAL_SUMMA
   const blank = emptyExtract(input.slipKind);
   const apiKey = await geminiApiKey();
   if (!apiKey) throw new Error("ยังไม่ได้ตั้งค่า Gemini");
-  const images = (await Promise.all(input.imageUrls.filter(Boolean).slice(0, 6).map((url) => imagePart(url)))).filter((part) => part !== null);
+  const images = (await Promise.all(input.imageUrls.filter(Boolean).slice(0, 6).map((url) => mediaPartsFromUrl(url)))).flat();
   if (images.length === 0) throw new Error("ไม่พบรูปสลิปที่อ่านได้");
   const generated = await generateWithGeminiFallback({
     apiKey,
-    preferredModel: "gemini-3.7-flash",
+    preferredModel: "gemini-2.5-flash",
     modelCascade: [...OCR_MODEL_CASCADE],
+    fastOcr: true,
+    timeoutMs: 22_000,
     parts: [{ text: input.slipKind === "MENU_SALES" ? MENU_PROMPT : FINANCIAL_PROMPT }, ...images],
   });
   const body = jsonObject(generated.text);
+  const slipDate = slipDateOf(body);
   const windowDateText = text(body.windowDateText) || text(body.windowStart);
   const fullDay = body.isFullDaySlip === true || body.isFullDayCumulative === true || windowDateText.includes("00:00");
   if (input.slipKind === "FINANCIAL_SUMMARY") {
@@ -382,7 +428,7 @@ async function readSlip(input: { imageUrls: string[]; slipKind: "FINANCIAL_SUMMA
       grabfoodAmount: num(body.grabfoodAmount),
       webAppAmount: num(body.webAppAmount),
     };
-    return { ...blank, financial, windowDateText, isFullDaySlip: financial.isFullDayCumulative };
+    return { ...blank, financial, windowDateText, isFullDaySlip: financial.isFullDayCumulative, slipDate };
   }
   const warning = body.isCategoryOnlyWarning === true;
   const seen = new Set<number>();
@@ -434,6 +480,7 @@ async function readSlip(input: { imageUrls: string[]; slipKind: "FINANCIAL_SUMMA
     windowDateText,
     isFullDaySlip: fullDay,
     isCategoryOnlyWarning: warning,
+    slipDate,
   };
 }
 

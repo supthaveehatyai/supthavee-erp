@@ -32,6 +32,7 @@ export function PhotoAttachmentSlot(props: {
   const inputRef = useRef<HTMLInputElement>(null);
   const [zoom, setZoom] = useState("");
   const [busy, setBusy] = useState(false);
+  const [broken, setBroken] = useState<Record<string, boolean>>({});
   const count = props.shots.length;
   const buttonLabel = count === 0 ? "📎 แนบรูป" : props.multiple ? "➕ เพิ่มรูป" : "🔄 เปลี่ยนรูป";
 
@@ -73,14 +74,25 @@ export function PhotoAttachmentSlot(props: {
           <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busy} onClick={() => inputRef.current?.click()}>{busy ? "กำลังอัปโหลด..." : buttonLabel}</button>
         ) : null}
       </div>
-      <input ref={inputRef} className="sr-only" type="file" accept="image/*,.heic,.heif" multiple={props.multiple === true} onChange={(event) => { void onPick(event); }} />
+      <input ref={inputRef} className="sr-only" type="file" accept="image/*,.heic,.heif,.pdf,application/pdf" multiple={props.multiple === true} onChange={(event) => { void onPick(event); }} />
       <div className="flex flex-wrap gap-3">
         {props.shots.map((shot) => {
           const displayUrl = shot.previewUrl || shot.url;
+          const pdf = /\.pdf(?:$|\?)/i.test(shot.url) || /\.pdf(?:$|\?)/i.test(shot.previewUrl);
+          if (pdf || broken[shot.url]) {
+            return (
+              <div key={shot.url} className="relative">
+                <a href={shot.url} target="_blank" rel="noreferrer" className="flex h-20 w-20 items-center justify-center rounded-lg border border-slate-200 bg-slate-100 p-1 text-center text-[10px] leading-tight text-slate-700">📄 ไฟล์ PDF (แตะเปิดดู)</a>
+                {props.editable ? (
+                  <button type="button" className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-red-600 text-xs font-bold text-white shadow" onClick={() => { void remove(shot); }}>✕</button>
+                ) : null}
+              </div>
+            );
+          }
           return (
             <div key={shot.url} className="relative">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={displayUrl} alt={props.label} loading="lazy" decoding="async" className="h-20 w-20 rounded-lg border border-slate-200 bg-slate-100 object-contain p-0.5" onClick={() => setZoom(displayUrl)} />
+              <img src={displayUrl} alt={props.label} loading="lazy" decoding="async" className="h-20 w-20 rounded-lg border border-slate-200 bg-slate-100 object-contain p-0.5" onClick={() => setZoom(displayUrl)} onError={() => setBroken((current) => ({ ...current, [shot.url]: true }))} />
               {props.editable ? (
                 <button type="button" className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-red-600 text-xs font-bold text-white shadow" onClick={() => { void remove(shot); }}>✕</button>
               ) : null}

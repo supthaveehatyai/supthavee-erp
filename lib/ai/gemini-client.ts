@@ -38,11 +38,8 @@ const MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 export const GEMINI_FALLBACK_POOL = [
   "gemini-2.5-flash",
   "gemini-2.0-flash",
-  "gemini-2.5-flash-lite-preview-06-17",
+  "gemini-2.5-flash-lite",
   "gemini-2.0-flash-lite",
-  "gemini-1.5-flash",
-  "gemini-1.5-flash-8b",
-  "gemini-1.5-pro",
 ] as const;
 
 export const GEMINI_API_KEY_MISSING_MESSAGE =
@@ -181,33 +178,49 @@ async function generateWithModel(
   apiKey: string,
   modelName: string,
   parts: GeminiPart[],
+  options?: { fastOcr?: boolean; timeoutMs?: number },
 ): Promise<string> {
   const url = `${MODELS_URL}/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [
-        {
-          role: "user",
-          parts: parts.map((part) =>
-            "text" in part
-              ? { text: part.text }
-              : {
-                  inline_data: {
-                    mime_type: part.inlineData.mimeType,
-                    data: part.inlineData.data,
+  const timeoutMs = options?.timeoutMs ?? 28_000;
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0.1,
+    responseMimeType: "application/json",
+  };
+  if (options?.fastOcr === true && modelName.startsWith("gemini-2.5")) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(timeoutMs),
+      body: JSON.stringify({
+        contents: [
+          {
+            role: "user",
+            parts: parts.map((part) =>
+              "text" in part
+                ? { text: part.text }
+                : {
+                    inline_data: {
+                      mime_type: part.inlineData.mimeType,
+                      data: part.inlineData.data,
+                    },
                   },
-                },
-          ),
-        },
-      ],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: "application/json",
-      },
-    }),
-  });
+            ),
+          },
+        ],
+        generationConfig,
+      }),
+    });
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "";
+    if (name === "TimeoutError" || name === "AbortError") {
+      throw Object.assign(new Error(`Gemini timeout ${modelName}`), { status: 504 });
+    }
+    throw error;
+  }
 
   if (response.ok) {
     const body = (await response.json()) as {
@@ -272,6 +285,8 @@ export async function generateWithGeminiFallback(options: {
   parts: GeminiPart[];
   modelCascade?: string[] | null;
   skipModels?: string[] | null;
+  fastOcr?: boolean;
+  timeoutMs?: number;
   onModelOutcome?: (outcome: { model: string; exhausted: boolean }) => Promise<void>;
 }): Promise<GeminiGenerateResult> {
   const preferred = cleanGeminiModelId(options.preferredModel ?? "");
@@ -295,6 +310,7 @@ export async function generateWithGeminiFallback(options: {
         options.apiKey,
         modelName,
         options.parts,
+        { fastOcr: options.fastOcr, timeoutMs: options.timeoutMs },
       );
       await options.onModelOutcome?.({ model: modelName, exhausted: false });
       const fellBack = Boolean(preferred) && modelName !== cascade[0];

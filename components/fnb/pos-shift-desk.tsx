@@ -45,6 +45,9 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const [slipWarn, setSlipWarn] = useState(false);
   const [toppingQty, setToppingQty] = useState(0);
   const [scanning, setScanning] = useState<"" | "money" | "menu">("");
+  const [scanSeconds, setScanSeconds] = useState(0);
+  const [slipDateWarn, setSlipDateWarn] = useState("");
+  const scanCancelRef = useRef(0);
   const [extraSlot, setExtraSlot] = useState("pos");
   const [extraShot, setExtraShot] = useState<FnbPhotoShot[]>([]);
   const [extraReason, setExtraReason] = useState("");
@@ -181,31 +184,88 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       <button type="button" className="w-full rounded-md bg-sky-700 px-3 py-3 text-base font-semibold text-white" onClick={() => setScope("SHIFT_ONLY")}>🔄 แตะสลับเป็น &apos;สลิปเฉพาะช่วงกะบ่าย&apos; — ยอดในเก๊ะจะตรง {baht(expectedIfShiftOnly)} พอดีทันที</button>
     </div>
   ) : null;
+  useEffect(() => {
+    if (!scanning) return;
+    setScanSeconds(0);
+    const timer = window.setInterval(() => setScanSeconds((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [scanning]);
+  function cancelScan() {
+    scanCancelRef.current = 0;
+    setScanning("");
+  }
+  function raceOcr<T>(work: Promise<T>, token: number): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error("อ่านสลิปใช้เวลานานเกิน 45 วินาที — กรุณาลองกดสแกนอีกครั้ง หรือแคปหน้าจอสลิปเป็นรูปภาพแนบแทนไฟล์ PDF ขนาดใหญ่")), 45_000);
+      const watch = window.setInterval(() => {
+        if (scanCancelRef.current !== token) {
+          window.clearInterval(watch);
+          window.clearTimeout(timer);
+          reject(new Error("ยกเลิกการสแกนแล้ว"));
+        }
+      }, 250);
+      work.then(
+        (value) => {
+          window.clearTimeout(timer);
+          window.clearInterval(watch);
+          if (scanCancelRef.current !== token) reject(new Error("ยกเลิกการสแกนแล้ว"));
+          else resolve(value);
+        },
+        (error) => {
+          window.clearTimeout(timer);
+          window.clearInterval(watch);
+          reject(error);
+        },
+      );
+    });
+  }
+  function noteSlipDate(slipDate?: string) {
+    if (slipDate && slipDate !== props.workDate) setSlipDateWarn(`⚠️ วันที่พิมพ์บนใบสลิป (${slipDate}) ไม่ตรงกับวันที่ทำงานที่เลือกอยู่ (${props.workDate}) กรุณาตรวจสอบว่าไม่ได้แนบสลิปผิดวัน`);
+    else setSlipDateWarn("");
+  }
   async function scanMoney() {
     if (photos.pos.length === 0) { toast.error("แนบรูปสลิปสรุปยอดเงินประจำกะนี้ก่อน"); return; }
+    const token = scanCancelRef.current + 1;
+    scanCancelRef.current = token;
     setScanning("money");
-    const extracted = await extractFnbPosSlipOcrAction({ imageUrls: photos.pos.map((shot) => shot.url), slipKind: "FINANCIAL_SUMMARY", branchCode: props.branch });
-    setScanning("");
-    const row = extracted.data.financial;
-    if (extracted.error || !row) { toast.error(extracted.error || "อ่านยอดเงินไม่สำเร็จ"); return; }
-    setSlipWarn(scope === "SHIFT_ONLY" && (extracted.data.isFullDaySlip || row.isFullDayCumulative));
-    const net = Math.round((row.grossSales - row.discountTotal) * 100) / 100;
-    setMoney((current) => ({ ...current, orders: String(row.orderCount || ""), gross: String(row.grossSales || ""), free: "", instant: String(row.storeManualDiscount || ""), online: String(row.promoCouponDiscount || ""), gap: String(row.deliveryPriceDiffDiscount || ""), net: String(net || ""), cash: String(row.cashAmount || ""), qr: String(row.thaiQrAmount || ""), lineman: String(row.linemanAmount || ""), grab: String(row.grabfoodAmount || ""), webapp: String(row.webAppAmount || "") }));
-    toast.success("อ่านยอดเงินประจำกะจากรูปสลิปแล้ว");
+    try {
+      const extracted = await raceOcr(extractFnbPosSlipOcrAction({ imageUrls: photos.pos.map((shot) => shot.url), slipKind: "FINANCIAL_SUMMARY", branchCode: props.branch }), token);
+      const row = extracted.data.financial;
+      if (extracted.error || !row) { toast.error(extracted.error || "อ่านยอดเงินไม่สำเร็จ"); return; }
+      noteSlipDate(extracted.data.slipDate);
+      setSlipWarn(scope === "SHIFT_ONLY" && (extracted.data.isFullDaySlip || row.isFullDayCumulative));
+      const net = Math.round((row.grossSales - row.discountTotal) * 100) / 100;
+      setMoney((current) => ({ ...current, orders: String(row.orderCount || ""), gross: String(row.grossSales || ""), free: "", instant: String(row.storeManualDiscount || ""), online: String(row.promoCouponDiscount || ""), gap: String(row.deliveryPriceDiffDiscount || ""), net: String(net || ""), cash: String(row.cashAmount || ""), qr: String(row.thaiQrAmount || ""), lineman: String(row.linemanAmount || ""), grab: String(row.grabfoodAmount || ""), webapp: String(row.webAppAmount || "") }));
+      toast.success("อ่านยอดเงินประจำกะจากรูปสลิปแล้ว");
+    } catch (error) {
+      if (scanCancelRef.current !== token) return;
+      toast.error(error instanceof Error ? error.message : "อ่านยอดเงินไม่สำเร็จ");
+    } finally {
+      if (scanCancelRef.current === token) setScanning("");
+    }
   }
   async function scanMenus() {
     if (photos.menu.length === 0) { toast.error("แนบรูปสลิปรายการขายเมนูก่อน"); return; }
+    const token = scanCancelRef.current + 1;
+    scanCancelRef.current = token;
     setScanning("menu");
-    const extracted = await extractFnbPosSlipOcrAction({ imageUrls: photos.menu.map((shot) => shot.url), slipKind: "MENU_SALES", branchCode: props.branch });
-    setScanning("");
-    if (extracted.error) { toast.error(extracted.error); return; }
-    if (scope === "SHIFT_ONLY" && extracted.data.isFullDaySlip) setSlipWarn(true);
-    setOcrLines(extracted.data.lines);
-    setSubtotals(extracted.data.categorySubtotals);
-    setToppingQty(extracted.data.toppingQtyReported);
-    if (extracted.data.productQtyReported > 0) setMoney((current) => ({ ...current, footer: String(extracted.data.productQtyReported) }));
-    setReviewMode("slip");
-    toast.success("อ่านรายการขายเมนูประจำกะแล้ว");
+    try {
+      const extracted = await raceOcr(extractFnbPosSlipOcrAction({ imageUrls: photos.menu.map((shot) => shot.url), slipKind: "MENU_SALES", branchCode: props.branch }), token);
+      if (extracted.error) { toast.error(extracted.error); return; }
+      noteSlipDate(extracted.data.slipDate);
+      if (scope === "SHIFT_ONLY" && extracted.data.isFullDaySlip) setSlipWarn(true);
+      setOcrLines(extracted.data.lines);
+      setSubtotals(extracted.data.categorySubtotals);
+      setToppingQty(extracted.data.toppingQtyReported);
+      if (extracted.data.productQtyReported > 0) setMoney((current) => ({ ...current, footer: String(extracted.data.productQtyReported) }));
+      setReviewMode("slip");
+      toast.success("อ่านรายการขายเมนูประจำกะแล้ว");
+    } catch (error) {
+      if (scanCancelRef.current !== token) return;
+      toast.error(error instanceof Error ? error.message : "อ่านรายการเมนูไม่สำเร็จ");
+    } finally {
+      if (scanCancelRef.current === token) setScanning("");
+    }
   }
   async function submit(mode: "PENDING_CO_WORKER" | "PENDING_MANAGER_SOLO") {
     if (!balanced) { toast.error("รวม 5 ช่องทางรับเงินต้องเท่ากับยอดขายสุทธิ"); balanceBannerRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
@@ -384,10 +444,13 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         <section className="space-y-2 rounded-xl border bg-white p-3">
           <h3 className="font-semibold">📸 รูปสลิปประจำกะนี้ (สำหรับกดปุ่ม AI OCR อ่านยอดประจำกะ{props.shiftType === "MORNING" ? "เช้า" : "บ่าย"})</h3>
           <PhotoAttachmentSlot label="รูปสลิป POS สรุปยอดเงินประจำกะนี้" branchCode={props.branch} multiple editable={photoEditable} shots={photos.pos} onChange={(shots) => setPhotos((current) => ({ ...current, pos: shots }))} />
-          <button type="button" className="w-full rounded-md bg-slate-900 px-3 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={scanning !== ""} onClick={() => void scanMoney()}>{scanning === "money" ? "กำลังอ่านยอดเงิน..." : "✨ สแกนอ่านยอดเงินประจำกะจากรูปสลิป (AI OCR)"}</button>
+          <button type="button" className="w-full rounded-md bg-slate-900 px-3 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={scanning !== ""} onClick={() => void scanMoney()}>{scanning === "money" ? `กำลังอ่านยอดเงิน... (${scanSeconds} วิ)` : "✨ สแกนอ่านยอดเงินประจำกะจากรูปสลิป (AI OCR)"}</button>
+          {scanning === "money" ? <button type="button" className="text-xs underline" onClick={cancelScan}>✕ ยกเลิกการสแกน</button> : null}
           {slipWarn ? <p className="rounded-md bg-orange-100 px-2 py-2 text-sm font-semibold text-orange-950">⚠️ รูปนี้เป็นสลิปรวมทั้งวัน! กรุณาใช้สลิปเฉพาะช่วงกะ{props.shiftType === "MORNING" ? "เช้า" : "บ่าย"}ในช่องนี้ และนำสลิปรวมทั้งวันไปแนบในกรอบหลักฐาน Audit ด้านล่าง</p> : null}
+          {slipDateWarn ? <p className="rounded-md bg-yellow-100 px-2 py-2 text-sm font-semibold text-yellow-950">{slipDateWarn}</p> : null}
           <PhotoAttachmentSlot label="รูปสลิป POS รายงานยอดขายสินค้าตามเมนูประจำกะนี้ (ถ่ายเรียงหลายรูปได้ถ้าสลิปยาว)" branchCode={props.branch} multiple editable={photoEditable} shots={photos.menu} onChange={(shots) => setPhotos((current) => ({ ...current, menu: shots }))} />
-          <button type="button" className="w-full rounded-md bg-[#991B1B] px-3 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={scanning !== ""} onClick={() => void scanMenus()}>{scanning === "menu" ? "กำลังอ่านรายการเมนู..." : "✨ สแกนอ่านรายการขายเมนูประจำกะจากรูปสลิป (AI OCR)"}</button>
+          <button type="button" className="w-full rounded-md bg-[#991B1B] px-3 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={scanning !== ""} onClick={() => void scanMenus()}>{scanning === "menu" ? `กำลังอ่านรายการเมนู... (${scanSeconds} วิ)` : "✨ สแกนอ่านรายการขายเมนูประจำกะจากรูปสลิป (AI OCR)"}</button>
+          {scanning === "menu" ? <button type="button" className="text-xs underline" onClick={cancelScan}>✕ ยกเลิกการสแกน</button> : null}
           <PhotoAttachmentSlot label="รูปสรุป LINE MAN" branchCode={props.branch} multiple editable={photoEditable} shots={photos.lineman} onChange={(shots) => setPhotos((current) => ({ ...current, lineman: shots }))} />
           <PhotoAttachmentSlot label="รูปสรุป GrabFood" branchCode={props.branch} multiple editable={photoEditable} shots={photos.grab} onChange={(shots) => setPhotos((current) => ({ ...current, grab: shots }))} />
           {props.shiftType === "AFTERNOON" ? <PhotoAttachmentSlot label="รูปสลิปฝากเงิน 7-Eleven" branchCode={props.branch} multiple editable={photoEditable} shots={photos.seven} onChange={(shots) => setPhotos((current) => ({ ...current, seven: shots }))} /> : null}

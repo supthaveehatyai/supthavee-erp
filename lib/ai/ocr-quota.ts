@@ -1,16 +1,13 @@
 /**
  * Same 7-model order as Smart Goods Receipt when
  * `system_parameters.model_cascade_order` is empty.
- * Preferred id comes from `GEMINI_MODEL_VERSION` (gemini-3.7-flash).
+ * Live flash ids. Retired 1.5 and missing 3.7 ids are not called.
  */
 export const OCR_MODEL_CASCADE = [
-  "gemini-3-flash",
-  "gemini-3.5-flash",
-  "gemini-3.6-flash",
-  "gemini-3.7-flash",
-  "gemini-3.8-flash",
-  "gemini-3.1-flash-lite",
-  "gemini-3.5-flash-lite",
+  "gemini-2.5-flash",
+  "gemini-2.0-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash-lite",
 ] as const;
 
 const RETIRED_OCR_MODELS = new Set<string>();

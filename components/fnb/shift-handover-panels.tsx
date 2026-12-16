@@ -27,7 +27,7 @@ async function storeSlip(branch: string, file: File): Promise<string> {
   body.set("branchCode", branch);
   body.set("file", file);
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 12_000);
+  const timer = window.setTimeout(() => controller.abort(), 25_000);
   try {
     const response = await fetch("/api/fnb/upload-photo", { method: "POST", body, signal: controller.signal });
     const data = await response.json().catch(() => ({})) as { ok?: boolean; publicUrl?: string; error?: string };
@@ -49,7 +49,7 @@ function SlipCapture(props: { label: string; action: string; onFile: (file: File
       <p>{props.label}</p>
       <label className="mt-2 inline-block cursor-pointer rounded-md bg-slate-900 px-3 py-2 text-sm text-white">
         {props.action}
-        <input className="hidden" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {
+        <input className="hidden" type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" onChange={(event) => {
           const file = event.target.files?.[0];
           if (file) props.onFile(file);
           event.currentTarget.value = "";
@@ -57,6 +57,16 @@ function SlipCapture(props: { label: string; action: string; onFile: (file: File
       </label>
     </div>
   );
+}
+
+function withOcrTimeout<T>(work: Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error("อ่านสลิปใช้เวลานานเกิน 45 วินาที — กรุณาลองกดสแกนอีกครั้ง หรือแคปหน้าจอสลิปเป็นรูปภาพแนบแทนไฟล์ PDF ขนาดใหญ่")), 45_000);
+    work.then(
+      (value) => { window.clearTimeout(timer); resolve(value); },
+      (error) => { window.clearTimeout(timer); reject(error); },
+    );
+  });
 }
 
 function ChannelBoxes(props: {
@@ -270,7 +280,7 @@ export function MorningHandoverPanel(props: { branch: string; workDate: string; 
     try {
       const url = await storeSlip(props.branch, file);
       setPosUrls((current) => [...current, url]);
-      const extracted = await extractFnbPosSlipOcrAction({ imageUrls: [url], slipKind: "FINANCIAL_SUMMARY", branchCode: props.branch });
+      const extracted = await withOcrTimeout(extractFnbPosSlipOcrAction({ imageUrls: [url], slipKind: "FINANCIAL_SUMMARY", branchCode: props.branch }));
       if (extracted.error || !extracted.data.financial) {
         toast.error(extracted.error || "ดึงยอดจากสลิปไม่สำเร็จ");
         return;
@@ -300,7 +310,7 @@ export function MorningHandoverPanel(props: { branch: string; workDate: string; 
     try {
       const url = await storeSlip(props.branch, file);
       setMenuUrls((current) => [...current, url]);
-      const extracted = await extractFnbPosSlipOcrAction({ imageUrls: [url], slipKind: "MENU_SALES", branchCode: props.branch });
+      const extracted = await withOcrTimeout(extractFnbPosSlipOcrAction({ imageUrls: [url], slipKind: "MENU_SALES", branchCode: props.branch }));
       if (extracted.error) {
         toast.error(extracted.error);
         return;
@@ -528,7 +538,7 @@ export function AfternoonHandoverPanel(props: { branch: string; workDate: string
     try {
       const url = await storeSlip(props.branch, file);
       setPosUrls((current) => [...current, url]);
-      const extracted = await extractFnbPosSlipOcrAction({ imageUrls: [url], slipKind: "FINANCIAL_SUMMARY", branchCode: props.branch });
+      const extracted = await withOcrTimeout(extractFnbPosSlipOcrAction({ imageUrls: [url], slipKind: "FINANCIAL_SUMMARY", branchCode: props.branch }));
       if (extracted.error || !extracted.data.financial) {
         toast.error(extracted.error || "ดึงยอดจากสลิปไม่สำเร็จ");
         return;
@@ -559,7 +569,7 @@ export function AfternoonHandoverPanel(props: { branch: string; workDate: string
     try {
       const url = await storeSlip(props.branch, file);
       setMenuUrls((current) => [...current, url]);
-      const extracted = await extractFnbPosSlipOcrAction({ imageUrls: [url], slipKind: "MENU_SALES", branchCode: props.branch });
+      const extracted = await withOcrTimeout(extractFnbPosSlipOcrAction({ imageUrls: [url], slipKind: "MENU_SALES", branchCode: props.branch }));
       if (extracted.error) {
         toast.error(extracted.error);
         return;
