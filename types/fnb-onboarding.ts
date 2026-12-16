@@ -58,12 +58,25 @@ export type FnbOnboardingLinkCard = {
   oa_basic_id: string | null;
   deep_link: string;
   qr_data_url: string | null;
+  form_url: string;
+  form_qr_data_url: string | null;
+  oa_bot_ready: boolean;
+  default_branch_code: string | null;
 };
 
 export type FnbOaKnownUser = {
   line_user_id: string;
   display_name: string;
   last_message_preview: string;
+  source_label?: string;
+};
+
+export type FnbOaChannelStatus = {
+  channel_code: string;
+  oa_basic_id: string | null;
+  has_access_token: boolean;
+  has_secret: boolean;
+  webhook_url: string;
 };
 
 export type FnbOnboardingQueueItem = {
@@ -73,6 +86,7 @@ export type FnbOnboardingQueueItem = {
   brand_code: string;
   claim_code: string;
   target_employee_id: string | null;
+  default_branch_code: string | null;
   submitted_at: string;
   payload: Record<string, unknown>;
 };

@@ -106,7 +106,7 @@ function PeopleTab({ payload, scopeBranch }: { payload: FnbPeoplePayload; scopeB
           </tbody>
         </table>
       </div>
-      {link ? <LinkDialog brand={brand} mode={link.mode} employee={link.employee} onClose={() => setLink(null)} /> : null}
+      {link ? <LinkDialog brand={brand} mode={link.mode} employee={link.employee} branches={payload.branches.filter((item) => item.brand === brand)} defaultBranch={scopeBranch !== "ALL" ? scopeBranch : ""} onClose={() => setLink(null)} /> : null}
       {resigning ? <ResignDialog employee={resigning} onClose={() => setResigning(null)} /> : null}
       {preview ? <VaultOverlay preview={preview} onClose={() => setPreview(null)} /> : null}
     </div>

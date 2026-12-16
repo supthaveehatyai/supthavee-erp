@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import {
   approveFnbOnboardingAction,
   checkFnbIdentityAction,
+  getFnbOaOnboardingStatusAction,
   listFnbOaKnownUsersAction,
   listFnbOnboardingQueueAction,
   openEmployeeVaultPreviewAction,
@@ -19,7 +20,7 @@ import { blockWindowFileDrop } from "@/lib/fnb/client-webp";
 import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
 import { thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
 import type { FnbEmployeeCard, FnbPeoplePayload } from "@/types/iam";
-import type { FnbIdentityCheck, FnbOaKnownUser, FnbOnboardingMode, FnbOnboardingQueueItem, FnbVaultPreview } from "@/types/fnb-onboarding";
+import type { FnbIdentityCheck, FnbOaChannelStatus, FnbOaKnownUser, FnbOnboardingLinkCard, FnbOnboardingMode, FnbOnboardingQueueItem, FnbVaultPreview } from "@/types/fnb-onboarding";
 import { FNB_REHIRE_LABEL } from "@/types/fnb-onboarding";
 
 function stopDrag(event: React.DragEvent) {
@@ -71,11 +72,12 @@ export function OnboardingQueue({ brand }: { brand: string }) {
       <h2 className="font-semibold">📥 คิวตรวจอนุมัติข้อมูลจากลิงก์พนักงาน (Pending Review)</h2>
       {rows.map((row) => {
         const name = String(row.payload.full_name_th || row.payload.bank_account_name || row.claim_code);
+        const branchCode = String(row.default_branch_code || row.payload.primary_branch_code || "");
         return (
           <div key={row.id} className="flex flex-wrap items-end gap-2 rounded-xl bg-white p-3 text-sm">
             <div className="min-w-48 flex-1">
               <p className="font-medium">{name}</p>
-              <p className="text-xs text-slate-500">{row.link_mode} · {row.claim_code} · {row.payload.phone ? String(row.payload.phone) : "ไม่มีเบอร์"}</p>
+              <p className="text-xs text-slate-500">{row.link_mode} · {row.claim_code} · {row.payload.phone ? String(row.payload.phone) : "ไม่มีเบอร์"}{branchCode ? ` · สาขา ${branchCode}` : ""}</p>
             </div>
             <label className="text-xs">เรตค่าจ้าง
               <input className="mt-1 block w-28 rounded border px-2 py-1" value={rate[row.id] ?? ""} onChange={(event) => setRate((current) => ({ ...current, [row.id]: event.target.value }))} />
@@ -111,21 +113,31 @@ export function LinkDialog({
   brand,
   mode,
   employee,
+  branches,
+  defaultBranch,
   onClose,
 }: {
   brand: string;
   mode: FnbOnboardingMode;
   employee: FnbEmployeeCard | null;
+  branches: { code: string; name: string }[];
+  defaultBranch: string;
   onClose: () => void;
 }) {
   const [users, setUsers] = useState<FnbOaKnownUser[]>([]);
+  const [status, setStatus] = useState<FnbOaChannelStatus | null>(null);
   const [picked, setPicked] = useState(employee?.lineUserId || "");
+  const [selectedBranch, setSelectedBranch] = useState(defaultBranch || branches[0]?.code || "");
   const [busy, setBusy] = useState(false);
-  const [qr, setQr] = useState<{ code: string; image: string | null; deepLink: string } | null>(null);
+  const [card, setCard] = useState<FnbOnboardingLinkCard | null>(null);
+  const [showOaQr, setShowOaQr] = useState(false);
 
-  useEffect(() => {
+  function reloadNames() {
     void listFnbOaKnownUsersAction(brand).then((result) => setUsers(result.data));
-  }, [brand]);
+    void getFnbOaOnboardingStatusAction(brand).then((result) => setStatus(result.data));
+  }
+
+  useEffect(() => { reloadNames(); }, [brand]);
 
   async function send(lineUserId: string, lineDisplayName: string) {
     setBusy(true);
@@ -134,7 +146,7 @@ export function LinkDialog({
       mode,
       origin: window.location.origin,
       targetEmployeeId: employee?.id || null,
-      branchCode: employee?.primaryBranchCode || "",
+      branchCode: mode === "NEW_HIRE" ? selectedBranch : (employee?.primaryBranchCode || selectedBranch),
       lineUserId: lineUserId || null,
       lineDisplayName: lineDisplayName || null,
     });
@@ -145,37 +157,79 @@ export function LinkDialog({
     }
     if (saved.warning) toast.warning(saved.warning);
     else if (lineUserId) toast.success("ยิงลิงก์เข้า LINE OA แล้ว");
-    setQr({ code: saved.link.claim_code, image: saved.link.qr_data_url, deepLink: saved.link.deep_link });
+    else toast.success("สร้าง QR และลิงก์กรอกประวัติแล้ว");
+    setShowOaQr(false);
+    setCard(saved.link);
+  }
+
+  async function copyFormLink(url: string) {
+    const message = `กรุณากรอกประวัติพนักงาน\n${url}`;
+    try {
+      await navigator.clipboard.writeText(message);
+      toast.success("คัดลอกลิงก์พร้อมข้อความแล้ว");
+    } catch {
+      toast.error("คัดลอกไม่สำเร็จ");
+    }
   }
 
   const known = users.find((user) => user.line_user_id === picked);
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className="w-full max-w-lg space-y-3 rounded-2xl bg-white p-4" onClick={(event) => event.stopPropagation()}>
+      <div className="max-h-[92vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl bg-white p-4" onClick={(event) => event.stopPropagation()}>
         <h2 className="text-lg font-semibold">📲 ส่งลิงก์ให้พนักงานกรอกเองผ่าน LINE OA</h2>
         <p className="text-sm text-slate-500">{mode === "NEW_HIRE" ? "พนักงานใหม่" : mode === "UPLOAD_BANK_LATER" ? "ส่งสมุดบัญชีตามหลัง" : "อัปเดตข้อมูล"} {employee ? `· ${employee.nickname}` : ""}</p>
+        {mode === "NEW_HIRE" ? (
+          <label className="block text-sm">สาขาต้นสังกัด
+            <select className="mt-1 w-full rounded-lg border px-3 py-2" value={selectedBranch} onChange={(event) => setSelectedBranch(event.target.value)}>
+              {branches.map((item) => <option key={item.code} value={item.code}>{item.code} {item.name}</option>)}
+            </select>
+          </label>
+        ) : null}
+        {status && !status.has_access_token ? (
+          <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">บอท LINE OA ของแบรนด์นี้ยังไม่ได้ผูก Channel Access Token ในหน้า /holding/line-access จึงยังดึงชื่อคนทักอัตโนมัติไม่ได้ แต่สามารถกดสร้าง QR สแกนเปิดฟอร์มโดยตรง หรือคัดลอกลิงก์ส่งใน LINE ได้ทันที</p>
+        ) : null}
         {employee?.lineUserId ? (
           <button type="button" disabled={busy} className="w-full rounded-xl bg-[var(--fnb-brand)] px-3 py-2 text-sm font-semibold text-white disabled:opacity-60" onClick={() => void send(employee.lineUserId, employee.lineDisplayName)}>
             {busy ? "กำลังส่ง..." : "📲 ยิงเข้าแชทพนักงานผ่าน LINE OA ทันที"}
           </button>
         ) : (
           <>
-            <label className="block text-sm">คนที่เพิ่งแอด/ทัก LINE OA ร้าน
-              <select className="mt-1 w-full rounded-lg border px-3 py-2" value={picked} onChange={(event) => setPicked(event.target.value)}>
-                <option value="">เลือกชื่อจาก LINE OA</option>
-                {users.map((user) => <option key={user.line_user_id} value={user.line_user_id}>{user.display_name}</option>)}
-              </select>
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-sm">เลือกชื่อจาก LINE OA</p>
+              <button type="button" className="rounded-lg border px-2 py-1 text-xs" onClick={reloadNames}>🔄 รีเฟรชรายชื่อ</button>
+            </div>
+            <select className="w-full rounded-lg border px-3 py-2 text-sm" value={picked} onChange={(event) => setPicked(event.target.value)}>
+              <option value="">เลือกชื่อจาก LINE OA</option>
+              {users.map((user) => <option key={user.line_user_id} value={user.line_user_id}>{user.display_name}{user.source_label ? ` · ${user.source_label}` : ""}</option>)}
+            </select>
             <button type="button" disabled={busy || !picked} className="w-full rounded-xl bg-[var(--fnb-brand)] px-3 py-2 text-sm font-semibold text-white disabled:opacity-60" onClick={() => void send(picked, known?.display_name || "")}>
               {busy ? "กำลังส่ง..." : "📲 ส่งลิงก์ผ่าน LINE OA ทันที"}
             </button>
           </>
         )}
-        <button type="button" disabled={busy} className="w-full rounded-xl border px-3 py-2 text-sm" onClick={() => void send("", "")}>เปิด QR Code #ลงทะเบียน</button>
-        {qr ? (
-          <div className="text-center text-sm">
-            <p className="font-semibold">#ลงทะเบียน {qr.code}</p>
-            {qr.image ? <img src={qr.image} alt="QR ลงทะเบียน" className="mx-auto mt-2 h-52 w-52" /> : <a className="mt-2 block break-all text-blue-700" href={qr.deepLink}>{qr.deepLink}</a>}
+        <button type="button" disabled={busy} className="w-full rounded-xl border px-3 py-2 text-sm font-semibold" onClick={() => void send("", "")}>🔗 สร้าง QR & ลิงก์กรอกประวัติโดยตรง (สแกนเปิดฟอร์มทันที)</button>
+        {card ? (
+          <div className="space-y-3 rounded-xl border p-3 text-sm">
+            <div className="text-center">
+              <p className="font-semibold">QR สแกนเปิดฟอร์มทันที</p>
+              {card.form_qr_data_url ? <img src={card.form_qr_data_url} alt="QR กรอกประวัติ" className="mx-auto mt-2 h-52 w-52" /> : null}
+              <p className="mt-2 break-all text-xs text-slate-600">{card.form_url}</p>
+              <div className="mt-2 flex flex-wrap justify-center gap-2">
+                <button type="button" className="rounded-lg border px-3 py-2 text-xs" onClick={() => void copyFormLink(card.form_url)}>[ 📋 คัดลอกลิงก์พร้อมข้อความส่งใน LINE ]</button>
+                <a className="rounded-lg border px-3 py-2 text-xs" href={card.form_url} target="_blank" rel="noreferrer">[ ↗ เปิดดูหน้าฟอร์ม ]</a>
+              </div>
+            </div>
+            {card.oa_basic_id ? (
+              <div className="border-t pt-3 text-center">
+                <button type="button" className="rounded-lg border px-3 py-2 text-xs" onClick={() => setShowOaQr((current) => !current)}>{showOaQr ? "ซ่อน QR ทักแชตบอท" : `QR ทักแชตบอท #ลงทะเบียน ${card.claim_code}`}</button>
+                {showOaQr ? (
+                  <div className="mt-2">
+                    {card.qr_data_url ? <img src={card.qr_data_url} alt="QR ทักแชตบอท" className="mx-auto h-52 w-52" /> : <p className="break-all text-xs">{card.deep_link}</p>}
+                    {!card.oa_bot_ready ? <p className="mt-2 text-xs text-amber-800">บอทจะตอบกลับอัตโนมัติได้เมื่อผูก Token ใน /holding/line-access แล้วเท่านั้น</p> : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         ) : null}
         <button type="button" className="text-sm text-slate-500" onClick={onClose}>ปิด</button>

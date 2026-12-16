@@ -2,6 +2,7 @@ import "server-only";
 
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { fetchLineGroupSummary, replyLineMessages } from "@/lib/line/line-oa";
+import { resolveCanonicalProductionBaseUrl } from "@/lib/line/line-target";
 import type { FnbOnboardingMode } from "@/types/fnb-onboarding";
 import { wfmChannelCode } from "@/types/fnb-wfm";
 
@@ -17,23 +18,41 @@ export function fnbChannelBrand(channelCode: string): Brand | null {
   return null;
 }
 
-export async function loadFnbOaChannel(brand: Brand): Promise<{ token: string; basicId: string; secret: string } | null> {
+function envValue(name: string): string {
+  return text(process.env[name]);
+}
+
+export function resolveOnboardingPublicOrigin(rawOrigin?: string | null): string {
+  const raw = text(rawOrigin).replace(/\/$/, "");
+  if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(raw)) return raw;
+  return (resolveCanonicalProductionBaseUrl() || "https://supthavee-erp.vercel.app").replace(/\/$/, "");
+}
+
+export async function loadFnbOaChannelMeta(brand: Brand): Promise<{ channelCode: string; token: string; basicId: string; secret: string; hasToken: boolean }> {
+  const channelCode = wfmChannelCode(brand);
   const listed = await schemaAdmin()
     .schema("holding")
     .from("line_channels")
     .select("channel_code, channel_access_token, channel_secret, oa_basic_id, is_active")
-    .eq("channel_code", wfmChannelCode(brand))
+    .eq("channel_code", channelCode)
     .maybeSingle();
   const row = listed.data && typeof listed.data === "object" ? listed.data as Record<string, unknown> : null;
-  const token = text(row?.channel_access_token);
-  if (!row || row.is_active === false || !token) return null;
-  return { token, basicId: text(row.oa_basic_id), secret: text(row.channel_secret) };
+  const inactive = row?.is_active === false;
+  const token = inactive ? "" : text(row?.channel_access_token) || envValue(`${channelCode}_CHANNEL_ACCESS_TOKEN`) || envValue(`LINE_${channelCode}_ACCESS_TOKEN`);
+  const secret = inactive ? "" : text(row?.channel_secret) || envValue(`${channelCode}_CHANNEL_SECRET`) || envValue(`LINE_${channelCode}_SECRET`);
+  return { channelCode, token, basicId: text(row?.oa_basic_id), secret, hasToken: Boolean(token) };
+}
+
+export async function loadFnbOaChannel(brand: Brand): Promise<{ token: string; basicId: string; secret: string } | null> {
+  const meta = await loadFnbOaChannelMeta(brand);
+  if (!meta.hasToken) return null;
+  return { token: meta.token, basicId: meta.basicId, secret: meta.secret };
 }
 
 export function onboardingDeepLink(basicId: string, claimCode: string): string {
-  const oa = basicId.replace(/^@/, "");
-  const message = encodeURIComponent(`#ลงทะเบียน ${claimCode}`);
-  return `https://line.me/R/oaMessage/${encodeURIComponent(oa)}/?${message}`;
+  if (!basicId || !basicId.trim()) return "";
+  const normalized = `@${basicId.trim().replace(/^@+/, "")}`;
+  return `https://line.me/R/oaMessage/${encodeURIComponent(normalized)}/?${encodeURIComponent(`#ลงทะเบียน ${claimCode}`)}`;
 }
 
 function flexCard(title: string, body: string, uri: string, button: string): Record<string, unknown> {
@@ -163,13 +182,14 @@ export async function captureFnbOaEvent(input: {
     return { replied: true, error: null };
   }
   const mode = text(link.link_mode) as FnbOnboardingMode;
-  const uri = `${input.origin.replace(/\/$/, "")}/onboard/fnb/${text(link.token)}`;
+  const uri = `${resolveOnboardingPublicOrigin(input.origin)}/onboard/fnb/${text(link.token)}`;
   const replied = await replyLineMessages(input.token, input.replyToken, [onboardingFlex(mode === "UPDATE_PROFILE" || mode === "UPLOAD_BANK_LATER" ? mode : "NEW_HIRE", uri, brand)]);
   await schemaAdmin().schema("fnb").from("employee_onboarding_links").update({
     recipient_line_user_id: input.lineUserId,
     recipient_line_display_name: profile.displayName || null,
     line_delivery_mode: "OA_AUTO_REPLY_CLAIMED",
     line_sent_at: new Date().toISOString(),
+    line_send_count: 1,
     line_last_error: replied.ok ? null : replied.error,
   }).eq("id", text(link.id));
   const employeeId = text(link.target_employee_id);

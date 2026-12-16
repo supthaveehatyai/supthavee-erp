@@ -3,14 +3,14 @@
 import { useEffect, useState } from "react";
 import { scanPublicOnboardingImageAction, submitPublicOnboardingAction } from "@/app/actions/fnb/employee-onboarding-actions";
 import { blockWindowFileDrop, fileToWebp } from "@/lib/fnb/client-webp";
-import { thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
+import { staffUsernameBase, thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
 
 function stopDrag(event: React.DragEvent) {
   event.preventDefault();
   event.stopPropagation();
 }
 
-export function PublicOnboardForm({ token, mode, brand }: { token: string; mode: string; brand: string }) {
+export function PublicOnboardForm({ token, mode, brand, branch, branchNameTh, branches, tone }: { token: string; mode: string; brand: string; branch: string; branchNameTh: string; branches: { code: string; name: string }[]; tone: string }) {
   const [done, setDone] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -20,7 +20,9 @@ export function PublicOnboardForm({ token, mode, brand }: { token: string; mode:
   const [idPath, setIdPath] = useState("");
   const [bankPath, setBankPath] = useState("");
   const [pdpa, setPdpa] = useState(false);
+  const [branchCode, setBranchCode] = useState(branch || branches[0]?.code || "");
   const bankOnly = mode === "UPLOAD_BANK_LATER";
+  const hiring = mode === "NEW_HIRE";
   const [form, setForm] = useState({
     full_name_th: "",
     nickname: "",
@@ -105,10 +107,21 @@ export function PublicOnboardForm({ token, mode, brand }: { token: string; mode:
           setError("กรุณายินยอมให้ใช้ข้อมูลตาม PDPA");
           return;
         }
+        if (hiring && (!form.full_name_th.trim() || !form.nickname.trim() || !form.first_name_en.trim() || !form.last_name_en.trim() || !form.phone.trim())) {
+          setError("กรุณากรอกชื่อ-นามสกุล ชื่อเล่น ชื่อ-นามสกุลภาษาอังกฤษ และเบอร์ติดต่อ");
+          return;
+        }
+        if (!branch && !branchCode) {
+          setError("กรุณาเลือกสาขาต้นสังกัด");
+          return;
+        }
         setPending(true);
+        const username = form.username || staffUsernameBase(form.first_name_en, form.last_name_en);
         const payload: Record<string, string | boolean> = {
           link_mode: mode,
           ...form,
+          username,
+          primary_branch_code: branch || branchCode,
           id_card_vault_path: idPath,
           bank_book_vault_path: bankPath,
           is_bank_book_pending: deferBank,
@@ -120,7 +133,14 @@ export function PublicOnboardForm({ token, mode, brand }: { token: string; mode:
         else setDone(true);
       }}
     >
-      <p className="text-sm text-slate-500">{company}</p>
+      <p className="text-sm text-slate-500">{company}{branch ? ` · สาขา ${branchNameTh || branch}` : ""}</p>
+      {!branch && branches.length > 0 ? (
+        <label className="block text-sm">สาขาต้นสังกัด
+          <select className="mt-1 w-full rounded-lg border px-3 py-2" value={branchCode} onChange={(event) => setBranchCode(event.target.value)}>
+            {branches.map((item) => <option key={item.code} value={item.code}>{item.code} {item.name}</option>)}
+          </select>
+        </label>
+      ) : null}
       {bankOnly ? null : (
         <label className="block rounded-xl border border-dashed p-3 text-sm" onDragOver={stopDrag} onDrop={(event) => { stopDrag(event); const file = event.dataTransfer.files[0]; if (file) void upload("idcard", file).catch((reason) => setError(reason instanceof Error ? reason.message : "สแกนไม่สำเร็จ")); }}>
           🪪 ถ่ายบัตรประชาชน
@@ -136,11 +156,18 @@ export function PublicOnboardForm({ token, mode, brand }: { token: string; mode:
       {bankWarn ? <p className="text-sm text-amber-700">{bankWarn}</p> : null}
       {bankOnly ? null : (
         <>
-          <input className="w-full rounded-lg border px-3 py-2" placeholder="ชื่อ-นามสกุล" value={form.full_name_th} onChange={(event) => setForm({ ...form, full_name_th: event.target.value })} onBlur={() => setChecksum(form.national_id ? thaiNationalIdChecksumOk(form.national_id) : true)} />
-          <input className="w-full rounded-lg border px-3 py-2" placeholder="ชื่อเล่น" value={form.nickname} onChange={(event) => setForm({ ...form, nickname: event.target.value })} />
+          <input className="w-full rounded-lg border px-3 py-2" placeholder="ชื่อ-นามสกุล" required={hiring} value={form.full_name_th} onChange={(event) => setForm({ ...form, full_name_th: event.target.value })} onBlur={() => setChecksum(form.national_id ? thaiNationalIdChecksumOk(form.national_id) : true)} />
+          <input className="w-full rounded-lg border px-3 py-2" placeholder="ชื่อเล่น" required={hiring} value={form.nickname} onChange={(event) => setForm({ ...form, nickname: event.target.value })} />
+          {hiring ? (
+            <>
+              <input className="w-full rounded-lg border px-3 py-2" placeholder="ชื่อจริงภาษาอังกฤษ (First Name EN)" required value={form.first_name_en} onChange={(event) => setForm({ ...form, first_name_en: event.target.value })} />
+              <input className="w-full rounded-lg border px-3 py-2" placeholder="นามสกุลภาษาอังกฤษ (Last Name EN)" required value={form.last_name_en} onChange={(event) => setForm({ ...form, last_name_en: event.target.value })} />
+              <p className="text-sm text-slate-600">ตัวอย่าง Username <strong>{staffUsernameBase(form.first_name_en, form.last_name_en) || "firstname.las"}</strong></p>
+            </>
+          ) : null}
           <input className="w-full rounded-lg border px-3 py-2" placeholder="เลขบัตร 13 หลัก" value={form.national_id} onChange={(event) => setForm({ ...form, national_id: event.target.value })} onBlur={() => setChecksum(thaiNationalIdChecksumOk(form.national_id) || form.national_id.replace(/\D/g, "").length < 13)} />
           <textarea className="w-full rounded-lg border px-3 py-2" placeholder="ที่อยู่ตามบัตร" value={form.registered_address} onChange={(event) => setForm({ ...form, registered_address: event.target.value })} />
-          <input className="w-full rounded-lg border px-3 py-2" placeholder="เบอร์ติดต่อ" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
+          <input className="w-full rounded-lg border px-3 py-2" placeholder="เบอร์ติดต่อ" required={hiring} value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} />
           <input className="w-full rounded-lg border px-3 py-2" placeholder="อีเมล" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} />
           <input className="w-full rounded-lg border px-3 py-2" placeholder="ชื่อผู้ติดต่อฉุกเฉิน" value={form.emergency_contact_name} onChange={(event) => setForm({ ...form, emergency_contact_name: event.target.value })} />
           <input className="w-full rounded-lg border px-3 py-2" placeholder="เบอร์ฉุกเฉิน" value={form.emergency_contact_phone} onChange={(event) => setForm({ ...form, emergency_contact_phone: event.target.value })} />
@@ -152,7 +179,7 @@ export function PublicOnboardForm({ token, mode, brand }: { token: string; mode:
       <input className="w-full rounded-lg border px-3 py-2" placeholder="ชื่อบัญชี" value={form.bank_account_name} onChange={(event) => setForm({ ...form, bank_account_name: event.target.value })} />
       <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={pdpa} onChange={(event) => setPdpa(event.target.checked)} />ยินยอมให้{company}ใช้สำเนาบัตรและข้อมูลติดต่อเพื่องานบุคคลเท่านั้น</label>
       {error ? <p className="text-sm text-red-700">{error}</p> : null}
-      <button type="submit" disabled={pending} className="w-full rounded-xl bg-red-700 py-3 font-semibold text-white disabled:opacity-60">{pending ? "กำลังส่ง..." : "ส่งข้อมูล"}</button>
+      <button type="submit" disabled={pending} className="w-full rounded-xl py-3 font-semibold text-white disabled:opacity-60" style={{ backgroundColor: tone }}>{pending ? "กำลังส่ง..." : "ส่งข้อมูล"}</button>
     </form>
   );
 }

@@ -9,12 +9,13 @@ import { requireFnbPeopleAccess } from "@/lib/holding/workspace-access";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { pushFnbWfmText } from "@/lib/line/fnb-wfm-line";
 import { toDataURL } from "qrcode";
-import { loadFnbOaChannel, onboardingDeepLink, pushOnboardingFlex } from "@/lib/line/fnb-onboarding-oa";
+import { loadFnbOaChannelMeta, onboardingDeepLink, pushOnboardingFlex, resolveOnboardingPublicOrigin } from "@/lib/line/fnb-onboarding-oa";
 import { wfmChannelCode } from "@/types/fnb-wfm";
 import type {
   FnbBankBookOcr,
   FnbIdCardOcr,
   FnbIdentityCheck,
+  FnbOaChannelStatus,
   FnbOaKnownUser,
   FnbOnboardingLinkCard,
   FnbOnboardingMode,
@@ -141,9 +142,11 @@ async function issueLink(input: {
   branchCode: string;
   origin: string;
 }): Promise<FnbOnboardingLinkCard | Err> {
-  const channel = await loadFnbOaChannel(input.brand);
+  const meta = await loadFnbOaChannelMeta(input.brand);
+  const baseOrigin = resolveOnboardingPublicOrigin(input.origin);
   const token = crypto.randomUUID();
   const claim = String(Math.floor(100000 + Math.random() * 900000));
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
   const inserted = await schemaAdmin().schema("fnb").from("employee_onboarding_links").insert({
     token,
     claim_code: claim,
@@ -156,11 +159,12 @@ async function issueLink(input: {
     ocr_scan_count: 0,
     max_ocr_scans: 6,
     line_send_count: 0,
-    expires_at: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+    expires_at: expiresAt,
     created_by: input.userId,
   });
   if (inserted.error) return { ok: false, error: inserted.error.message || "สร้างลิงก์ไม่สำเร็จ" };
-  const deepLink = onboardingDeepLink(channel?.basicId || "", claim);
+  const formUrl = `${baseOrigin}/onboard/fnb/${token}`;
+  const deepLink = meta.basicId ? onboardingDeepLink(meta.basicId, claim) : "";
   return {
     id: token,
     token,
@@ -168,12 +172,16 @@ async function issueLink(input: {
     link_mode: input.mode,
     brand_code: input.brand,
     status: "ACTIVE",
-    expires_at: "",
+    expires_at: expiresAt,
     line_user_id: null,
     line_display_name: null,
-    oa_basic_id: channel?.basicId || null,
+    oa_basic_id: meta.basicId || null,
     deep_link: deepLink,
-    qr_data_url: await qrDataUrl(deepLink),
+    qr_data_url: deepLink ? await qrDataUrl(deepLink) : null,
+    form_url: formUrl,
+    form_qr_data_url: await qrDataUrl(formUrl),
+    oa_bot_ready: meta.hasToken && Boolean(meta.basicId),
+    default_branch_code: input.branchCode || null,
   };
 }
 
@@ -188,7 +196,8 @@ export async function sendOnboardingLinkViaLineOaAction(input: {
 }): Promise<{ ok: true; link: FnbOnboardingLinkCard; warning?: string } | Err> {
   try {
     const access = await lockedBrand(input.brand);
-    if (!input.origin.startsWith("http")) return { ok: false, error: "ไม่พบที่อยู่เว็บสำหรับใส่ในลิงก์" };
+    const baseOrigin = resolveOnboardingPublicOrigin(input.origin);
+    if (!baseOrigin.startsWith("http")) return { ok: false, error: "ไม่พบที่อยู่เว็บสำหรับใส่ในลิงก์" };
     const issued = await issueLink({
       brand: access.brand,
       mode: input.mode,
@@ -199,7 +208,7 @@ export async function sendOnboardingLinkViaLineOaAction(input: {
     });
     if (!("token" in issued)) return issued;
     const link = issued;
-    const formUrl = `${input.origin.replace(/\/$/, "")}/onboard/fnb/${link.token}`;
+    const formUrl = link.form_url || `${baseOrigin}/onboard/fnb/${link.token}`;
     let warning: string | undefined;
     const lineUserId = text(input.lineUserId);
     if (lineUserId) {
@@ -207,7 +216,7 @@ export async function sendOnboardingLinkViaLineOaAction(input: {
       await schemaAdmin().schema("fnb").from("employee_onboarding_links").update({
         recipient_line_user_id: lineUserId,
         recipient_line_display_name: text(input.lineDisplayName) || null,
-        line_delivery_mode: sent.ok ? "DIRECT_OA_PUSH" : null,
+        line_delivery_mode: sent.ok ? "DIRECT_OA_PUSH" : "NOT_SENT",
         line_sent_at: sent.ok ? new Date().toISOString() : null,
         line_send_count: sent.ok ? 1 : 0,
         line_last_error: sent.ok ? null : sent.error,
@@ -228,16 +237,56 @@ export async function sendOnboardingLinkViaLineOaAction(input: {
   }
 }
 
+export async function getFnbOaOnboardingStatusAction(brand: string): Promise<{ data: FnbOaChannelStatus | null; error: string | null }> {
+  try {
+    const access = await lockedBrand(brand);
+    const meta = await loadFnbOaChannelMeta(access.brand);
+    const origin = resolveOnboardingPublicOrigin();
+    return {
+      data: {
+        channel_code: meta.channelCode,
+        oa_basic_id: meta.basicId || null,
+        has_access_token: meta.hasToken,
+        has_secret: Boolean(meta.secret),
+        webhook_url: `${origin}/api/line/holding/${meta.channelCode}/webhook`,
+      },
+      error: null,
+    };
+  } catch (error) {
+    if (isRedirectError(error)) throw error;
+    return { data: null, error: error instanceof Error ? error.message : "อ่านสถานะ LINE OA ไม่สำเร็จ" };
+  }
+}
+
 export async function listFnbOaKnownUsersAction(brand: string): Promise<{ data: FnbOaKnownUser[]; error: string | null }> {
   try {
     const access = await lockedBrand(brand);
-    const listed = await schemaAdmin().schema("fnb").from("oa_known_users").select("line_user_id, display_name, last_message_preview").eq("brand_code", access.brand).order("last_interacted_at", { ascending: false }).limit(40);
-    const data = (Array.isArray(listed.data) ? listed.data as Record<string, unknown>[] : []).map((row) => ({
-      line_user_id: text(row.line_user_id),
-      display_name: text(row.display_name) || text(row.line_user_id),
-      last_message_preview: text(row.last_message_preview),
-    }));
-    return { data, error: listed.error?.message ?? null };
+    const channelCode = wfmChannelCode(access.brand);
+    const [listed, liffBrand, liffChannel, staff] = await Promise.all([
+      schemaAdmin().schema("fnb").from("oa_known_users").select("line_user_id, display_name, last_message_preview").eq("brand_code", access.brand).order("last_interacted_at", { ascending: false }).limit(40),
+      schemaAdmin().schema("holding").from("liff_user_registrations").select("line_user_id, display_name, staff_nickname").eq("assigned_brand_code", access.brand).limit(80),
+      schemaAdmin().schema("holding").from("liff_user_registrations").select("line_user_id, display_name, staff_nickname").eq("channel_code", channelCode).limit(80),
+      schemaAdmin().schema("fnb").from("employees").select("line_user_id, full_name_th, nickname, line_display_name").eq("brand_code", access.brand).limit(200),
+    ]);
+    const merged = new Map<string, FnbOaKnownUser>();
+    function put(id: string, name: string, preview: string, source: string) {
+      if (!id || merged.has(id)) return;
+      merged.set(id, { line_user_id: id, display_name: name || id, last_message_preview: preview, source_label: source });
+    }
+    for (const row of Array.isArray(listed.data) ? listed.data as Record<string, unknown>[] : []) {
+      put(text(row.line_user_id), text(row.display_name), text(row.last_message_preview), "ทัก LINE OA");
+    }
+    const liffRows = [
+      ...(Array.isArray(liffBrand.data) ? liffBrand.data as Record<string, unknown>[] : []),
+      ...(Array.isArray(liffChannel.data) ? liffChannel.data as Record<string, unknown>[] : []),
+    ];
+    for (const row of liffRows) {
+      put(text(row.line_user_id), text(row.staff_nickname) || text(row.display_name), "", "ลงทะเบียน LIFF");
+    }
+    for (const row of Array.isArray(staff.data) ? staff.data as Record<string, unknown>[] : []) {
+      put(text(row.line_user_id), text(row.nickname) || text(row.line_display_name) || text(row.full_name_th), "", "พนักงานในระบบ");
+    }
+    return { data: [...merged.values()], error: listed.error?.message ?? null };
   } catch (error) {
     if (isRedirectError(error)) throw error;
     return { data: [], error: error instanceof Error ? error.message : "อ่านรายชื่อ LINE ไม่สำเร็จ" };
@@ -247,7 +296,7 @@ export async function listFnbOaKnownUsersAction(brand: string): Promise<{ data: 
 export async function listFnbOnboardingQueueAction(brand: string): Promise<{ data: FnbOnboardingQueueItem[]; error: string | null }> {
   try {
     const access = await lockedBrand(brand);
-    const listed = await schemaAdmin().schema("fnb").from("employee_onboarding_links").select("id, token, link_mode, brand_code, claim_code, target_employee_id, submitted_at, submitted_payload_json, status").eq("brand_code", access.brand).eq("status", "SUBMITTED").order("submitted_at", { ascending: false }).limit(30);
+    const listed = await schemaAdmin().schema("fnb").from("employee_onboarding_links").select("id, token, link_mode, brand_code, claim_code, target_employee_id, default_branch_code, submitted_at, submitted_payload_json, status").eq("brand_code", access.brand).eq("status", "SUBMITTED").order("submitted_at", { ascending: false }).limit(30);
     const data = (Array.isArray(listed.data) ? listed.data as Record<string, unknown>[] : []).map((row) => ({
       id: text(row.id),
       token: text(row.token),
@@ -255,6 +304,7 @@ export async function listFnbOnboardingQueueAction(brand: string): Promise<{ dat
       brand_code: text(row.brand_code),
       claim_code: text(row.claim_code),
       target_employee_id: text(row.target_employee_id) || null,
+      default_branch_code: text(row.default_branch_code) || null,
       submitted_at: text(row.submitted_at),
       payload: payloadOf(row.submitted_payload_json),
     }));
@@ -266,18 +316,27 @@ export async function listFnbOnboardingQueueAction(brand: string): Promise<{ dat
 }
 
 export async function getPublicOnboardingLinkAction(token: string): Promise<{
-  data: { mode: string; brand: Brand; branch: string; expired: boolean; status: string } | null;
+  data: { mode: string; brand: Brand; branch: string; branchNameTh: string; branches: { code: string; name: string }[]; expired: boolean; status: string } | null;
   error: string | null;
 }> {
   const listed = await schemaAdmin().schema("fnb").from("employee_onboarding_links").select("link_mode, brand_code, default_branch_code, status, expires_at").eq("token", token).maybeSingle();
   const row = listed.data as { link_mode?: string; brand_code?: string; default_branch_code?: string; status?: string; expires_at?: string } | null;
   if (!row) return { data: null, error: "ไม่พบลิงก์" };
+  const brand = brandOf(text(row.brand_code));
+  const branch = text(row.default_branch_code);
+  const listedBranches = await schemaAdmin().schema("fnb").from("branches").select("branch_code, branch_name_th").eq("brand_code", brand).eq("is_active", true).order("branch_code").limit(40);
+  const branches = (Array.isArray(listedBranches.data) ? listedBranches.data as Record<string, unknown>[] : []).map((item) => ({
+    code: text(item.branch_code),
+    name: text(item.branch_name_th),
+  })).filter((item) => item.code);
   const expired = Boolean(row.expires_at && row.expires_at < new Date().toISOString());
   return {
     data: {
       mode: text(row.link_mode) || "NEW_HIRE",
-      brand: brandOf(text(row.brand_code)),
-      branch: text(row.default_branch_code),
+      brand,
+      branch,
+      branchNameTh: branches.find((item) => item.code === branch)?.name || "",
+      branches,
       expired: expired || text(row.status) !== "ACTIVE",
       status: text(row.status),
     },
@@ -383,17 +442,37 @@ export async function approveFnbOnboardingAction(input: {
       const saved = await schemaAdmin().schema("fnb").from("employees").update(patch).eq("id", targetId);
       if (saved.error) return { ok: false, error: saved.error.message || "บันทึกพนักงานไม่สำเร็จ" };
     } else {
-      const entity = await schemaAdmin().schema("holding").from("legal_entities").select("id").eq("entity_code", "JASMINE_PLUS").maybeSingle();
+      const nickname = text(payload.nickname) || fullName.split(/\s+/)[0] || "";
+      if (!fullName) return { ok: false, error: "ยังไม่มีชื่อ-นามสกุลภาษาไทย กรุณาให้พนักงานกรอกในแบบฟอร์มก่อนอนุมัติ" };
+      if (!nickname) return { ok: false, error: "ยังไม่มีชื่อเล่น กรุณาให้พนักงานกรอกในแบบฟอร์มก่อนอนุมัติ" };
+      if (!first || !last) return { ok: false, error: "ยังไม่มีชื่อจริงและนามสกุลภาษาอังกฤษ กรุณาให้พนักงานกรอกในแบบฟอร์มก่อนอนุมัติ" };
+      const branchRows = await schemaAdmin().schema("fnb").from("branches").select("branch_code, legal_entity_id").eq("brand_code", access.brand).eq("is_active", true).order("branch_code").limit(40);
+      const activeBranches = (Array.isArray(branchRows.data) ? branchRows.data as Record<string, unknown>[] : []).filter((row) => text(row.branch_code));
+      let resolvedBranch = text(link.default_branch_code) || text(payload.primary_branch_code);
+      if (!activeBranches.some((row) => text(row.branch_code) === resolvedBranch)) resolvedBranch = text(activeBranches[0]?.branch_code);
+      if (!resolvedBranch) return { ok: false, error: "ยังไม่มีสาขาที่เปิดใช้งานของแบรนด์นี้" };
+      const matched = activeBranches.find((row) => text(row.branch_code) === resolvedBranch) ?? activeBranches[0];
+      let legalEntityId = text(matched?.legal_entity_id);
+      if (!legalEntityId) {
+        const entityCode = access.brand === "CHATORN" ? "LIMWONWIWAT" : "JASMINE_PLUS";
+        const entity = await schemaAdmin().schema("holding").from("legal_entities").select("id").eq("entity_code", entityCode).maybeSingle();
+        legalEntityId = text((entity.data as { id?: string } | null)?.id);
+      }
+      if (!legalEntityId) return { ok: false, error: "ยังไม่พบนิติบุคคลของสาขา กำหนดสาขาต้นสังกัดก่อนอนุมัติ" };
+      patch.full_name_th = fullName;
+      patch.nickname = nickname;
+      patch.first_name_en = first;
+      patch.last_name_en = last;
       const employeeId = crypto.randomUUID();
       const saved = await schemaAdmin().schema("fnb").from("employees").insert({
-        legal_entity_id: text((entity.data as { id?: string } | null)?.id) || null,
+        legal_entity_id: legalEntityId,
         ...patch,
         id: employeeId,
-        username,
+        username: username || staffUsernameBase(first, last),
         brand_code: access.brand,
-        primary_branch_code: text(link.default_branch_code) || text(payload.primary_branch_code),
-        allowed_branch_codes: [text(link.default_branch_code) || text(payload.primary_branch_code)].filter(Boolean),
-        emp_code: `LC-STF-${Date.now().toString().slice(-6)}`,
+        primary_branch_code: resolvedBranch,
+        allowed_branch_codes: [resolvedBranch],
+        emp_code: `${access.brand === "CHATORN" ? "CT" : "LC"}-STF-${Date.now().toString().slice(-6)}`,
         employment_type: text(payload.employment_type) || "FULL_TIME_MONTHLY",
         compensation_tier: "GENERAL_STAFF",
         hire_date: new Date().toISOString().slice(0, 10),

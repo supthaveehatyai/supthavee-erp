@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { lineSignatureValid } from "@/lib/line/line-oa";
 import { replyHoldingBankQr } from "@/lib/line/bank-qr-reply";
-import { captureFnbOaEvent, captureFnbOaGroup, fnbChannelBrand } from "@/lib/line/fnb-onboarding-oa";
+import { captureFnbOaEvent, captureFnbOaGroup, fnbChannelBrand, loadFnbOaChannelMeta } from "@/lib/line/fnb-onboarding-oa";
 import { isSchemaUnavailable, schemaAdmin } from "@/lib/holding/schema-db";
 import type { WorkspaceKey } from "@/types/holding";
 
@@ -51,9 +51,19 @@ export async function POST(
   const row = (channel.data ?? null) as ChannelRow | null;
   if (!row || row.is_active === false) return ok();
 
-  if (row.channel_secret) {
-    const valid = lineSignatureValid(rawBody, request.headers.get("x-line-signature"), row.channel_secret);
+  const brand = fnbChannelBrand(channel_code);
+  let accessToken = String(row.channel_access_token ?? "").trim();
+  let channelSecret = String(row.channel_secret ?? "").trim();
+  if (brand && (!accessToken || !channelSecret)) {
+    const meta = await loadFnbOaChannelMeta(brand);
+    if (!accessToken) accessToken = meta.token;
+    if (!channelSecret) channelSecret = meta.secret;
+  }
+
+  if (channelSecret) {
+    const valid = lineSignatureValid(rawBody, request.headers.get("x-line-signature"), channelSecret);
     if (!valid) return NextResponse.json({ status: "invalid-signature" }, { status: 401 });
+    await admin.schema("holding").from("line_channels").update({ webhook_last_verified_at: new Date().toISOString() }).eq("channel_code", channel_code);
   }
 
   let events: LineEvent[] = [];
@@ -73,19 +83,19 @@ export async function POST(
     const bankCommand = text.match(BANK_COMMAND);
     let replyStatus = "SKIPPED";
     let replyError: string | null = null;
-    if (fnbChannelBrand(channel_code) && row.channel_access_token && event.source?.groupId && (event.type === "join" || event.source.type === "group" || event.type === "message")) {
+    if (fnbChannelBrand(channel_code) && accessToken && event.source?.groupId && (event.type === "join" || event.source.type === "group" || event.type === "message")) {
       await captureFnbOaGroup({
         channelCode: channel_code,
-        token: row.channel_access_token,
+        token: accessToken,
         groupId: event.source.groupId,
         eventType: event.type || "message",
         messageText: text,
       });
     }
-    if (fnbChannelBrand(channel_code) && row.channel_access_token && (event.type === "follow" || event.type === "message")) {
+    if (fnbChannelBrand(channel_code) && accessToken && (event.type === "follow" || event.type === "message")) {
       const captured = await captureFnbOaEvent({
         channelCode: channel_code,
-        token: row.channel_access_token,
+        token: accessToken,
         eventType: event.type,
         lineUserId: event.source?.userId ?? "",
         messageText: text,
@@ -95,9 +105,9 @@ export async function POST(
       if (captured.replied) replyStatus = "REPLIED_ONBOARD";
       replyError = captured.error;
     }
-    if (replyStatus === "SKIPPED" && event.type === "message" && event.replyToken && row.channel_access_token && bankCommand) {
+    if (replyStatus === "SKIPPED" && event.type === "message" && event.replyToken && accessToken && bankCommand) {
       const reply = await replyHoldingBankQr({
-        token: row.channel_access_token,
+        token: accessToken,
         replyToken: event.replyToken,
         workspaceKey: workspace,
         query: (bankCommand[2] ?? "").trim(),
@@ -109,9 +119,13 @@ export async function POST(
     await admin.schema("holding").from("line_webhook_logs").insert({
       channel_code,
       event_type: event.type ?? "unknown",
+      source_type: event.source?.type ?? null,
+      source_group_id: event.source?.groupId ?? null,
+      source_user_id: event.source?.userId ?? null,
+      message_text: text || null,
+      raw_payload: event,
       reply_status: replyStatus,
-      error_message: replyError,
-      payload: event,
+      reply_error: replyError,
     });
   }
 
