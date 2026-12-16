@@ -202,6 +202,12 @@ function BrewForm(props: {
   );
 }
 
+function subStockButtonLabel(row: { locationNameTh: string; shortLabel?: string }): string {
+  const name = row.locationNameTh || "";
+  if (name.includes("ใต้เคาน์เตอร์")) return name.replace(/\s*\([^)]*\)\s*$/, "").trim() || "ใต้เคาน์เตอร์";
+  return (row.shortLabel || "").trim() || "ใต้เคาน์เตอร์";
+}
+
 function OpenItemForm(props: {
   brand: FnbBrandCode;
   actorSource: "desktop" | "liff";
@@ -222,18 +228,26 @@ function OpenItemForm(props: {
   const [pieces, setPieces] = useState("1");
   const [grams, setGrams] = useState("");
   const [itemId, setItemId] = useState("");
-  const [zones, setZones] = useState<{ back: string; warehouse: string }>({ back: "", warehouse: "" });
+  const [zones, setZones] = useState<{ back: string; subStock: string; subLabel: string; warehouse: string; fullNames: Record<string, string> }>({ back: "", subStock: "", subLabel: "ใต้เคาน์เตอร์", warehouse: "", fullNames: {} });
   const [sourceCode, setSourceCode] = useState("");
   useEffect(() => {
+    setSourceCode("");
     void listBranchZonesAction(props.branch).then((loaded) => {
       const rows = loaded.data ?? [];
+      const sub = rows.find((row) => row.zoneType === "SUB_STOCK");
+      const fullNames: Record<string, string> = {};
+      for (const row of rows) if (row.locationCode) fullNames[row.locationCode] = row.locationNameTh;
       setZones({
         back: rows.find((row) => row.zoneType === "BACKROOM")?.locationCode || "",
+        subStock: sub?.locationCode || "",
+        subLabel: sub ? subStockButtonLabel(sub) : "ใต้เคาน์เตอร์",
         warehouse: rows.find((row) => row.zoneType === "WAREHOUSE")?.locationCode || "",
+        fullNames,
       });
     });
   }, [props.branch]);
-  const fromCode = sourceCode || zones.back;
+  const validSource = sourceCode && [zones.back, zones.subStock, zones.warehouse].includes(sourceCode) ? sourceCode : "";
+  const fromCode = validSource || zones.back;
   const visible = barOpenItems(props.items).filter((item) => itemMatches(query, item)).slice(0, 80);
   const selected = visible.find((item) => item.id === itemId) ?? visible[0];
   const profile = produceProfile(selected);
@@ -255,6 +269,7 @@ function OpenItemForm(props: {
           notes: `หั่น${selected.name_th}`,
           actor_source: props.actorSource,
           brand_lock: props.brand,
+          from_location_code: fromCode || null,
         }).then((saved) => {
           if (saved.error || !saved.data.ok) props.onError(saved.error || saved.data.message || "บันทึกหั่นผลไม้ไม่สำเร็จ");
           else { setUrls([]); props.onDone(saved.data.sticker || `บันทึกหั่น${selected.name_th}แล้ว`); }
@@ -277,9 +292,11 @@ function OpenItemForm(props: {
       }).finally(() => setSubmitting(false));
     }}>
       <div className="flex flex-wrap gap-1">
-        <button type="button" className={`rounded-full border px-2 py-1 text-xs ${fromCode === zones.back ? "bg-slate-900 text-white" : ""}`} onClick={() => setSourceCode(zones.back)}>📦 คลังหลังร้าน</button>
-        <button type="button" className={`rounded-full border px-2 py-1 text-xs ${fromCode === zones.warehouse ? "bg-slate-900 text-white" : ""}`} disabled={!zones.warehouse} onClick={() => setSourceCode(zones.warehouse)}>🏢 ชั้น 2 / โกดัง</button>
+        <button type="button" className={`rounded-full border px-2.5 py-1 text-xs ${fromCode === zones.back ? "bg-slate-900 text-white" : ""}`} onClick={() => setSourceCode(zones.back)}>📦 คลังหลังร้าน</button>
+        {zones.subStock ? <button type="button" className={`rounded-full border px-2.5 py-1 text-xs ${fromCode === zones.subStock ? "bg-slate-900 text-white" : ""}`} onClick={() => setSourceCode(zones.subStock)}>🧊 {zones.subLabel}</button> : null}
+        <button type="button" className={`rounded-full border px-2.5 py-1 text-xs ${fromCode === zones.warehouse ? "bg-slate-900 text-white" : ""}`} disabled={!zones.warehouse} onClick={() => setSourceCode(zones.warehouse)}>🏢 ชั้น 2 / โกดัง</button>
       </div>
+      {zones.subStock ? <p className="text-[11px] text-slate-500">ตัดสต็อกจาก: {zones.fullNames[fromCode] || fromCode}</p> : null}
       <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-12">
         <label className="text-sm md:col-span-5">วัตถุดิบที่เบิกเปิดขึ้นบาร์
           <input className="mt-1 h-10 w-full rounded-md border px-3 text-sm" value={query} placeholder="ค้นหา LEM MK CMK" onChange={(event) => setQuery(event.target.value)} />

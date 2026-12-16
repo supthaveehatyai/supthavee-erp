@@ -28,6 +28,11 @@ const TABS = [
   { id: "MERCH", title: "🎁 ชั้นโชว์ของพรีเมียม" },
 ] as const;
 
+function subStockButtonLabel(name: string, shortLabel: string): string {
+  if (name.includes("ใต้เคาน์เตอร์")) return name.replace(/\s*\([^)]*\)\s*$/, "").trim() || "ใต้เคาน์เตอร์ & ตู้แช่เย็น";
+  return shortLabel.trim() || "ใต้เคาน์เตอร์ & ตู้แช่เย็น";
+}
+
 function familyOf(item: RestockItem): string {
   const known = item.display_sub_group || "";
   if (["CROISSANT", "PUFF_PIE", "CAKE_MOUSSE", "HANJUKU"].includes(known)) return known;
@@ -47,8 +52,8 @@ export function ShowcaseRestockPanel(props: {
   onDone?: () => void;
 }) {
   const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("ICE");
-  const [places, setPlaces] = useState({ back: "BACKROOM", warehouse: "WAREHOUSE", front: "FRONT_DISPLAY" });
-  const [fromKind, setFromKind] = useState<"BACK" | "WAREHOUSE">("BACK");
+  const [places, setPlaces] = useState({ back: "BACKROOM", subStock: "", subLabel: "ใต้เคาน์เตอร์ & ตู้แช่เย็น", warehouse: "WAREHOUSE", front: "FRONT_DISPLAY" });
+  const [fromKind, setFromKind] = useState<"BACK" | "SUB_STOCK" | "WAREHOUSE">("BACK");
   const [zonesReady, setZonesReady] = useState(false);
   const [qty, setQty] = useState<Record<string, number>>({});
   const [coneUnit, setConeUnit] = useState<"ROW" | "PIECE">("ROW");
@@ -64,10 +69,13 @@ export function ShowcaseRestockPanel(props: {
   useEffect(() => {
     void listBranchZonesAction(props.branch).then((loaded) => {
       const back = loaded.data.find((row) => row.zoneType === "BACKROOM" || row.locationCode === "BACKROOM") || loaded.data.find((row) => /หลังร้าน/.test(row.locationNameTh));
+      const sub = loaded.data.find((row) => row.zoneType === "SUB_STOCK");
       const warehouse = loaded.data.find((row) => row.zoneType === "WAREHOUSE" || row.locationCode === "WAREHOUSE") || loaded.data.find((row) => /โกดัง|ชั้น 2|ชั้น2/.test(row.locationNameTh));
       const front = loaded.data.find((row) => row.zoneType === "FRONT_DISPLAY" || row.locationCode === "FRONT_DISPLAY") || loaded.data.find((row) => /ตู้โชว์|หน้าร้าน/.test(row.locationNameTh));
       setPlaces({
         back: back?.locationCode || "BACKROOM",
+        subStock: sub?.locationCode || "",
+        subLabel: sub ? subStockButtonLabel(sub.locationNameTh, sub.shortLabel) : "ใต้เคาน์เตอร์ & ตู้แช่เย็น",
         warehouse: warehouse?.locationCode || "WAREHOUSE",
         front: front?.locationCode || "FRONT_DISPLAY",
       });
@@ -116,6 +124,7 @@ export function ShowcaseRestockPanel(props: {
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
         <button type="button" className={`rounded-full px-3 py-1 text-sm ${fromKind === "BACK" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setFromKind("BACK")}>📦 คลังสต็อกหลังร้าน</button>
+        {places.subStock ? <button type="button" className={`rounded-full px-3 py-1 text-sm ${fromKind === "SUB_STOCK" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setFromKind("SUB_STOCK")}>🧊 {places.subLabel}</button> : null}
         <button type="button" className={`rounded-full px-3 py-1 text-sm ${fromKind === "WAREHOUSE" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setFromKind("WAREHOUSE")}>🏢 ชั้น 2 และ โกดัง</button>
         <span className="self-center text-xs text-slate-500">→ 🏪 ตู้แช่ / ชั้นโชว์หน้าร้าน</span>
       </div>
@@ -161,7 +170,7 @@ export function ShowcaseRestockPanel(props: {
         void saveShowcaseRestockBatchAction({
           branchCode: props.branch,
           workDate: props.workDate,
-          fromLocationCode: fromKind === "WAREHOUSE" ? places.warehouse : places.back,
+          fromLocationCode: fromKind === "WAREHOUSE" ? places.warehouse : fromKind === "SUB_STOCK" && places.subStock ? places.subStock : places.back,
           toLocationCode: places.front,
           actorSource: props.actorSource,
           brandLock: props.brandLock,

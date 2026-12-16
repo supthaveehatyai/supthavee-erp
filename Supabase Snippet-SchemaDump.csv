@@ -64,6 +64,18 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,backup_abb_before_reseq_20261115,reference_no,text,YES,,ordinal=8
 1_TABLE_COLUMN,backup_abb_before_reseq_20261115,status,document_status,YES,,ordinal=4
 1_TABLE_COLUMN,backup_abb_before_reseq_20261115,updated_at,timestamp with time zone,YES,,ordinal=11
+1_TABLE_COLUMN,backup_doc_resequence_2611,backed_up_at,timestamp with time zone,NO,now(),ordinal=12
+1_TABLE_COLUMN,backup_doc_resequence_2611,changed,boolean,NO,,ordinal=7
+1_TABLE_COLUMN,backup_doc_resequence_2611,doc_date,date,NO,,ordinal=4
+1_TABLE_COLUMN,backup_doc_resequence_2611,doc_id,uuid,NO,,ordinal=1
+1_TABLE_COLUMN,backup_doc_resequence_2611,doc_type,text,NO,,ordinal=3
+1_TABLE_COLUMN,backup_doc_resequence_2611,grand_total,numeric,YES,,ordinal=8
+1_TABLE_COLUMN,backup_doc_resequence_2611,new_doc_no,text,NO,,ordinal=6
+1_TABLE_COLUMN,backup_doc_resequence_2611,old_doc_no,text,NO,,ordinal=5
+1_TABLE_COLUMN,backup_doc_resequence_2611,original_dh_json,jsonb,YES,,ordinal=11
+1_TABLE_COLUMN,backup_doc_resequence_2611,original_doc_json,jsonb,NO,,ordinal=10
+1_TABLE_COLUMN,backup_doc_resequence_2611,series_prefix,text,NO,,ordinal=2
+1_TABLE_COLUMN,backup_doc_resequence_2611,vat_amount,numeric,YES,,ordinal=9
 1_TABLE_COLUMN,bank_reconciliation_allocations,allocated_amount,numeric,NO,,ordinal=4
 1_TABLE_COLUMN,bank_reconciliation_allocations,created_at,timestamp with time zone,NO,now(),ordinal=8
 1_TABLE_COLUMN,bank_reconciliation_allocations,created_by,uuid,YES,,ordinal=7
@@ -877,6 +889,7 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,fnb.daily_equipment_calibrations,espresso_yield_g,numeric,YES,,ordinal=7
 1_TABLE_COLUMN,fnb.daily_equipment_calibrations,grinder_dose_g,numeric,YES,,ordinal=4
 1_TABLE_COLUMN,fnb.daily_equipment_calibrations,id,uuid,NO,gen_random_uuid(),ordinal=1
+1_TABLE_COLUMN,fnb.daily_equipment_calibrations,last_edit_reason,text,YES,,ordinal=16
 1_TABLE_COLUMN,fnb.daily_equipment_calibrations,notes,text,YES,,ordinal=13
 1_TABLE_COLUMN,fnb.daily_equipment_calibrations,photo_urls,_text,NO,'{}'::text[],ordinal=11
 1_TABLE_COLUMN,fnb.daily_equipment_calibrations,staff_name,text,NO,,ordinal=12
@@ -884,6 +897,7 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,fnb.daily_equipment_calibrations,syrup_measured_actual_g,numeric,YES,,ordinal=9
 1_TABLE_COLUMN,fnb.daily_equipment_calibrations,syrup_random_target_g,numeric,YES,,ordinal=8
 1_TABLE_COLUMN,fnb.daily_equipment_calibrations,updated_at,timestamp with time zone,NO,now(),ordinal=15
+1_TABLE_COLUMN,fnb.daily_equipment_calibrations,updated_by_name,character varying(150),YES,,ordinal=17
 1_TABLE_COLUMN,fnb.daily_equipment_calibrations,work_date,date,NO,,ordinal=3
 1_TABLE_COLUMN,fnb.daily_menu_sales_headers,branch_code,character varying(30),NO,,ordinal=2
 1_TABLE_COLUMN,fnb.daily_menu_sales_headers,brand_code,character varying(20),NO,,ordinal=4
@@ -960,6 +974,7 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,fnb.daily_shelf_checks,id,uuid,NO,gen_random_uuid(),ordinal=1
 1_TABLE_COLUMN,fnb.daily_shelf_checks,is_pos_finalized,boolean,NO,false,ordinal=21
 1_TABLE_COLUMN,fnb.daily_shelf_checks,item_id,uuid,NO,,ordinal=5
+1_TABLE_COLUMN,fnb.daily_shelf_checks,last_edit_reason,text,YES,,ordinal=28
 1_TABLE_COLUMN,fnb.daily_shelf_checks,midday_restock_qty,numeric,NO,0,ordinal=15
 1_TABLE_COLUMN,fnb.daily_shelf_checks,notes,text,YES,,ordinal=10
 1_TABLE_COLUMN,fnb.daily_shelf_checks,opening_front_qty,numeric,NO,0,ordinal=14
@@ -1252,11 +1267,11 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,fnb.internal_zone_transfers,work_date,date,NO,,ordinal=4
 1_TABLE_COLUMN,fnb.inventory_expiry_lots,branch_code,character varying(30),NO,,ordinal=2
 1_TABLE_COLUMN,fnb.inventory_expiry_lots,count_uom,character varying(20),NO,,ordinal=11
-1_TABLE_COLUMN,fnb.inventory_expiry_lots,entry_mode,character varying(10),NO,'MFD'::character varying,ordinal=5
+1_TABLE_COLUMN,fnb.inventory_expiry_lots,entry_mode,character varying(10),NO,'EXP'::character varying,ordinal=5
 1_TABLE_COLUMN,fnb.inventory_expiry_lots,expiry_date,date,NO,,ordinal=9
 1_TABLE_COLUMN,fnb.inventory_expiry_lots,id,uuid,NO,gen_random_uuid(),ordinal=1
 1_TABLE_COLUMN,fnb.inventory_expiry_lots,item_id,uuid,NO,,ordinal=4
-1_TABLE_COLUMN,fnb.inventory_expiry_lots,last_counted_date,date,NO,,ordinal=13
+1_TABLE_COLUMN,fnb.inventory_expiry_lots,last_counted_date,date,NO,((now() AT TIME ZONE 'Asia/Bangkok'::text))::date,ordinal=13
 1_TABLE_COLUMN,fnb.inventory_expiry_lots,location_code,character varying(40),NO,,ordinal=3
 1_TABLE_COLUMN,fnb.inventory_expiry_lots,lot_note,text,YES,,ordinal=12
 1_TABLE_COLUMN,fnb.inventory_expiry_lots,lot_qty_in_count_uom,numeric,NO,,ordinal=10
@@ -1379,6 +1394,8 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,fnb.item_write_offs,count_uom,character varying(20),NO,,ordinal=11
 1_TABLE_COLUMN,fnb.item_write_offs,created_at,timestamp with time zone,NO,now(),ordinal=24
 1_TABLE_COLUMN,fnb.item_write_offs,display_lot_id,uuid,YES,,ordinal=8
+1_TABLE_COLUMN,fnb.item_write_offs,edit_history_json,jsonb,NO,'[]'::jsonb,ordinal=33
+1_TABLE_COLUMN,fnb.item_write_offs,edit_reason,text,YES,,ordinal=28
 1_TABLE_COLUMN,fnb.item_write_offs,id,uuid,NO,gen_random_uuid(),ordinal=1
 1_TABLE_COLUMN,fnb.item_write_offs,is_destroyed_verified,boolean,NO,false,ordinal=16
 1_TABLE_COLUMN,fnb.item_write_offs,is_vendor_claimable,boolean,NO,false,ordinal=17
@@ -1391,12 +1408,17 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,fnb.item_write_offs,reported_by_name,text,NO,,ordinal=21
 1_TABLE_COLUMN,fnb.item_write_offs,reported_by_user_id,uuid,YES,,ordinal=22
 1_TABLE_COLUMN,fnb.item_write_offs,shift_type,character varying(20),NO,'MORNING'::character varying,ordinal=26
+1_TABLE_COLUMN,fnb.item_write_offs,status,character varying(25),NO,'ACTIVE'::character varying,ordinal=27
 1_TABLE_COLUMN,fnb.item_write_offs,total_loss_cost_thb,numeric,NO,0,ordinal=14
 1_TABLE_COLUMN,fnb.item_write_offs,total_recipe_qty,numeric,NO,,ordinal=12
 1_TABLE_COLUMN,fnb.item_write_offs,unit_cost_ex_vat,numeric,NO,0,ordinal=13
 1_TABLE_COLUMN,fnb.item_write_offs,updated_at,timestamp with time zone,NO,now(),ordinal=25
+1_TABLE_COLUMN,fnb.item_write_offs,updated_by_name,character varying(150),YES,,ordinal=29
 1_TABLE_COLUMN,fnb.item_write_offs,vendor_claim_note,text,YES,,ordinal=19
 1_TABLE_COLUMN,fnb.item_write_offs,vendor_claim_status,character varying(25),NO,'NOT_CLAIMABLE'::character varying,ordinal=18
+1_TABLE_COLUMN,fnb.item_write_offs,void_reason,text,YES,,ordinal=32
+1_TABLE_COLUMN,fnb.item_write_offs,voided_at,timestamp with time zone,YES,,ordinal=30
+1_TABLE_COLUMN,fnb.item_write_offs,voided_by_name,character varying(150),YES,,ordinal=31
 1_TABLE_COLUMN,fnb.item_write_offs,work_date,date,NO,,ordinal=6
 1_TABLE_COLUMN,fnb.item_write_offs,write_off_no,character varying(35),NO,,ordinal=2
 1_TABLE_COLUMN,fnb.item_write_offs,write_off_reason,character varying(30),NO,,ordinal=9
@@ -1465,6 +1487,7 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,fnb.items,uom_locked_by,uuid,YES,,ordinal=53
 1_TABLE_COLUMN,fnb.items,uom_locked_by_name,character varying(150),YES,,ordinal=54
 1_TABLE_COLUMN,fnb.items,updated_at,timestamp with time zone,NO,now(),ordinal=26
+1_TABLE_COLUMN,fnb.items,updated_by_name,character varying(150),YES,,ordinal=67
 1_TABLE_COLUMN,fnb.items,usage_tolerance_pct,numeric,NO,5.00,ordinal=46
 1_TABLE_COLUMN,fnb.master_archive_logs,acted_at,timestamp with time zone,NO,now(),ordinal=12
 1_TABLE_COLUMN,fnb.master_archive_logs,acted_by,uuid,YES,,ordinal=10
@@ -1525,6 +1548,7 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,fnb.menus,retail_price,numeric,NO,0,ordinal=10
 1_TABLE_COLUMN,fnb.menus,temperature,character varying(15),NO,'ICE'::character varying,ordinal=9
 1_TABLE_COLUMN,fnb.menus,updated_at,timestamp with time zone,NO,now(),ordinal=19
+1_TABLE_COLUMN,fnb.menus,updated_by_name,character varying(150),YES,,ordinal=33
 1_TABLE_COLUMN,fnb.mst_uoms,allow_as_base_uom,boolean,NO,false,ordinal=15
 1_TABLE_COLUMN,fnb.mst_uoms,allow_as_count_uom,boolean,NO,true,ordinal=5
 1_TABLE_COLUMN,fnb.mst_uoms,allow_as_purchase_uom,boolean,NO,true,ordinal=6
@@ -1893,7 +1917,13 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,fnb.shift_drink_remake_logs,reported_by_name,text,NO,,ordinal=13
 1_TABLE_COLUMN,fnb.shift_drink_remake_logs,reported_by_user_id,uuid,YES,,ordinal=14
 1_TABLE_COLUMN,fnb.shift_drink_remake_logs,shift_type,character varying(20),NO,,ordinal=6
+1_TABLE_COLUMN,fnb.shift_drink_remake_logs,status,character varying(25),NO,'ACTIVE'::character varying,ordinal=20
 1_TABLE_COLUMN,fnb.shift_drink_remake_logs,total_bom_loss_thb,numeric,NO,0,ordinal=16
+1_TABLE_COLUMN,fnb.shift_drink_remake_logs,updated_at,timestamp with time zone,NO,now(),ordinal=21
+1_TABLE_COLUMN,fnb.shift_drink_remake_logs,updated_by_name,character varying(150),YES,,ordinal=22
+1_TABLE_COLUMN,fnb.shift_drink_remake_logs,void_reason,text,YES,,ordinal=25
+1_TABLE_COLUMN,fnb.shift_drink_remake_logs,voided_at,timestamp with time zone,YES,,ordinal=23
+1_TABLE_COLUMN,fnb.shift_drink_remake_logs,voided_by_name,character varying(150),YES,,ordinal=24
 1_TABLE_COLUMN,fnb.shift_drink_remake_logs,work_date,date,NO,,ordinal=5
 1_TABLE_COLUMN,fnb.shift_menu_sales,bom_deducted_at,timestamp with time zone,YES,,ordinal=24
 1_TABLE_COLUMN,fnb.shift_menu_sales,branch_code,character varying(30),YES,,ordinal=9
@@ -2197,10 +2227,16 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,fnb.wfm_brand_policies,default_sso_employer_pct,numeric,NO,5.00,ordinal=13
 1_TABLE_COLUMN,fnb.wfm_brand_policies,default_sso_wage_ceiling,numeric,NO,15000.00,ordinal=14
 1_TABLE_COLUMN,fnb.wfm_brand_policies,employee_master_source,character varying(100),YES,,ordinal=19
+1_TABLE_COLUMN,fnb.wfm_brand_policies,last_daily_digest_date,date,YES,,ordinal=32
 1_TABLE_COLUMN,fnb.wfm_brand_policies,late_deduction_per_min,numeric,NO,0.00,ordinal=7
 1_TABLE_COLUMN,fnb.wfm_brand_policies,late_grace_minutes,integer,NO,0,ordinal=6
+1_TABLE_COLUMN,fnb.wfm_brand_policies,line_notify_channel_mode,character varying(30),NO,'SUPTHAVEE_OA'::character varying,ordinal=27
 1_TABLE_COLUMN,fnb.wfm_brand_policies,line_notify_target_id,character varying(100),YES,,ordinal=17
 1_TABLE_COLUMN,fnb.wfm_brand_policies,line_notify_target_label,character varying(200),YES,,ordinal=18
+1_TABLE_COLUMN,fnb.wfm_brand_policies,manager_alert_channel_mode,character varying(30),NO,'SUPTHAVEE_OA'::character varying,ordinal=29
+1_TABLE_COLUMN,fnb.wfm_brand_policies,manager_alert_enabled,boolean,NO,true,ordinal=28
+1_TABLE_COLUMN,fnb.wfm_brand_policies,manager_alert_target_id,text,YES,,ordinal=30
+1_TABLE_COLUMN,fnb.wfm_brand_policies,manager_alert_target_label,text,YES,,ordinal=31
 1_TABLE_COLUMN,fnb.wfm_brand_policies,max_concurrent_off_per_branch,integer,NO,2,ordinal=24
 1_TABLE_COLUMN,fnb.wfm_brand_policies,min_rest_hours_warning,numeric,NO,9.0,ordinal=5
 1_TABLE_COLUMN,fnb.wfm_brand_policies,payroll_cutoff_day,integer,NO,31,ordinal=3
@@ -2209,11 +2245,13 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,fnb.wfm_brand_policies,updated_at,timestamp with time zone,NO,now(),ordinal=21
 1_TABLE_COLUMN,fnb.wfm_brand_policies,updated_by,uuid,YES,,ordinal=20
 1_TABLE_COLUMN,fnb.wfm_brand_policies,weekly_rest_days,integer,NO,1,ordinal=4
+1_TABLE_COLUMN,fnb.wfm_employee_settings,availability_note,text,YES,,ordinal=21
 1_TABLE_COLUMN,fnb.wfm_employee_settings,badge_color_hex,character varying(10),NO,'#dc2626'::character varying,ordinal=5
 1_TABLE_COLUMN,fnb.wfm_employee_settings,brand_code,character varying(20),YES,,ordinal=13
 1_TABLE_COLUMN,fnb.wfm_employee_settings,can_approve_requests,boolean,NO,false,ordinal=4
 1_TABLE_COLUMN,fnb.wfm_employee_settings,can_manage_schedule,boolean,NO,false,ordinal=3
 1_TABLE_COLUMN,fnb.wfm_employee_settings,comp_off_balance,numeric,NO,0.0,ordinal=6
+1_TABLE_COLUMN,fnb.wfm_employee_settings,double_shift_hourly_rate,numeric,NO,0.00,ordinal=19
 1_TABLE_COLUMN,fnb.wfm_employee_settings,employee_id,uuid,NO,,ordinal=1
 1_TABLE_COLUMN,fnb.wfm_employee_settings,extra_shift_calc_mode,character varying(30),NO,'SALARY_DIV_DAYS'::character varying,ordinal=7
 1_TABLE_COLUMN,fnb.wfm_employee_settings,extra_shift_flat_rate,numeric,NO,0.00,ordinal=9
@@ -2227,6 +2265,19 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,fnb.wfm_employee_settings,pastel_text_hex,character varying(10),NO,'#075985'::character varying,ordinal=16
 1_TABLE_COLUMN,fnb.wfm_employee_settings,sort_order,integer,NO,100,ordinal=10
 1_TABLE_COLUMN,fnb.wfm_employee_settings,updated_at,timestamp with time zone,NO,now(),ordinal=12
+1_TABLE_COLUMN,fnb.wfm_employee_settings,weekly_availability_json,jsonb,NO,"'{""0"": ""ALL"", ""1"": ""ALL"", ""2"": ""ALL"", ""3"": ""ALL"", ""4"": ""ALL"", ""5"": ""ALL"", ""6"": ""ALL""}'::jsonb",ordinal=20
+1_TABLE_COLUMN,fnb.wfm_line_known_targets,brand_code,character varying(20),YES,,ordinal=11
+1_TABLE_COLUMN,fnb.wfm_line_known_targets,channel_mode,character varying(30),NO,,ordinal=1
+1_TABLE_COLUMN,fnb.wfm_line_known_targets,display_name,text,NO,,ordinal=4
+1_TABLE_COLUMN,fnb.wfm_line_known_targets,is_followed,boolean,NO,true,ordinal=8
+1_TABLE_COLUMN,fnb.wfm_line_known_targets,last_active_at,timestamp with time zone,NO,now(),ordinal=9
+1_TABLE_COLUMN,fnb.wfm_line_known_targets,last_event_type,character varying(40),YES,'message'::character varying,ordinal=12
+1_TABLE_COLUMN,fnb.wfm_line_known_targets,last_message_preview,text,YES,,ordinal=7
+1_TABLE_COLUMN,fnb.wfm_line_known_targets,linked_employee_id,uuid,YES,,ordinal=6
+1_TABLE_COLUMN,fnb.wfm_line_known_targets,picture_url,text,YES,,ordinal=5
+1_TABLE_COLUMN,fnb.wfm_line_known_targets,target_id,character varying(100),NO,,ordinal=2
+1_TABLE_COLUMN,fnb.wfm_line_known_targets,target_type,character varying(15),NO,,ordinal=3
+1_TABLE_COLUMN,fnb.wfm_line_known_targets,updated_at,timestamp with time zone,NO,now(),ordinal=10
 1_TABLE_COLUMN,fnb.wfm_marketing_campaigns,alert_days_before,integer,NO,3,ordinal=10
 1_TABLE_COLUMN,fnb.wfm_marketing_campaigns,banner_color,character varying(20),NO,'rose'::character varying,ordinal=8
 1_TABLE_COLUMN,fnb.wfm_marketing_campaigns,branch_codes,_text,NO,'{}'::text[],ordinal=3
@@ -2538,6 +2589,7 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,holding.line_channels,channel_name,text,NO,,ordinal=3
 1_TABLE_COLUMN,holding.line_channels,channel_secret,text,YES,,ordinal=5
 1_TABLE_COLUMN,holding.line_channels,created_at,timestamp with time zone,NO,now(),ordinal=10
+1_TABLE_COLUMN,holding.line_channels,default_bank_account_id,uuid,YES,,ordinal=12
 1_TABLE_COLUMN,holding.line_channels,is_active,boolean,NO,true,ordinal=9
 1_TABLE_COLUMN,holding.line_channels,liff_id,character varying(100),YES,,ordinal=7
 1_TABLE_COLUMN,holding.line_channels,oa_basic_id,character varying(60),YES,,ordinal=4
@@ -2545,9 +2597,11 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,holding.line_channels,webhook_last_verified_at,timestamp with time zone,YES,,ordinal=8
 1_TABLE_COLUMN,holding.line_channels,workspace_key,character varying(20),NO,,ordinal=2
 1_TABLE_COLUMN,holding.line_webhook_logs,channel_code,character varying(40),NO,,ordinal=2
+1_TABLE_COLUMN,holding.line_webhook_logs,error_message,text,YES,,ordinal=12
 1_TABLE_COLUMN,holding.line_webhook_logs,event_type,character varying(50),YES,,ordinal=3
 1_TABLE_COLUMN,holding.line_webhook_logs,id,uuid,NO,gen_random_uuid(),ordinal=1
 1_TABLE_COLUMN,holding.line_webhook_logs,message_text,text,YES,,ordinal=7
+1_TABLE_COLUMN,holding.line_webhook_logs,payload,jsonb,YES,,ordinal=13
 1_TABLE_COLUMN,holding.line_webhook_logs,raw_payload,jsonb,YES,,ordinal=8
 1_TABLE_COLUMN,holding.line_webhook_logs,received_at,timestamp with time zone,NO,now(),ordinal=11
 1_TABLE_COLUMN,holding.line_webhook_logs,reply_error,text,YES,,ordinal=10
@@ -2575,6 +2629,7 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 1_TABLE_COLUMN,holding.user_workspace_grants,last_login_at,timestamp with time zone,YES,,ordinal=24
 1_TABLE_COLUMN,holding.user_workspace_grants,last_name_en,character varying(80),YES,,ordinal=18
 1_TABLE_COLUMN,holding.user_workspace_grants,locked_until,timestamp with time zone,YES,,ordinal=23
+1_TABLE_COLUMN,holding.user_workspace_grants,login_aliases,_text,NO,'{}'::text[],ordinal=31
 1_TABLE_COLUMN,holding.user_workspace_grants,must_change_pin,boolean,NO,false,ordinal=19
 1_TABLE_COLUMN,holding.user_workspace_grants,notes,text,YES,,ordinal=5
 1_TABLE_COLUMN,holding.user_workspace_grants,pin_changed_at,timestamp with time zone,YES,,ordinal=20
@@ -3389,6 +3444,7 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 2_FOREIGN_KEY,fnb.wfm_brand_policies,wfm_brand_policies_updated_by_fkey,FOREIGN KEY (updated_by) REFERENCES auth.users(id) ON DELETE SET NULL,FK,auth.users,
 2_FOREIGN_KEY,fnb.wfm_employee_settings,fk_wfm_emp_settings_master,FOREIGN KEY (employee_id) REFERENCES fnb.employees(id) ON DELETE CASCADE,FK,fnb.employees,
 2_FOREIGN_KEY,fnb.wfm_employee_settings,wfm_employee_settings_pastel_code_fkey,FOREIGN KEY (pastel_code) REFERENCES fnb.wfm_pastel_palette(pastel_code),FK,fnb.wfm_pastel_palette,
+2_FOREIGN_KEY,fnb.wfm_line_known_targets,wfm_line_known_targets_linked_employee_id_fkey,FOREIGN KEY (linked_employee_id) REFERENCES fnb.employees(id) ON DELETE SET NULL,FK,fnb.employees,
 2_FOREIGN_KEY,fnb.wfm_marketing_campaigns,wfm_marketing_campaigns_created_by_fkey,FOREIGN KEY (created_by) REFERENCES auth.users(id) ON DELETE SET NULL,FK,auth.users,
 2_FOREIGN_KEY,fnb.wfm_marketing_campaigns,wfm_marketing_campaigns_line_broadcast_sent_by_fkey,FOREIGN KEY (line_broadcast_sent_by) REFERENCES auth.users(id) ON DELETE SET NULL,FK,auth.users,
 2_FOREIGN_KEY,fnb.wfm_monthly_rosters,wfm_monthly_rosters_approved_by_fkey,FOREIGN KEY (approved_by) REFERENCES auth.users(id) ON DELETE SET NULL,FK,auth.users,
@@ -3424,6 +3480,7 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 2_FOREIGN_KEY,holding.corporate_documents,corporate_documents_legal_entity_id_fkey,FOREIGN KEY (legal_entity_id) REFERENCES holding.legal_entities(id) ON DELETE RESTRICT,FK,holding.legal_entities,
 2_FOREIGN_KEY,holding.liff_user_registrations,liff_user_registrations_channel_code_fkey,FOREIGN KEY (channel_code) REFERENCES holding.line_channels(channel_code) ON DELETE SET NULL,FK,holding.line_channels,
 2_FOREIGN_KEY,holding.liff_user_registrations,liff_user_registrations_legal_entity_id_fkey,FOREIGN KEY (legal_entity_id) REFERENCES holding.legal_entities(id) ON DELETE SET NULL,FK,holding.legal_entities,
+2_FOREIGN_KEY,holding.line_channels,line_channels_default_bank_account_id_fkey,FOREIGN KEY (default_bank_account_id) REFERENCES holding.bank_accounts(id) ON DELETE SET NULL,FK,holding.bank_accounts,
 2_FOREIGN_KEY,holding.user_workspace_grants,user_workspace_grants_user_id_fkey,FOREIGN KEY (user_id) REFERENCES user_profiles(id) ON DELETE CASCADE,FK,user_profiles,
 2_FOREIGN_KEY,hr_payroll_items,hr_payroll_items_employee_id_fkey,FOREIGN KEY (employee_id) REFERENCES mst_employees(id) ON DELETE RESTRICT,FK,mst_employees,
 2_FOREIGN_KEY,hr_payroll_items,hr_payroll_items_linked_expense_id_fkey,FOREIGN KEY (linked_expense_id) REFERENCES expenses(id) ON DELETE SET NULL,FK,expenses,
@@ -3583,7 +3640,7 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 4_RPC_FUNCTION,fnb.get_eod_waste_detailed_breakdown,oid_40524,"(p_branch_code text, p_work_date date) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.get_executive_inventory_overview,oid_39155,(p_branch_code character varying) -> jsonb,SECURITY_DEFINER,plpgsql,STABLE
 4_RPC_FUNCTION,fnb.get_fnb_item_stock_card,oid_39140,"(p_branch_code character varying, p_item_id uuid, p_location_code character varying, p_from_date date, p_to_date date) -> jsonb",SECURITY_DEFINER,plpgsql,STABLE
-4_RPC_FUNCTION,fnb.issue_bar_wip_batch,oid_38098,"(p_branch_code character varying, p_work_date date, p_shift_instance character varying, p_batch_kind character varying, p_prep_base_code character varying, p_item_id uuid, p_brew_portion_mode character varying, p_pack_qty numeric, p_staff_name text, p_line_user_id character varying, p_photo_urls text[], p_notes text, p_source_ref_type character varying, p_source_ref_id uuid) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
+4_RPC_FUNCTION,fnb.issue_bar_wip_batch,oid_42768,"(p_branch_code character varying, p_work_date date, p_shift_instance character varying, p_batch_kind character varying, p_prep_base_code character varying, p_item_id uuid, p_brew_portion_mode character varying, p_pack_qty numeric, p_staff_name text, p_line_user_id character varying, p_photo_urls text[], p_notes text, p_source_ref_type character varying, p_source_ref_id uuid, p_from_location_code character varying, p_prev_close_reason character varying) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.issue_catch_weight_produce_slice,oid_39061,"(p_branch_code character varying, p_work_date date, p_shift_instance character varying, p_item_id uuid, p_piece_count integer, p_actual_sliced_grams numeric, p_staff_name text, p_line_user_id character varying, p_photo_urls text[], p_notes text, p_source_ref_type character varying) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.leave_unused_shift_crew_seat,oid_38957,"(p_branch_code character varying, p_work_date date, p_shift_slot character varying, p_user_id uuid, p_staff_name text) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.preview_or_calc_produce_waste,oid_39063,"(p_branch_code character varying, p_item_id uuid, p_leftover_sliced_grams numeric) -> jsonb",SECURITY_DEFINER,plpgsql,STABLE
@@ -3594,6 +3651,7 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 4_RPC_FUNCTION,fnb.record_morning_opening_and_calibration,oid_37723,"(p_branch_code character varying, p_work_date date, p_staff_name text, p_calibration_shots integer, p_dose_per_shot_g numeric, p_extraction_time_sec numeric, p_liquid_yield_g numeric, p_photo_urls text[], p_checklist_json jsonb, p_notes text, p_actor_id uuid, p_is_edit boolean, p_edit_reason text) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.record_night_waste_and_reverse_bom,oid_37569,"(p_branch_code character varying, p_work_date date, p_staff_name text, p_waste_entries jsonb, p_photo_urls text[], p_notes text) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.record_night_waste_and_reverse_bom,oid_37728,"(p_branch_code character varying, p_work_date date, p_staff_name text, p_waste_entries jsonb, p_photo_urls text[], p_notes text, p_is_edit boolean, p_edit_reason text) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
+4_RPC_FUNCTION,fnb.record_sauce_lot_expired_dump,oid_42771,"(p_branch_code character varying, p_work_date date, p_item_id uuid, p_waste_recipe_qty numeric, p_staff_name text, p_notes text) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.record_shift_closing_transaction,oid_37567,"(p_branch_code character varying, p_work_date date, p_shift_type character varying, p_entry_mode character varying, p_staff_name text, p_order_count integer, p_gross_sales numeric, p_discount_total numeric, p_delivery_price_diff_discount numeric, p_net_sales_inc_vat numeric, p_cash_pos_amount numeric, p_cash_counted_amount numeric, p_morning_cash_quick numeric, p_afternoon_cash_quick numeric, p_qr_amount numeric, p_lineman_gross_amount numeric, p_lineman_gp_amount numeric, p_grab_gross_amount numeric, p_grab_gp_amount numeric, p_webapp_amount numeric, p_cash_breakdown_json jsonb, p_seven_eleven_deposit_amount numeric, p_seven_eleven_fee_thb numeric, p_seven_eleven_tx_id character varying, p_seven_eleven_slip_url text, p_staff_bank_info text, p_slip_image_urls text[], p_weather_or_shift_note text) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.record_shift_closing_transaction,oid_37725,"(p_branch_code character varying, p_work_date date, p_shift_type character varying, p_entry_mode character varying, p_staff_name text, p_order_count integer, p_gross_sales numeric, p_discount_total numeric, p_delivery_price_diff_discount numeric, p_net_sales_inc_vat numeric, p_cash_pos_amount numeric, p_cash_counted_amount numeric, p_cash_variance_reason text, p_pos_qr_amount numeric, p_pos_lineman_amount numeric, p_pos_grab_amount numeric, p_pos_webapp_amount numeric, p_morning_cash_quick numeric, p_afternoon_cash_quick numeric, p_qr_amount numeric, p_lineman_gross_amount numeric, p_grab_gross_amount numeric, p_webapp_amount numeric, p_cash_breakdown_json jsonb, p_deposit_method character varying, p_bank_deposit_amount numeric, p_bank_deposit_slip_url text, p_seven_eleven_deposit_amount numeric, p_seven_eleven_fee_thb numeric, p_seven_eleven_tx_id character varying, p_seven_eleven_slip_url text, p_staff_bank_info text, p_slip_image_urls text[], p_weather_or_shift_note text, p_is_edit boolean, p_edit_reason text, p_is_super_admin boolean, p_actor_user_id uuid) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.record_shift_drink_remake,oid_39199,"(p_branch_code character varying, p_work_date date, p_shift_type character varying, p_menu_id uuid, p_custom_menu_name text, p_qty_cups integer, p_mistake_category character varying, p_mistake_staff_name text, p_reported_by_name text, p_user_id uuid, p_photo_urls text[], p_notes text) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
@@ -3602,6 +3660,7 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 4_RPC_FUNCTION,fnb.review_wfm_advance_request,oid_39706,"(p_request_id uuid, p_decision character varying, p_review_note text, p_reviewer_user_id uuid, p_reviewer_name character varying) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.review_wfm_shift_request,oid_39487,"(p_request_id uuid, p_decision character varying, p_review_note text, p_reviewer_user_id uuid, p_reviewer_name character varying) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.review_wfm_shift_request_v2,oid_40913,"(p_request_id uuid, p_decision character varying, p_review_note text, p_reviewer_user_id uuid, p_reviewer_name character varying, p_is_super_admin boolean, p_override_request_type character varying, p_override_swap_target_id uuid, p_cover_deduction_mode character varying, p_allow_double_shift boolean) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
+4_RPC_FUNCTION,fnb.revise_or_void_item_write_off,oid_44846,"(p_write_off_id uuid, p_mode character varying, p_reason text, p_actor_name text, p_actor_user_id uuid, p_branch_code character varying, p_work_date date, p_new_item_id uuid, p_new_location_code character varying, p_new_write_off_reason character varying, p_new_qty numeric, p_new_observed_expiry_date date, p_new_destroyed_verified boolean, p_new_vendor_claimable boolean, p_new_photo_urls text[], p_new_notes text) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.save_display_section_counts_atomic,oid_39011,"(p_branch_code character varying, p_work_date date, p_stage_code character varying, p_section_key character varying, p_section_title_th text, p_items_json jsonb, p_staff_name text, p_user_id uuid, p_is_edit boolean, p_edit_reason text, p_is_supervisor boolean) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.save_fnb_goods_receipt_transaction,oid_40942,"(p_receiving_branch_code character varying, p_tax_invoice_branch_code character varying, p_received_date date, p_received_by_staff text, p_vendor_name text, p_vendor_tax_id character varying, p_vendor_invoice_no character varying, p_vendor_invoice_date date, p_doc_tax_status character varying, p_vat_mode character varying, p_discount_coupon_amount numeric, p_freight_amount numeric, p_under_moq_surcharge numeric, p_delivery_photo_urls text[], p_invoice_file_urls text[], p_notes text, p_lines jsonb) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.save_gr_line_expiry_lots,oid_37732,"(p_gr_line_id uuid, p_staff_name text, p_lots jsonb) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
@@ -3618,11 +3677,15 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 4_RPC_FUNCTION,fnb.submit_wfm_advance_request,oid_39705,"(p_brand_code character varying, p_branch_code character varying, p_employee_id uuid, p_advance_type character varying, p_leave_subtype character varying, p_start_date date, p_end_date date, p_unavailable_scope character varying, p_days_count numeric, p_reason text, p_attachment_url text, p_actor_id uuid) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.submit_wfm_shift_request,oid_39486,"(p_branch_code character varying, p_request_type character varying, p_requester_employee_id uuid, p_target_date date, p_target_end_date date, p_source_assignment_id uuid, p_source_shift_code character varying, p_swap_with_employee_id uuid, p_swap_target_assignment_id uuid, p_leave_days_count numeric, p_reason text, p_attachment_url text, p_actor_id uuid) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.swap_shift_crew_seat,oid_38949,"(p_actor_user_id uuid, p_actor_name text, p_is_supervisor boolean, p_branch_code character varying, p_work_date date, p_shift_slot character varying, p_remove_user_id uuid, p_new_user_id uuid, p_new_staff_name text, p_reason text) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
+4_RPC_FUNCTION,fnb.sync_daily_calibration_stock_ledger,oid_42714,"(p_branch_code character varying, p_work_date date, p_actor_name text) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
+4_RPC_FUNCTION,fnb.sync_write_off_to_closing_reconciliation,oid_44845,"(p_branch_code character varying, p_work_date date, p_item_id uuid) -> void",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.sync_zone_count_to_stock_ledger,oid_40732,"(p_zone_count_id uuid, p_actor_name text) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.transition_wfm_roster_status,oid_39485,"(p_branch_code character varying, p_year integer, p_month integer, p_target_status character varying, p_note text, p_actor_id uuid) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.trg_enforce_discrete_count_uom,oid_38647,() -> trigger,SECURITY_INVOKER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.trg_enforce_same_brand_transfer,oid_38645,() -> trigger,SECURITY_INVOKER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.trg_fill_storage_location_short_label,oid_39204,() -> trigger,SECURITY_INVOKER,plpgsql,VOLATILE
+4_RPC_FUNCTION,fnb.trg_fn_sanitize_inventory_expiry_lots_defaults,oid_45387,() -> trigger,SECURITY_INVOKER,plpgsql,VOLATILE
+4_RPC_FUNCTION,fnb.trg_fn_sanitize_stock_ledger_defaults,oid_45383,() -> trigger,SECURITY_INVOKER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.trg_fn_sync_branch_stock_approvals,oid_40949,() -> trigger,SECURITY_INVOKER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.trg_fn_sync_branch_stock_requests,oid_40947,() -> trigger,SECURITY_INVOKER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.trg_fn_sync_branch_stock_returns,oid_40952,() -> trigger,SECURITY_INVOKER,plpgsql,VOLATILE
@@ -3637,12 +3700,11 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 4_RPC_FUNCTION,fnb.upsert_fnb_role_permission,oid_38380,"(p_actor_user_id uuid, p_role_code character varying, p_role_name_th text, p_description text, p_module_permissions jsonb, p_guardrail_permissions jsonb) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.upsert_fnb_role_permission,oid_38650,"(p_actor_user_id uuid, p_brand_code character varying, p_role_code character varying, p_role_name_th text, p_description text, p_module_permissions jsonb, p_guardrail_permissions jsonb) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.upsert_single_daily_waste_item,oid_40522,"(p_branch_code text, p_work_date date, p_staff_name text, p_user_id uuid, p_item_code text, p_qty numeric, p_uom text, p_photo_url text) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
-4_RPC_FUNCTION,fnb.upsert_wfm_roster_slot,oid_40910,"(p_branch_code character varying, p_work_date date, p_shift_code character varying, p_slot_no integer, p_employee_id uuid, p_start_time time without time zone, p_end_time time without time zone, p_shift_weight numeric, p_note text, p_actor_id uuid, p_allow_same_branch_double_shift boolean) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
+4_RPC_FUNCTION,fnb.upsert_wfm_roster_slot,oid_42704,"(p_branch_code character varying, p_work_date date, p_shift_code character varying, p_slot_no integer, p_employee_id uuid, p_start_time time without time zone, p_end_time time without time zone, p_shift_weight numeric, p_note text, p_actor_id uuid, p_allow_same_branch_double_shift boolean, p_break_minutes integer) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.verify_shift_actor_gate,oid_38950,"(p_branch_code character varying, p_work_date date, p_shift_slot character varying, p_user_id uuid, p_staff_name text, p_is_supervisor boolean, p_is_override_mode boolean, p_override_reason text) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,fnb.void_bar_wip_batch_with_reversal,oid_39161,"(p_batch_id uuid, p_void_reason text, p_actor_name text, p_actor_user_id uuid) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
-4_RPC_FUNCTION,generate_abb_channel_doc_no,oid_34836,"(p_sales_channel character varying, p_doc_date date) -> character varying",SECURITY_DEFINER,plpgsql,VOLATILE
-4_RPC_FUNCTION,generate_abb_channel_doc_no,oid_34840,"(p_sales_channel text, p_doc_date date, p_document_id uuid) -> text",SECURITY_DEFINER,plpgsql,VOLATILE
-4_RPC_FUNCTION,generate_abb_channel_doc_no,oid_35903,"(p_sales_channel text, p_doc_date date) -> text",SECURITY_DEFINER,plpgsql,VOLATILE
+4_RPC_FUNCTION,fnb.void_shift_drink_remake,oid_44849,"(p_remake_id uuid, p_reason text, p_actor_name text, p_actor_user_id uuid, p_branch_code character varying, p_work_date date, p_brand_lock character varying, p_void_reason text) -> jsonb",SECURITY_DEFINER,plpgsql,VOLATILE
+4_RPC_FUNCTION,generate_abb_channel_doc_no,oid_45744,"(p_sales_channel text, p_doc_date date, p_document_id uuid) -> text",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,generate_document_no,oid_27078,"(p_doc_type text, p_doc_date date) -> text",SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,generate_expense_no,oid_27346,(p_expense_date date) -> character varying,SECURITY_DEFINER,plpgsql,VOLATILE
 4_RPC_FUNCTION,generate_next_expense_no,oid_34791,(p_doc_date date) -> character varying,SECURITY_DEFINER,plpgsql,VOLATILE
@@ -3810,11 +3872,14 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 5_TRIGGER,fnb.branches,trg_fnb_branches_sync_active,trg_sync_branches_is_active,ENABLED,CREATE TRIGGER trg_fnb_branches_sync_active BEFORE INSERT OR UPDATE ON fnb.branches FOR EACH ROW EXECUTE FUNCTION fnb.trg_sync_branches_is_active(),
 5_TRIGGER,fnb.daily_cleaning_spot_logs,trg_fnb_period_lock,trg_prevent_mutation_in_locked_period,ENABLED,CREATE TRIGGER trg_fnb_period_lock BEFORE INSERT OR DELETE OR UPDATE ON fnb.daily_cleaning_spot_logs FOR EACH ROW EXECUTE FUNCTION fnb.trg_prevent_mutation_in_locked_period(),
 5_TRIGGER,fnb.daily_equipment_calibrations,trg_fnb_period_lock,trg_prevent_mutation_in_locked_period,ENABLED,CREATE TRIGGER trg_fnb_period_lock BEFORE INSERT OR DELETE OR UPDATE ON fnb.daily_equipment_calibrations FOR EACH ROW EXECUTE FUNCTION fnb.trg_prevent_mutation_in_locked_period(),
+5_TRIGGER,fnb.daily_equipment_calibrations,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.daily_equipment_calibrations FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
 5_TRIGGER,fnb.daily_menu_sales_headers,trg_fnb_period_lock,trg_prevent_mutation_in_locked_period,ENABLED,CREATE TRIGGER trg_fnb_period_lock BEFORE INSERT OR DELETE OR UPDATE ON fnb.daily_menu_sales_headers FOR EACH ROW EXECUTE FUNCTION fnb.trg_prevent_mutation_in_locked_period(),
 5_TRIGGER,fnb.daily_openings,trg_fnb_period_lock,trg_prevent_mutation_in_locked_period,ENABLED,CREATE TRIGGER trg_fnb_period_lock BEFORE INSERT OR DELETE OR UPDATE ON fnb.daily_openings FOR EACH ROW EXECUTE FUNCTION fnb.trg_prevent_mutation_in_locked_period(),
+5_TRIGGER,fnb.daily_shelf_checks,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.daily_shelf_checks FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
 5_TRIGGER,fnb.daily_stage_section_confirmations,trg_fnb_period_lock,trg_prevent_mutation_in_locked_period,ENABLED,CREATE TRIGGER trg_fnb_period_lock BEFORE INSERT OR DELETE OR UPDATE ON fnb.daily_stage_section_confirmations FOR EACH ROW EXECUTE FUNCTION fnb.trg_prevent_mutation_in_locked_period(),
 5_TRIGGER,fnb.daily_stage_section_confirmations,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.daily_stage_section_confirmations FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
 5_TRIGGER,fnb.daily_waste_logs,trg_fnb_period_lock,trg_prevent_mutation_in_locked_period,ENABLED,CREATE TRIGGER trg_fnb_period_lock BEFORE INSERT OR DELETE OR UPDATE ON fnb.daily_waste_logs FOR EACH ROW EXECUTE FUNCTION fnb.trg_prevent_mutation_in_locked_period(),
+5_TRIGGER,fnb.daily_waste_logs,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.daily_waste_logs FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
 5_TRIGGER,fnb.employees,trg_fnb_employees_pastel_sync,trg_fn_sync_employee_pastel,ENABLED,CREATE TRIGGER trg_fnb_employees_pastel_sync AFTER INSERT OR UPDATE ON fnb.employees FOR EACH ROW EXECUTE FUNCTION fnb.trg_fn_sync_employee_pastel(),
 5_TRIGGER,fnb.employees,trg_fnb_employees_sync_active,trg_sync_employees_is_active,ENABLED,CREATE TRIGGER trg_fnb_employees_sync_active BEFORE INSERT OR UPDATE ON fnb.employees FOR EACH ROW EXECUTE FUNCTION fnb.trg_sync_employees_is_active(),
 5_TRIGGER,fnb.employees,trg_sync_fnb_employee_grants,trg_sync_fnb_employee_to_grants,ENABLED,CREATE TRIGGER trg_sync_fnb_employee_grants AFTER INSERT OR UPDATE ON fnb.employees FOR EACH ROW EXECUTE FUNCTION fnb.trg_sync_fnb_employee_to_grants(),
@@ -3824,10 +3889,12 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 5_TRIGGER,fnb.inter_branch_transfers,trg_fnb_period_lock,trg_prevent_mutation_in_locked_period,ENABLED,CREATE TRIGGER trg_fnb_period_lock BEFORE INSERT OR DELETE OR UPDATE ON fnb.inter_branch_transfers FOR EACH ROW EXECUTE FUNCTION fnb.trg_prevent_mutation_in_locked_period(),
 5_TRIGGER,fnb.inter_branch_transfers,trg_fnb_same_brand_transfer,trg_enforce_same_brand_transfer,ENABLED,CREATE TRIGGER trg_fnb_same_brand_transfer BEFORE INSERT OR UPDATE ON fnb.inter_branch_transfers FOR EACH ROW EXECUTE FUNCTION fnb.trg_enforce_same_brand_transfer(),
 5_TRIGGER,fnb.internal_zone_transfers,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.internal_zone_transfers FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
+5_TRIGGER,fnb.inventory_expiry_lots,trg_aa_sanitize_inventory_expiry_lots_defaults,trg_fn_sanitize_inventory_expiry_lots_defaults,ENABLED,CREATE TRIGGER trg_aa_sanitize_inventory_expiry_lots_defaults BEFORE INSERT OR UPDATE ON fnb.inventory_expiry_lots FOR EACH ROW EXECUTE FUNCTION fnb.trg_fn_sanitize_inventory_expiry_lots_defaults(),
 5_TRIGGER,fnb.item_master_proposals,trg_sync_item_master_proposals_compat,trg_fn_sync_item_master_proposals,ENABLED,CREATE TRIGGER trg_sync_item_master_proposals_compat BEFORE INSERT OR UPDATE ON fnb.item_master_proposals FOR EACH ROW EXECUTE FUNCTION fnb.trg_fn_sync_item_master_proposals(),
 5_TRIGGER,fnb.item_master_proposals,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.item_master_proposals FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
 5_TRIGGER,fnb.item_uom_conversions,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.item_uom_conversions FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
 5_TRIGGER,fnb.item_write_offs,trg_fnb_period_lock,trg_prevent_mutation_in_locked_period,ENABLED,CREATE TRIGGER trg_fnb_period_lock BEFORE INSERT OR DELETE OR UPDATE ON fnb.item_write_offs FOR EACH ROW EXECUTE FUNCTION fnb.trg_prevent_mutation_in_locked_period(),
+5_TRIGGER,fnb.item_write_offs,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.item_write_offs FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
 5_TRIGGER,fnb.items,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.items FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
 5_TRIGGER,fnb.menu_bom_lines,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.menu_bom_lines FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
 5_TRIGGER,fnb.menus,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.menus FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
@@ -3838,6 +3905,8 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 5_TRIGGER,fnb.shift_closings,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.shift_closings FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
 5_TRIGGER,fnb.shift_crew_rosters,trg_fnb_period_lock,trg_prevent_mutation_in_locked_period,ENABLED,CREATE TRIGGER trg_fnb_period_lock BEFORE INSERT OR DELETE OR UPDATE ON fnb.shift_crew_rosters FOR EACH ROW EXECUTE FUNCTION fnb.trg_prevent_mutation_in_locked_period(),
 5_TRIGGER,fnb.shift_drink_remake_logs,trg_fnb_period_lock,trg_prevent_mutation_in_locked_period,ENABLED,CREATE TRIGGER trg_fnb_period_lock BEFORE INSERT OR DELETE OR UPDATE ON fnb.shift_drink_remake_logs FOR EACH ROW EXECUTE FUNCTION fnb.trg_prevent_mutation_in_locked_period(),
+5_TRIGGER,fnb.shift_drink_remake_logs,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.shift_drink_remake_logs FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
+5_TRIGGER,fnb.stock_ledger,trg_aa_sanitize_stock_ledger_defaults,trg_fn_sanitize_stock_ledger_defaults,ENABLED,CREATE TRIGGER trg_aa_sanitize_stock_ledger_defaults BEFORE INSERT OR UPDATE ON fnb.stock_ledger FOR EACH ROW EXECUTE FUNCTION fnb.trg_fn_sanitize_stock_ledger_defaults(),
 5_TRIGGER,fnb.storage_locations,trg_fnb_storage_loc_short_label,trg_fill_storage_location_short_label,ENABLED,CREATE TRIGGER trg_fnb_storage_loc_short_label BEFORE INSERT OR UPDATE ON fnb.storage_locations FOR EACH ROW EXECUTE FUNCTION fnb.trg_fill_storage_location_short_label(),
 5_TRIGGER,fnb.store_menu_proposals,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.store_menu_proposals FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
 5_TRIGGER,fnb.store_reimbursements,trg_zz_fnb_row_audit,fn_capture_fnb_row_audit,ENABLED,CREATE TRIGGER trg_zz_fnb_row_audit AFTER INSERT OR DELETE OR UPDATE ON fnb.store_reimbursements FOR EACH ROW EXECUTE FUNCTION fnb.fn_capture_fnb_row_audit(),
@@ -3869,73 +3938,74 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 6_TABLE_RLS_AND_VIEW,app_roles,BASE_TABLE,RLS_ENABLED,policies=2,est_rows=0,schema=public
 6_TABLE_RLS_AND_VIEW,approval_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=public
 6_TABLE_RLS_AND_VIEW,asset_depreciation_ledger,BASE_TABLE,RLS_ENABLED,policies=2,est_rows=0,schema=public
-6_TABLE_RLS_AND_VIEW,audit_logs,BASE_TABLE,RLS_ENABLED,policies=0,est_rows=1090,schema=public
+6_TABLE_RLS_AND_VIEW,audit_logs,BASE_TABLE,RLS_ENABLED,policies=0,est_rows=1263,schema=public
 6_TABLE_RLS_AND_VIEW,backup_abb_before_reseq_20261115,BASE_TABLE,RLS_DISABLED,policies=0,est_rows=272,schema=public
+6_TABLE_RLS_AND_VIEW,backup_doc_resequence_2611,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=212,schema=public
 6_TABLE_RLS_AND_VIEW,bank_reconciliation_allocations,BASE_TABLE,RLS_ENABLED,policies=2,est_rows=98,schema=public
 6_TABLE_RLS_AND_VIEW,bank_statement_imports,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=public
 6_TABLE_RLS_AND_VIEW,bank_statement_lines,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=365,schema=public
 6_TABLE_RLS_AND_VIEW,billing_note_items,BASE_TABLE,RLS_ENABLED,policies=4,est_rows=94,schema=public
 6_TABLE_RLS_AND_VIEW,contact_bank_accounts,BASE_TABLE,RLS_ENABLED,policies=4,est_rows=0,schema=public
 6_TABLE_RLS_AND_VIEW,contact_persons,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=public
-6_TABLE_RLS_AND_VIEW,contacts,BASE_TABLE,RLS_ENABLED,policies=6,est_rows=419,schema=public
+6_TABLE_RLS_AND_VIEW,contacts,BASE_TABLE,RLS_ENABLED,policies=6,est_rows=439,schema=public
 6_TABLE_RLS_AND_VIEW,depreciation_ledgers,BASE_TABLE,RLS_ENABLED,policies=0,est_rows=0,schema=public
 6_TABLE_RLS_AND_VIEW,doc_details,BASE_TABLE,RLS_ENABLED,policies=2,est_rows=426,schema=public
-6_TABLE_RLS_AND_VIEW,doc_headers,BASE_TABLE,RLS_ENABLED,policies=3,est_rows=762,schema=public
+6_TABLE_RLS_AND_VIEW,doc_headers,BASE_TABLE,RLS_ENABLED,policies=3,est_rows=816,schema=public
 6_TABLE_RLS_AND_VIEW,document_allocations,BASE_TABLE,RLS_ENABLED,policies=3,est_rows=99,schema=public
-6_TABLE_RLS_AND_VIEW,document_items,BASE_TABLE,RLS_ENABLED,policies=5,est_rows=2248,schema=public
-6_TABLE_RLS_AND_VIEW,documents,BASE_TABLE,RLS_ENABLED,policies=11,est_rows=811,schema=public
+6_TABLE_RLS_AND_VIEW,document_items,BASE_TABLE,RLS_ENABLED,policies=5,est_rows=2523,schema=public
+6_TABLE_RLS_AND_VIEW,documents,BASE_TABLE,RLS_ENABLED,policies=11,est_rows=866,schema=public
 6_TABLE_RLS_AND_VIEW,expense_installments,BASE_TABLE,RLS_ENABLED,policies=0,est_rows=0,schema=public
 6_TABLE_RLS_AND_VIEW,expense_items,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=public
 6_TABLE_RLS_AND_VIEW,expenses,BASE_TABLE,RLS_ENABLED,policies=5,est_rows=13,schema=public
 6_TABLE_RLS_AND_VIEW,fixed_assets,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=public
 6_TABLE_RLS_AND_VIEW,fnb.accounting_audit_periods,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.audit_export_profiles,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.audit_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=1664,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.bar_active_sauce_lots,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=88,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.audit_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=6535,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.bar_active_sauce_lots,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=186,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.bar_sauce_configs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.bar_sauce_lot_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.bar_wip_batches,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=237,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.bar_sauce_lot_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=115,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.bar_wip_batches,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=502,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.blind_stock_count_lines,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.blind_stock_counts,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.branch_cleaning_spots,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=80,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.branch_daily_shortages,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.branch_item_par_levels,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.branch_stock_request_approvals,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.branch_stock_requests,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.branch_stock_requests,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=12,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.branch_stock_return_shipments,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.branch_storage_zones,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=15,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.branches,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.daily_cleaning_spot_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=249,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.daily_eod_waste_items,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=50,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.daily_equipment_calibrations,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=13,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.daily_cleaning_spot_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=592,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.daily_eod_waste_items,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=105,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.daily_equipment_calibrations,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=37,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.daily_menu_sales_headers,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.daily_menu_sales_lines,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.daily_openings,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.daily_shelf_check_submissions,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.daily_shelf_checks,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=700,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.daily_stage_section_confirmations,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=163,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.daily_waste_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=14,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.display_chiller_lots,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.daily_shelf_checks,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=1503,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.daily_stage_section_confirmations,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=331,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.daily_waste_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=24,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.display_chiller_lots,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=50,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.employee_employment_spells,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.employee_onboarding_links,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.employees,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=11,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.equipment_head_configs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.goods_receipt_lines,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.goods_receipts,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.goods_receipt_lines,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=14,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.goods_receipts,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=15,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.inter_branch_transfer_lines,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.inter_branch_transfers,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.internal_zone_transfers,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=51,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.inventory_expiry_lots,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=41,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.internal_zone_transfers,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=107,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.inventory_expiry_lots,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=54,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.item_expiry_lots,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.item_master_proposals,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.item_open_shelf_life_rules,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.item_uom_conversion_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.item_uom_conversions,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=139,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.item_uom_conversions,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=136,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.item_vendor_packs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.item_write_offs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.items,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=114,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.items,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=127,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.master_archive_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.menu_bom_lines,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=366,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.menu_bom_lines,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=432,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.menus,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=127,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.mst_uoms,BASE_TABLE,RLS_ENABLED,policies=2,est_rows=32,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.oa_known_groups,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
@@ -3944,42 +4014,43 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 6_TABLE_RLS_AND_VIEW,fnb.payroll_items,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.payroll_periods,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.pos_excel_imports,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.pos_menu_aliases,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.pos_menu_aliases,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=50,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.pos_slip_categories,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.pos_unmapped_menu_queue,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.prep_base_lines,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=6,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.prep_bases,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=5,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.proposal_activity_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.role_permissions,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=5,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.shift_closings,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=32,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.shift_crew_rosters,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=35,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.shift_closings,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=60,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.shift_crew_rosters,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=72,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.shift_drink_remake_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.shift_menu_sales,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=552,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.shift_menu_sales,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=1342,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.sop_branch_assignments,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=95,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.sop_stage_sessions,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.sop_task_submissions,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.sop_templates,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.stock_ledger,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=1888,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.stock_ledger,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=4515,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.storage_locations,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=15,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.store_menu_proposals,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=6,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.store_ops_policies,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.store_reimbursements,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.uploaded_media_hashes,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=488,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.uploaded_media_hashes,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=861,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.vendor_item_mappings,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.wfm_advance_requests,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.wfm_attendance_checkins,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.wfm_attendance_checkins,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=99,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.wfm_brand_holidays,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.wfm_brand_policies,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.wfm_employee_settings,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=11,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.wfm_line_known_targets,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.wfm_marketing_campaigns,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.wfm_monthly_rosters,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.wfm_pastel_palette,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.wfm_roster_assignments,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=279,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.wfm_roster_assignments,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=280,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.wfm_roster_dispatch_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.wfm_shift_requests,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.wfm_shift_requests,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=16,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.wfm_shift_templates,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
 6_TABLE_RLS_AND_VIEW,fnb.zone_stock_count_lots,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=fnb
-6_TABLE_RLS_AND_VIEW,fnb.zone_stock_counts,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=1824,schema=fnb
+6_TABLE_RLS_AND_VIEW,fnb.zone_stock_counts,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=3640,schema=fnb
 6_TABLE_RLS_AND_VIEW,holding.backup_logs,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=holding
 6_TABLE_RLS_AND_VIEW,holding.bank_accounts,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=holding
 6_TABLE_RLS_AND_VIEW,holding.business_units,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=holding
@@ -3992,10 +4063,10 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 6_TABLE_RLS_AND_VIEW,holding.user_workspace_grants,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=15,schema=holding
 6_TABLE_RLS_AND_VIEW,hr_payroll_items,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=public
 6_TABLE_RLS_AND_VIEW,hr_payroll_periods,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=3,schema=public
-6_TABLE_RLS_AND_VIEW,inventory_ledger,BASE_TABLE,RLS_ENABLED,policies=8,est_rows=1862,schema=public
-6_TABLE_RLS_AND_VIEW,line_known_groups,BASE_TABLE,RLS_ENABLED,policies=3,est_rows=119,schema=public
+6_TABLE_RLS_AND_VIEW,inventory_ledger,BASE_TABLE,RLS_ENABLED,policies=8,est_rows=2134,schema=public
+6_TABLE_RLS_AND_VIEW,line_known_groups,BASE_TABLE,RLS_ENABLED,policies=3,est_rows=132,schema=public
 6_TABLE_RLS_AND_VIEW,line_notification_logs,BASE_TABLE,RLS_ENABLED,policies=3,est_rows=0,schema=public
-6_TABLE_RLS_AND_VIEW,line_webhook_events_log,BASE_TABLE,RLS_ENABLED,policies=3,est_rows=6182,schema=public
+6_TABLE_RLS_AND_VIEW,line_webhook_events_log,BASE_TABLE,RLS_ENABLED,policies=3,est_rows=7615,schema=public
 6_TABLE_RLS_AND_VIEW,material_stock_ledger,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=public
 6_TABLE_RLS_AND_VIEW,material_vendor_mappings,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=15,schema=public
 6_TABLE_RLS_AND_VIEW,mst_asset_categories,BASE_TABLE,RLS_ENABLED,policies=0,est_rows=0,schema=public
@@ -4022,7 +4093,7 @@ section,object_name,sub_name,data_type_or_signature,is_nullable_or_mode,default_
 6_TABLE_RLS_AND_VIEW,product_boms,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=public
 6_TABLE_RLS_AND_VIEW,product_model_bom_materials,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=public
 6_TABLE_RLS_AND_VIEW,product_model_color_images,BASE_TABLE,RLS_ENABLED,policies=2,est_rows=381,schema=public
-6_TABLE_RLS_AND_VIEW,product_models,BASE_TABLE,RLS_ENABLED,policies=3,est_rows=206,schema=public
+6_TABLE_RLS_AND_VIEW,product_models,BASE_TABLE,RLS_ENABLED,policies=3,est_rows=209,schema=public
 6_TABLE_RLS_AND_VIEW,production_job_items,BASE_TABLE,RLS_ENABLED,policies=2,est_rows=0,schema=public
 6_TABLE_RLS_AND_VIEW,production_job_materials,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=public
 6_TABLE_RLS_AND_VIEW,production_job_operations,BASE_TABLE,RLS_ENABLED,policies=1,est_rows=0,schema=public

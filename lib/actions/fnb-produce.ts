@@ -22,6 +22,7 @@ export async function issueCatchWeightProduceSliceAction(input: {
   notes: string;
   actor_source: string;
   brand_lock: string;
+  from_location_code?: string | null;
 }): Promise<FnbActionResult<{ ok: boolean; sticker: string; message: string }>> {
   const blank = { ok: false, sticker: "", message: "" };
   try {
@@ -45,6 +46,7 @@ export async function issueCatchWeightProduceSliceAction(input: {
       p_photo_urls: input.photo_urls.filter(Boolean),
       p_notes: input.notes || null,
       p_source_ref_type: "FRUIT_SLICE_ISSUE",
+      p_from_location_code: input.from_location_code || null,
     });
     if (saved.error) return fail(blank, saved.error, "บันทึกหั่นผลไม้ไม่สำเร็จ");
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};

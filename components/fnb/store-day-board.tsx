@@ -526,6 +526,7 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
   const [items, setItems] = useState<{ id: string; short_code: string; name_th: string; count_uom?: string; alias_codes: string[]; external_code: string | null; item_category?: string; has_open_shelf_rule?: boolean; is_catch_weight_produce?: boolean; piece_uom_label?: string; avg_gross_grams_per_piece?: number; prep_yield_pct?: number }[]>([]);
   const [query, setQuery] = useState("");
   const [sauceId, setSauceId] = useState("");
+  const [sauceSource, setSauceSource] = useState<"back" | "sub" | "warehouse">("back");
   const [baseCode, setBaseCode] = useState("JT");
   const [bases, setBases] = useState<{ base_code: string; base_name_th?: string; yield_qty_ml: number; sort_order?: number; availability_mode?: string; shortage_pause_note?: string }[]>([]);
   useEffect(() => {
@@ -540,8 +541,10 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
   const sauceItem = barItems.find((item) => item.id === sauceId) ?? barItems[0];
   const front = board?.locations.find((row) => row.zoneType === "FRONT_DISPLAY");
   const back = board?.locations.find((row) => row.zoneType === "BACKROOM");
+  const subStock = board?.locations.find((row) => row.zoneType === "SUB_STOCK");
   const warehouse = board?.locations.find((row) => row.zoneType === "WAREHOUSE");
-  function brew(kind: "PREP_BASE" | "OPEN_ITEM", extra: { prep?: string; itemId?: string; pack: number; notes?: string }) {
+  const sauceFromCode = sauceSource === "warehouse" && warehouse?.locationCode ? warehouse.locationCode : sauceSource === "sub" && subStock?.locationCode ? subStock.locationCode : back?.locationCode || "";
+  function brew(kind: "PREP_BASE" | "OPEN_ITEM", extra: { prep?: string; itemId?: string; pack: number; notes?: string; fromLocationCode?: string }) {
     const body = new FormData();
     body.set("actor_source", props.actorSource);
     body.set("brand_lock", props.brand);
@@ -554,6 +557,7 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
     if (extra.prep) body.set("prep_base_code", extra.prep);
     if (extra.itemId) body.set("item_id", extra.itemId);
     if (extra.notes) body.set("notes", extra.notes);
+    if (extra.fromLocationCode) body.set("from_location_code", extra.fromLocationCode);
     void issueWipBatchAction(body).then((saved) => {
       if (saved.error || !saved.data.ok) toast.error(saved.error || saved.data.message || "บันทึกไม่สำเร็จ");
       else toast.success(saved.data.sticker || "ติดป้ายตามเวลาที่ระบบคำนวณ");
@@ -593,6 +597,7 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
           brand={props.brand}
           staffName={props.staffName}
           shiftInstance={live.shiftSlot || "SHIFT_1"}
+          locations={subStock ? board?.locations : undefined}
           onSaved={reload}
         />
       ) : null}
@@ -600,10 +605,17 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
         <div className="space-y-2">
           <input className={field} value={query} placeholder="ค้นรหัสหรือชื่อวัตถุดิบชง" onChange={(event) => setQuery(event.target.value)} />
           <select className={field} value={sauceItem?.id ?? ""} onChange={(event) => setSauceId(event.target.value)}>{barItems.map((item) => <option key={item.id} value={item.id}>{barItemLabel(item)}</option>)}</select>
+          {subStock ? (
+            <div className="flex flex-wrap gap-1">
+              <button type="button" className={`rounded-full border px-2.5 py-1 text-xs ${sauceFromCode === back?.locationCode ? "bg-slate-900 text-white" : ""}`} onClick={() => setSauceSource("back")}>📦 คลังหลังร้าน</button>
+              <button type="button" className={`rounded-full border px-2.5 py-1 text-xs ${sauceFromCode === subStock.locationCode ? "bg-slate-900 text-white" : ""}`} onClick={() => setSauceSource("sub")}>🧊 ใต้เคาน์เตอร์ & ตู้แช่เย็น</button>
+              <button type="button" className={`rounded-full border px-2.5 py-1 text-xs ${sauceFromCode === warehouse?.locationCode ? "bg-slate-900 text-white" : ""}`} disabled={!warehouse?.locationCode} onClick={() => setSauceSource("warehouse")}>🏢 ชั้น 2 / โกดัง</button>
+            </div>
+          ) : null}
           <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => {
             const item = sauceItem;
             if (!item) return;
-            brew("OPEN_ITEM", { itemId: item.id, pack: 1, notes: "เทซอสขวดใหม่" });
+            brew("OPEN_ITEM", { itemId: item.id, pack: 1, notes: "เทซอสขวดใหม่", fromLocationCode: subStock ? sauceFromCode : undefined });
           }}>{`เทขวดใหม่ ${sauceItem?.short_code ?? ""}`}</button>
           {sauceItem ? <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="SEC_3" targetKey={sauceItem.id} itemId={sauceItem.id} code={sauceItem.short_code} name={sauceItem.name_th} /> : null}
         </div>
@@ -617,6 +629,7 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
           brandLock={brandLock}
           fromCode={back.locationCode}
           warehouseCode={warehouse?.locationCode || ""}
+          subStockCode={subStock?.locationCode || ""}
           toCode={front.locationCode}
           onDone={reload}
         />
@@ -639,14 +652,16 @@ function ShowcaseMoveForm(props: {
   brandLock: string;
   fromCode: string;
   warehouseCode: string;
+  subStockCode?: string;
   toCode: string;
   onDone: () => void;
 }) {
   const [qty, setQty] = useState<Record<string, number>>({});
   const [moves, setMoves] = useState<FnbShowcaseMove[]>([]);
   const [busy, setBusy] = useState(false);
-  const [source, setSource] = useState<"back" | "warehouse">("back");
-  const fromCode = source === "warehouse" && props.warehouseCode ? props.warehouseCode : props.fromCode;
+  const [source, setSource] = useState<"back" | "sub" | "warehouse">("back");
+  const activeSource = source === "sub" && !props.subStockCode ? "back" : source;
+  const fromCode = activeSource === "warehouse" && props.warehouseCode ? props.warehouseCode : activeSource === "sub" && props.subStockCode ? props.subStockCode : props.fromCode;
   function reloadMoves() {
     void listShowcaseMovesAction(props.branch, props.workDate, props.actorSource, props.brandLock).then((listed) => setMoves(listed.data));
   }
@@ -659,8 +674,9 @@ function ShowcaseMoveForm(props: {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2 text-sm">
-        <button type="button" className={`rounded-full px-3 py-1 ${source === "back" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setSource("back")}>📦 2. คลังหลังร้าน</button>
-        <button type="button" className={`rounded-full px-3 py-1 ${source === "warehouse" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} disabled={!props.warehouseCode} onClick={() => setSource("warehouse")}>🏢 3. ชั้น 2 / โกดัง</button>
+        <button type="button" className={`rounded-full px-3 py-1 ${activeSource === "back" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setSource("back")}>📦 2. คลังหลังร้าน</button>
+        {props.subStockCode ? <button type="button" className={`rounded-full px-3 py-1 ${activeSource === "sub" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setSource("sub")}>🧊 ใต้เคาน์เตอร์ & ตู้แช่เย็น</button> : null}
+        <button type="button" className={`rounded-full px-3 py-1 ${activeSource === "warehouse" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} disabled={!props.warehouseCode} onClick={() => setSource("warehouse")}>🏢 3. ชั้น 2 / โกดัง</button>
       </div>
       {SHOWCASE_GROUPS.map((group) => {
         const rows = props.items.filter((item) => group.categories.includes(item.item_category || ""));
