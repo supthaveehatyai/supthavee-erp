@@ -123,7 +123,7 @@ export async function GET(request: Request) {
   const pack = { entity, entityName: legal?.entity_name_th || entity, year, month, sheets, files };
   const checksumSha256 = createHash("sha256").update(JSON.stringify(pack)).digest("hex");
   const writer = createClient() as unknown as { schema: (name: "holding") => { from: (table: string) => { insert: (row: Row) => Promise<{ error: PageError }> } } };
-  await writer.schema("holding").from("backup_logs").insert({
+  const logRow: Row = {
     backup_scope: "MONTHLY_ACCOUNTANT_PACK",
     brand_code: entity,
     period_year: year,
@@ -134,7 +134,14 @@ export async function GET(request: Request) {
     triggered_by_user_id: session.userId,
     triggered_by_name: "Super Admin",
     notes: `sha256:${checksumSha256}${legal?.id ? ` entity:${legal.id}` : ""}`,
-  });
+    checksum_sha256: checksumSha256,
+    legal_entity_id: legal?.id || null,
+  };
+  const logged = await writer.schema("holding").from("backup_logs").insert(logRow);
+  if (logged.error) {
+    const { checksum_sha256: _checksum, legal_entity_id: _entity, ...legacy } = logRow;
+    await writer.schema("holding").from("backup_logs").insert(legacy);
+  }
   return NextResponse.json({ ...pack, checksumSha256 });
 }
 

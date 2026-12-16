@@ -136,7 +136,7 @@ export function BackupCenter() {
           <thead><tr className="border-b"><th className="px-3 py-2">เวลา</th><th>ขอบเขต</th><th>ไฟล์</th><th>SHA-256</th><th>ผู้ทำ</th></tr></thead>
           <tbody>
             {logs.map((row) => {
-              const checksum = hashOf(row.notes);
+              const checksum = row.checksumSha256 || hashOf(row.notes);
               return (
                 <tr key={row.id} className="border-b">
                   <td className="px-3 py-2">{formatSystemDateTimeTH(row.createdAt)}</td>

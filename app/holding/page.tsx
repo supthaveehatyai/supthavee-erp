@@ -8,6 +8,7 @@ const CARDS = [
   { href: "/holding/backup", title: "สำรองข้อมูลทั้งเครือ", detail: "ชุดอ่านอย่างเดียว 5 สคีมา และรายการไฟล์" },
   { href: "/holding/vault", title: "คลังเอกสารบริษัท", detail: "PDF และรูปในถังส่วนตัว พร้อมลิงก์ 1 ชั่วโมง" },
   { href: "/holding/entities", title: "ทะเบียนนิติบุคคล", detail: "ทรัพย์ทวี จัสมิน พลัส ลิ่มวรวิวัฒน์ และครอบครัว" },
+  { href: "/holding/partners", title: "ทะเบียนคู่ค้ากลางข้ามธุรกิจ", detail: "ซัพพลายเออร์ร้านน้ำ Lucky Cup & ชาทร, ผู้รับเหมา, สมุดบัญชีคู่ค้า และกลุ่มภาษี 1.1 / 1.2 / 1.3" },
   { href: "/holding/bank-accounts", title: "สมุดบัญชีและ QR", detail: "บัญชีรับเงินของทุกธุรกิจ" },
   { href: "/holding/line-access", title: "LINE OA และ LIFF", detail: "คัดลอก Webhook และอนุมัติสิทธิ์" },
 ];

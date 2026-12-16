@@ -384,17 +384,38 @@ export type HoldingBusinessPartnerRow = {
   partner_code: string;
   partner_name_th: string;
   nickname: string | null;
+  entity_type: "CORPORATE" | "INDIVIDUAL";
+  tax_id: string | null;
+  vat_branch_code: string | null;
+  vendor_tax_tier: "CORP_VAT" | "INDIVIDUAL_ID_1_2" | "INTERNAL_NO_ID_1_3";
+  default_wht_rate: number;
+  partner_roles: string[];
   allowed_workspaces: WorkspaceKey[];
+  default_legal_entity_id: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  line_target_id: string | null;
+  id_card_vault_path: string | null;
+  id_card_preview_url?: string | null;
+  uses_temporary_bill: boolean;
+  notes: string | null;
   is_active: boolean;
+  updated_at: string | null;
+  bank_accounts?: HoldingPartnerBankAccountRow[];
 };
 
 export type HoldingPartnerBankAccountRow = {
   id: string;
   partner_id: string;
+  bank_code: string | null;
   bank_name: string;
-  account_name: string;
   account_no: string;
+  account_name: string;
+  promptpay_id: string | null;
+  is_default: boolean;
   is_active: boolean;
+  notes: string | null;
 };
 
 export type GoogleDriveArchiverConfig = {
@@ -431,6 +452,8 @@ export type HoldingBackupLogRow = {
   triggeredByName: string;
   notes: string;
   createdAt: string;
+  checksumSha256?: string | null;
+  legalEntityId?: string | null;
 };
 
 export type HoldingActionResult<T> = {

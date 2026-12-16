@@ -13,6 +13,17 @@ export function calculateThaiSsoContribution(wage: number, enrolled = true): {
   return { employee: amount, employer: amount, base: money(base) };
 }
 
+export function calculateProRataPeriodPay(input: {
+  monthlyRate: number;
+  workedDays: number;
+  standardDaysInPeriod: number;
+}): { periodPay: number } {
+  const days = Math.max(0, Number(input.standardDaysInPeriod) || 0);
+  const worked = Math.max(0, Number(input.workedDays) || 0);
+  if (days <= 0) return { periodPay: 0 };
+  return { periodPay: money(((Number(input.monthlyRate) || 0) * worked) / days) };
+}
+
 export function calculateHarvestProfitShare(input: {
   grossLatexBaht: number;
   expenseBaht: number;

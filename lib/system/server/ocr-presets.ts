@@ -1,5 +1,6 @@
 import "server-only";
 
+import { extractBankBookOcr, extractThaiIdCardOcr } from "@/lib/ai/fnb-employee-ocr";
 import { runUnifiedOcrGenerate } from "@/lib/ai/ocr-gateway";
 
 export type TransferSlipOcr = {
@@ -82,4 +83,50 @@ export async function runSystemTransferSlipOcr(input: {
     ],
   });
   return parseSlip(result.text || "");
+}
+
+const TAX_BILL_PROMPT = [
+  "อ่านหัวบิลใบกำกับภาษีซื้อหรือบิลค่าน้ำค่าไฟของไทย ตอบเป็น JSON เท่านั้น",
+  '{"vendorName":"","vendorTaxId":"","invoiceNo":"","invoiceDate":"YYYY-MM-DD","preVatAmount":0,"vatAmount":0,"grandTotal":0}',
+  "ถ้าปีเป็น พ.ศ. ให้แปลงเป็น ค.ศ. ถ้าอ่านไม่ได้ให้ใส่ null",
+].join("\n");
+
+function parseTaxBill(text: string) {
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  const slice = start >= 0 && end > start ? text.slice(start, end + 1) : "{}";
+  let row: Record<string, unknown> = {};
+  try {
+    row = JSON.parse(slice) as Record<string, unknown>;
+  } catch {
+    row = {};
+  }
+  return {
+    vendorName: textOf(row.vendorName),
+    vendorTaxId: textOf(row.vendorTaxId)?.replace(/\D/g, "") || null,
+    invoiceNo: textOf(row.invoiceNo),
+    invoiceDate: toCeDate(row.invoiceDate),
+    preVatAmount: toAmount(row.preVatAmount),
+    vatAmount: toAmount(row.vatAmount),
+    grandTotal: toAmount(row.grandTotal),
+  };
+}
+
+export async function runSystemThaiIdCardOcr(base64Data: string) {
+  return extractThaiIdCardOcr(base64Data);
+}
+
+export async function runSystemBankBookOcr(base64Data: string, expectedHolderName = "") {
+  return extractBankBookOcr(base64Data, expectedHolderName);
+}
+
+export async function runSystemTaxBillHeaderOcr(input: { mimeType: string; base64Data: string }) {
+  const result = await runUnifiedOcrGenerate({
+    fastOcr: true,
+    parts: [
+      { text: TAX_BILL_PROMPT },
+      { inlineData: { mimeType: input.mimeType || "image/jpeg", data: input.base64Data } },
+    ],
+  });
+  return parseTaxBill(result.text || "");
 }

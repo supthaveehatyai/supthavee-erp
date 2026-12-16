@@ -126,7 +126,7 @@ export async function GET() {
   const snapshot = { exportedAt: now.toISOString(), rowCounts, truncated, skipped, tables, manifest };
   const checksumSha256 = createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
   const writer = createClient() as unknown as { schema: (name: "holding") => { from: (table: string) => { insert: (row: Row) => Promise<{ error: PageError }> } } };
-  await writer.schema("holding").from("backup_logs").insert({
+  const logRow: Row = {
     backup_scope: "HOLDING_ALL_5_SCHEMAS",
     brand_code: "HOLDING",
     period_year: now.getFullYear(),
@@ -137,7 +137,14 @@ export async function GET() {
     triggered_by_user_id: session.userId,
     triggered_by_name: "Super Admin",
     notes: `sha256:${checksumSha256}`,
-  });
+    checksum_sha256: checksumSha256,
+    legal_entity_id: null,
+  };
+  const logged = await writer.schema("holding").from("backup_logs").insert(logRow);
+  if (logged.error) {
+    const { checksum_sha256: _checksum, legal_entity_id: _entity, ...legacy } = logRow;
+    await writer.schema("holding").from("backup_logs").insert(legacy);
+  }
 
   return new NextResponse(JSON.stringify({ ...snapshot, checksumSha256 }), {
     headers: {

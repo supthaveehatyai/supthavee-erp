@@ -16,8 +16,26 @@ export {
   stripThaiHonorific,
   thaiNationalIdChecksumOk,
 } from "@/lib/system/pure/thai-identity";
-export { calculateHarvestProfitShare, calculateThaiSsoContribution } from "@/lib/system/pure/payroll-sso-math";
+export { calculateHarvestProfitShare, calculateProRataPeriodPay, calculateThaiSsoContribution } from "@/lib/system/pure/payroll-sso-math";
 export { buildTransferSlipFingerprint, evaluateSlipToBillMatch } from "@/lib/system/pure/slip-reconcile-math";
+export {
+  SYSTEM_VENDOR_TAX_TIER_LABELS,
+  buildWht50TawiPayload,
+  calculateThaiWithholdingTax,
+  validateVendorTaxTierRequirements,
+  type SystemVendorTaxTier,
+} from "@/lib/system/pure/wht-and-tax-tier";
+export {
+  calculateDryRubberWeight,
+  calculateMovingAverageCost,
+  convertThreeTierUomQty,
+  evaluateFefoExpiryAlert,
+} from "@/lib/system/pure/stock-valuation-math";
+export {
+  calculateCapexPaybackSummary,
+  calculateStraightLineDepreciation,
+  calculateThaiLandAndBuildingTax,
+} from "@/lib/system/pure/depreciation-and-capex-math";
 export {
   calculateDocumentSummary,
   calculateNetCostApportionment,

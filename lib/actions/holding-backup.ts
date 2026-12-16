@@ -8,7 +8,11 @@ import type { HoldingActionResult, HoldingBackupLogRow } from "@/types/holding";
 export async function listHoldingBackupLogsAction(): Promise<HoldingActionResult<{ logs: HoldingBackupLogRow[]; stale: boolean }>> {
   try {
     await requireSuperAdmin();
-    const listed = await schemaAdmin().schema("holding").from("backup_logs").select("id,backup_scope,brand_code,period_year,period_month,file_name,included_photos,row_counts_json,triggered_by_name,notes,created_at").order("created_at", { ascending: false }).limit(40);
+    const columns = "id,backup_scope,brand_code,period_year,period_month,file_name,included_photos,row_counts_json,triggered_by_name,notes,created_at,checksum_sha256,legal_entity_id";
+    let listed = await schemaAdmin().schema("holding").from("backup_logs").select(columns).order("created_at", { ascending: false }).limit(40);
+    if (listed.error) {
+      listed = await schemaAdmin().schema("holding").from("backup_logs").select("id,backup_scope,brand_code,period_year,period_month,file_name,included_photos,row_counts_json,triggered_by_name,notes,created_at").order("created_at", { ascending: false }).limit(40);
+    }
     const logs = asRows(listed.data).map((row) => ({
       id: text(row.id),
       backupScope: text(row.backup_scope),
@@ -21,6 +25,8 @@ export async function listHoldingBackupLogsAction(): Promise<HoldingActionResult
       triggeredByName: text(row.triggered_by_name),
       notes: text(row.notes),
       createdAt: text(row.created_at),
+      checksumSha256: text(row.checksum_sha256) || text(row.notes).match(/sha256:([a-f0-9]+)/i)?.[1] || null,
+      legalEntityId: text(row.legal_entity_id) || text(row.notes).match(/entity:([0-9a-f-]{36})/i)?.[1] || null,
     }));
     const latest = logs.map((row) => new Date(row.createdAt).getTime()).filter((value) => Number.isFinite(value)).sort((left, right) => right - left)[0] ?? 0;
     const stale = !latest || Date.now() - latest > 30 * 24 * 60 * 60 * 1000;

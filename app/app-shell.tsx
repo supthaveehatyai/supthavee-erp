@@ -74,6 +74,7 @@ const WORKSPACE_NAV: Record<Exclude<WorkspaceKey, "supthavee">, NavigationItem[]
     { label: "บุคลากร & สิทธิ์ทั้งเครือ (IAM & HR Hub)", href: "/holding/people" },
     { label: "คลังเอกสารบริษัท PDF/ภาพ", href: "/holding/vault" },
     { label: "ทะเบียนนิติบุคคล", href: "/holding/entities" },
+    { label: "🤝 ทะเบียนคู่ค้ากลาง (ซัพพลายเออร์/ผู้รับเหมา)", href: "/holding/partners" },
     { label: "สมุดบัญชีธนาคาร & QR ทุกธุรกิจ", href: "/holding/bank-accounts" },
     { label: "ตั้งค่า LINE OA & อนุมัติสิทธิ์ LIFF", href: "/holding/line-access" },
   ],
