@@ -5,6 +5,7 @@ import { FileInput, PackagePlus, ScanLine } from "lucide-react";
 import { getPurchaseDocuments } from "@/lib/actions/document-actions";
 import DocumentFilter from "@/components/documents/document-filter";
 import { PurchaseTaxMatchTable } from "@/components/procurement/purchase-tax-match-table";
+import { LineSlipDraftsInbox } from "@/components/procurement/line-slip-drafts-inbox";
 import {
   Card,
   CardContent,
@@ -93,6 +94,7 @@ export default async function PurchaseDocumentsPage({
         </div>
       </div>
 
+      <LineSlipDraftsInbox workspace="supthavee" />
       <Card>
         <CardHeader className="space-y-4 pb-3">
           <div>

@@ -18,6 +18,9 @@ import { toast } from "sonner";
 import type { VendorOption } from "@/lib/actions/mapping";
 import { getManualReceiptVendorContext } from "@/lib/actions/manual-receipt-context";
 import { checkDuplicateInvoice, saveManualGoodsReceipt } from "@/lib/actions/receipt";
+import { markLineSlipDraftCompletedAction } from "@/lib/actions/holding-line-commands";
+import { ActiveLineSlipDraftBar } from "@/components/procurement/line-slip-drafts-inbox";
+import type { LinePaymentSlipDraftRow } from "@/types/holding";
 import { loadVendorUsesTemporaryBill } from "@/lib/actions/vendor-tax-invoice";
 import { uploadProcurementBills } from "@/lib/procurement/upload-bill-files";
 import { BillAttachmentPicker } from "@/components/procurement/bill-attachment-picker";
@@ -144,6 +147,8 @@ export type ManualReceiptWorkspaceProps = {
   company: PrintCompanyProfile;
   cloneDraft?: PurchaseCloneDraft | null;
   cloneError?: string | null;
+  slipDraftId?: string | null;
+  slipBar?: LinePaymentSlipDraftRow | null;
 };
 
 const DOC_TYPE_OPTIONS: { value: GoodsReceiptDocType; label: string }[] = [
@@ -220,6 +225,8 @@ export default function ManualReceiptWorkspace({
   company,
   cloneDraft = null,
   cloneError = null,
+  slipDraftId = null,
+  slipBar = null,
 }: ManualReceiptWorkspaceProps) {
   const router = useRouter();
   const skuPickerRef = useRef<SmartSkuPickerHandle>(null);
@@ -751,6 +758,14 @@ export default function ManualReceiptWorkspace({
         toast.error(result.error);
       }
 
+      if (slipDraftId) {
+        const closed = await markLineSlipDraftCompletedAction({
+          draftId: slipDraftId,
+          documentId: result.data.document_id,
+          docNo: result.data.doc_no,
+        });
+        if (closed.error) toast.error(closed.error);
+      }
       toast.success(
         `รับสินค้าเข้าคลังสำเร็จ — ${result.data.doc_no}` +
           ` · ตัดเข้า ${result.data.ledger_count} รายการ · อัปเดต LPP (Net Cost) แล้ว`,
@@ -910,7 +925,8 @@ export default function ManualReceiptWorkspace({
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 p-4 sm:p-6">
-      {cloneDraft ? (
+      {slipBar ? <ActiveLineSlipDraftBar draft={slipBar} /> : null}
+      {cloneDraft && !slipDraftId ? (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           คัดลอกจากเอกสารที่ยกเลิก {cloneDraft.sourceDocNo} — ตรวจรายการแล้วออกใบใหม่
         </div>

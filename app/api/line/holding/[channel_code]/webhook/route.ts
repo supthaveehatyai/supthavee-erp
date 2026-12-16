@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { lineSignatureValid } from "@/lib/line/line-oa";
 import { replyHoldingBankQr } from "@/lib/line/bank-qr-reply";
+import { handleSystemLineCommand } from "@/lib/system/server/line-command-router";
+import { bufferIncomingLineMediaIfAuthorized } from "@/lib/system/server/line-slip-to-draft";
 import { captureFnbOaEvent, captureFnbOaGroup, fnbChannelBrand, loadFnbOaChannelMeta } from "@/lib/line/fnb-onboarding-oa";
 import { isSchemaUnavailable, schemaAdmin } from "@/lib/holding/schema-db";
 import type { WorkspaceKey } from "@/types/holding";
@@ -22,7 +24,7 @@ type LineEvent = {
   type?: string;
   replyToken?: string;
   source?: { type?: string; userId?: string; groupId?: string };
-  message?: { type?: string; text?: string };
+  message?: { type?: string; text?: string; id?: string; fileName?: string };
 };
 
 function ok() {
@@ -104,6 +106,34 @@ export async function POST(
       });
       if (captured.replied) replyStatus = "REPLIED_ONBOARD";
       replyError = captured.error;
+    }
+    if (replyStatus === "SKIPPED" && event.type === "message" && accessToken && (event.message?.type === "image" || event.message?.type === "file")) {
+      const buffered = await bufferIncomingLineMediaIfAuthorized({
+        channelCode: channel_code,
+        token: accessToken,
+        replyToken: event.replyToken ?? null,
+        messageId: event.message?.id ?? null,
+        messageType: event.message?.type ?? null,
+        fileName: event.message?.fileName ?? null,
+        userId: event.source?.userId ?? null,
+        groupId: event.source?.groupId ?? null,
+        workspaceKey: workspace,
+      });
+      replyStatus = buffered.status;
+      replyError = buffered.error;
+    }
+    if (replyStatus === "SKIPPED" && event.type === "message" && event.replyToken && accessToken && text.startsWith("#")) {
+      const system = await handleSystemLineCommand({
+        channelCode: channel_code,
+        token: accessToken,
+        replyToken: event.replyToken,
+        text,
+        userId: event.source?.userId ?? null,
+        groupId: event.source?.groupId ?? null,
+        workspaceKey: workspace,
+      });
+      replyStatus = system.status;
+      replyError = system.error;
     }
     if (replyStatus === "SKIPPED" && event.type === "message" && event.replyToken && accessToken && bankCommand) {
       const reply = await replyHoldingBankQr({

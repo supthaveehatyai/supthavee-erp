@@ -153,7 +153,7 @@ function PayrollTab({ payload, activeBrand }: { payload: FnbPeoplePayload; activ
         <input type="number" className="w-24 rounded-lg border px-2 py-1" value={year} onChange={(event) => setYear(Number(event.target.value))} />
         <input type="number" min={1} max={12} className="w-20 rounded-lg border px-2 py-1" value={month} onChange={(event) => setMonth(Number(event.target.value))} />
         <select className="rounded-lg border px-2 py-1" value={brand} onChange={(event) => setBrand(event.target.value === "CHATORN" ? "CHATORN" : "LUCKY_CUP")}>
-          {payload.brands.map((item) => <option key={item} value={item}>{item === "LUCKY_CUP" ? "Lucky Cup — บจก. จัสมิน พลัส จำกัด" : "ชาทรตะโหมด"}</option>)}
+          {payload.brands.map((item) => <option key={item} value={item}>{item === "LUCKY_CUP" ? "Lucky Cup — บจก. จัสมิน พลัส จำกัด" : item === "CHATORN" ? "ชาทรตะโหมด — บจก. จัสมิน พลัส จำกัด" : item}</option>)}
         </select>
         <button type="button" className="rounded-lg border px-3 py-1 text-sm" onClick={() => void load()}>โหลดงวด</button>
       </div>

@@ -13,6 +13,8 @@ import {
   parseLineCatalogCommand,
   type LineBotReplyResult,
 } from "@/lib/line/catalog-sales-bot";
+import { handleSystemLineCommand } from "@/lib/system/server/line-command-router";
+import { bufferIncomingLineMediaIfAuthorized } from "@/lib/system/server/line-slip-to-draft";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +28,7 @@ type LineWebhookEvent = {
   type?: string;
   replyToken?: string;
   source?: LineSource;
-  message?: { type?: string; text?: string };
+  message?: { type?: string; text?: string; id?: string; fileName?: string };
   timestamp?: number;
 };
 
@@ -229,8 +231,38 @@ async function replyCatalogIfCommand(
   token: string | null,
 ): Promise<LineBotReplyResult> {
   const text = event.message?.text ?? "";
-  if (event.type !== "message" || event.message?.type !== "text") {
+  const messageType = event.message?.type;
+  if (
+    event.type === "message" &&
+    token &&
+    (messageType === "image" || messageType === "file")
+  ) {
+    return bufferIncomingLineMediaIfAuthorized({
+      channelCode: "SUPTHAVEE_MAIN",
+      token,
+      replyToken: event.replyToken ?? null,
+      messageId: event.message?.id ?? null,
+      messageType: messageType ?? null,
+      fileName: event.message?.fileName ?? null,
+      userId: event.source?.userId ?? null,
+      groupId: event.source?.groupId ?? null,
+      workspaceKey: "supthavee",
+    });
+  }
+  if (event.type !== "message" || messageType !== "text") {
     return { status: "SKIPPED", error: null };
+  }
+  if (token && event.replyToken && text.trim().startsWith("#")) {
+    const system = await handleSystemLineCommand({
+      channelCode: "SUPTHAVEE_MAIN",
+      token,
+      replyToken: event.replyToken,
+      text,
+      userId: event.source?.userId ?? null,
+      groupId: event.source?.groupId ?? null,
+      workspaceKey: "supthavee",
+    });
+    if (system.status !== "SKIPPED") return system;
   }
   if (parseLineCatalogCommand(text) === null) return { status: "SKIPPED", error: null };
   if (!event.replyToken || !token) {

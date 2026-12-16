@@ -292,12 +292,75 @@ export type FnbBranchRow = {
 export type LineChannelRow = {
   channel_code: string;
   workspace_key: WorkspaceKey;
+  channel_name?: string;
+  is_cross_business_hub?: boolean;
   oa_basic_id: string | null;
   channel_secret: string | null;
   channel_access_token: string | null;
   liff_id: string | null;
   default_bank_account_id: string | null;
   is_active: boolean;
+};
+
+export type LineOaCommandRow = {
+  id: string;
+  channel_code: string;
+  command_key: string;
+  title_th: string;
+  reply_mode: "TEXT" | "IMAGE_TEXT" | "FLEX_LINK" | "SLIP_TO_DRAFT";
+  visibility: "PUBLIC" | "INTERNAL_ONLY";
+  reply_text: string | null;
+  image_url: string | null;
+  flex_url: string | null;
+  is_active: boolean;
+  sort_order: number;
+};
+
+export type LineGroupRoutingRow = {
+  id: string;
+  channel_code: string | null;
+  group_id: string;
+  group_name: string | null;
+  is_internal_authorized: boolean;
+  default_workspace_key: WorkspaceKey | null;
+};
+
+export type LinePaymentSlipDraftRow = {
+  id: string;
+  draft_no: string;
+  workspace_key: string;
+  channel_code: string | null;
+  entity_code: string | null;
+  branch_code: string | null;
+  vendor_hint: string | null;
+  matched_contact_id: string | null;
+  matched_contact_name: string | null;
+  transfer_date: string | null;
+  transfer_time: string | null;
+  amount: number | null;
+  trans_ref: string | null;
+  sender_bank: string | null;
+  payee_name: string | null;
+  memo: string | null;
+  slip_image_urls: string[];
+  slip_storage_paths: string[];
+  preview_urls?: string[];
+  drive_status: "SYNCED" | "PENDING_CONFIG" | "FAILED" | null;
+  drive_file_id: string | null;
+  drive_file_url: string | null;
+  drive_folder_path: string | null;
+  status: "DRAFT_PENDING_BILL" | "COMPLETED" | "CANCELLED";
+  completed_document_id: string | null;
+  completed_doc_no: string | null;
+  created_at: string | null;
+};
+
+export type GoogleDriveArchiverConfig = {
+  integration_key: "GOOGLE_DRIVE_SLIP_ARCHIVER";
+  webapp_url: string;
+  shared_secret: string;
+  root_folder_name: string;
+  updated_at: string | null;
 };
 
 export type LiffRegistrationRow = {

@@ -454,7 +454,7 @@ export async function approveFnbOnboardingAction(input: {
       const matched = activeBranches.find((row) => text(row.branch_code) === resolvedBranch) ?? activeBranches[0];
       let legalEntityId = text(matched?.legal_entity_id);
       if (!legalEntityId) {
-        const entityCode = access.brand === "CHATORN" ? "LIMWONWIWAT" : "JASMINE_PLUS";
+        const entityCode = "JASMINE_PLUS";
         const entity = await schemaAdmin().schema("holding").from("legal_entities").select("id").eq("entity_code", entityCode).maybeSingle();
         legalEntityId = text((entity.data as { id?: string } | null)?.id);
       }

@@ -148,6 +148,7 @@ import {
   loadVendorRoundingCalcMode,
   saveVendorRoundingCalcMode,
 } from "@/lib/actions/vendor-rounding";
+import { markLineSlipDraftCompletedAction } from "@/lib/actions/holding-line-commands";
 import {
   calculateVendorLineTotals,
   matchVendorCalcMode,
@@ -338,6 +339,8 @@ export type GoodsReceiptUIProps = {
   initialVendorsError: string | null;
   purchaseUoms: PurchaseUomOption[];
   initialCarriers: CarrierOption[];
+  initialVendorId?: string;
+  initialSlipDraft?: { id: string; urls: string[] } | null;
 };
 
 export default function GoodsReceiptUI({
@@ -345,12 +348,14 @@ export default function GoodsReceiptUI({
   initialVendorsError,
   purchaseUoms,
   initialCarriers,
+  initialVendorId,
+  initialSlipDraft = null,
 }: GoodsReceiptUIProps) {
   const router = useRouter();
   /* Header — vendor (prefetched server-side; no client-side contacts query) */
   const vendors = initialVendors;
   const vendorsError = initialVendorsError;
-  const [vendorId, setVendorId] = useState("");
+  const [vendorId, setVendorId] = useState(initialVendorId || "");
 
   /* Products for the on-the-fly Smart Combobox (Server Action, not client fetch) */
   const [products, setProducts] = useState<ReceiptProductSummary[]>([]);
@@ -491,6 +496,13 @@ export default function GoodsReceiptUI({
       if (!result.error) setCalcMode(result.mode);
     });
   }
+
+  useEffect(() => {
+    if (!initialVendorId) return;
+    handleVendorChange(initialVendorId);
+    // initial vendor from a LINE slip draft
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialVendorId]);
 
   const clearInvoice = useCallback(() => {
     setPendingFiles([]);
@@ -1701,6 +1713,14 @@ export default function GoodsReceiptUI({
             billWarning = saved.error ?? "บันทึก URL รูปบิลลงหัวเอกสารไม่สำเร็จ";
           }
         }
+      }
+      if (initialSlipDraft?.id) {
+        const closed = await markLineSlipDraftCompletedAction({
+          draftId: initialSlipDraft.id,
+          documentId: result.docHeaderId,
+          docNo: result.docNo,
+        });
+        if (closed.error) billWarning = closed.error;
       }
 
       toast.success(

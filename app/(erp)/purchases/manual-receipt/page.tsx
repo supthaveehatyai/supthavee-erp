@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { loadVoidedPurchaseClone } from "@/lib/actions/purchase-document-control";
+import { getLinePaymentSlipDraftByIdAction } from "@/lib/actions/holding-line-commands";
+import type { PurchaseCloneDraft } from "@/types/purchase-document-control";
 import { getActiveVendors } from "@/lib/actions/mapping";
 import { getPurchaseUoms } from "@/lib/actions/uom-actions";
 import { getActiveCarriers } from "@/lib/actions/carrier-actions";
@@ -22,10 +24,11 @@ export const metadata: Metadata = {
 export default async function ManualGoodsReceiptPage({
   searchParams,
 }: {
-  searchParams: Promise<{ clone?: string; clone_from?: string }>;
+  searchParams: Promise<{ clone?: string; clone_from?: string; slip_draft?: string }>;
 }) {
   const params = await searchParams;
   const cloneNo = params.clone_from?.trim() || params.clone?.trim() || "";
+  const slipId = params.slip_draft?.trim() || "";
   const [vendorsResult, uomResult, carrierResult, settingsResult, cloneResult] =
     await Promise.all([
     getActiveVendors(),
@@ -39,6 +42,24 @@ export default async function ManualGoodsReceiptPage({
   const company = toPrintCompanyProfile(
     settingsResult.success ? settingsResult.data : null,
   );
+  const slip = slipId ? await getLinePaymentSlipDraftByIdAction(slipId) : { data: null, error: null };
+  const slipDraft = slip.data?.status === "DRAFT_PENDING_BILL" ? slip.data : null;
+  const slipClone: PurchaseCloneDraft | null = slipDraft
+    ? {
+        sourceDocNo: slipDraft.draft_no,
+        vendorId: slipDraft.matched_contact_id || "",
+        docDate: slipDraft.transfer_date || "",
+        documentRef: "",
+        docType: "AP_TAX",
+        vatType: "NONE",
+        discountText: "",
+        freightCost: 0,
+        freightTaxMode: "INCLUDED",
+        destFreightCost: 0,
+        lines: [],
+        billUrls: slipDraft.slip_image_urls,
+      }
+    : null;
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
@@ -53,8 +74,10 @@ export default async function ManualGoodsReceiptPage({
       purchaseUoms={uomResult.data}
       initialCarriers={carrierResult.data}
       company={company}
-      cloneDraft={cloneResult.data}
+      cloneDraft={cloneResult.data ?? slipClone}
       cloneError={cloneResult.error}
+      slipDraftId={slipDraft?.id ?? null}
+      slipBar={slipDraft}
     />
     </div>
   );

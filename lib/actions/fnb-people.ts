@@ -139,7 +139,7 @@ async function resolveEntityIdForBranchAndBrand(brand: "LUCKY_CUP" | "CHATORN", 
   const first = (Array.isArray(listed.data) ? listed.data as { legal_entity_id?: string }[] : [])[0];
   const fromBrand = text(first?.legal_entity_id);
   if (fromBrand) return fromBrand;
-  const entityCode = brand === "CHATORN" ? "LIMWONWIWAT" : "JASMINE_PLUS";
+  const entityCode = "JASMINE_PLUS";
   const entity = await schemaAdmin().schema("holding").from("legal_entities").select("id").eq("entity_code", entityCode).maybeSingle();
   const fromEntity = text((entity.data as { id?: string } | null)?.id);
   if (fromEntity) return fromEntity;

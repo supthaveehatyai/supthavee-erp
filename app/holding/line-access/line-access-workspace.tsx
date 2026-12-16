@@ -6,6 +6,7 @@ import { approveLiffRegistrationAction, saveLineChannelAction } from "@/lib/acti
 import { bindLiffSessionAction } from "@/lib/actions/fnb-identity";
 import { WORKSPACE_THEMES, type LiffRegistrationRow, type LineChannelRow, type WorkspaceKey } from "@/types/holding";
 import { Button } from "@/components/ui/button";
+import { SystemLineCommandGuide } from "@/components/line/system-line-command-guide";
 
 const WORKSPACES: WorkspaceKey[] = ["supthavee", "fnb", "agri", "prop", "holding"];
 
@@ -156,6 +157,7 @@ export function LineAccessWorkspace({
           </form>
         ))}
       </div>
+      <SystemLineCommandGuide />
     </div>
   );
 }

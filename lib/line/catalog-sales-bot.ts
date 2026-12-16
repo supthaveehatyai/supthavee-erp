@@ -27,6 +27,10 @@ const USAGE_GUIDE = [
   "#qr ทั้งหมด = ทุกบัญชีที่เปิดอนุญาต #qr",
 ].join("\n");
 
+export function catalogUsageGuideText(): string {
+  return USAGE_GUIDE;
+}
+
 type CatalogCommandMode = "guide" | "size" | "catalog" | "photo" | "bank";
 
 export type LineCatalogCommand = {

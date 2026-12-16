@@ -97,7 +97,7 @@ export function PublicOnboardForm({ token, mode, brand, branch, branchNameTh, br
 
   if (done) return <p className="rounded-2xl bg-white p-6 text-center">ส่งข้อมูลแล้ว รอฝ่ายบุคคลตรวจสอบอนุมัติ</p>;
 
-  const company = brand === "CHATORN" ? "บจก. ลิ่มวรวิวัฒน์ จำกัด" : "บจก. จัสมิน พลัส จำกัด";
+  const company = "บจก. จัสมิน พลัส จำกัด";
   return (
     <form
       className="space-y-3 rounded-2xl bg-white p-4"

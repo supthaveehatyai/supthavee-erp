@@ -106,5 +106,5 @@ export const FNB_REHIRE_LABEL: Record<FnbRehireEligibility, string> = {
 
 export const FNB_ONBOARDING_ENTITY_WATERMARK = {
   LUCKY_CUP: "ใช้สำหรับงานบุคคล บจก. จัสมิน พลัส จำกัด เท่านั้น",
-  CHATORN: "ใช้สำหรับงานบุคคล บจก. ลิ่มวรวิวัฒน์ จำกัด เท่านั้น",
+  CHATORN: "ใช้สำหรับงานบุคคล บจก. จัสมิน พลัส จำกัด เท่านั้น",
 } as const;
