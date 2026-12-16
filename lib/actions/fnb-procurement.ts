@@ -1,6 +1,6 @@
 "use server";
 
-import { generateWithGeminiFallback, resolveGeminiApiKey } from "@/lib/ai/gemini-client";
+import { runUnifiedOcrGenerate } from "@/lib/ai/ocr-gateway";
 import { resolveFnbActor } from "@/lib/fnb/actor";
 import { parseVendorCatalogSheet } from "@/lib/fnb/excel";
 import { callFnbRpc } from "@/lib/fnb/rpc";
@@ -639,10 +639,8 @@ export async function parseFnbBillImageAction(formData: FormData): Promise<FnbAc
     await requireFnbProcurementOffice();
     const file = formData.get("file");
     if (!(file instanceof File)) return result({ vendor_name: "", invoice_no: "", lines: [] }, "ไม่พบรูปบิล");
-    const apiKey = resolveGeminiApiKey();
-    if (!apiKey) return result({ vendor_name: "", invoice_no: "", lines: [] }, "ยังไม่ได้ตั้งค่า Gemini");
-    const generated = await generateWithGeminiFallback({
-      apiKey,
+    const generated = await runUnifiedOcrGenerate({
+      fastOcr: true,
       parts: [
         { text: "อ่านบิลซื้อวัตถุดิบร้านกาแฟ ภาษาจีนหรือไทย ตอบ JSON เท่านั้น คีย์ vendor_name, invoice_no, lines เป็นอาร์เรย์ของ {name, qty, uom, price}. ไม่พบให้เป็นค่าว่างหรือ 0." },
         { inlineData: { mimeType: file.type || "image/jpeg", data: Buffer.from(await file.arrayBuffer()).toString("base64") } },

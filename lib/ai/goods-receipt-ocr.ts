@@ -258,12 +258,24 @@ export async function runGoodsReceiptOcr(input: {
   onModelOutcome?: (outcome: { model: string; exhausted: boolean }) => Promise<void>;
 }): Promise<GoodsReceiptOcrExtraction> {
   const images = input.images.filter((image) => image.imageBase64.trim());
+  const preferredModel = cleanGeminiModelId(input.preferredModel);
   const generated = await generateGeminiContent({
     apiKey: input.apiKey,
-    preferredModel: cleanGeminiModelId(input.preferredModel),
+    preferredModel,
+    stickyModel: preferredModel,
+    fastOcr: true,
     modelCascade: input.modelCascade,
     skipModels: input.skipModels,
-    onModelOutcome: input.onModelOutcome,
+    onModelOutcome: async (outcome) => {
+      await input.onModelOutcome?.({ model: outcome.model, exhausted: outcome.exhausted });
+      if (outcome.outcome !== "SUCCESS") return;
+      const { createClient } = await import("@/lib/supabase/server-admin");
+      const { error } = await createClient()
+        .from("system_parameters")
+        .update({ param_value: outcome.model })
+        .eq("param_key", "GEMINI_MODEL_VERSION");
+      if (error) console.warn("[goods-receipt-ocr] GEMINI_MODEL_VERSION", error.message);
+    },
     parts: [
       {
         text: buildGoodsReceiptOcrPrompt(

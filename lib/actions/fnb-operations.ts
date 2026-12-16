@@ -1,6 +1,6 @@
 "use server";
 
-import { generateWithGeminiFallback, resolveGeminiApiKey } from "@/lib/ai/gemini-client";
+import { runUnifiedOcrGenerate } from "@/lib/ai/ocr-gateway";
 import { resolveFnbActor } from "@/lib/fnb/actor";
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { parseLuckyCupPosWorkbook } from "@/lib/fnb/excel";
@@ -424,10 +424,8 @@ export async function prefillPosSlipAction(formData: FormData): Promise<FnbActio
   try {
     const file = formData.get("file");
     if (!(file instanceof File)) return result({}, "ไม่พบรูปสลิป");
-    const apiKey = resolveGeminiApiKey();
-    if (!apiKey) return result({}, "ยังไม่ได้ตั้งค่า Gemini");
-    const generated = await generateWithGeminiFallback({
-      apiKey,
+    const generated = await runUnifiedOcrGenerate({
+      fastOcr: true,
       parts: [
         { text: "อ่านสลิปปิดกะ Lucky Cup หรือ Wongnai แล้วตอบ JSON เท่านั้น คีย์คือ gross_sales, discount_total, delivery_price_diff_discount, net_sales_inc_vat, cash_pos_amount, qr_amount, lineman_gross_amount, grab_gross_amount, webapp_amount. จับคู่แบบนี้: ยอดขายรวม(หักบิลยกเลิก)=gross_sales เช่น 2729, ยอดรวมส่วนลดทั้งหมด=discount_total เช่น 503, ยอดขายสุทธิหรือยอดรวมที่รับจริง=net_sales_inc_vat เช่น 2226, 1. Cash=cash_pos_amount, 2. THAI QR=qr_amount, 3. LINEMAN=lineman_gross_amount, 4. GRABFOOD=grab_gross_amount, 5. Web & App=webapp_amount. ไม่พบให้ใส่ 0." },
         { inlineData: { mimeType: file.type || "image/jpeg", data: Buffer.from(await file.arrayBuffer()).toString("base64") } },

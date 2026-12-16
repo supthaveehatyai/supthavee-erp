@@ -5,10 +5,14 @@
  */
 export const OCR_MODEL_CASCADE = [
   "gemini-2.5-flash",
-  "gemini-2.0-flash",
   "gemini-2.5-flash-lite",
+  "gemini-flash-latest",
+  "gemini-flash-lite-latest",
+  "gemini-2.0-flash",
   "gemini-2.0-flash-lite",
 ] as const;
+
+export type OcrModelOutcomeKind = "SUCCESS" | "RPD_EXHAUSTED" | "NOT_FOUND_404" | "TRANSIENT_ERROR";
 
 const RETIRED_OCR_MODELS = new Set<string>();
 
@@ -58,6 +62,21 @@ export function cleanOcrModelId(model: string): string {
   return model.replace(/^models\//, "").trim();
 }
 
+export function isRetiredOcrModel(model: string): boolean {
+  return /^(gemini-1\.|gemini-pro-vision|gemini-3\.[5678])/i.test(cleanOcrModelId(model));
+}
+
+export function isGeminiNotFoundError(status: number | undefined, message: string): boolean {
+  return status === 404 || /not found|is not supported for generatecontent|no longer available|does not exist/i.test(message);
+}
+
+export function isGeminiDailyQuotaError(status: number | undefined, message: string): boolean {
+  if (!(status === 429 || isGeminiQuotaError(status, message))) return false;
+  if (/per[_-\s]?day|rpd|daily|requestsperday|free_tier_requests|limit:\s*0\b/i.test(message)) return true;
+  if (/per[_-\s]?minute|rpm|tpm|tokensperminute/i.test(message)) return false;
+  return true;
+}
+
 export function parseModelCascadeOrder(value: unknown): string[] | null {
   let raw = value;
   if (typeof raw === "string") {
@@ -76,7 +95,7 @@ export function parseModelCascadeOrder(value: unknown): string[] | null {
   if (!Array.isArray(raw)) return null;
   const ids = raw
     .map((item) => cleanOcrModelId(String(item ?? "")))
-    .filter((id) => id && !RETIRED_OCR_MODELS.has(id));
+    .filter((id) => id && !RETIRED_OCR_MODELS.has(id) && !isRetiredOcrModel(id));
   return ids.length > 0 ? [...new Set(ids)] : null;
 }
 
@@ -89,22 +108,26 @@ export function buildOcrModelCascade(
     : [...OCR_MODEL_CASCADE]
   )
     .map(cleanOcrModelId)
-    .filter((id) => id && !RETIRED_OCR_MODELS.has(id));
+    .filter((id) => id && !RETIRED_OCR_MODELS.has(id) && !isRetiredOcrModel(id));
   const unique = [...new Set(source)];
   const base = unique.length > 0 ? unique : [...OCR_MODEL_CASCADE];
   const preferred = cleanOcrModelId(preferredModel);
-  if (!preferred || RETIRED_OCR_MODELS.has(preferred) || !base.includes(preferred)) {
+  if (!preferred || RETIRED_OCR_MODELS.has(preferred) || isRetiredOcrModel(preferred) || !base.includes(preferred)) {
     return base;
   }
   return [preferred, ...base.filter((id) => id !== preferred)];
 }
 
 export function ocrModelLabel(model: string): string {
-  const lite = /gemini-(\d+(?:\.\d+)?)-flash-lite/i.exec(model.trim());
+  const id = cleanOcrModelId(model);
+  if (/^gemma-3-27b-it$/i.test(id)) return "Gemma-3-27B";
+  if (/^gemini-flash-lite-latest$/i.test(id)) return "Flash-Lite-Latest";
+  if (/^gemini-flash-latest$/i.test(id)) return "Flash-Latest";
+  const lite = /gemini-(\d+(?:\.\d+)?)-flash-lite/i.exec(id);
   if (lite) return `${lite[1]}-Flash-Lite`;
-  const flash = /gemini-(\d+(?:\.\d+)?)-flash/i.exec(model.trim());
+  const flash = /gemini-(\d+(?:\.\d+)?)-flash/i.exec(id);
   if (flash) return `${flash[1]}-Flash`;
-  return model.replace(/^models\//, "").replace(/^gemini-/i, "") || model;
+  return id.replace(/^gemini-/i, "") || id;
 }
 
 export function formatOcrQuotaChip(model: OcrQuotaModelStatus): string {
@@ -163,7 +186,7 @@ export function readOcrQuotaMaps(data: unknown): {
 type OcrQuotaRpc = {
   rpc: (
     fn: "record_and_get_ocr_quota",
-    args: { p_model_used: string | null; p_is_exhausted: boolean },
+    args: { p_model_used: string | null; p_is_exhausted: boolean; p_outcome?: string | null },
   ) => Promise<{
     data: unknown;
     error: { code?: string; message?: string } | null;
@@ -183,25 +206,60 @@ function isMissingOcrQuotaRpc(
   );
 }
 
+function isUnknownOutcomeArg(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const message = error.message ?? "";
+  return error.code === "PGRST202" || /p_outcome|could not find the function|schema cache/i.test(message);
+}
+
 /** Shared daily counter used by Smart Goods Receipt and expense OCR. */
 export async function recordOcrQuota(
   client: OcrQuotaRpc,
   model: string | null,
   exhausted: boolean,
+  outcome?: OcrModelOutcomeKind,
 ): Promise<unknown> {
-  const { data, error } = await client.rpc("record_and_get_ocr_quota", {
-    p_model_used: model,
-    p_is_exhausted: exhausted,
-  });
-  if (error && isMissingOcrQuotaRpc(error)) {
-    console.warn("[ocr-quota] record_and_get_ocr_quota is not deployed:", error.message);
+  const base = { p_model_used: model, p_is_exhausted: exhausted };
+  const first = await client.rpc(
+    "record_and_get_ocr_quota",
+    outcome ? { ...base, p_outcome: outcome } : base,
+  );
+  const retry = first.error && outcome && isUnknownOutcomeArg(first.error)
+    ? await client.rpc("record_and_get_ocr_quota", base)
+    : first;
+  if (retry.error && isMissingOcrQuotaRpc(retry.error)) {
+    console.warn("[ocr-quota] record_and_get_ocr_quota is not deployed:", retry.error.message);
     return null;
   }
-  if (error) {
-    console.warn("[ocr-quota]", error.message);
+  if (retry.error) {
+    console.warn("[ocr-quota]", retry.error.message);
     return null;
   }
-  return data;
+  return retry.data;
+}
+
+export function readActiveOcrModel(data: unknown): string {
+  const id = cleanOcrModelId(String(unwrapQuota(data)?.active_model ?? ""));
+  if (!id || isRetiredOcrModel(id)) return "";
+  return id;
+}
+
+function readModelList(data: unknown, key: "dead_models" | "exhausted_models"): string[] {
+  const raw = unwrapQuota(data)?.[key];
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.map((item) => cleanOcrModelId(String(item ?? ""))).filter(Boolean))];
+}
+
+export function readDeadOcrModels(data: unknown): string[] {
+  return readModelList(data, "dead_models");
+}
+
+export function readExhaustedOcrModels(data: unknown): string[] {
+  return readModelList(data, "exhausted_models");
+}
+
+export function readStoredCascadeOrder(data: unknown): string[] | null {
+  return parseModelCascadeOrder(unwrapQuota(data)?.model_cascade_order);
 }
 
 function fallbackQuotaLimit(model: string): number {
@@ -211,10 +269,11 @@ function fallbackQuotaLimit(model: string): number {
 /** Models whose stored usage is already at or above the stored limit. */
 export function modelsAtQuota(data: unknown): string[] {
   const { usage, limits } = readOcrQuotaMaps(data);
-  return Object.keys(usage).filter((model) => {
+  const fromUsage = Object.keys(usage).filter((model) => {
     const limit = limits[model];
     return limit != null && usage[model] >= limit;
   });
+  return [...new Set([...readExhaustedOcrModels(data), ...readDeadOcrModels(data), ...fromUsage])];
 }
 
 function quotaRows(data: unknown): Record<string, unknown>[] {
@@ -237,7 +296,18 @@ export function defaultOcrQuotaModels(): OcrQuotaModelStatus[] {
   }));
 }
 
+function visibleQuotaModel(model: string, dead: Set<string>): boolean {
+  return Boolean(model) && !RETIRED_OCR_MODELS.has(model) && !dead.has(model) && !isRetiredOcrModel(model);
+}
+
+function quotaLabel(model: string, active: string): string {
+  const label = ocrModelLabel(model);
+  return model === active ? `★ ${label}` : label;
+}
+
 export function normalizeOcrQuotaPayload(data: unknown): OcrQuotaModelStatus[] {
+  const dead = new Set(readDeadOcrModels(data));
+  const active = readActiveOcrModel(data);
   const { usage, limits } = readOcrQuotaMaps(data);
   if (Object.keys(usage).length > 0 || Object.keys(limits).length > 0) {
     const ids = [
@@ -245,15 +315,13 @@ export function normalizeOcrQuotaPayload(data: unknown): OcrQuotaModelStatus[] {
       ...Object.keys(usage),
       ...Object.keys(limits),
     ];
-    const orderedIds = [...new Set(ids.map(cleanOcrModelId))].filter(
-      (model) => model && !RETIRED_OCR_MODELS.has(model),
-    );
+    const orderedIds = [...new Set(ids.map(cleanOcrModelId))].filter((model) => visibleQuotaModel(model, dead));
     return orderedIds.map((model) => {
       const limit = limits[model] ?? fallbackQuotaLimit(model);
       const used = model in usage ? usage[model] : 0;
       return {
         model,
-        label: ocrModelLabel(model),
+        label: quotaLabel(model, active),
         used,
         limit,
         exhausted: used >= limit,
@@ -265,10 +333,10 @@ export function normalizeOcrQuotaPayload(data: unknown): OcrQuotaModelStatus[] {
   if (rows.length === 0) return defaultOcrQuotaModels();
 
   const parsed = rows.flatMap((row) => {
-    const model = String(
+    const model = cleanOcrModelId(String(
       row.model ?? row.model_used ?? row.p_model_used ?? "",
-    ).trim();
-    if (!model) return [];
+    ));
+    if (!visibleQuotaModel(model, dead)) return [];
     const used = readNumber(row.used ?? row.used_today ?? row.request_count ?? row.scans);
     const limit = readNumber(row.limit ?? row.daily_limit ?? row.quota_limit) ?? OCR_QUOTA_DAILY_LIMIT;
     const exhaustedFlag = row.exhausted ?? row.is_exhausted ?? row.p_is_exhausted;
@@ -279,7 +347,7 @@ export function normalizeOcrQuotaPayload(data: unknown): OcrQuotaModelStatus[] {
     return [
       {
         model,
-        label: ocrModelLabel(model),
+        label: quotaLabel(model, active),
         used,
         limit,
         exhausted,

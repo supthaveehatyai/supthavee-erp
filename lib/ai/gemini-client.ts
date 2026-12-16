@@ -4,10 +4,13 @@
  */
 
 import {
-  buildOcrModelCascade,
-  isGeminiCascadeFallbackError,
+  isGeminiDailyQuotaError,
+  isGeminiNotFoundError,
   isGeminiQuotaError,
+  isRetiredOcrModel,
+  OCR_MODEL_CASCADE,
   OCR_QUOTA_EXHAUSTED_MESSAGE,
+  type OcrModelOutcomeKind,
 } from "@/lib/ai/ocr-quota";
 
 export type GeminiModelOption = {
@@ -37,23 +40,45 @@ const MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 /** Shared pool: quota / 404 / 503 on one id moves to the next without failing the user. */
 export const GEMINI_FALLBACK_POOL = [
   "gemini-2.5-flash",
-  "gemini-2.0-flash",
   "gemini-2.5-flash-lite",
+  "gemini-flash-latest",
+  "gemini-flash-lite-latest",
+  "gemini-2.0-flash",
   "gemini-2.0-flash-lite",
 ] as const;
 
 export const GEMINI_API_KEY_MISSING_MESSAGE =
   "ไม่พบ GEMINI_API_KEY ทั้งบน Vercel (Environment Variables) และ Supabase Secrets";
 
+/** Unique keys longer than 20 characters, explicit key first. */
+export function resolveGeminiApiKeys(explicitKey?: string | null): string[] {
+  const fromList = (process.env.GEMINI_API_KEYS ?? "").split(/[\s,]+/);
+  const candidates = [
+    explicitKey ?? "",
+    ...fromList,
+    process.env.GEMINI_API_KEY,
+    process.env.GEMINI_API_KEY_2,
+    process.env.GEMINI_API_KEY_3,
+    process.env.GEMINI_API_KEY_BACKUP,
+    process.env.GOOGLE_GEMINI_API_KEY,
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+    process.env.GOOGLE_API_KEY,
+    process.env.NEXT_PUBLIC_GEMINI_API_KEY,
+  ];
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const raw of candidates) {
+    const key = (raw ?? "").trim();
+    if (key.length <= 20 || seen.has(key)) continue;
+    seen.add(key);
+    keys.push(key);
+  }
+  return keys;
+}
+
 /** Server-side key. Checks Vercel / Next env names, including a public alias. */
 export function resolveGeminiApiKey(): string {
-  return (
-    process.env.GEMINI_API_KEY ||
-    process.env.GOOGLE_GEMINI_API_KEY ||
-    process.env.GOOGLE_API_KEY ||
-    process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
-    ""
-  ).trim();
+  return resolveGeminiApiKeys()[0] ?? "";
 }
 
 /** jsonb / quoted / `models/` prefix → bare model id. */
@@ -174,21 +199,101 @@ export async function listGeminiGenerateModels(
   return orderGeminiModels(collected);
 }
 
-async function generateWithModel(
+const LIVE_CATALOG_TTL_MS = 15 * 60 * 1000;
+const VISION_RESERVE_IDS = ["gemma-3-27b-it", "gemma-3-12b-it"] as const;
+const NON_OCR_MODEL = /tts|image|audio|embedding|veo|live|robotics|computer-use|aqa|thinking-exp/i;
+
+type LiveOcrCatalog = {
+  geminiModels: string[];
+  visionReserveModels: string[];
+  allIds: Set<string>;
+  fetchedOk: boolean;
+};
+
+const liveCatalogCache = new Map<string, LiveOcrCatalog & { expiresAt: number }>();
+
+export async function discoverLiveOcrModels(apiKey: string): Promise<LiveOcrCatalog> {
+  const cached = liveCatalogCache.get(apiKey);
+  if (cached && cached.expiresAt > Date.now()) return cached;
+  try {
+    const url = new URL(MODELS_URL);
+    url.searchParams.set("key", apiKey);
+    url.searchParams.set("pageSize", "100");
+    const response = await fetch(url);
+    if (!response.ok) {
+      const error = await readGoogleError(response);
+      throw new Error(error.message);
+    }
+    const body = (await response.json()) as { models?: GoogleModelRow[] };
+    const generateIds: string[] = [];
+    for (const row of body.models ?? []) {
+      if (!(row.supportedGenerationMethods ?? []).includes("generateContent")) continue;
+      const id = cleanGeminiModelId(row.name ?? "");
+      if (id) generateIds.push(id);
+    }
+    const allIds = new Set(generateIds);
+    const geminiModels = orderGeminiModels(
+      generateIds
+        .filter((id) => id.startsWith("gemini-") && !isRetiredOcrModel(id) && !NON_OCR_MODEL.test(id))
+        .map((id) => ({ id, displayName: id })),
+    ).map((model) => model.id);
+    const catalog: LiveOcrCatalog & { expiresAt: number } = {
+      geminiModels,
+      visionReserveModels: VISION_RESERVE_IDS.filter((id) => allIds.has(id)),
+      allIds,
+      fetchedOk: true,
+      expiresAt: Date.now() + LIVE_CATALOG_TTL_MS,
+    };
+    liveCatalogCache.set(apiKey, catalog);
+    return catalog;
+  } catch (error) {
+    console.warn("[gemini] live model catalog unavailable", error instanceof Error ? error.message : error);
+    return {
+      geminiModels: [...OCR_MODEL_CASCADE],
+      visionReserveModels: [],
+      allIds: new Set<string>(OCR_MODEL_CASCADE),
+      fetchedOk: false,
+    };
+  }
+}
+
+type CooldownKind = "DEAD_404" | "RPM_TEMP" | "RPD_DAILY";
+
+const COOLDOWN_MS: Record<CooldownKind, number> = {
+  DEAD_404: 6 * 60 * 60 * 1000,
+  RPD_DAILY: 30 * 60 * 1000,
+  RPM_TEMP: 45 * 1000,
+};
+
+let processStickyModel = "";
+const cooldownMap = new Map<string, { until: number; kind: CooldownKind }>();
+
+function activeCooldown(model: string): { until: number; kind: CooldownKind } | null {
+  const row = cooldownMap.get(model);
+  if (!row) return null;
+  if (row.until <= Date.now()) {
+    cooldownMap.delete(model);
+    return null;
+  }
+  return row;
+}
+
+function markCooldown(model: string, kind: CooldownKind): void {
+  cooldownMap.set(model, { until: Date.now() + COOLDOWN_MS[kind], kind });
+}
+
+function jsonModeRejected(status: number | undefined, message: string): boolean {
+  return status === 400 && /responsemimetype|response_mime_type|json mode|thinking/i.test(message);
+}
+
+async function postGenerate(
   apiKey: string,
   modelName: string,
   parts: GeminiPart[],
-  options?: { fastOcr?: boolean; timeoutMs?: number },
+  generationConfig: Record<string, unknown>,
+  timeoutMs: number,
 ): Promise<string> {
   const url = `${MODELS_URL}/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const timeoutMs = options?.timeoutMs ?? 28_000;
-  const generationConfig: Record<string, unknown> = {
-    temperature: 0.1,
-    responseMimeType: "application/json",
-  };
-  if (options?.fastOcr === true && modelName.startsWith("gemini-2.5")) {
-    generationConfig.thinkingConfig = { thinkingBudget: 0 };
-  }
   let response: Response;
   try {
     response = await fetch(url, {
@@ -233,9 +338,7 @@ async function generateWithModel(
       .join("")
       .trim();
     if (!text) {
-      throw Object.assign(new Error("Gemini returned empty response"), {
-        status: 502,
-      });
+      throw Object.assign(new Error("Gemini returned empty response"), { status: 502 });
     }
     return text;
   }
@@ -243,6 +346,42 @@ async function generateWithModel(
   const error = await readGoogleError(response);
   const status = isGeminiQuotaError(error.status, error.message) ? 429 : error.status;
   throw Object.assign(new Error(error.message), { status });
+}
+
+function generationConfigFor(modelName: string, useFastOcr: boolean, plain: boolean): Record<string, unknown> {
+  if (plain || /^gemma-/i.test(modelName)) return { temperature: 0.1 };
+  const generationConfig: Record<string, unknown> = {
+    temperature: 0.1,
+    responseMimeType: "application/json",
+  };
+  if (useFastOcr && /^gemini-2\.5-flash/i.test(modelName)) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
+  return generationConfig;
+}
+
+async function generateWithModel(
+  apiKey: string,
+  modelName: string,
+  parts: GeminiPart[],
+  options?: { fastOcr?: boolean; timeoutMs?: number },
+): Promise<string> {
+  const useFastOcr = options?.fastOcr !== false;
+  const timeoutMs = options?.timeoutMs ?? 28_000;
+  try {
+    return await postGenerate(
+      apiKey,
+      modelName,
+      parts,
+      generationConfigFor(modelName, useFastOcr, false),
+      timeoutMs,
+    );
+  } catch (error) {
+    const status = errorStatus(error);
+    const message = error instanceof Error ? error.message : "";
+    if (/^gemma-/i.test(modelName) || !jsonModeRejected(status, message)) throw error;
+    return postGenerate(apiKey, modelName, parts, { temperature: 0.1 }, timeoutMs);
+  }
 }
 
 function errorStatus(error: unknown): number | undefined {
@@ -260,100 +399,177 @@ export class GeminiQuotaExhaustedError extends Error {
   }
 }
 
-function geminiFallbackModels(
-  preferredModel: string,
-  extra?: string[] | null,
-): string[] {
-  const preferred = cleanGeminiModelId(preferredModel);
-  const configured = buildOcrModelCascade("", extra);
-  return [
-    ...new Set(
-      [preferred, ...GEMINI_FALLBACK_POOL, ...configured].filter(
-        (model) => model.length > 0,
-      ),
-    ),
-  ];
+function dedupeModels(ids: string[]): string[] {
+  const seen = new Set<string>();
+  const models: string[] = [];
+  for (const raw of ids) {
+    const id = cleanGeminiModelId(raw);
+    if (!id || seen.has(id) || isRetiredOcrModel(id)) continue;
+    seen.add(id);
+    models.push(id);
+  }
+  return models;
 }
 
+function rotateTo(models: string[], anchor: string): string[] {
+  const idx = models.indexOf(anchor);
+  if (idx <= 0) return models;
+  return [...models.slice(idx), ...models.slice(0, idx)];
+}
+
+function partsAllowVisionReserve(parts: GeminiPart[]): boolean {
+  return parts.every(
+    (part) => "text" in part || ("inlineData" in part && part.inlineData.mimeType.startsWith("image/")),
+  );
+}
+
+type ModelOutcome = { model: string; exhausted: boolean; outcome: OcrModelOutcomeKind };
+
 /**
- * Tries the shared fallback pool in order. Quota, rate limit, 404, and 503
- * only warn and move to the next model.
+ * Sticky circular ring. The last model that succeeded is tried first.
+ * A full daily quota or a missing id moves to the next live model.
  */
 export async function generateWithGeminiFallback(options: {
   apiKey: string;
+  apiKeys?: string[] | null;
   preferredModel?: string | null;
+  stickyModel?: string | null;
   parts: GeminiPart[];
   modelCascade?: string[] | null;
   skipModels?: string[] | null;
+  deadModels?: string[] | null;
+  isManualOverride?: boolean;
   fastOcr?: boolean;
   timeoutMs?: number;
-  onModelOutcome?: (outcome: { model: string; exhausted: boolean }) => Promise<void>;
+  onModelOutcome?: (outcome: ModelOutcome) => Promise<void>;
 }): Promise<GeminiGenerateResult> {
-  const preferred = cleanGeminiModelId(options.preferredModel ?? "");
-  const cascade = geminiFallbackModels(preferred, options.modelCascade);
-  const skipped = new Set(
-    (options.skipModels ?? []).map((model) => model.replace(/^models\//, "").trim()),
+  const keys = [
+    ...new Set(
+      [...resolveGeminiApiKeys(options.apiKey), ...(options.apiKeys ?? [])]
+        .map((key) => key.trim())
+        .filter((key) => key.length > 20),
+    ),
+  ];
+  if (keys.length === 0) throw new Error(GEMINI_API_KEY_MISSING_MESSAGE);
+
+  const anchor = cleanGeminiModelId(
+    options.isManualOverride
+      ? options.preferredModel
+      : options.stickyModel || processStickyModel || options.preferredModel,
   );
-  let fallbackFailures = 0;
+  const dead = new Set((options.deadModels ?? []).map((model) => cleanGeminiModelId(model)).filter(Boolean));
+  const skipped = new Set((options.skipModels ?? []).map((model) => cleanGeminiModelId(model)).filter(Boolean));
+  let sawQuotaError = false;
   let lastError: unknown = null;
   let attempted = 0;
 
-  for (const modelName of cascade) {
-    if (skipped.has(modelName)) {
-      console.warn(`[gemini] skip ${modelName} — quota already full`);
-      fallbackFailures += 1;
-      continue;
+  async function report(outcome: ModelOutcome): Promise<void> {
+    try {
+      await options.onModelOutcome?.(outcome);
+    } catch (error) {
+      console.warn("[gemini] quota write failed", error instanceof Error ? error.message : error);
     }
+  }
+
+  async function tryModel(apiKey: string, modelName: string, startModel: string): Promise<GeminiGenerateResult | null> {
     attempted += 1;
     try {
-      const text = await generateWithModel(
-        options.apiKey,
-        modelName,
-        options.parts,
-        { fastOcr: options.fastOcr, timeoutMs: options.timeoutMs },
-      );
-      await options.onModelOutcome?.({ model: modelName, exhausted: false });
-      const fellBack = Boolean(preferred) && modelName !== cascade[0];
-      const notice = fellBack
-        ? `โมเดลก่อนหน้าใช้ไม่ได้ ระบบใช้ ${modelName} แทน`
-        : null;
+      const text = await generateWithModel(apiKey, modelName, options.parts, {
+        fastOcr: options.fastOcr,
+        timeoutMs: options.timeoutMs,
+      });
+      processStickyModel = modelName;
+      cooldownMap.delete(modelName);
+      await report({ model: modelName, exhausted: false, outcome: "SUCCESS" });
+      const fellBack = Boolean(startModel) && modelName !== startModel;
       console.log(`[gemini] using ${modelName}`);
-      return { text, modelUsed: modelName, fellBack, notice };
+      return {
+        text,
+        modelUsed: modelName,
+        fellBack,
+        notice: fellBack ? `โมเดลก่อนหน้าใช้ไม่ได้ ระบบใช้ ${modelName} แทน` : null,
+      };
     } catch (error) {
       lastError = error;
       const status = errorStatus(error);
       const message = error instanceof Error ? error.message : "";
-      const fallback = isGeminiCascadeFallbackError(status, message);
-      if (fallback) fallbackFailures += 1;
-      console.warn(
-        `[gemini] ${modelName} failed (${status ?? "unknown"}) — next model`,
-      );
-      if (fallback) {
-        await options.onModelOutcome?.({ model: modelName, exhausted: true });
+      console.warn(`[gemini] ${modelName} failed (${status ?? "unknown"}) — next model`);
+      if (isGeminiNotFoundError(status, message)) {
+        markCooldown(modelName, "DEAD_404");
+        await report({ model: modelName, exhausted: false, outcome: "NOT_FOUND_404" });
+        return null;
       }
-      continue;
+      if (isGeminiDailyQuotaError(status, message)) {
+        markCooldown(modelName, "RPD_DAILY");
+        sawQuotaError = true;
+        await report({ model: modelName, exhausted: true, outcome: "RPD_EXHAUSTED" });
+        return null;
+      }
+      if (status === 429 || status === 503 || status === 504 || isGeminiQuotaError(status, message)) {
+        markCooldown(modelName, "RPM_TEMP");
+        if (status === 429 || isGeminiQuotaError(status, message)) sawQuotaError = true;
+        return null;
+      }
+      return null;
     }
   }
 
-  if (attempted === 0 || fallbackFailures > 0) {
-    throw new GeminiQuotaExhaustedError();
+  for (const apiKey of keys) {
+    const live = await discoverLiveOcrModels(apiKey);
+    let ring = dedupeModels([
+      ...(options.modelCascade ?? []),
+      ...GEMINI_FALLBACK_POOL,
+      ...live.geminiModels,
+    ]).filter((model) => !dead.has(model));
+    if (live.fetchedOk) ring = ring.filter((model) => live.allIds.has(model));
+    ring = rotateTo(ring, anchor);
+    if (options.isManualOverride && anchor && !ring.includes(anchor) && live.fetchedOk && live.allIds.has(anchor) && !isRetiredOcrModel(anchor)) {
+      ring = [anchor, ...ring];
+    }
+    if (partsAllowVisionReserve(options.parts)) {
+      for (const model of live.visionReserveModels) {
+        if (!dead.has(model) && !isRetiredOcrModel(model) && !ring.includes(model)) ring.push(model);
+      }
+      if (anchor && live.visionReserveModels.includes(anchor)) ring = rotateTo(ring, anchor);
+    }
+    const startModel = ring[0] ?? "";
+    const pass1 = ring.filter((model) => !skipped.has(model) && !activeCooldown(model));
+    for (const modelName of pass1) {
+      const generated = await tryModel(apiKey, modelName, startModel);
+      if (generated) return generated;
+    }
+    const pass2 = ring.filter((model) => {
+      if (!skipped.has(model)) return false;
+      const cool = activeCooldown(model);
+      return !cool || (cool.kind !== "DEAD_404" && cool.kind !== "RPD_DAILY");
+    });
+    for (const modelName of pass2) {
+      const generated = await tryModel(apiKey, modelName, startModel);
+      if (generated) return generated;
+    }
   }
 
+  if (sawQuotaError) throw new GeminiQuotaExhaustedError();
   const detail = lastError instanceof Error ? lastError.message : "ไม่ทราบสาเหตุ";
-  throw new Error(`เรียก Gemini ไม่สำเร็จ: ${detail}`);
+  throw new Error(attempted === 0 ? "ไม่พบโมเดล Gemini ที่ใช้งานได้" : `เรียก Gemini ไม่สำเร็จ: ${detail}`);
 }
 
 /**
- * One generateContent call per invoice. Models already at quota are skipped.
- * 429, 404, and 503 mark that model exhausted and try the next id.
+ * One generateContent call per invoice. The sticky model is tried before the rest of the ring.
  */
 export async function generateGeminiContent(options: {
   apiKey: string;
+  apiKeys?: string[] | null;
   preferredModel: string;
+  stickyModel?: string | null;
   parts: GeminiPart[];
   modelCascade?: string[] | null;
   skipModels?: string[] | null;
-  onModelOutcome?: (outcome: { model: string; exhausted: boolean }) => Promise<void>;
+  deadModels?: string[] | null;
+  isManualOverride?: boolean;
+  fastOcr?: boolean;
+  timeoutMs?: number;
+  onModelOutcome?: (outcome: ModelOutcome) => Promise<void>;
 }): Promise<GeminiGenerateResult> {
   return generateWithGeminiFallback(options);
 }

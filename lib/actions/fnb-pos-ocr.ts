@@ -1,7 +1,6 @@
 "use server";
 
-import { generateWithGeminiFallback, resolveGeminiApiKey } from "@/lib/ai/gemini-client";
-import { OCR_MODEL_CASCADE } from "@/lib/ai/ocr-quota";
+import { runUnifiedOcrGenerate } from "@/lib/ai/ocr-gateway";
 import { fnbOperationsStoragePath } from "@/lib/fnb/sign-operations-photo";
 import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -241,20 +240,6 @@ function dice(left: string, right: string): number {
   return (2 * overlap) / (a.length + b.length);
 }
 
-async function geminiApiKey(): Promise<string> {
-  const fromEnv = (resolveGeminiApiKey() || process.env.GOOGLE_GENERATIVE_AI_API_KEY || "").trim();
-  if (fromEnv) return fromEnv;
-  const admin = createClient();
-  const { data } = await admin.from("system_settings").select("*").eq("id", 1).maybeSingle();
-  const record = data as unknown as Record<string, unknown> | null;
-  if (!record) return "";
-  for (const [key, value] of Object.entries(record)) {
-    if (!/gemini|generative/i.test(key)) continue;
-    if (typeof value === "string" && value.trim().length > 20) return value.trim();
-  }
-  return "";
-}
-
 function lineView(line: FnbPosMenuSlipLine, hit: { menuId: string | null; itemId: string | null; code: string; name: string; size: string; category: string }, tier: "EXACT" | "ALIAS" | "FUZZY" | "UNMAPPED"): FnbPosMenuSlipLine {
   return {
     ...line,
@@ -394,14 +379,9 @@ async function matchMenus(branchCode: string, lines: FnbPosMenuSlipLine[]): Prom
 
 async function readSlip(input: { imageUrls: string[]; slipKind: "FINANCIAL_SUMMARY" | "MENU_SALES"; branchCode?: string }): Promise<FnbPosSlipExtract> {
   const blank = emptyExtract(input.slipKind);
-  const apiKey = await geminiApiKey();
-  if (!apiKey) throw new Error("ยังไม่ได้ตั้งค่า Gemini");
   const images = (await Promise.all(input.imageUrls.filter(Boolean).slice(0, 6).map((url) => mediaPartsFromUrl(url)))).flat();
   if (images.length === 0) throw new Error("ไม่พบรูปสลิปที่อ่านได้");
-  const generated = await generateWithGeminiFallback({
-    apiKey,
-    preferredModel: "gemini-2.5-flash",
-    modelCascade: [...OCR_MODEL_CASCADE],
+  const generated = await runUnifiedOcrGenerate({
     fastOcr: true,
     timeoutMs: 22_000,
     parts: [{ text: input.slipKind === "MENU_SALES" ? MENU_PROMPT : FINANCIAL_PROMPT }, ...images],

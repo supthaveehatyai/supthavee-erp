@@ -1,11 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentAuthUser } from "@/lib/auth/current-user";
-import { cleanGeminiModelId, generateGeminiContent, resolveGeminiApiKey } from "@/lib/ai/gemini-client";
-import {
-  modelsAtQuota,
-  parseModelCascadeOrder,
-  recordOcrQuota,
-} from "@/lib/ai/ocr-quota";
+import { cleanGeminiModelId, resolveGeminiApiKey } from "@/lib/ai/gemini-client";
+import { runUnifiedOcrGenerate } from "@/lib/ai/ocr-gateway";
 import { createClient } from "@/lib/supabase/server-admin";
 import type { ExpenseOcrLine, ExpenseOcrScan } from "@/types/expense";
 
@@ -114,29 +110,16 @@ function expenseDate(value: unknown): string | null {
 }
 
 async function askGemini(
-  apiKey: string,
+  _apiKey: string,
   mimeType: string,
   base64: string,
   preferredOverride: string,
 ): Promise<{ text: string; modelUsed: string; notice: string | null }> {
-  const admin = createClient();
-  const [{ data: paramRow }, { data: cascadeRow }] = await Promise.all([
-    admin.from("system_parameters").select("param_value").eq("param_key", "GEMINI_MODEL_VERSION").maybeSingle(),
-    admin.from("system_parameters").select("param_value").eq("param_key", "model_cascade_order").maybeSingle(),
-  ]);
-  const quotaClient = admin as unknown as Parameters<typeof recordOcrQuota>[0];
-  const quotaSnapshot = await recordOcrQuota(quotaClient, null, false);
   const manual = cleanGeminiModelId(preferredOverride);
-  const preferred = manual || cleanGeminiModelId(String(paramRow?.param_value ?? "")) || "gemini-3.7-flash";
-  const skipModels = modelsAtQuota(quotaSnapshot).filter((model) => model !== manual);
-  const result = await generateGeminiContent({
-    apiKey,
-    preferredModel: preferred,
-    modelCascade: parseModelCascadeOrder(cascadeRow?.param_value),
-    skipModels,
-    onModelOutcome: async ({ model, exhausted }) => {
-      await recordOcrQuota(quotaClient, model, exhausted);
-    },
+  const result = await runUnifiedOcrGenerate({
+    preferredModel: manual || undefined,
+    isManualOverride: Boolean(manual),
+    fastOcr: true,
     parts: [
       { text: promptText() },
       { inlineData: { mimeType, data: base64 } },

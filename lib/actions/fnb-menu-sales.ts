@@ -3,7 +3,7 @@
 import { resolveFnbActor } from "@/lib/fnb/actor";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
-import { generateWithGeminiFallback, resolveGeminiApiKey } from "@/lib/ai/gemini-client";
+import { runUnifiedOcrGenerate } from "@/lib/ai/ocr-gateway";
 import { getUserAccessContext, requireFnbModuleAccess } from "@/lib/holding/workspace-access";
 import { requireSessionUserId } from "@/lib/auth/current-user";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -40,13 +40,11 @@ export async function parseMenuSlipAction(formData: FormData): Promise<FnbAction
     if (!actor.ok) return result(empty, actor.error);
     const files = formData.getAll("slips").filter((entry): entry is File => entry instanceof File && entry.size > 0).slice(0, 3);
     if (files.length === 0) return result(empty, "ไม่พบรูปสลิป");
-    const apiKey = resolveGeminiApiKey();
-    if (!apiKey) return result(empty, "ยังไม่ได้ตั้งค่า Gemini");
     const parts: ({ text: string } | { inlineData: { mimeType: string; data: string } })[] = [{ text: PROMPT }];
     for (const file of files) {
       parts.push({ inlineData: { mimeType: file.type || "image/jpeg", data: Buffer.from(await file.arrayBuffer()).toString("base64") } });
     }
-    const generated = await generateWithGeminiFallback({ apiKey, parts });
+    const generated = await runUnifiedOcrGenerate({ parts, fastOcr: true });
     const match = generated.text.match(/\{[\s\S]*\}/);
     const parsed = JSON.parse(match?.[0] ?? "{}") as Record<string, unknown>;
     const lines = cleanLines((Array.isArray(parsed.lines) ? parsed.lines : []).map((row, index) => {

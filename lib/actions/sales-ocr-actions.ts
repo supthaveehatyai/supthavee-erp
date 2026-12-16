@@ -6,17 +6,8 @@
  */
 
 import { createDraftDocument, issueDocument, searchProductsForSales } from "@/lib/actions/document-actions";
-import {
-  cleanGeminiModelId,
-  generateGeminiContent,
-  GeminiQuotaExhaustedError,
-  resolveGeminiApiKey,
-} from "@/lib/ai/gemini-client";
-import {
-  modelsAtQuota,
-  parseModelCascadeOrder,
-  recordOcrQuota,
-} from "@/lib/ai/ocr-quota";
+import { GeminiQuotaExhaustedError } from "@/lib/ai/gemini-client";
+import { runUnifiedOcrGenerate } from "@/lib/ai/ocr-gateway";
 import {
   detectChannelFromName,
   parseEcommerceSpreadsheet,
@@ -83,39 +74,15 @@ async function readGeminiText(
   file: File,
   mimeType: string,
 ): Promise<{ text: string; modelUsed: string } | { error: string }> {
-  const apiKey = resolveGeminiApiKey();
-  if (!apiKey) return { error: "ไม่พบ GEMINI_API_KEY บนเซิร์ฟเวอร์" };
-
-  const supabase = createSupabaseServerClient();
-  const { data: paramRow } = await supabase
-    .from("system_parameters")
-    .select("param_value")
-    .eq("param_key", "GEMINI_MODEL_VERSION")
-    .maybeSingle();
-  const { data: cascadeRow } = await supabase
-    .from("system_parameters")
-    .select("param_value")
-    .eq("param_key", "model_cascade_order")
-    .maybeSingle();
-
-  const quotaClient = supabase as unknown as Parameters<typeof recordOcrQuota>[0];
-  const quotaSnapshot = await recordOcrQuota(quotaClient, null, false);
   const base64 = Buffer.from(await file.arrayBuffer()).toString("base64");
 
   try {
-    const generated = await generateGeminiContent({
-      apiKey,
-      preferredModel:
-        cleanGeminiModelId(paramRow?.param_value) || "gemini-3.7-flash",
-      modelCascade: parseModelCascadeOrder(cascadeRow?.param_value),
-      skipModels: modelsAtQuota(quotaSnapshot),
+    const generated = await runUnifiedOcrGenerate({
       parts: [
         { text: prompt },
         { inlineData: { mimeType, data: base64 } },
       ],
-      onModelOutcome: async ({ model, exhausted }) => {
-        await recordOcrQuota(quotaClient, model, exhausted);
-      },
+      fastOcr: true,
     });
     return { text: generated.text, modelUsed: generated.modelUsed };
   } catch (error) {

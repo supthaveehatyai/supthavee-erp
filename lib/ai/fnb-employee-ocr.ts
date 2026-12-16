@@ -1,5 +1,4 @@
-import { generateWithGeminiFallback, resolveGeminiApiKey } from "@/lib/ai/gemini-client";
-import { OCR_MODEL_CASCADE } from "@/lib/ai/ocr-quota";
+import { runUnifiedOcrGenerate } from "@/lib/ai/ocr-gateway";
 import { bankNameMatchesId, staffUsernameBase, thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
 import type { FnbBankBookOcr, FnbIdCardOcr } from "@/types/fnb-onboarding";
 
@@ -56,15 +55,12 @@ function isoDate(value: unknown): string {
 }
 
 async function readImage(base64: string, prompt: string): Promise<Record<string, unknown>> {
-  const apiKey = resolveGeminiApiKey();
-  if (!apiKey) throw new Error("ยังไม่ได้ตั้งค่า Gemini");
-  const generated = await generateWithGeminiFallback({
-    apiKey,
-    preferredModel: "gemini-3.7-flash",
-    modelCascade: [...OCR_MODEL_CASCADE],
+  const mimeType = base64.startsWith("data:image/png") ? "image/png" : base64.startsWith("data:image/webp") ? "image/webp" : "image/jpeg";
+  const generated = await runUnifiedOcrGenerate({
+    fastOcr: true,
     parts: [
       { text: prompt },
-      { inlineData: { mimeType: base64.startsWith("data:image/png") ? "image/png" : base64.startsWith("data:image/webp") ? "image/webp" : "image/jpeg", data: base64.replace(/^data:image\/\w+;base64,/, "") } },
+      { inlineData: { mimeType, data: base64.replace(/^data:[^;]+;base64,/i, "").replace(/\s/g, "") } },
     ],
   });
   return jsonObject(generated.text);
