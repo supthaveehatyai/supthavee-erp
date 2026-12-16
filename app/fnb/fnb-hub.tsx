@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import Link from "next/link";
 import type { FnbBranchRow } from "@/types/holding";
-import type { FnbBranchKpi, FnbChangeRequestRow, FnbExpiryAlert, FnbParLevelRow, FnbWipCostRow } from "@/types/fnb";
+import type { ChatornReadinessSnapshot, FnbBranchKpi, FnbChangeRequestRow, FnbExpiryAlert, FnbParLevelRow, FnbWipCostRow } from "@/types/fnb";
 import { ApprovalQueue } from "@/app/fnb/approval-queue";
 import { formatFnbDateTH } from "@/lib/utils/fnb-format";
 
@@ -25,6 +26,7 @@ export function FnbHub({
   parAlerts,
   expiryAlerts,
   wipCosts,
+  chatornReadiness,
 }: {
   branches: FnbBranchRow[];
   kpis: FnbBranchKpi[];
@@ -34,6 +36,7 @@ export function FnbHub({
   parAlerts: FnbParLevelRow[];
   expiryAlerts: FnbExpiryAlert[];
   wipCosts: FnbWipCostRow[];
+  chatornReadiness: ChatornReadinessSnapshot;
 }) {
   const totals = useMemo(() => {
     const codes = new Set(branches.map((branch) => branch.branch_code));
@@ -60,6 +63,7 @@ export function FnbHub({
         <p className="text-sm text-slate-500">Lucky Cup และชาทรตะโหมด รวม {branches.length} สาขา</p>
       </div>
       {schemaMessage ? <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{schemaMessage}</div> : null}
+      <ChatornReadinessBoard snapshot={chatornReadiness} />
       <ApprovalQueue requests={approvals} />
       {parAlerts.length > 0 ? (
         <article className="rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900">
@@ -91,6 +95,46 @@ export function FnbHub({
         <BrandColumn title="🍷 ชาทรตะโหมด" frame="border-[#6B0F1A]" tint="bg-[#FDF2F4]" branches={branches.filter((branch) => branch.brand_code === "CHATORN")} />
       </div>
     </div>
+  );
+}
+
+function ChatornReadinessBoard({ snapshot }: { snapshot: ChatornReadinessSnapshot }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <section className="rounded-2xl border-2 border-[#6B0F1A] bg-[#FDF2F4] p-4">
+      <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen((value) => !value)}>
+        <h2 className="text-lg font-bold">🍷 แผงเช็กลิสต์ความพร้อมเปิดร้าน ชาทรตะโหมด (บจก. จัสมิน พลัส จำกัด)</h2>
+        <span className="text-sm">{open ? "พับ" : "กาง"}</span>
+      </button>
+      {open ? (
+        <div className="mt-3 space-y-3">
+          <div className="grid gap-2 md:grid-cols-2">
+            <Link className="rounded-lg bg-white p-3 text-sm" href="/fnb/items?brand=CHATORN">วัตถุดิบ {snapshot.activeItemsCount} รายการ {snapshot.activeItemsCount <= 3 ? <span className="ml-2 rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">รอคัดลอกของใช้/บรรจุภัณฑ์</span> : null}</Link>
+            <Link className="rounded-lg bg-white p-3 text-sm" href="/fnb/menus?brand=CHATORN">น้ำเบสเตรียมขาย {snapshot.activePrepBasesCount} รายการ</Link>
+            <Link className="rounded-lg bg-white p-3 text-sm" href="/fnb/menus?brand=CHATORN">หมวด POS Wongnai {snapshot.posCategoriesCount} หมวด · เมนูขาย {snapshot.activeMenusCount} เมนู {snapshot.activeMenusCount === 0 ? <span className="ml-2 rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">รอเพิ่มเมนูขาย</span> : null}</Link>
+            <Link className="rounded-lg bg-white p-3 text-sm" href="/holding/partners?workspace=fnb">คู่ค้า/ซัพพลายเออร์ {snapshot.fnbPartnersCount} ราย</Link>
+          </div>
+          <div className="grid gap-3 lg:grid-cols-3">
+            {snapshot.branches.map((branch) => {
+              const opening = branch.targetOpenDate || (branch.branchCode === "CT-BNP" ? "2026-12-26" : "");
+              const days = opening ? daysUntil(opening) : null;
+              const title = branch.branchCode === "CT-BNP" ? "CT-BNP บ้านพรุ · เปิด 26/12/2569" : `${branch.branchCode} ${branch.branchNameTh}`;
+              const taxReady = branch.vatBranchStatus === "CONFIRMED" && branch.vatBranchCode && branch.vatBranchCode !== "00000";
+              return (
+                <article key={branch.branchCode} className="space-y-1 rounded-xl border bg-white p-3 text-sm">
+                  <h3 className="font-semibold">{title}</h3>
+                  <p>สถานะ {branch.branchStatus}{opening ? ` · เปิด ${formatFnbDateTH(opening)}` : ""}{days != null ? ` · อีก ${Math.max(days, 0)} วัน` : ""}</p>
+                  <p><Link href={`/fnb/people?brand=CHATORN&branch=${branch.branchCode}`}>พนักงานผูกสาขา {branch.assignedStaffCount} คน</Link></p>
+                  <p><Link href={`/fnb/schedule?brand=CHATORN&branch=${branch.branchCode}`}>ตารางกะเดือนนี้ {branch.rosterSlotsThisMonth} กะ</Link></p>
+                  <p><Link href="/holding/bank-accounts?workspace=fnb">{branch.bankIsReal ? "✅ ผูกเลขบัญชีจริงแล้ว" : "⏳ รอใส่เลขบัญชีจริง"}{branch.qrVisible ? " · #qr เปิดแล้ว" : ""}</Link></p>
+                  <p><Link href={`/fnb/sop-settings?brand=CHATORN&branch=${branch.branchCode}`}>{taxReady ? `✅ สาขา ${branch.vatBranchCode}` : "⏳ รอเซ็นสัญญา 00003–00005"}</Link></p>
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+    </section>
   );
 }
 

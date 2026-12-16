@@ -185,12 +185,24 @@ CRITICAL INSTRUCTION FOR AI: STRICTLY use the table names, column names, views, 
 - `legal_entities` (`id`, `entity_code`, `entity_type`, `entity_name_th`, `entity_name_en`, `tax_id`, `vat_status`, `pp30_filing_mode`, `vat_effective_date`, `registered_capital`, `incorporation_date`, `head_office_address`, `signatory_condition`, `governance_notes`, `primary_workspace`, `is_active`, `sort_order`) ชื่อที่แสดงต้องใช้ `entity_name_th`
 - `bank_accounts` ของโฮลดิ้ง ไม่ใช่ `public.mst_bank_accounts` (`legal_entity_id`, `business_unit_code`, `workspace_key`, `branch_code`, `bank_code`, `bank_name`, `account_no`, `account_name`, `qr_image_url`, `qr_storage_path`, `promptpay_id`, `is_default_receiving`)
 - `line_channels`, `liff_user_registrations`, `corporate_documents`, `user_workspace_grants`, `iam_hr_audit_logs`, `backup_logs`
+- `backup_logs` เพิ่ม `checksum_sha256` และ `legal_entity_id` ถ้าคอลัมน์ยังไม่พร้อม โค้ดถอยไปเก็บบันทึกใน `notes`
+- `document_sequences` ออกเลขเอกสารโฮลดิ้งผ่าน `next_document_no` (`p_workspace_key`, `p_doc_prefix`, `p_doc_date`, `p_pad_len`, `p_legal_entity_id`)
+- `line_group_routings` (`channel_code`, `group_id`, `group_label`, `is_internal_authorized`, `default_workspace_key`, `default_legal_entity_id`, `default_branch_code`, `allow_slip_to_draft`, `notes`) คู่ไม่ซ้ำคือ `channel_code, group_id` ใช้ `group_label` ไม่ใช่ `group_name`
+- `line_oa_commands` (`channel_code`, `workspace_key`, `command_key`, `aliases`, `display_syntax`, `badge_label`, `badge_tone`, `audience_scope`, `handler_type`, `system_handler_code`, `description_th`, `example_chips`, `reply_mode`, `reply_text`, `reply_image_url`, `reply_link_url`, `reply_link_label`, `sort_order`, `is_active`) ไม่มีคอลัมน์ `title_th`, `visibility`, `image_url`, `flex_url` คำสั่งระบบปิดด้วย `is_active = false`
+- `system_integrations` (`integration_key`, `config_json`, `is_enabled`, `updated_by`, `updated_at`) URL และรหัส Google Drive อยู่ใน `config_json`
+- `line_pending_media_buffers` เก็บรูปที่รอคำสั่ง โดยเส้นทางที่รู้แล้วอยู่ใน `pending_command_text`
+- `line_payment_slip_drafts` (`draft_no`, `channel_code`, `workspace_key`, `legal_entity_id`, `entity_code`, `target_doc_kind`, `branch_code`, `source_group_id`, `sender_line_user_id`, `raw_command_text`, `vendor_hint`, `matched_vendor_name`, `slip_amount`, `drive_sync_status`, `paid_from_bank_account_id`, `status`) เป็นร่างอย่างเดียว
+- `business_partners` (`partner_code`, `partner_name_th`, `nickname`, `entity_type`, `tax_id`, `vat_branch_code`, `vendor_tax_tier`, `default_wht_rate`, `partner_roles`, `allowed_workspaces`, `default_legal_entity_id`, `phone`, `email`, `address`, `line_target_id`, `id_card_vault_path`, `uses_temporary_bill`, `notes`, `is_active`)
+- `business_partner_bank_accounts` (`partner_id`, `bank_code`, `bank_name`, `account_no`, `account_name`, `promptpay_id`, `is_default`, `is_active`, `notes`)
 
 ## PART C: fnb (Lucky Cup และชาทรตะโหมด — Phase 34.1–34.23)
 
 เรียกผ่าน `.schema("fnb")` หรือ `callFnbRpc` เท่านั้น ห้ามเขียนลง `public`
 
-- `branches` (`branch_code`, `brand_code`, `legal_entity_id`, `vat_branch_code`, `branch_status`, `max_staff_per_shift`, ช่วงช็อตเอสเปรสโซ)
+- `branches` (`branch_code`, `brand_code`, `legal_entity_id`, `vat_branch_code`, `vat_branch_status` [`CONFIRMED` | `PENDING_REGISTRATION`], `branch_status`, `address`, `phone`, `pos_system`, `default_bank_account_id`, `max_staff_per_shift`, ช่วงช็อตเอสเปรสโซ) เลข `00000` หรือสถานะรอเซ็นสัญญาแปลว่ายังไม่ยืนยันเลขสาขา `00003`–`00005`
+- `goods_receipts` มีทั้ง `paid_bank_account_id` และ `paid_from_bank_account_id` พร้อม `paid_at`, `payment_slip_url`, `tax_invoice_branch_code`
+- `store_reimbursements` มีทั้ง `paid_from_bank_id` และ `paid_from_bank_account_id`
+- `payroll_items` มี `paid_from_bank_account_id` สำหรับสมุดบัญชีสาขาที่โอนค่าจ้าง
 - `items` มาสเตอร์วัตถุดิบ: `short_code`, `external_code`, `name_th`, `spec_text`, `item_category`, `brand_scope`, `count_uom`, `recipe_uom`, `recipe_per_count_uom`, `display_sub_group`, `display_walk_order`, `display_shelf_life_days`, `shelf_life_value`, `shelf_life_unit`, `shelf_life_text`, `default_date_stamp_mode`, `is_catch_weight_produce`, `piece_uom_label`, `avg_gross_grams_per_piece`, `prep_yield_pct`, `usage_tolerance_pct`, `is_reference_cost_fallback`, `moving_avg_cost_per_recipe_unit`, `track_front_display_daily` ข้อจำกัด `items_display_sub_group_check` ถูกถอดแล้ว
 - `storage_locations` (`location_code`, `location_name_th`, `short_label`, `zone_type` [`FRONT_DISPLAY` | `BACKROOM` | `WAREHOUSE`], `sort_order`) ป้ายสั้นเช่น `ตู้หน้า` / `ชั้น2` / `ด้านหลัง` / `โกดัง`
 - `stock_ledger`, `inventory_expiry_lots` (`entry_mode`, `mfg_date`, `expiry_date`, `lot_qty_in_count_uom`), `zone_stock_counts`, `display_chiller_lots`

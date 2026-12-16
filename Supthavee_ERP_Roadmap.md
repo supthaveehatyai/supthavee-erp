@@ -1,6 +1,6 @@
 # แผนการพัฒนาระบบ Supthavee ERP SuperApp
 
-อัปเดตล่าสุด: Phase 34.80 / FnBSystem rev108 (16 ธันวาคม 2569) — ตารางกะ ซอสหน้าบาร์ จุดเก็บ 4 ระดับ และตัวแปลง PDF สลิปของฝั่ง fnb บน Supabase Cloud Pro โตเกียว รายการ Phase 1–34.71 ด้านล่างคงเดิม
+อัปเดตล่าสุด: Phase 34.93 / FnBSystem rev119 (17 ธันวาคม 2569) — คลังกลาง 18 ฟังก์ชัน คู่ค้ากลาง สลิปโอนจ่าย แพ็กรายเดือน และแผงความพร้อมชาทร รายการ Phase 1–34.80 ด้านล่างคงเดิม
 
 
 
@@ -522,6 +522,11 @@
 - [✅] `rev105`: `fnb.bar_active_sauce_lots` บังคับ Partial Unique Index `uq_bar_active_sauce_one_active_per_item` วันหมดอายุผ่าน `correctOpenedExpiry` จุดเดียว ของหมดคลังลง `fnb.branch_daily_shortages` แบบ `.upsert` และปิดขวด `ACTIVE` เดิมเป็น `CONSUMED`
 - [✅] `rev106`: จุดเก็บ 4 ระดับ `FRONT_DISPLAY` → `SUB_STOCK` "ใต้เคาน์เตอร์" เช่น `LC-PSU-MID` ที่ `sort_order = 15`, `prefer_carton_input = false`, `allow_open_pack_weight = true` → `BACKROOM` → `WAREHOUSE` ซิงก์ `mapped_location_code` ทุกครั้ง และโอนย้ายระหว่างทุกโซนแบบ Dynamic
 - [✅] `rev107`–`rev108`: `lib/fnb/pdf-raster-extract.ts` เป็น `server-only` ห้าม static top-level `import sharp` ในสาย Server Action ใช้ Lazy Dynamic Import คู่ตัวเข้ารหัสสำรอง Pure Node.js `node:zlib` เป็น PNG ขาวดำ 8-bit `gemini-2.5-flash` โหมด `fastOcr` ที่ `thinkingBudget: 0` ปุ่มสแกนมี Timeout 45 วินาที ปุ่มยกเลิก และเตือนวันที่สลิปไม่ตรงวันทำงาน `fnb.get_branch_live_snapshot_fast` กรอง `w.batch_status = 'ACTIVE'` แคช Signed URL 45 นาทีกับ Batch `createSignedUrls` และพัก Background Polling เมื่อพับแท็บ
+
+## Phase 34.81–34.93: คลังกลาง คู่ค้า สลิปโอนจ่าย และความพร้อมชาทร — [✅ เสร็จสมบูรณ์ 17 ธันวาคม 2569 / FnBSystem rev119]
+
+- [✅] `rev109`–`rev119`: คลังกลาง `lib/system/*` รวม 18 System Functions ของ Shared Kernel หน้า `/holding/partners` โพยคำสั่ง `holding.line_oa_commands` คำสั่ง `#โอนจ่าย` / `#จ่ายค่าใช้จ่าย` สร้างร่างใน `holding.line_payment_slip_drafts` และเก็บไฟล์เข้า Google Drive โฟลเดอร์ `สลิปโอนจ่าย` ศูนย์สำรอง 5 สคีมาคิด SHA-256 พร้อม Monthly Accountant Pack ที่ `/holding/backup`
+- [✅] ชาทรตะโหมด 3 สาขาอยู่ภายใต้ บจก. จัสมิน พลัส จำกัด แยกสมุดบัญชี QR รับเงิน การโอนจ่ายจริง และเลขสาขาใบกำกับภาษี `00001`, `00002` และ `00003`–`00005` ที่รอเซ็นสัญญา หน้า `/fnb` มีแผงเช็กลิสต์ความพร้อมเปิดร้าน
 
 ## งานถัดไป
 

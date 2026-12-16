@@ -11,6 +11,7 @@ import { readFnbFinancialApprover, requireFnbModuleAccess } from "@/lib/holding/
 import type {
   FnbActionResult,
   FnbBranchKpi,
+  ChatornReadinessSnapshot,
   FnbBranchOption,
   FnbBrandCode,
   FnbChangeRequestRow,
@@ -113,6 +114,88 @@ export async function listFnbBranchOptionsAction(brandLock?: FnbBrandCode | null
     })).filter((branch) => !brandLock || branch.brand_code === brandLock));
   } catch (error) {
     return caught([], error, "อ่านสาขาไม่สำเร็จ");
+  }
+}
+
+export async function getChatornReadinessSnapshotAction(): Promise<FnbActionResult<ChatornReadinessSnapshot>> {
+  const empty: ChatornReadinessSnapshot = {
+    activeItemsCount: 0,
+    activePrepBasesCount: 0,
+    activeBarSaucesCount: 0,
+    posCategoriesCount: 0,
+    activeMenusCount: 0,
+    pendingBomMenusCount: 0,
+    fnbPartnersCount: 0,
+    branches: [],
+  };
+  try {
+    await requireFnbModuleAccess("all_branch_analytics");
+    const fnb = schemaAdmin().schema("fnb");
+    const today = todayBangkok();
+    const monthStart = `${today.slice(0, 7)}-01`;
+    const monthEnd = `${today.slice(0, 7)}-31`;
+    const codes = ["CT-KLN", "CT-BNP", "CT-NMM"];
+    const [items, bases, sauces, categories, menus, partners, branches, banks, staff, roster, zones, spots] = await Promise.all([
+      fnb.from("items").select("id").eq("brand_scope", "CHATORN").eq("is_active", true).limit(2000),
+      fnb.from("prep_bases").select("base_code").eq("brand_code", "CHATORN").eq("is_active", true).limit(200),
+      fnb.from("bar_sauce_configs").select("id").eq("brand_code", "CHATORN").eq("is_active", true).limit(200),
+      fnb.from("pos_slip_categories").select("pos_cat_code").eq("brand_code", "CHATORN").eq("is_active", true).limit(80),
+      fnb.from("menus").select("id, is_bom_pending, is_active").eq("brand_code", "CHATORN").limit(400),
+      schemaAdmin().schema("holding").from("business_partners").select("id, allowed_workspaces, is_active").limit(500),
+      fnb.from("branches").select("branch_code, branch_name_th, branch_status, target_open_date, vat_branch_code, vat_branch_status, address, default_bank_account_id").in("branch_code", codes),
+      schemaAdmin().schema("holding").from("bank_accounts").select("id, branch_code, account_no, is_qr_customer_visible, is_active").eq("workspace_key", "fnb").limit(40),
+      fnb.from("employees").select("primary_branch_code, allowed_branch_codes, employment_status").eq("brand_code", "CHATORN").limit(400),
+      fnb.from("wfm_roster_assignments").select("branch_code, work_date").gte("work_date", monthStart).lte("work_date", monthEnd).limit(3000),
+      fnb.from("branch_storage_zones").select("branch_code").in("branch_code", codes).limit(400),
+      fnb.from("branch_cleaning_spots").select("branch_code").in("branch_code", codes).limit(400),
+    ]);
+    const branchRows = branches.error
+      ? asRows((await fnb.from("branches").select("branch_code, branch_name_th, branch_status, target_open_date, vat_branch_code, address, default_bank_account_id").in("branch_code", codes)).data)
+      : asRows(branches.data);
+    const bankRows = asRows(banks.data);
+    const staffRows = asRows(staff.data).filter((row) => text(row.employment_status) !== "RESIGNED");
+    const rosterRows = asRows(roster.data);
+    const zoneRows = asRows(zones.data);
+    const spotRows = asRows(spots.data);
+    const menuRows = asRows(menus.data);
+    const partnerRows = asRows(partners.data).filter((row) => {
+      if (row.is_active === false) return false;
+      const allowed = Array.isArray(row.allowed_workspaces) ? row.allowed_workspaces.map((item) => text(item)) : text(row.allowed_workspaces).split(/[,|]/);
+      return allowed.includes("fnb");
+    });
+    return result({
+      activeItemsCount: asRows(items.data).length,
+      activePrepBasesCount: asRows(bases.data).length,
+      activeBarSaucesCount: asRows(sauces.data).length,
+      posCategoriesCount: asRows(categories.data).length,
+      activeMenusCount: menuRows.filter((row) => row.is_active !== false).length,
+      pendingBomMenusCount: menuRows.filter((row) => row.is_bom_pending === true).length,
+      fnbPartnersCount: partnerRows.length,
+      branches: codes.map((code) => {
+        const row = branchRows.find((item) => text(item.branch_code) === code) ?? {};
+        const bank = bankRows.find((item) => text(item.id) === text(row.default_bank_account_id)) || bankRows.find((item) => text(item.branch_code) === code && item.is_active !== false);
+        const accountNo = text(bank?.account_no);
+        const allowedOf = (item: Record<string, unknown>) => Array.isArray(item.allowed_branch_codes) ? item.allowed_branch_codes.map((value) => text(value)) : [];
+        return {
+          branchCode: code,
+          branchNameTh: text(row.branch_name_th) || code,
+          branchStatus: text(row.branch_status) || "PIPELINE",
+          targetOpenDate: row.target_open_date == null ? null : text(row.target_open_date),
+          vatBranchStatus: row.vat_branch_status == null ? null : text(row.vat_branch_status),
+          vatBranchCode: row.vat_branch_code == null ? null : text(row.vat_branch_code),
+          address: row.address == null ? null : text(row.address),
+          bankAccountNo: accountNo || null,
+          bankIsReal: Boolean(accountNo) && !accountNo.includes("รอระบุ"),
+          qrVisible: bank?.is_qr_customer_visible === true,
+          assignedStaffCount: staffRows.filter((item) => text(item.primary_branch_code) === code || allowedOf(item).includes(code)).length,
+          rosterSlotsThisMonth: rosterRows.filter((item) => text(item.branch_code) === code).length,
+          storageZonesCount: zoneRows.filter((item) => text(item.branch_code) === code).length,
+          cleaningSpotsCount: spotRows.filter((item) => text(item.branch_code) === code).length,
+        };
+      }),
+    });
+  } catch (error) {
+    return caught(empty, error, "อ่านความพร้อมชาทรไม่สำเร็จ");
   }
 }
 

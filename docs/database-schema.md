@@ -69,3 +69,14 @@
 - `vw_sales_profit_analysis` (กำไรต่อบิล — `product_cogs` + `document_items.wage_cost` = `total_cogs`)
 - **Phase 19 VAT Ledger / Report Center:** รายงานภาษีขายดึงจาก `documents` ที่ `doc_type` IN (`TAX_INV`, `CS_TAX`, `ABB`) และรายงานภาษีซื้อจาก `AP_TAX` (สถานะ ISSUED/PAID) — ไม่มีตารางแยก ใช้ `contacts.tax_id` / `contacts.branch_code` และ `ecommerce_buyer_name` เมื่อเป็นลูกค้าแพลตฟอร์ม; ทะเบียนเอกสารเพิ่มเติม: `INV_DO` จาก `documents`, `EXP` จาก `expenses` (`expense_date`, `vendor_id` → `contacts`), `PAY` จาก `documents.doc_type = PAY` (ใบสำคัญจ่าย — `payment_transactions` เป็นรายการย่อยของเอกสาร PAY)
 - **Phase 19 CPD One-Time Customer:** บิล E-Commerce (`SHOPEE`/`LAZADA`/`TIKTOK`) หรือเงินสดหน้าร้าน (`ABB`/`CS_TAX`) ที่ไม่ระบุ `contact_id` ให้ stamp Dummy Contact จาก `SYSTEM_CONTACTS` (`CASH_STORE` / `SHOPEE` / `LAZADA`) — ไม่สร้าง Contact ใหม่; `TAX_INV` + `STORE` บังคับ Master Data จริง; พิมพ์บิลใช้ `ecommerce_buyer_name` / `one_time_address` แทนชื่อและที่อยู่จาก Master เมื่อมีค่า
+
+## 7. Holding และ FnB ที่เพิ่มถึง FnBSystem rev119
+
+นิยามเต็มอยู่ที่ [`database-schema.md`](../database-schema.md) รายการนี้คือตารางและคอลัมน์ที่โค้ดเรียกเพิ่ม
+
+- `holding.document_sequences`, `holding.line_group_routings` (`group_label`, `default_branch_code`, คู่ `channel_code, group_id`), `holding.line_oa_commands`, `holding.system_integrations` (`config_json`), `holding.line_pending_media_buffers`, `holding.line_payment_slip_drafts`, `holding.business_partners`, `holding.business_partner_bank_accounts`
+- `holding.backup_logs` เพิ่ม `checksum_sha256`, `legal_entity_id`
+- `fnb.branches.vat_branch_status`
+- `fnb.goods_receipts` เพิ่ม `paid_from_bank_account_id`, `paid_at`, `payment_slip_url` คู่กับ `paid_bank_account_id` เดิม
+- `fnb.store_reimbursements.paid_from_bank_account_id` คู่กับ `paid_from_bank_id`
+- `fnb.payroll_items.paid_from_bank_account_id`

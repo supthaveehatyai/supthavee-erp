@@ -182,6 +182,34 @@ export type FnbBranchOption = {
   vat_branch_status?: string | null;
 };
 
+export type ChatornReadinessBranch = {
+  branchCode: string;
+  branchNameTh: string;
+  branchStatus: string;
+  targetOpenDate: string | null;
+  vatBranchStatus: string | null;
+  vatBranchCode: string | null;
+  address: string | null;
+  bankAccountNo: string | null;
+  bankIsReal: boolean;
+  qrVisible: boolean;
+  assignedStaffCount: number;
+  rosterSlotsThisMonth: number;
+  storageZonesCount: number;
+  cleaningSpotsCount: number;
+};
+
+export type ChatornReadinessSnapshot = {
+  activeItemsCount: number;
+  activePrepBasesCount: number;
+  activeBarSaucesCount: number;
+  posCategoriesCount: number;
+  activeMenusCount: number;
+  pendingBomMenusCount: number;
+  fnbPartnersCount: number;
+  branches: ChatornReadinessBranch[];
+};
+
 export type FnbBrandCode = "LUCKY_CUP" | "CHATORN";
 
 export type FnbSubmitResult = {

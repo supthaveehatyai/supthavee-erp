@@ -1,6 +1,6 @@
 # System Blueprint: Supthavee ERP SuperApp
 
-Version: 34.80 (16 ธันวาคม 2569 — สถานะล่าสุด FnBSystem rev108 เนื้อหาทรัพย์ทวี Phase 1–32.4, โฮลดิ้ง Phase 33, ปฏิบัติการ Lucky Cup ถึง Phase 34.23 และโต๊ะ fnb ถึง Phase 34.71 ด้านล่างคงเดิม)
+Version: 34.93 (17 ธันวาคม 2569 — สถานะล่าสุด FnBSystem rev119 เนื้อหาทรัพย์ทวี Phase 1–32.4, โฮลดิ้ง Phase 33, ปฏิบัติการ Lucky Cup ถึง Phase 34.23 และโต๊ะ fnb ถึง Phase 34.80 ด้านล่างคงเดิม)
 
 
 
@@ -194,6 +194,12 @@ Phase 34.72–34.80 คือชุด `rev82` ถึง `rev108` ที่ต�
 `rev106` จัดจุดเก็บ 4 ระดับเรียง `FRONT_DISPLAY` แล้ว `SUB_STOCK` ชื่อไทย "ใต้เคาน์เตอร์" เช่น `LC-PSU-MID` ที่ `sort_order = 15`, `prefer_carton_input = false`, `allow_open_pack_weight = true` จากนั้น `BACKROOM` และ `WAREHOUSE` ทุกครั้งที่แก้จุดเก็บต้องซิงก์ `mapped_location_code` และการโอนย้ายทำได้ระหว่างทุกโซนแบบ Dynamic
 
 `rev107`–`rev108` แยกตัวแปลง PDF สลิปไว้ที่ `lib/fnb/pdf-raster-extract.ts` เป็นโมดูล `server-only` ห้ามมี static top-level `import sharp` ในสาย Server Action เด็ดขาด ให้โหลด `sharp` แบบ Lazy Dynamic Import และเมื่อโหลดไม่ได้ให้เข้ารหัสสำรองด้วย Pure Node.js `node:zlib` เป็น PNG ขาวดำ 8-bit OCR สลิปใช้ `gemini-2.5-flash` โหมด `fastOcr` ที่ `thinkingBudget: 0` ปุ่มสแกนฝั่ง Client มี Timeout 45 วินาที ปุ่มยกเลิก และเตือนเมื่อวันที่บนสลิปไม่ตรงวันทำงาน RPC `fnb.get_branch_live_snapshot_fast` กรอง `w.batch_status = 'ACTIVE'` รูปปฏิบัติการแคช Signed URL 45 นาทีแล้วยิง `createSignedUrls` ทีละชุด และการซิงก์พื้นหลังพักเมื่อผู้ใช้พับแท็บ
+
+Phase 34.81–34.93 / FnBSystem rev109–rev119 (17 ธันวาคม 2569 — Completed)
+
+คลังกลาง `lib/system/*` รวม 18 System Functions ของ Shared Kernel หน้าทะเบียนคู่ค้ากลางอยู่ที่ `/holding/partners` โพยคำสั่ง LINE OA ทุกธุรกิจอยู่ที่ `holding.line_oa_commands` คำสั่ง `#โอนจ่าย` และ `#จ่ายค่าใช้จ่าย` สร้างร่างซื้อหรือค่าใช้จ่ายจากสลิปแล้วเก็บไฟล์เข้า Google Drive โฟลเดอร์ `สลิปโอนจ่าย` ผ่าน `holding.line_payment_slip_drafts` โดยไม่สร้างแถวว่างใน `public.documents` หรือ `public.expenses` ศูนย์สำรองข้อมูลอ่าน 5 สคีมา คิด SHA-256 และแพ็กรายเดือนให้สำนักงานบัญชีที่ `/holding/backup`
+
+ชาทรตะโหมด 3 สาขาอยู่ภายใต้ บจก. จัสมิน พลัส จำกัด คู่กับ Lucky Cup โดยแยกสมุดบัญชีธนาคาร QR รับเงิน การโอนจ่ายจริง และเลขสาขาใบกำกับภาษี `00001` กับ `00002` ของ Lucky Cup และ `00003`–`00005` ของชาทรที่ยังรอเซ็นสัญญา หน้า `/fnb` มีแผงเช็กลิสต์ความพร้อมเปิดร้านชาทร พรีวิว Excel ใบสั่งของกรองวัตถุดิบตามแบรนด์ และแพ็กรายเดือนจัสมินพลัสมีชีตเงินเดือนแยกสมุดบัญชีสาขา
 
 9. Phase 37: Multi-Brand Media & Content Studio — [PLANNED IN ROADMAP ONLY — สถานะโค้ด 0% ยังไม่เริ่มพัฒนา ห้ามเขียนโค้ดตอนนี้]
 

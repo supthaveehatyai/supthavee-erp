@@ -437,7 +437,10 @@ export async function submitBlindGoodsReceiptAction(formData: FormData): Promise
     const branch = text(formData.get("receiving_branch_code"));
     const brand = text(formData.get("brand_lock"));
     const brandLock = brand === "LUCKY_CUP" || brand === "CHATORN" ? brand : null;
-    const branchRow = await schemaAdmin().schema("fnb").from("branches").select("brand_code,vat_branch_code").eq("branch_code", branch).maybeSingle();
+    const extendedBranch = await schemaAdmin().schema("fnb").from("branches").select("brand_code,vat_branch_code,vat_branch_status,default_bank_account_id").eq("branch_code", branch).maybeSingle();
+    const branchRow = extendedBranch.error
+      ? await schemaAdmin().schema("fnb").from("branches").select("brand_code,vat_branch_code,default_bank_account_id").eq("branch_code", branch).maybeSingle()
+      : extendedBranch;
     if (branchRow.error) return fail({ gr_no: "", line_count: 0 }, branchRow.error, "อ่านสาขาไม่สำเร็จ");
     const branchData = branchRow.data && typeof branchRow.data === "object" ? branchRow.data as Record<string, unknown> : {};
     if (brandLock && text(branchData.brand_code) !== brandLock) return result({ gr_no: "", line_count: 0 }, "สาขานี้ไม่อยู่ในแบรนด์ที่เปิดใช้งาน");
@@ -471,7 +474,7 @@ export async function submitBlindGoodsReceiptAction(formData: FormData): Promise
     ];
     const saved = await callFnbRpc("save_fnb_goods_receipt_transaction", {
       p_receiving_branch_code: branch,
-      p_tax_invoice_branch_code: text(formData.get("tax_invoice_branch_code")) || text(branchData.vat_branch_code) || null,
+      p_tax_invoice_branch_code: text(formData.get("tax_invoice_branch_code")) || ((text(branchData.vat_branch_status) === "PENDING_REGISTRATION" || text(branchData.vat_branch_code) === "00000") ? null : (text(branchData.vat_branch_code) || null)),
       p_received_date: text(formData.get("received_date")) || todayBangkok(),
       p_received_by_staff: text(formData.get("staff_name")) || "พนักงาน",
       p_vendor_name: text(formData.get("vendor_name")) || null,
@@ -490,9 +493,12 @@ export async function submitBlindGoodsReceiptAction(formData: FormData): Promise
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
     if (body.ok === false) return result({ gr_no: "", line_count: 0 }, text(body.error) || "บันทึกรับของไม่สำเร็จ");
     const grNo = text(body.gr_no);
-    const paidBank = text(formData.get("paid_from_bank_account_id"));
+    const paidBank = text(formData.get("paid_from_bank_account_id")) || text(branchData.default_bank_account_id);
     if (grNo && paidBank) {
-      await schemaAdmin().schema("fnb").from("goods_receipts").update({ paid_bank_account_id: paidBank }).eq("gr_no", grNo);
+      const stampedBank = await schemaAdmin().schema("fnb").from("goods_receipts").update({ paid_bank_account_id: paidBank, paid_from_bank_account_id: paidBank }).eq("gr_no", grNo);
+      if (stampedBank.error) {
+        await schemaAdmin().schema("fnb").from("goods_receipts").update({ paid_bank_account_id: paidBank }).eq("gr_no", grNo);
+      }
     }
     const stamped = await stampCatchWeightReceipt(grNo, prepared.stamps);
     if (stamped) return result({ gr_no: grNo, line_count: safeLines.length }, stamped);
@@ -521,9 +527,14 @@ export async function previewVendorSheetAction(formData: FormData): Promise<FnbA
     const file = formData.get("file");
     if (!(file instanceof File)) return result({ branch_code: null, rows: [] }, "ไม่พบไฟล์ Excel");
     const parsed = parseVendorCatalogSheet(await file.arrayBuffer());
+    const lock = text(formData.get("brand_lock"));
+    const branchHint = text(parsed.branch_code);
+    const brandScope = lock === "CHATORN" || lock === "LUCKY_CUP"
+      ? lock
+      : branchHint.startsWith("CT-") ? "CHATORN" : branchHint.startsWith("LC-") ? "LUCKY_CUP" : "LUCKY_CUP";
     const [items, maps] = await Promise.all([
-      schemaAdmin().schema("fnb").from("items").select("id,short_code,external_code,name_th").limit(800),
-      schemaAdmin().schema("fnb").from("vendor_item_mappings").select("item_id,raw_vendor_code,raw_vendor_desc").limit(1000),
+      schemaAdmin().schema("fnb").from("items").select("id,short_code,external_code,name_th").eq("brand_scope", brandScope).limit(800),
+      schemaAdmin().schema("fnb").from("vendor_item_mappings").select("item_id,raw_vendor_code,raw_vendor_desc").in("brand_scope", [brandScope, "ALL"]).limit(1000),
     ]);
     if (items.error) return fail(parsed, items.error, "จับคู่รหัสวัตถุดิบไม่สำเร็จ");
     const byCode = new Map<string, { id: string; name: string }>();
@@ -823,16 +834,30 @@ export async function markReimbursementsPaidAction(formData: FormData): Promise<
     const slip = formData.get("slip");
     const branch = text(formData.get("branch_code")) || "HQ";
     const slipUrl = slip instanceof File && slip.size > 0 ? await storeFile(branch, "payout", slip) : null;
-    const paidBank = text(formData.get("paid_from_bank_account_id"));
+    const formBank = text(formData.get("paid_from_bank_account_id"));
     let paid = 0;
     for (const id of ids) {
-      const updated = await schemaAdmin().schema("fnb").from("store_reimbursements").update({
+      let paidBank = formBank;
+      if (!paidBank) {
+        const claim = await schemaAdmin().schema("fnb").from("store_reimbursements").select("branch_code").eq("id", id).maybeSingle();
+        const claimBranch = text((claim.data as { branch_code?: string } | null)?.branch_code);
+        if (claimBranch) {
+          const branchBank = await schemaAdmin().schema("fnb").from("branches").select("default_bank_account_id").eq("branch_code", claimBranch).maybeSingle();
+          paidBank = text((branchBank.data as { default_bank_account_id?: string } | null)?.default_bank_account_id);
+        }
+      }
+      const payload = {
         payout_status: "PAID",
         paid_at: new Date().toISOString(),
         paid_by_name: admin.userId,
         payout_slip_url: slipUrl,
-        ...(paidBank ? { paid_from_bank_id: paidBank } : {}),
-      }).eq("id", id);
+        ...(paidBank ? { paid_from_bank_id: paidBank, paid_from_bank_account_id: paidBank } : {}),
+      };
+      let updated = await schemaAdmin().schema("fnb").from("store_reimbursements").update(payload).eq("id", id);
+      if (updated.error && paidBank) {
+        const { paid_from_bank_account_id: _dual, ...single } = payload;
+        updated = await schemaAdmin().schema("fnb").from("store_reimbursements").update(single).eq("id", id);
+      }
       if (updated.error) return fail({ paid }, updated.error, "บันทึกการโอนไม่สำเร็จ");
       paid += 1;
     }

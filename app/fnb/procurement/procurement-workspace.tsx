@@ -204,6 +204,7 @@ function ScanTab({
       const image = file.type.startsWith("image/") ? new File([await compressToWebpBlob(file)], "bill.jpg", { type: "image/jpeg" }) : file;
       const body = new FormData();
       body.set("file", image);
+      body.set("brand_lock", brand);
       if (file.name.toLowerCase().endsWith(".xlsx") || file.name.toLowerCase().endsWith(".xls")) {
         const parsed = await previewVendorSheetAction(body);
         setRows(parsed.data.rows);

@@ -1,5 +1,5 @@
 import { listFnbBranchesAction } from "@/lib/actions/holding-entities";
-import { getFnbDashboardAction, listPendingShiftApprovalsAction } from "@/lib/actions/fnb-operations";
+import { getChatornReadinessSnapshotAction, getFnbDashboardAction, listPendingShiftApprovalsAction } from "@/lib/actions/fnb-operations";
 import { listEarlyWarningsAction } from "@/lib/actions/fnb-sop";
 import { getWipCostAnalyticsAction } from "@/lib/actions/fnb-wip";
 import { requireFnbModuleAccess } from "@/lib/holding/workspace-access";
@@ -24,12 +24,13 @@ export default async function FnbPage({
   await requireFnbModuleAccess("all_branch_analytics");
   const params = await searchParams;
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
-  const [listed, dashboard, approvals, warnings, wipCosts] = await Promise.all([
+  const [listed, dashboard, approvals, warnings, wipCosts, readiness] = await Promise.all([
     listFnbBranchesAction(),
     getFnbDashboardAction(),
     listPendingShiftApprovalsAction(),
     listEarlyWarningsAction(),
     getWipCostAnalyticsAction(today, today),
+    getChatornReadinessSnapshotAction(),
   ]);
   const branches = listed.data.length > 0 ? listed.data : FALLBACK_BRANCHES;
   return (
@@ -42,6 +43,7 @@ export default async function FnbPage({
       parAlerts={warnings.data.par}
       expiryAlerts={warnings.data.expiry}
       wipCosts={wipCosts.data}
+      chatornReadiness={readiness.data}
     />
   );
 }
