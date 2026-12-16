@@ -1,6 +1,6 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
-import { requireSessionUserId } from "@/lib/auth/current-user";
-import { getSuperAdminStatus } from "@/lib/holding/workspace-access";
+import { requireSuperAdmin } from "@/lib/holding/workspace-access";
 import { createClient } from "@/lib/supabase/server-admin";
 
 export const runtime = "nodejs";
@@ -12,35 +12,47 @@ type PageError = { message?: string; code?: string } | null;
 
 const SECRET = /password|pin|secret|token|service_role|api_key/i;
 
-const TABLES: { schema: "public" | "holding" | "fnb" | "prop" | "agri"; table: string; maxPages: number }[] = [
-  { schema: "public", table: "contacts", maxPages: 10 },
-  { schema: "public", table: "products", maxPages: 10 },
-  { schema: "public", table: "mst_bank_accounts", maxPages: 2 },
-  { schema: "public", table: "documents", maxPages: 8 },
-  { schema: "public", table: "expenses", maxPages: 8 },
-  { schema: "holding", table: "legal_entities", maxPages: 2 },
-  { schema: "holding", table: "business_units", maxPages: 2 },
-  { schema: "holding", table: "bank_accounts", maxPages: 2 },
-  { schema: "holding", table: "corporate_documents", maxPages: 4 },
-  { schema: "holding", table: "backup_logs", maxPages: 4 },
-  { schema: "holding", table: "user_workspace_grants", maxPages: 4 },
-  { schema: "fnb", table: "branches", maxPages: 1 },
-  { schema: "fnb", table: "items", maxPages: 8 },
-  { schema: "fnb", table: "prep_bases", maxPages: 1 },
-  { schema: "fnb", table: "menus", maxPages: 4 },
-  { schema: "fnb", table: "employees", maxPages: 2 },
-  { schema: "fnb", table: "storage_locations", maxPages: 2 },
-  { schema: "fnb", table: "shift_closings", maxPages: 8 },
-  { schema: "fnb", table: "daily_stage_section_confirmations", maxPages: 8 },
-  { schema: "fnb", table: "item_write_offs", maxPages: 4 },
-  { schema: "fnb", table: "display_chiller_lots", maxPages: 4 },
-  { schema: "fnb", table: "goods_receipts", maxPages: 4 },
-  { schema: "fnb", table: "accounting_audit_periods", maxPages: 2 },
-  { schema: "prop", table: "land_estates", maxPages: 4 },
-  { schema: "agri", table: "plantation_zones", maxPages: 2 },
+const TABLES: { schema: "public" | "holding" | "fnb" | "prop" | "agri"; table: string }[] = [
+  { schema: "public", table: "contacts" },
+  { schema: "public", table: "products" },
+  { schema: "public", table: "mst_bank_accounts" },
+  { schema: "public", table: "documents" },
+  { schema: "public", table: "expenses" },
+  { schema: "holding", table: "legal_entities" },
+  { schema: "holding", table: "business_units" },
+  { schema: "holding", table: "bank_accounts" },
+  { schema: "holding", table: "corporate_documents" },
+  { schema: "holding", table: "backup_logs" },
+  { schema: "holding", table: "user_workspace_grants" },
+  { schema: "fnb", table: "branches" },
+  { schema: "fnb", table: "items" },
+  { schema: "fnb", table: "prep_bases" },
+  { schema: "fnb", table: "menus" },
+  { schema: "fnb", table: "employees" },
+  { schema: "fnb", table: "storage_locations" },
+  { schema: "fnb", table: "shift_closings" },
+  { schema: "fnb", table: "daily_stage_section_confirmations" },
+  { schema: "fnb", table: "item_write_offs" },
+  { schema: "fnb", table: "display_chiller_lots" },
+  { schema: "fnb", table: "goods_receipts" },
+  { schema: "fnb", table: "accounting_audit_periods" },
+  { schema: "prop", table: "land_estates" },
+  { schema: "agri", table: "plantation_zones" },
 ];
 
-const BUCKETS = ["corporate_vault", "hr_private_docs", "payment_qr_codes", "fnb_operations"];
+const BUCKETS = [
+  "company_assets",
+  "corporate_vault",
+  "document_attachments",
+  "expense_documents",
+  "financial_slips",
+  "fnb_operations",
+  "hr_private_docs",
+  "payment_qr_codes",
+  "procurement_bills",
+  "product_assets",
+  "production_attachments",
+];
 
 function clean(row: Row): Row {
   const next: Row = {};
@@ -50,9 +62,9 @@ function clean(row: Row): Row {
   return next;
 }
 
-async function pull(query: (from: number, to: number) => PromiseLike<{ data: Row[] | null; error: PageError }>, maxPages: number) {
+async function pull(query: (from: number, to: number) => PromiseLike<{ data: Row[] | null; error: PageError }>) {
   const rows: Row[] = [];
-  for (let page = 0; page < maxPages; page += 1) {
+  for (let page = 0; page < 200; page += 1) {
     const from = page * 1000;
     const loaded = await query(from, from + 999);
     if (loaded.error) return { rows, error: loaded.error.message || "อ่านตารางไม่สำเร็จ", truncated: false };
@@ -64,10 +76,7 @@ async function pull(query: (from: number, to: number) => PromiseLike<{ data: Row
 }
 
 export async function GET() {
-  const session = await requireSessionUserId();
-  if (!session.ok) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-  const allowed = await getSuperAdminStatus(session.userId);
-  if (!allowed) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  const session = await requireSuperAdmin();
 
   const admin = createClient() as unknown as {
     schema: (name: string) => { from: (table: string) => { select: (columns: string) => { range: (from: number, to: number) => Promise<{ data: Row[] | null; error: PageError }> } } };
@@ -85,7 +94,7 @@ export async function GET() {
     const loaded = await pull((from, to) => {
       const source = item.schema === "public" ? admin.from(item.table) : admin.schema(item.schema).from(item.table);
       return source.select("*").range(from, to);
-    }, item.maxPages);
+    });
     if (loaded.error) {
       skipped.push({ table: key, reason: loaded.error });
       continue;
@@ -96,19 +105,26 @@ export async function GET() {
   }
 
   const manifest: { bucket: string; path: string }[] = [];
-  for (const bucket of BUCKETS) {
+  async function walk(bucket: string, prefix: string, depth: number) {
     let offset = 0;
     for (let page = 0; page < 20; page += 1) {
-      const listed = await admin.storage.from(bucket).list("", { limit: 100, offset });
+      const listed = await admin.storage.from(bucket).list(prefix, { limit: 100, offset });
       if (listed.error || !listed.data?.length) break;
-      for (const entry of listed.data) manifest.push({ bucket, path: entry.name });
+      for (const entry of listed.data) {
+        const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.id) manifest.push({ bucket, path });
+        else if (depth < 3) await walk(bucket, path, depth + 1);
+      }
       if (listed.data.length < 100) break;
       offset += 100;
     }
   }
+  for (const bucket of BUCKETS) await walk(bucket, "", 0);
 
   const now = new Date();
   const fileName = `holding-snapshot-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}.json`;
+  const snapshot = { exportedAt: now.toISOString(), rowCounts, truncated, skipped, tables, manifest };
+  const checksumSha256 = createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
   const writer = createClient() as unknown as { schema: (name: "holding") => { from: (table: string) => { insert: (row: Row) => Promise<{ error: PageError }> } } };
   await writer.schema("holding").from("backup_logs").insert({
     backup_scope: "HOLDING_ALL_5_SCHEMAS",
@@ -116,14 +132,14 @@ export async function GET() {
     period_year: now.getFullYear(),
     period_month: now.getMonth() + 1,
     file_name: fileName,
-    included_photos: false,
+    included_photos: manifest.length > 0,
     row_counts_json: rowCounts,
     triggered_by_user_id: session.userId,
     triggered_by_name: "Super Admin",
-    notes: "สำรองอ่านอย่างเดียว 5 สคีมา พร้อมรายการไฟล์",
+    notes: `sha256:${checksumSha256}`,
   });
 
-  return new NextResponse(JSON.stringify({ exportedAt: now.toISOString(), rowCounts, truncated, skipped, tables, manifest }), {
+  return new NextResponse(JSON.stringify({ ...snapshot, checksumSha256 }), {
     headers: {
       "Content-Type": "application/json",
       "Content-Disposition": `attachment; filename="${fileName}"`,

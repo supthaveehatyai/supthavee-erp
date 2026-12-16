@@ -17,6 +17,7 @@ export {
   thaiNationalIdChecksumOk,
 } from "@/lib/system/pure/thai-identity";
 export { calculateHarvestProfitShare, calculateThaiSsoContribution } from "@/lib/system/pure/payroll-sso-math";
+export { buildTransferSlipFingerprint, evaluateSlipToBillMatch } from "@/lib/system/pure/slip-reconcile-math";
 export {
   calculateDocumentSummary,
   calculateNetCostApportionment,

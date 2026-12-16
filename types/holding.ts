@@ -305,54 +305,96 @@ export type LineChannelRow = {
 export type LineOaCommandRow = {
   id: string;
   channel_code: string;
+  workspace_key: WorkspaceKey;
   command_key: string;
-  title_th: string;
-  reply_mode: "TEXT" | "IMAGE_TEXT" | "FLEX_LINK" | "SLIP_TO_DRAFT";
-  visibility: "PUBLIC" | "INTERNAL_ONLY";
+  aliases: string[];
+  display_syntax: string;
+  badge_label: string;
+  badge_tone: string;
+  audience_scope: "PUBLIC_SAFE" | "INTERNAL_ONLY";
+  handler_type: "SYSTEM_BUILTIN" | "CUSTOM_REPLY";
+  system_handler_code: string | null;
+  description_th: string;
+  example_chips: string[];
+  reply_mode: "TEXT" | "IMAGE_TEXT" | "FLEX_LINK";
   reply_text: string | null;
-  image_url: string | null;
-  flex_url: string | null;
-  is_active: boolean;
+  reply_image_url: string | null;
+  reply_link_url: string | null;
+  reply_link_label: string | null;
   sort_order: number;
+  is_active: boolean;
 };
 
 export type LineGroupRoutingRow = {
   id: string;
-  channel_code: string | null;
+  channel_code: string;
   group_id: string;
-  group_name: string | null;
+  group_label: string;
   is_internal_authorized: boolean;
-  default_workspace_key: WorkspaceKey | null;
+  default_workspace_key: WorkspaceKey;
+  default_legal_entity_id: string | null;
+  default_branch_code: string | null;
+  allow_slip_to_draft: boolean;
+  notes: string | null;
 };
 
 export type LinePaymentSlipDraftRow = {
   id: string;
   draft_no: string;
-  workspace_key: string;
   channel_code: string | null;
+  workspace_key: string;
+  legal_entity_id: string | null;
   entity_code: string | null;
+  target_doc_kind: "PURCHASE" | "EXPENSE";
   branch_code: string | null;
+  source_group_id: string | null;
+  sender_line_user_id: string | null;
+  sender_display_name: string | null;
+  raw_command_text: string | null;
   vendor_hint: string | null;
   matched_contact_id: string | null;
-  matched_contact_name: string | null;
+  matched_vendor_name: string | null;
   transfer_date: string | null;
   transfer_time: string | null;
-  amount: number | null;
+  slip_amount: number | null;
   trans_ref: string | null;
   sender_bank: string | null;
   payee_name: string | null;
-  memo: string | null;
-  slip_image_urls: string[];
+  payee_account: string | null;
+  slip_memo: string | null;
+  slip_storage_bucket: string | null;
   slip_storage_paths: string[];
+  slip_image_urls: string[];
   preview_urls?: string[];
-  drive_status: "SYNCED" | "PENDING_CONFIG" | "FAILED" | null;
+  drive_sync_status: "SYNCED" | "PENDING_CONFIG" | "FAILED" | null;
   drive_file_id: string | null;
   drive_file_url: string | null;
+  drive_file_name: string | null;
   drive_folder_path: string | null;
+  drive_last_error: string | null;
   status: "DRAFT_PENDING_BILL" | "COMPLETED" | "CANCELLED";
-  completed_document_id: string | null;
-  completed_doc_no: string | null;
+  linked_document_id: string | null;
+  linked_doc_no: string | null;
+  notes: string | null;
   created_at: string | null;
+};
+
+export type HoldingBusinessPartnerRow = {
+  id: string;
+  partner_code: string;
+  partner_name_th: string;
+  nickname: string | null;
+  allowed_workspaces: WorkspaceKey[];
+  is_active: boolean;
+};
+
+export type HoldingPartnerBankAccountRow = {
+  id: string;
+  partner_id: string;
+  bank_name: string;
+  account_name: string;
+  account_no: string;
+  is_active: boolean;
 };
 
 export type GoogleDriveArchiverConfig = {

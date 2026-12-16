@@ -10,6 +10,9 @@ import {
   saveExpiryLotsAction,
   submitBlindGoodsReceiptAction,
 } from "@/lib/actions/fnb-procurement";
+import { markLineSlipDraftCompletedAction } from "@/lib/actions/holding-line-commands";
+import { ActiveLineSlipDraftBar, LineSlipDraftsInbox } from "@/components/procurement/line-slip-drafts-inbox";
+import type { LinePaymentSlipDraftRow } from "@/types/holding";
 import { listBranchZonesAction } from "@/lib/actions/fnb-store-day";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import { VendorClaimPanel, WriteOffButton } from "@/components/fnb/write-off-panel";
@@ -34,6 +37,7 @@ export function ProcurementWorkspace({
   revealCost = true,
   brand,
   scopeBranch = "ALL",
+  activeSlipDraft = null,
 }: {
   branches: FnbBranchOption[];
   items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean })[];
@@ -45,6 +49,7 @@ export function ProcurementWorkspace({
   showGoods?: boolean;
   showPayout?: boolean;
   revealCost?: boolean;
+  activeSlipDraft?: LinePaymentSlipDraftRow | null;
 }) {
   const scope = scopeBranch && scopeBranch !== "ALL" ? scopeBranch : "";
   const pendingView = scope ? pending.filter((row) => row.branch_code === scope) : pending;
@@ -63,6 +68,8 @@ export function ProcurementWorkspace({
   }, []);
   return (
     <div className="space-y-4">
+      <LineSlipDraftsInbox workspace="fnb" brand={brand} />
+      {activeSlipDraft ? <ActiveLineSlipDraftBar draft={activeSlipDraft} /> : null}
       <h1 className="text-2xl font-bold text-slate-900">รับของเข้าและชนบิลภาษี</h1>
       {message ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{message}</p> : null}
       <div className="flex flex-wrap gap-2">
@@ -71,8 +78,8 @@ export function ProcurementWorkspace({
         {showGoods ? <Tab active={tab === "lots"} onClick={() => setTab("lots")}>แกะกล่องลงวันหมดอายุ</Tab> : null}
         {showPayout ? <Tab active={tab === "pay"} onClick={() => setTab("pay")}>คิวโอนคืนพนักงาน</Tab> : null}
       </div>
-      {tab === "scan" && showGoods ? <ScanTab branches={branches} items={items} brand={brand} preferredBranch={scope} setMessage={setMessage} /> : null}
-      {tab === "manual" && showGoods ? <ManualReceive branches={branches} items={items} brandLock={brand} revealCost={revealCost} branchCode={scope} setMessage={setMessage} /> : null}
+      {tab === "scan" && showGoods ? <ScanTab branches={branches} items={items} brand={brand} preferredBranch={scope} setMessage={setMessage} slipDraft={activeSlipDraft} /> : null}
+      {tab === "manual" && showGoods ? <ManualReceive branches={branches} items={items} brandLock={brand} revealCost={revealCost} branchCode={scope} setMessage={setMessage} slipDraft={activeSlipDraft} /> : null}
       {tab === "lots" && showGoods ? <ExpiryPanel pending={pendingView} lots={lotView} brandLock={brand} /> : null}
       {tab === "pay" && showPayout ? <PayoutQueue payouts={payoutView} setMessage={setMessage} /> : null}
       <WriteOffButton branch={scope || branches[0]?.branch_code || ""} workDate={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date())} actorSource="desktop" brand={brand} staffName="" locations={[]} />
@@ -87,12 +94,14 @@ function ScanTab({
   brand,
   preferredBranch = "",
   setMessage,
+  slipDraft = null,
 }: {
   branches: FnbBranchOption[];
   items: Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom">[];
   brand: FnbBrandCode;
   preferredBranch?: string;
   setMessage: (message: string) => void;
+  slipDraft?: LinePaymentSlipDraftRow | null;
 }) {
   const [rows, setRows] = useState<FnbVendorSheetRow[]>([]);
   const [branch, setBranch] = useState(preferredBranch || branches[0]?.branch_code || "");
@@ -103,7 +112,7 @@ function ScanTab({
     const next = branchForBrand(branches, brand, branch);
     if (next && next !== branch) setBranch(next);
   }, [brand, branches, branch]);
-  const [vendor, setVendor] = useState("");
+  const [vendor, setVendor] = useState(slipDraft?.matched_vendor_name || slipDraft?.vendor_hint || "");
   const [busy, setBusy] = useState(false);
   const [, start] = useTransition();
   return (
@@ -126,6 +135,7 @@ function ScanTab({
         body.set("receiving_branch_code", branch);
         body.set("actor_source", "desktop");
         body.set("vendor_name", vendor);
+        if (slipDraft?.slip_image_urls.length) body.set("photo_urls", slipDraft.slip_image_urls.join("|"));
         body.set("reveal_cost", "true");
         body.set("lines_json", JSON.stringify(rows.filter((row) => row.item_id).map((row) => ({
           item_id: row.item_id,
@@ -141,7 +151,14 @@ function ScanTab({
           const saved = await submitBlindGoodsReceiptAction(body);
           setBusy(false);
           if (saved.error) { toast.error(saved.error); setMessage(saved.error); }
-          else { toast.success(`บันทึกรับวัตถุดิบเข้าคลัง ${saved.data.gr_no} แล้ว`); setMessage(`บันทึก ${saved.data.gr_no} แล้ว รายการที่ต้องคุมวันหมดอายุจะไปรอแกะกล่อง`); }
+          else {
+            if (slipDraft?.id && saved.data.gr_no) {
+              const closed = await markLineSlipDraftCompletedAction({ draftId: slipDraft.id, documentId: "", docNo: saved.data.gr_no });
+              if (closed.error) toast.error(closed.error);
+            }
+            toast.success(`บันทึกรับวัตถุดิบเข้าคลัง ${saved.data.gr_no} แล้ว`);
+            setMessage(`บันทึก ${saved.data.gr_no} แล้ว รายการที่ต้องคุมวันหมดอายุจะไปรอแกะกล่อง`);
+          }
         });
       }}>บันทึกรับวัตถุดิบเข้าคลัง</SaveButton>
     </section>
@@ -194,6 +211,7 @@ export function ManualReceive({
   branchCode = "",
   onSwitchToInternalMove,
   onViewStock,
+  slipDraft = null,
 }: {
   branches: FnbBranchOption[];
   items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean })[];
@@ -204,6 +222,7 @@ export function ManualReceive({
   branchCode?: string;
   onSwitchToInternalMove?: () => void;
   onViewStock?: () => void;
+  slipDraft?: LinePaymentSlipDraftRow | null;
 }) {
   const blankLine = { item_id: items[0]?.id ?? "", qty: "", uom: items[0]?.default_purchase_uom ?? "", mode: "WEIGHT" as "WEIGHT" | "PIECE", pieces: "", grams: "", gramUnit: "kg" as "g" | "kg", lots: [] as ExpiryLotDraft[], storeSlot: "BACKROOM" as "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE", split: false, splitQty: "", splitSlot: "WAREHOUSE" as "BACKROOM" | "WAREHOUSE" };
   const [lines, setLines] = useState([blankLine]);
@@ -212,7 +231,7 @@ export function ManualReceive({
   const [zones, setZones] = useState<{ locationCode: string; locationNameTh: string; isDefaultGrTarget: boolean }[]>([]);
   const [location, setLocation] = useState("");
   const [busy, setBusy] = useState(false);
-  const [photoUrls, setPhotoUrls] = useState<string[]>([]);
+  const [photoUrls, setPhotoUrls] = useState<string[]>(slipDraft?.slip_image_urls ?? []);
   const [savedGr, setSavedGr] = useState("");
   const [, start] = useTransition();
   const draftDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
@@ -232,7 +251,10 @@ export function ManualReceive({
   useEffect(() => {
     if (!receiveBranch) return;
     const draft = readSectionDraft(receiveBranch, draftDay, "GOODS_RECEIPT");
-    if (draft.photos) setPhotoUrls(draft.photos.split("|").filter(Boolean));
+    const stored = draft.photos ? draft.photos.split("|").filter(Boolean) : [];
+    const seeded = [...stored];
+    for (const url of slipDraft?.slip_image_urls ?? []) if (!seeded.includes(url)) seeded.push(url);
+    if (seeded.length) setPhotoUrls(seeded);
     if (draft.lines) {
       try {
         const parsed = JSON.parse(draft.lines) as typeof lines;
@@ -312,6 +334,10 @@ export function ManualReceive({
           clearSectionDraft(receiveBranch, draftDay, "GOODS_RECEIPT");
           setLines([{ ...blankLine, item_id: items[0]?.id ?? "", uom: items[0]?.default_purchase_uom ?? "" }]);
           setPhotoUrls([]);
+          if (slipDraft?.id && saved.data.gr_no) {
+            const closed = await markLineSlipDraftCompletedAction({ draftId: slipDraft.id, documentId: "", docNo: saved.data.gr_no });
+            if (closed.error) toast.error(closed.error);
+          }
           setSavedGr(saved.data.gr_no);
           formElement.reset();
           toast.success(`รับของ ${saved.data.gr_no} เข้าคลังแล้ว`);
@@ -336,7 +362,7 @@ export function ManualReceive({
         <select className={field} name="receiving_branch_code" value={receiveBranch} disabled={branches.length <= 1} onChange={(event) => setReceiveBranch(event.target.value)}>{branches.map((branch) => <option key={branch.branch_code} value={branch.branch_code}>{branch.branch_code} {branch.branch_name_th}</option>)}</select>
         <select className={field} name="target_location_code" value={location} onChange={(event) => setLocation(event.target.value)}>{zones.map((zone) => <option key={zone.locationCode} value={zone.locationCode}>รับเข้าเก็บที่ {zone.locationNameTh}</option>)}</select>
         <input className={`${field} md:col-span-2`} value={query} placeholder="ค้นรหัสย่อ รหัสเรียก หรือชื่อสินค้า" onChange={(event) => setQuery(event.target.value)} />
-        <input className={field} name="vendor_name" placeholder="ผู้ขาย" />
+        <input className={field} name="vendor_name" placeholder="ผู้ขาย" defaultValue={slipDraft?.matched_vendor_name || slipDraft?.vendor_hint || ""} />
       </div>
       {lines.map((line, index) => {
         const item = items.find((row) => row.id === line.item_id);

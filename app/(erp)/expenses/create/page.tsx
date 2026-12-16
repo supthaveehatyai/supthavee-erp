@@ -13,6 +13,8 @@ import {
   ExpenseCreateWorkspace,
   type ExpenseCreateTab,
 } from "./expense-create-workspace";
+import { getLinePaymentSlipDraftByIdAction } from "@/lib/actions/holding-line-commands";
+import { ActiveLineSlipDraftBar } from "@/components/procurement/line-slip-drafts-inbox";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +29,7 @@ export const metadata: Metadata = {
 type PageProps = {
   searchParams: Promise<{
     tab?: string;
+    slip_draft?: string;
   }>;
 };
 
@@ -37,6 +40,8 @@ function resolveTab(raw: string | undefined): ExpenseCreateTab {
 export default async function CreateExpensePage({ searchParams }: PageProps) {
   const params = await searchParams;
   const defaultTab = resolveTab(params.tab);
+  const slip = params.slip_draft ? await getLinePaymentSlipDraftByIdAction(params.slip_draft) : { data: null, error: null };
+  const slipDraft = slip.data?.status === "DRAFT_PENDING_BILL" ? slip.data : null;
 
   const [
     categoriesResult,
@@ -77,6 +82,8 @@ export default async function CreateExpensePage({ searchParams }: PageProps) {
           กลับรายการ
         </Link>
       </div>
+
+      {slipDraft ? <ActiveLineSlipDraftBar draft={slipDraft} showManualCompleteButton /> : null}
 
       <ExpenseCreateWorkspace
         categories={categoriesResult.data}

@@ -38,10 +38,11 @@ type DriveConfig = { webappUrl: string; secret: string; rootFolder: string };
 
 function readConfig(row: Record<string, unknown> | null): DriveConfig {
   const json = (row?.config_json && typeof row.config_json === "object" ? row.config_json : {}) as Record<string, unknown>;
+  const enabled = row?.is_enabled !== false;
   return {
-    webappUrl: String(row?.webapp_url || json.webapp_url || process.env.GOOGLE_DRIVE_SLIP_WEBAPP_URL || "").trim(),
-    secret: String(row?.shared_secret || json.shared_secret || process.env.GOOGLE_DRIVE_SLIP_SECRET || "").trim(),
-    rootFolder: String(row?.root_folder_name || json.root_folder_name || "สลิปโอนจ่าย").trim() || "สลิปโอนจ่าย",
+    webappUrl: enabled ? String(json.webapp_url || process.env.GOOGLE_DRIVE_SLIP_WEBAPP_URL || "").trim() : "",
+    secret: String(json.shared_secret || process.env.GOOGLE_DRIVE_SLIP_SECRET || "").trim(),
+    rootFolder: String(json.root_folder_name || "สลิปโอนจ่าย").trim() || "สลิปโอนจ่าย",
   };
 }
 
@@ -49,7 +50,7 @@ export async function loadGoogleDriveSlipConfig(): Promise<DriveConfig> {
   const loaded = await schemaAdmin()
     .schema("holding")
     .from("system_integrations")
-    .select("integration_key, webapp_url, shared_secret, root_folder_name, config_json")
+    .select("integration_key, config_json, is_enabled, updated_at")
     .eq("integration_key", "GOOGLE_DRIVE_SLIP_ARCHIVER")
     .maybeSingle();
   return readConfig((loaded.data ?? null) as Record<string, unknown> | null);

@@ -23,7 +23,13 @@ const CHANNELS = [
   { code: "AGRI_RUBBER", label: "AGRI_RUBBER" },
 ];
 
-const BUILT_IN = ["#คู่มือ", "#คำสั่ง", "#help", "#qr", "#เลขบัญชี", "#โอนจ่าย", "#จ่ายซัพ", "#สลิปจ่าย"];
+const TONE: Record<string, string> = {
+  slate: "bg-slate-100 text-slate-800",
+  sky: "bg-sky-100 text-sky-900",
+  emerald: "bg-emerald-100 text-emerald-900",
+  amber: "bg-amber-100 text-amber-950",
+  rose: "bg-rose-100 text-rose-900",
+};
 
 export function SystemLineCommandGuide() {
   const [channel, setChannel] = useState(CHANNELS[0].code);
@@ -32,10 +38,21 @@ export function SystemLineCommandGuide() {
   const [webappUrl, setWebappUrl] = useState("");
   const [secret, setSecret] = useState("");
   const [script, setScript] = useState("");
-  const [commandKey, setCommandKey] = useState("");
-  const [title, setTitle] = useState("");
-  const [replyText, setReplyText] = useState("");
-  const [visibility, setVisibility] = useState<"PUBLIC" | "INTERNAL_ONLY">("INTERNAL_ONLY");
+  const [form, setForm] = useState({
+    commandKey: "",
+    aliases: "",
+    displaySyntax: "",
+    badgeLabel: "",
+    badgeTone: "slate",
+    audienceScope: "INTERNAL_ONLY" as "PUBLIC_SAFE" | "INTERNAL_ONLY",
+    replyMode: "TEXT" as LineOaCommandRow["reply_mode"],
+    replyText: "",
+    replyImageUrl: "",
+    replyLinkUrl: "",
+    replyLinkLabel: "",
+    descriptionTh: "",
+    exampleChips: "",
+  });
   const [pending, startTransition] = useTransition();
 
   function reload(next = channel) {
@@ -70,28 +87,31 @@ export function SystemLineCommandGuide() {
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap gap-2">
-          {BUILT_IN.map((item) => (
-            <button key={item} type="button" className="rounded-full border border-slate-200 px-3 py-1 text-xs" onClick={() => void navigator.clipboard.writeText(item).then(() => toast.success(`คัดลอก ${item}`))}>
-              {item}
-            </button>
-          ))}
-        </div>
         {commands.map((row) => (
-          <div key={row.id} className="flex flex-wrap items-center gap-2 text-sm">
-            <button type="button" className="font-semibold" onClick={() => void navigator.clipboard.writeText(`#${row.command_key}`)}>{`#${row.command_key}`}</button>
-            <span>{row.title_th}</span>
-            <span className="text-xs text-slate-500">{row.visibility === "INTERNAL_ONLY" ? "ภายใน" : "สาธารณะ"} · {row.is_active ? "เปิด" : "ปิด"}</span>
-            <button type="button" className="text-xs text-blue-700" onClick={() => startTransition(async () => {
-              const saved = await saveLineOaCommandAction({ ...rowToInput(row), isActive: !row.is_active });
-              if (saved.error) toast.error(saved.error);
-              else reload();
-            })}>เปิด/ปิด</button>
-            <button type="button" className="text-xs text-rose-700" onClick={() => startTransition(async () => {
-              const saved = await deleteLineOaCommandAction(row.id);
-              if (saved.error) toast.error(saved.error);
-              else reload();
-            })}>ลบ</button>
+          <div key={row.id} className="space-y-1 rounded-lg border border-slate-100 p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="font-semibold" onClick={() => void navigator.clipboard.writeText(row.display_syntax)}>{row.display_syntax}</button>
+              {row.badge_label ? <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${TONE[row.badge_tone] || TONE.slate}`}>{row.badge_label}</span> : null}
+              <span className="text-xs text-slate-500">{row.audience_scope === "INTERNAL_ONLY" ? "ภายใน" : "สาธารณะ"} · {row.handler_type} · {row.is_active ? "เปิด" : "ปิด"}</span>
+              <button type="button" className="text-xs text-blue-700" onClick={() => startTransition(async () => {
+                const saved = await saveLineOaCommandAction(commandInput(row, !row.is_active));
+                if (saved.error) toast.error(saved.error);
+                else reload();
+              })}>เปิด/ปิด</button>
+              {row.handler_type === "CUSTOM_REPLY" ? (
+                <button type="button" className="text-xs text-rose-700" onClick={() => startTransition(async () => {
+                  const saved = await deleteLineOaCommandAction(row.id);
+                  if (saved.error) toast.error(saved.error);
+                  else reload();
+                })}>ลบ</button>
+              ) : null}
+            </div>
+            <p className="text-slate-600">{row.description_th}</p>
+            <div className="flex flex-wrap gap-2">
+              {row.example_chips.map((chip) => (
+                <button key={chip} type="button" className="rounded-full border border-slate-200 px-3 py-1 text-xs" onClick={() => void navigator.clipboard.writeText(chip).then(() => toast.success(`คัดลอก ${chip}`))}>{chip}</button>
+              ))}
+            </div>
           </div>
         ))}
         <form className="grid gap-2 md:grid-cols-2" onSubmit={(event) => {
@@ -99,54 +119,78 @@ export function SystemLineCommandGuide() {
           startTransition(async () => {
             const saved = await saveLineOaCommandAction({
               channelCode: channel,
-              commandKey,
-              titleTh: title,
-              replyMode: "TEXT",
-              visibility,
-              replyText,
+              commandKey: form.commandKey,
+              aliases: form.aliases.split(/[,|]/).map((item) => item.trim()).filter(Boolean),
+              displaySyntax: form.displaySyntax,
+              badgeLabel: form.badgeLabel,
+              badgeTone: form.badgeTone,
+              audienceScope: form.audienceScope,
+              handlerType: "CUSTOM_REPLY",
+              descriptionTh: form.descriptionTh,
+              exampleChips: form.exampleChips.split(/[,|]/).map((item) => item.trim()).filter(Boolean),
+              replyMode: form.replyMode,
+              replyText: form.replyText,
+              replyImageUrl: form.replyImageUrl,
+              replyLinkUrl: form.replyLinkUrl,
+              replyLinkLabel: form.replyLinkLabel,
               isActive: true,
             });
             if (saved.error) toast.error(saved.error);
             else {
               toast.success("เพิ่มคำสั่งแล้ว");
-              setCommandKey("");
-              setTitle("");
-              setReplyText("");
               reload();
             }
           });
         }}>
-          <input value={commandKey} onChange={(event) => setCommandKey(event.target.value)} placeholder="คำสั่ง เช่น โปรเดือนนี้" className="h-10 rounded border border-slate-200 px-3 text-sm" />
-          <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="ชื่อที่แสดงในโพย" className="h-10 rounded border border-slate-200 px-3 text-sm" />
-          <textarea value={replyText} onChange={(event) => setReplyText(event.target.value)} placeholder="ข้อความตอบกลับ" className="min-h-20 rounded border border-slate-200 px-3 py-2 text-sm md:col-span-2" />
-          <select value={visibility} onChange={(event) => setVisibility(event.target.value === "PUBLIC" ? "PUBLIC" : "INTERNAL_ONLY")} className="h-10 rounded border border-slate-200 px-3 text-sm">
-            <option value="INTERNAL_ONLY">เฉพาะคนใน</option>
-            <option value="PUBLIC">ตอบคนนอกได้</option>
+          <input value={form.commandKey} onChange={(event) => setForm({ ...form, commandKey: event.target.value })} placeholder="command_key" className="h-10 rounded border border-slate-200 px-3 text-sm" />
+          <input value={form.aliases} onChange={(event) => setForm({ ...form, aliases: event.target.value })} placeholder="aliases คั่นด้วยจุลภาค" className="h-10 rounded border border-slate-200 px-3 text-sm" />
+          <input value={form.displaySyntax} onChange={(event) => setForm({ ...form, displaySyntax: event.target.value })} placeholder="display_syntax เช่น #โปรเดือนนี้" className="h-10 rounded border border-slate-200 px-3 text-sm" />
+          <input value={form.badgeLabel} onChange={(event) => setForm({ ...form, badgeLabel: event.target.value })} placeholder="badge_label" className="h-10 rounded border border-slate-200 px-3 text-sm" />
+          <select value={form.badgeTone} onChange={(event) => setForm({ ...form, badgeTone: event.target.value })} className="h-10 rounded border border-slate-200 px-3 text-sm">
+            {Object.keys(TONE).map((tone) => <option key={tone} value={tone}>{tone}</option>)}
           </select>
-          <button type="submit" disabled={pending} className="h-10 rounded-lg bg-slate-900 text-sm font-semibold text-white">เพิ่มคำสั่ง #</button>
+          <select value={form.audienceScope} onChange={(event) => setForm({ ...form, audienceScope: event.target.value === "PUBLIC_SAFE" ? "PUBLIC_SAFE" : "INTERNAL_ONLY" })} className="h-10 rounded border border-slate-200 px-3 text-sm">
+            <option value="INTERNAL_ONLY">INTERNAL_ONLY</option>
+            <option value="PUBLIC_SAFE">PUBLIC_SAFE</option>
+          </select>
+          <select value={form.replyMode} onChange={(event) => setForm({ ...form, replyMode: event.target.value === "FLEX_LINK" || event.target.value === "IMAGE_TEXT" ? event.target.value : "TEXT" })} className="h-10 rounded border border-slate-200 px-3 text-sm">
+            <option value="TEXT">TEXT</option>
+            <option value="IMAGE_TEXT">IMAGE_TEXT</option>
+            <option value="FLEX_LINK">FLEX_LINK</option>
+          </select>
+          <input value={form.exampleChips} onChange={(event) => setForm({ ...form, exampleChips: event.target.value })} placeholder="example_chips คั่นด้วยจุลภาค" className="h-10 rounded border border-slate-200 px-3 text-sm" />
+          <textarea value={form.descriptionTh} onChange={(event) => setForm({ ...form, descriptionTh: event.target.value })} placeholder="description_th" className="min-h-16 rounded border border-slate-200 px-3 py-2 text-sm md:col-span-2" />
+          <textarea value={form.replyText} onChange={(event) => setForm({ ...form, replyText: event.target.value })} placeholder="reply_text" className="min-h-16 rounded border border-slate-200 px-3 py-2 text-sm md:col-span-2" />
+          <input value={form.replyImageUrl} onChange={(event) => setForm({ ...form, replyImageUrl: event.target.value })} placeholder="reply_image_url" className="h-10 rounded border border-slate-200 px-3 text-sm" />
+          <input value={form.replyLinkUrl} onChange={(event) => setForm({ ...form, replyLinkUrl: event.target.value })} placeholder="reply_link_url" className="h-10 rounded border border-slate-200 px-3 text-sm" />
+          <input value={form.replyLinkLabel} onChange={(event) => setForm({ ...form, replyLinkLabel: event.target.value })} placeholder="reply_link_label" className="h-10 rounded border border-slate-200 px-3 text-sm" />
+          <button type="submit" disabled={pending} className="h-10 rounded-lg bg-slate-900 text-sm font-semibold text-white">เพิ่มคำสั่ง CUSTOM_REPLY</button>
         </form>
       </section>
 
       <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
         <h2 className="text-base font-bold">🛡️ ผูกสิทธิ์กลุ่ม LINE ภายใน & ธุรกิจเริ่มต้น (รองรับ @hzr1801v เก็บแชต 5 ปีข้ามธุรกิจ)</h2>
         {groups.map((group) => (
-          <form key={group.group_id} className="flex flex-wrap items-center gap-2 text-sm" onSubmit={(event) => {
+          <form key={`${group.channel_code}:${group.group_id}`} className="flex flex-wrap items-center gap-2 text-sm" onSubmit={(event) => {
             event.preventDefault();
-            const form = new FormData(event.currentTarget);
+            const formData = new FormData(event.currentTarget);
             startTransition(async () => {
               const saved = await saveLineGroupRoutingAction({
                 groupId: group.group_id,
-                groupName: group.group_name,
-                channelCode: channel,
-                isInternalAuthorized: form.get("internal") === "on",
-                defaultWorkspaceKey: String(form.get("workspace") || "") || null,
+                groupLabel: group.group_label,
+                channelCode: group.channel_code,
+                isInternalAuthorized: formData.get("internal") === "on",
+                defaultWorkspaceKey: String(formData.get("workspace") || "supthavee"),
+                allowSlipToDraft: formData.get("slip") === "on",
               });
               if (saved.error) toast.error(saved.error);
               else toast.success("บันทึกสิทธิ์กลุ่มแล้ว");
             });
           }}>
-            <span className="min-w-40 font-medium">{group.group_name || group.group_id}</span>
+            <span className="min-w-48 font-medium">{group.group_label || group.group_id}</span>
+            <span className="text-xs text-slate-500">{group.channel_code}</span>
             <label className="flex items-center gap-1"><input name="internal" type="checkbox" defaultChecked={group.is_internal_authorized} /> กลุ่มบัญชี/จัดซื้อภายใน</label>
+            <label className="flex items-center gap-1"><input name="slip" type="checkbox" defaultChecked={group.allow_slip_to_draft} /> #โอนจ่าย</label>
             <select name="workspace" defaultValue={group.default_workspace_key || "supthavee"} className="h-9 rounded border border-slate-200 px-2 text-sm">
               <option value="supthavee">ทรัพย์ทวี</option>
               <option value="fnb">ร้านน้ำ</option>
@@ -185,16 +229,26 @@ export function SystemLineCommandGuide() {
   );
 }
 
-function rowToInput(row: LineOaCommandRow) {
+function commandInput(row: LineOaCommandRow, isActive: boolean) {
   return {
     id: row.id,
     channelCode: row.channel_code,
     commandKey: row.command_key,
-    titleTh: row.title_th,
+    aliases: row.aliases,
+    displaySyntax: row.display_syntax,
+    badgeLabel: row.badge_label,
+    badgeTone: row.badge_tone,
+    audienceScope: row.audience_scope,
+    handlerType: row.handler_type,
+    systemHandlerCode: row.system_handler_code,
+    descriptionTh: row.description_th,
+    exampleChips: row.example_chips,
     replyMode: row.reply_mode,
-    visibility: row.visibility,
     replyText: row.reply_text,
-    imageUrl: row.image_url,
-    flexUrl: row.flex_url,
+    replyImageUrl: row.reply_image_url,
+    replyLinkUrl: row.reply_link_url,
+    replyLinkLabel: row.reply_link_label,
+    sortOrder: row.sort_order,
+    isActive,
   };
 }

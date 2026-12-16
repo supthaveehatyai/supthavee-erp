@@ -5,13 +5,16 @@ import { listFnbBranchOptionsAction } from "@/lib/actions/fnb-operations";
 import { fnbToneClass, resolveActiveBrand } from "@/lib/fnb/active-brand";
 import { requireFnbProcurementOffice } from "@/lib/holding/workspace-access";
 import { ProcurementWorkspace } from "@/app/fnb/procurement/procurement-workspace";
+import { getLinePaymentSlipDraftByIdAction } from "@/lib/actions/holding-line-commands";
 
 export const dynamic = "force-dynamic";
 
-export default async function FnbProcurementPage({ searchParams }: { searchParams: Promise<{ brand?: string; branch?: string }> }) {
+export default async function FnbProcurementPage({ searchParams }: { searchParams: Promise<{ brand?: string; branch?: string; slip_draft?: string }> }) {
   const ctx = await requireFnbProcurementOffice();
   const params = await searchParams;
   const brand = resolveActiveBrand(ctx.isSuperAdmin, ctx.assignedBrandCode, params.brand);
+  const slip = params.slip_draft ? await getLinePaymentSlipDraftByIdAction(params.slip_draft) : { data: null, error: null };
+  const activeSlipDraft = slip.data?.status === "DRAFT_PENDING_BILL" && slip.data.workspace_key === "fnb" ? slip.data : null;
   const [branches, queue, items, expiry] = await Promise.all([
     listFnbBranchOptionsAction(),
     listProcurementQueueAction(),
@@ -25,7 +28,8 @@ export default async function FnbProcurementPage({ searchParams }: { searchParam
     <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} branches={visibleBranches} allowAll /></Suspense>
     <ProcurementWorkspace
       branches={visibleBranches}
-      scopeBranch={params.branch || "ALL"}
+      scopeBranch={params.branch || activeSlipDraft?.branch_code || "ALL"}
+      activeSlipDraft={activeSlipDraft}
       items={items.data.filter((item) => item.brand_scope === brand)}
       pending={expiry.data.pending.filter((item) => branchCodes.has(item.branch_code))}
       lots={expiry.data.lots.filter((item) => branchCodes.has(item.branch_code))}

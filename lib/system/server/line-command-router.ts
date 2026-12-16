@@ -5,7 +5,6 @@ import { replyLineMessages } from "@/lib/line/line-oa";
 import { replyHoldingBankQr } from "@/lib/line/bank-qr-reply";
 import { catalogUsageGuideText } from "@/lib/line/catalog-sales-bot";
 import {
-  bufferIncomingLineMediaIfAuthorized,
   executeSlipToDraftCommand,
   isAuthorizedInternalLineSource,
   parseSlipCommand,
@@ -19,12 +18,17 @@ const BANK_VERBS = /^(qr|เลขบัญชี|บัญชี)$/i;
 
 type CommandRow = {
   command_key?: string;
-  title_th?: string;
-  reply_mode?: string;
-  visibility?: string;
+  aliases?: unknown;
+  display_syntax?: string | null;
+  audience_scope?: string | null;
+  handler_type?: string | null;
+  system_handler_code?: string | null;
+  description_th?: string | null;
+  reply_mode?: string | null;
   reply_text?: string | null;
-  image_url?: string | null;
-  flex_url?: string | null;
+  reply_image_url?: string | null;
+  reply_link_url?: string | null;
+  reply_link_label?: string | null;
   is_active?: boolean;
 };
 
@@ -34,25 +38,53 @@ function commandOf(text: string): { verb: string; rest: string } | null {
   return { verb: match[1], rest: (match[2] ?? "").trim() };
 }
 
+function aliasesOf(value: unknown): string[] {
+  const raw = Array.isArray(value) ? value : String(value ?? "").split(/[,|]/);
+  return raw.map((item) => String(item).trim().replace(/^#/, "").toLowerCase()).filter(Boolean);
+}
+
+function matches(row: CommandRow, verb: string): boolean {
+  const key = String(row.command_key ?? "").replace(/^#/, "").toLowerCase();
+  return key === verb.toLowerCase() || aliasesOf(row.aliases).includes(verb.toLowerCase());
+}
+
 async function loadCommands(channelCode: string): Promise<CommandRow[]> {
   const loaded = await schemaAdmin()
     .schema("holding")
     .from("line_oa_commands")
-    .select("command_key, title_th, reply_mode, visibility, reply_text, image_url, flex_url, is_active, sort_order")
+    .select("command_key, aliases, display_syntax, audience_scope, handler_type, system_handler_code, description_th, reply_mode, reply_text, reply_image_url, reply_link_url, reply_link_label, is_active, sort_order")
     .eq("channel_code", channelCode)
     .order("sort_order", { ascending: true })
     .limit(80);
   return (Array.isArray(loaded.data) ? loaded.data : []) as CommandRow[];
 }
 
-function visible(row: CommandRow, internal: boolean): boolean {
-  if (row.is_active === false) return false;
-  return internal || String(row.visibility ?? "PUBLIC") !== "INTERNAL_ONLY";
-}
-
 async function replyText(token: string, replyToken: string, text: string): Promise<SystemLineOutcome> {
   const sent = await replyLineMessages(token, replyToken, [{ type: "text", text: text.slice(0, 4800) }]);
   return sent.ok ? { status: "REPLIED_OK", error: null } : { status: "FAILED", error: sent.errorMessage || "ตอบ LINE ไม่สำเร็จ" };
+}
+
+function flexLink(row: CommandRow): Record<string, unknown> | null {
+  const url = String(row.reply_link_url ?? "");
+  if (!url.startsWith("https://")) return null;
+  const label = String(row.reply_link_label || "เปิดลิงก์").slice(0, 20);
+  return {
+    type: "flex",
+    altText: (row.reply_text || row.display_syntax || "เปิดลิงก์").slice(0, 400),
+    contents: {
+      type: "bubble",
+      body: {
+        type: "box",
+        layout: "vertical",
+        contents: [{ type: "text", text: row.reply_text || row.description_th || label, wrap: true }],
+      },
+      footer: {
+        type: "box",
+        layout: "vertical",
+        contents: [{ type: "button", style: "link", height: "sm", action: { type: "uri", label, uri: url } }],
+      },
+    },
+  };
 }
 
 export async function handleSystemLineCommand(input: {
@@ -77,20 +109,24 @@ export async function handleSystemLineCommand(input: {
     channelCode: input.channelCode,
   });
   const commands = await loadCommands(input.channelCode).catch(() => [] as CommandRow[]);
+  const visible = commands.filter((row) => row.is_active !== false && (auth.ok || String(row.audience_scope ?? "") !== "INTERNAL_ONLY"));
   if (GUIDE_VERBS.test(parsed.verb)) {
     if (input.channelCode === "SUPTHAVEE_MAIN" && !auth.ok) return { status: "SKIPPED", error: null };
     const lines = [
       input.catalogGuide || (input.channelCode === "SUPTHAVEE_MAIN" ? catalogUsageGuideText() : "คำสั่งที่ใช้ได้:"),
       "",
-      auth.ok ? "#โอนจ่าย <คู่ค้า> แล้วส่งรูปสลิป (ภายในเท่านั้น)" : "",
-      ...commands.filter((row) => visible(row, auth.ok)).map((row) => `#${row.command_key} ${row.title_th || ""}`.trim()),
-    ].filter((line, index, all) => line || all[index - 1]);
+      ...visible.map((row) => `${row.display_syntax || `#${row.command_key}`} ${row.description_th || ""}`.trim()),
+    ];
     return replyText(input.token, input.replyToken, lines.join("\n").trim());
   }
-  if (BANK_VERBS.test(parsed.verb)) {
-    const workspace = (["supthavee", "fnb", "agri", "prop", "holding"].includes(input.workspaceKey)
-      ? input.workspaceKey
-      : "holding") as WorkspaceKey;
+  const custom = commands.find((row) => row.is_active !== false && matches(row, parsed.verb));
+  if (custom && String(custom.audience_scope ?? "") === "INTERNAL_ONLY" && !auth.ok) return { status: "SKIPPED", error: null };
+  if (custom?.system_handler_code === "SLIP_TO_DRAFT" || (!custom && false)) {
+    const verb = /ค่าใช้จ่าย/i.test(String(custom?.command_key ?? "")) ? "จ่ายค่าใช้จ่าย" : "โอนจ่าย";
+    return executeSlipToDraftCommand({ ...input, text: `#${verb} ${parsed.rest}`.trim() });
+  }
+  if (custom?.system_handler_code === "BANK_QR" || (!custom && BANK_VERBS.test(parsed.verb))) {
+    const workspace = (["supthavee", "fnb", "agri", "prop", "holding"].includes(input.workspaceKey) ? input.workspaceKey : "holding") as WorkspaceKey;
     const sent = await replyHoldingBankQr({
       token: input.token,
       replyToken: input.replyToken,
@@ -100,22 +136,19 @@ export async function handleSystemLineCommand(input: {
     });
     return { status: sent.status === "SKIPPED" ? "SKIPPED" : sent.status === "FAILED" ? "FAILED" : "REPLIED_OK", error: sent.error };
   }
-  const custom = commands.find((row) => String(row.command_key ?? "").toLowerCase() === parsed.verb.toLowerCase() && row.is_active !== false);
-  if (!custom) return { status: "SKIPPED", error: null };
-  if (String(custom.visibility ?? "") === "INTERNAL_ONLY" && !auth.ok) return { status: "SKIPPED", error: null };
-  if (custom.reply_mode === "SLIP_TO_DRAFT") return executeSlipToDraftCommand({ ...input, text: `#โอนจ่าย ${parsed.rest}`.trim() });
+  if (!custom || custom.handler_type === "SYSTEM_BUILTIN") return { status: "SKIPPED", error: null };
   const messages: Array<Record<string, unknown>> = [];
-  if (custom.reply_mode === "IMAGE_TEXT" && custom.image_url) {
-    messages.push({ type: "image", originalContentUrl: custom.image_url, previewImageUrl: custom.image_url });
+  if (custom.reply_mode === "IMAGE_TEXT" && custom.reply_image_url) {
+    messages.push({ type: "image", originalContentUrl: custom.reply_image_url, previewImageUrl: custom.reply_image_url });
   }
-  if (custom.reply_mode === "FLEX_LINK" && custom.flex_url) {
-    messages.push({ type: "text", text: `${custom.reply_text || custom.title_th || parsed.verb}\n${custom.flex_url}`.slice(0, 4800) });
+  if (custom.reply_mode === "FLEX_LINK") {
+    const bubble = flexLink(custom);
+    if (bubble) messages.push(bubble);
   } else if (custom.reply_text) {
     messages.push({ type: "text", text: custom.reply_text.slice(0, 4800) });
   }
+  if (custom.reply_mode === "IMAGE_TEXT" && custom.reply_text) messages.push({ type: "text", text: custom.reply_text.slice(0, 4800) });
   if (messages.length === 0) return { status: "SKIPPED", error: null };
   const sent = await replyLineMessages(input.token, input.replyToken, messages);
   return sent.ok ? { status: "REPLIED_OK", error: null } : { status: "FAILED", error: sent.errorMessage || "ตอบ LINE ไม่สำเร็จ" };
 }
-
-export { bufferIncomingLineMediaIfAuthorized };

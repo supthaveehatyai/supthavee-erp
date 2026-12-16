@@ -12,7 +12,7 @@ import { runSystemTransferSlipOcr } from "@/lib/system/server/ocr-presets";
 
 const BUCKET = "procurement_bills";
 const BRANCHES = ["LC-HDY", "LC-PSU", "CT-KLN", "CT-BNP", "CT-NMM"] as const;
-const SLIP_VERBS = /^(โอนจ่าย|จ่ายซัพ|สลิปจ่าย)$/i;
+const SLIP_VERBS = /^(โอนจ่าย|จ่ายซัพ|สลิปจ่าย|จ่ายค่าใช้จ่าย|สลิปค่าใช้จ่าย)$/i;
 
 export type SystemLineOutcome = {
   status: "REPLIED_OK" | "SKIPPED" | "FAILED";
@@ -25,21 +25,20 @@ type SlipRoute = {
   entityFolder: string;
   branchCode: string | null;
   vendorHint: string;
+  targetDocKind: "PURCHASE" | "EXPENSE";
+  rawCommandText: string;
 };
 
 type BufferRow = {
   id?: string;
   line_message_id?: string | null;
   sender_user_id?: string | null;
+  source_group_id?: string | null;
+  pending_command_text?: string | null;
   created_at?: string | null;
   expires_at?: string | null;
   claimed_at?: string | null;
   buffer_kind?: string | null;
-  vendor_hint?: string | null;
-  workspace_key?: string | null;
-  entity_code?: string | null;
-  entity_folder?: string | null;
-  branch_code?: string | null;
 };
 
 function rowsOf(data: unknown): BufferRow[] {
@@ -56,13 +55,46 @@ function alive(row: BufferRow, now: number): boolean {
   return Number.isFinite(exp) && exp > now;
 }
 
-export function parseSlipCommand(text: string): { verb: string; rest: string } | null {
-  const match = text.trim().match(/^#(โอนจ่าย|จ่ายซัพ|สลิปจ่าย)(?:\s+([\s\S]*))?$/i);
+export function parseSlipCommand(text: string): { verb: string; rest: string; targetDocKind: "PURCHASE" | "EXPENSE" } | null {
+  const match = text.trim().match(/^#(โอนจ่าย|จ่ายซัพ|สลิปจ่าย|จ่ายค่าใช้จ่าย|สลิปค่าใช้จ่าย)(?:\s+([\s\S]*))?$/i);
   if (!match || !SLIP_VERBS.test(match[1] || "")) return null;
-  return { verb: match[1], rest: (match[2] ?? "").trim() };
+  const verb = match[1];
+  return { verb, rest: (match[2] ?? "").trim(), targetDocKind: /ค่าใช้จ่าย/i.test(verb) ? "EXPENSE" : "PURCHASE" };
 }
 
-export function routeSlipTarget(rest: string, groupDefault: string | null, channelWorkspace: string): SlipRoute {
+function parkedCommand(route: SlipRoute): string {
+  return JSON.stringify(route);
+}
+
+function routeFromParked(raw: string | null | undefined, fallbackWorkspace: string): SlipRoute {
+  try {
+    const parsed = JSON.parse(String(raw ?? "")) as Partial<SlipRoute>;
+    if (parsed.workspaceKey && parsed.entityFolder) {
+      return {
+        workspaceKey: String(parsed.workspaceKey),
+        entityCode: String(parsed.entityCode || "SUPTHAVEE"),
+        entityFolder: String(parsed.entityFolder),
+        branchCode: parsed.branchCode ? String(parsed.branchCode) : null,
+        vendorHint: String(parsed.vendorHint ?? ""),
+        targetDocKind: parsed.targetDocKind === "EXPENSE" ? "EXPENSE" : "PURCHASE",
+        rawCommandText: String(parsed.rawCommandText || "#โอนจ่าย"),
+      };
+    }
+  } catch {
+    /* plain text is not a route */
+  }
+  return {
+    workspaceKey: fallbackWorkspace || "supthavee",
+    entityCode: "SUPTHAVEE",
+    entityFolder: "บริษัท ทรัพย์ทวี หาดใหญ่ จำกัด",
+    branchCode: null,
+    vendorHint: "",
+    targetDocKind: "PURCHASE",
+    rawCommandText: "#โอนจ่าย",
+  };
+}
+
+export function routeSlipTarget(rest: string, groupDefault: string | null, channelWorkspace: string): Omit<SlipRoute, "targetDocKind" | "rawCommandText"> {
   const raw = rest.trim();
   const upper = raw.toUpperCase();
   const branch = BRANCHES.find((code) => upper === code || upper.startsWith(`${code} `));
@@ -160,14 +192,15 @@ async function bootstrapOwnerGroup(groupId: string | null, userId: string | null
   if (!row) return false;
   await schemaAdmin().schema("holding").from("line_group_routings").upsert(
     {
-      channel_code: channelCode,
+      channel_code: channelCode || "SUPTHAVEE_MAIN",
       group_id: groupId,
-      group_name: (row as { group_name?: string }).group_name ?? null,
+      group_label: String((row as { group_name?: string }).group_name ?? ""),
       is_internal_authorized: true,
-      default_workspace_key: channelCode === "SUPTHAVEE_MAIN" ? "supthavee" : null,
+      default_workspace_key: channelCode.startsWith("FNB_") ? "fnb" : channelCode.startsWith("PROP_") ? "prop" : channelCode.startsWith("AGRI_") ? "agri" : "supthavee",
+      allow_slip_to_draft: true,
       updated_at: new Date().toISOString(),
     },
-    { onConflict: "group_id" },
+    { onConflict: "channel_code,group_id" },
   );
   return true;
 }
@@ -198,7 +231,7 @@ async function listBuffers(channelCode: string, scope: string, kind: string): Pr
   const loaded = await schemaAdmin()
     .schema("holding")
     .from("line_pending_media_buffers")
-    .select("id, line_message_id, sender_user_id, created_at, expires_at, claimed_at, buffer_kind, vendor_hint, workspace_key, entity_code, entity_folder, branch_code")
+    .select("id, channel_code, chat_scope_key, source_group_id, sender_user_id, buffer_kind, line_message_id, pending_command_text, claimed_at, expires_at, created_at")
     .eq("channel_code", channelCode)
     .eq("chat_scope_key", scope)
     .eq("buffer_kind", kind)
@@ -237,10 +270,47 @@ async function uploadSlip(buffer: Buffer, mimeType: string, index: number): Prom
   return url ? { path, url } : null;
 }
 
+function scoreName(needle: string, values: string[]): number {
+  return values.map((value) => normalizeThaiVendorKeyword(value)).filter((key) => key.length >= 2).reduce((bestScore, key) => {
+    if (key === needle) return Math.max(bestScore, 100);
+    if (key.includes(needle) || needle.includes(key)) return Math.max(bestScore, Math.min(key.length, needle.length));
+    return bestScore;
+  }, 0);
+}
+
 async function matchVendor(workspaceKey: string, hint: string): Promise<{ id: string | null; name: string | null }> {
-  if (workspaceKey !== "supthavee" || hint.trim().length < 2) return { id: null, name: null };
+  if (hint.trim().length < 2) return { id: null, name: null };
   const needle = normalizeThaiVendorKeyword(hint);
   if (needle.length < 2) return { id: null, name: null };
+  if (workspaceKey === "fnb" || workspaceKey === "prop" || workspaceKey === "agri") {
+    const partners = await schemaAdmin()
+      .schema("holding")
+      .from("business_partners")
+      .select("id, partner_name_th, nickname, allowed_workspaces, is_active")
+      .eq("is_active", true)
+      .limit(400);
+    let best: { id: string; name: string; score: number } | null = null;
+    for (const row of rowsOf(partners.data)) {
+      const item = row as BufferRow & { partner_name_th?: string; nickname?: string; allowed_workspaces?: unknown };
+      const allowed = Array.isArray(item.allowed_workspaces) ? item.allowed_workspaces.map((value) => String(value)) : String(item.allowed_workspaces ?? "").split(/[,|]/);
+      if (!allowed.map((value) => value.trim()).includes(workspaceKey)) continue;
+      const score = scoreName(needle, [String(item.partner_name_th ?? ""), String(item.nickname ?? "")]);
+      if (score < 2) continue;
+      if (!best || score > best.score) best = { id: String(item.id), name: String(item.partner_name_th || item.nickname || ""), score };
+    }
+    if (best) return { id: best.id, name: best.name };
+    if (workspaceKey !== "fnb") return { id: null, name: null };
+    const packs = await schemaAdmin().schema("fnb").from("item_vendor_packs").select("vendor_name").eq("is_active", true).limit(400);
+    let packName: { name: string; score: number } | null = null;
+    for (const row of rowsOf(packs.data)) {
+      const name = String((row as { vendor_name?: string }).vendor_name ?? "");
+      const score = scoreName(needle, [name]);
+      if (score < 2) continue;
+      if (!packName || score > packName.score) packName = { name, score };
+    }
+    return packName ? { id: null, name: packName.name } : { id: null, name: null };
+  }
+  if (workspaceKey !== "supthavee") return { id: null, name: null };
   const admin = createClient() as unknown as {
     from: (table: "contacts") => {
       select: (columns: string) => {
@@ -294,6 +364,7 @@ async function buildDraft(input: {
   replyToken: string;
   channelCode: string;
   userId: string | null;
+  groupId: string | null;
   route: SlipRoute;
   messageIds: string[];
 }): Promise<SystemLineOutcome> {
@@ -315,7 +386,9 @@ async function buildDraft(input: {
     if (prior) return reply(input.token, input.replyToken, `สลิปอ้างอิงนี้เคยบันทึกร่างเลขที่ ${prior} ไปแล้ว`);
   }
   const vendor = await matchVendor(input.route.workspaceKey, input.route.vendorHint || ocr?.payeeName || "");
-  const draftNo = await nextHoldingDocumentNo("holding", "SLIP", transferDate);
+  const entity = await schemaAdmin().schema("holding").from("legal_entities").select("id").eq("entity_code", input.route.entityCode).limit(1);
+  const legalEntityId = String((rowsOf(entity.data)[0] as { id?: string } | undefined)?.id ?? "") || null;
+  const draftNo = await nextHoldingDocumentNo(input.route.workspaceKey, "SLIP", transferDate, legalEntityId);
   const fileName = driveName(transferDate, ocr?.transferTime ?? null, vendor.name || input.route.vendorHint || "vendor", amount, ocr?.transRef ?? null);
   const drive = await archiveSlipToGoogleDrive({
     buffer: first.buffer,
@@ -326,37 +399,49 @@ async function buildDraft(input: {
   });
   const inserted = await schemaAdmin().schema("holding").from("line_payment_slip_drafts").insert({
     draft_no: draftNo,
-    workspace_key: input.route.workspaceKey,
     channel_code: input.channelCode,
+    workspace_key: input.route.workspaceKey,
+    legal_entity_id: legalEntityId,
     entity_code: input.route.entityCode,
+    target_doc_kind: input.route.targetDocKind,
     branch_code: input.route.branchCode,
-    vendor_hint: input.route.vendorHint || null,
+    source_group_id: input.groupId,
+    sender_line_user_id: input.userId,
+    raw_command_text: input.route.rawCommandText || "#โอนจ่าย",
+    vendor_hint: input.route.vendorHint || ocr?.payeeName || "ทั่วไป",
     matched_contact_id: vendor.id,
-    matched_contact_name: vendor.name,
+    matched_vendor_name: vendor.name,
     transfer_date: transferDate,
     transfer_time: ocr?.transferTime ?? null,
-    amount,
+    slip_amount: amount,
     trans_ref: ocr?.transRef ?? null,
     sender_bank: ocr?.senderBank ?? null,
     payee_name: ocr?.payeeName ?? null,
-    memo: ocr?.memo ?? null,
-    slip_image_urls: files.map((file) => file.url),
+    payee_account: ocr?.payeeAccount ?? null,
+    slip_memo: ocr?.memo ?? null,
+    slip_storage_bucket: BUCKET,
     slip_storage_paths: files.map((file) => file.path),
-    drive_status: drive.status,
+    slip_image_urls: files.map((file) => file.url),
+    drive_sync_status: drive.status,
     drive_file_id: drive.fileId,
     drive_file_url: drive.fileUrl,
+    drive_file_name: fileName,
     drive_folder_path: drive.folderPath,
+    drive_last_error: drive.error,
     status: "DRAFT_PENDING_BILL",
-    source_user_id: input.userId,
   });
   if (inserted.error) return reply(input.token, input.replyToken, `บันทึกร่างสลิปไม่สำเร็จ: ${inserted.error.message || "ตารางร่างยังไม่พร้อม"}`);
   const saved = await schemaAdmin().schema("holding").from("line_payment_slip_drafts").select("id, draft_no").eq("draft_no", draftNo).limit(1);
   const id = String((rowsOf(saved.data)[0] as { id?: string } | undefined)?.id ?? "");
   const base = resolveCanonicalProductionBaseUrl() || "https://supthavee-erp.vercel.app";
   const driveLabel = drive.status === "SYNCED" ? "ขึ้น Google Drive แล้ว" : drive.status === "PENDING_CONFIG" ? "รอตั้ง Google Drive" : "Google Drive ไม่สำเร็จ";
-  const link = id
-    ? `\nคีย์รับสินค้า: ${base}/purchases/manual-receipt?slip_draft=${id}\nOCR: ${base}/dashboard/procurement/goods-receipt?slip_draft=${id}`
-    : "";
+  const link = !id
+    ? ""
+    : input.route.targetDocKind === "EXPENSE"
+      ? `\nค่าใช้จ่าย: ${base}/expenses/create?tab=ocr&slip_draft=${id}`
+      : input.route.workspaceKey === "fnb"
+        ? `\nรับของร้านน้ำ: ${base}/fnb/procurement?slip_draft=${id}`
+        : `\nคีย์รับสินค้า: ${base}/purchases/manual-receipt?slip_draft=${id}\nOCR: ${base}/dashboard/procurement/goods-receipt?slip_draft=${id}`;
   return reply(
     input.token,
     input.replyToken,
@@ -382,7 +467,11 @@ export async function executeSlipToDraftCommand(input: {
     allowBootstrap: true,
   });
   if (!auth.ok) return { status: "SKIPPED", error: null };
-  const route = routeSlipTarget(parsed.rest, auth.workspace, input.workspaceKey);
+  const route: SlipRoute = {
+    ...routeSlipTarget(parsed.rest, auth.workspace, input.workspaceKey),
+    targetDocKind: parsed.targetDocKind,
+    rawCommandText: input.text.trim() || "#โอนจ่าย",
+  };
   const scope = scopeKey(input.groupId, input.userId);
   const now = Date.now();
   const images = pickImages(await listBuffers(input.channelCode, scope, "IMAGE_WAITING_CMD"), input.userId, now);
@@ -390,16 +479,14 @@ export async function executeSlipToDraftCommand(input: {
     await schemaAdmin().schema("holding").from("line_pending_media_buffers").insert({
       channel_code: input.channelCode,
       chat_scope_key: scope,
-      sender_user_id: input.userId,
+      source_group_id: input.groupId?.trim() || null,
+      sender_user_id: input.userId?.trim() || "group_member",
       buffer_kind: "CMD_WAITING_IMAGE",
-      vendor_hint: route.vendorHint,
-      workspace_key: route.workspaceKey,
-      entity_code: route.entityCode,
-      entity_folder: route.entityFolder,
-      branch_code: route.branchCode,
+      pending_command_text: parkedCommand(route),
       expires_at: new Date(now + 10 * 60 * 1000).toISOString(),
     });
-    return reply(input.token, input.replyToken, `📥 รับคำสั่ง #โอนจ่าย (${route.vendorHint || "ทั่วไป"}) แล้ว — กรุณาส่งรูปสลิปโอนเงินตามมาภายใน 10 นาทีครับ`);
+    const label = parsed.verb === "โอนจ่าย" ? "#โอนจ่าย" : `#${parsed.verb}`;
+    return reply(input.token, input.replyToken, `📥 รับคำสั่ง ${label} (${route.vendorHint || "ทั่วไป"}) แล้ว — กรุณาส่งรูปสลิปโอนเงินตามมาภายใน 10 นาทีครับ`);
   }
   const claimedAt = new Date().toISOString();
   for (const image of images) {
@@ -412,6 +499,7 @@ export async function executeSlipToDraftCommand(input: {
     replyToken: input.replyToken,
     channelCode: input.channelCode,
     userId: input.userId,
+    groupId: input.groupId,
     route,
     messageIds: images.map((image) => String(image.line_message_id)),
   });
@@ -442,18 +530,13 @@ export async function bufferIncomingLineMediaIfAuthorized(input: {
   const command = (mine[0] || waiting[0]) ?? null;
   if (command?.id && input.replyToken) {
     await schemaAdmin().schema("holding").from("line_pending_media_buffers").update({ claimed_at: new Date().toISOString() }).eq("id", command.id);
-    const route: SlipRoute = {
-      workspaceKey: String(command.workspace_key || input.workspaceKey || "supthavee"),
-      entityCode: String(command.entity_code || "SUPTHAVEE"),
-      entityFolder: String(command.entity_folder || "บริษัท ทรัพย์ทวี หาดใหญ่ จำกัด"),
-      branchCode: command.branch_code ? String(command.branch_code) : null,
-      vendorHint: String(command.vendor_hint ?? ""),
-    };
+    const route = routeFromParked(command.pending_command_text, input.workspaceKey);
     return buildDraft({
       token: input.token,
       replyToken: input.replyToken,
       channelCode: input.channelCode,
       userId: input.userId,
+      groupId: input.groupId,
       route,
       messageIds: [input.messageId],
     });
@@ -463,9 +546,11 @@ export async function bufferIncomingLineMediaIfAuthorized(input: {
   await schemaAdmin().schema("holding").from("line_pending_media_buffers").insert({
     channel_code: input.channelCode,
     chat_scope_key: scope,
-    sender_user_id: input.userId,
+    source_group_id: input.groupId?.trim() || null,
+    sender_user_id: input.userId?.trim() || "group_member",
     line_message_id: input.messageId,
     buffer_kind: "IMAGE_WAITING_CMD",
+    pending_command_text: "",
     expires_at: new Date(now + 15 * 60 * 1000).toISOString(),
   });
   return { status: "SKIPPED", error: null };

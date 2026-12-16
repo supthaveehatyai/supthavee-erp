@@ -34,37 +34,60 @@ async function withPreview(row: LinePaymentSlipDraftRow): Promise<LinePaymentSli
   return { ...row, preview_urls: preview.length > 0 ? preview : row.slip_image_urls };
 }
 
+const DRAFT_COLUMNS = "id, draft_no, channel_code, workspace_key, legal_entity_id, entity_code, target_doc_kind, branch_code, source_group_id, sender_line_user_id, sender_display_name, raw_command_text, vendor_hint, matched_contact_id, matched_vendor_name, transfer_date, transfer_time, slip_amount, trans_ref, sender_bank, payee_name, payee_account, slip_memo, slip_storage_bucket, slip_storage_paths, slip_image_urls, drive_sync_status, drive_file_id, drive_file_url, drive_file_name, drive_folder_path, drive_last_error, status, linked_document_id, linked_doc_no, notes, created_at";
+const DOCUMENT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function workspaceForChannel(channelCode: string): WorkspaceKey {
+  if (channelCode.startsWith("FNB_")) return "fnb";
+  if (channelCode.startsWith("PROP_")) return "prop";
+  if (channelCode.startsWith("AGRI_")) return "agri";
+  if (channelCode === "SUPTHAVEE_MAIN") return "supthavee";
+  return "holding";
+}
+
 function draftOf(value: unknown): LinePaymentSlipDraftRow | null {
   const row = value as Record<string, unknown> | null;
   if (!row || !text(row.id)) return null;
-  const drive = text(row.drive_status);
+  const drive = text(row.drive_sync_status);
   const status = text(row.status) || "DRAFT_PENDING_BILL";
+  const kind = text(row.target_doc_kind);
   return {
     id: text(row.id),
     draft_no: text(row.draft_no),
-    workspace_key: text(row.workspace_key) || "supthavee",
     channel_code: text(row.channel_code) || null,
+    workspace_key: text(row.workspace_key) || "supthavee",
+    legal_entity_id: text(row.legal_entity_id) || null,
     entity_code: text(row.entity_code) || null,
+    target_doc_kind: kind === "EXPENSE" ? "EXPENSE" : "PURCHASE",
     branch_code: text(row.branch_code) || null,
+    source_group_id: text(row.source_group_id) || null,
+    sender_line_user_id: text(row.sender_line_user_id) || null,
+    sender_display_name: text(row.sender_display_name) || null,
+    raw_command_text: text(row.raw_command_text) || null,
     vendor_hint: text(row.vendor_hint) || null,
     matched_contact_id: text(row.matched_contact_id) || null,
-    matched_contact_name: text(row.matched_contact_name) || null,
+    matched_vendor_name: text(row.matched_vendor_name) || null,
     transfer_date: text(row.transfer_date) || null,
     transfer_time: text(row.transfer_time) || null,
-    amount: Number.isFinite(Number(row.amount)) ? Number(row.amount) : null,
+    slip_amount: Number.isFinite(Number(row.slip_amount)) ? Number(row.slip_amount) : null,
     trans_ref: text(row.trans_ref) || null,
     sender_bank: text(row.sender_bank) || null,
     payee_name: text(row.payee_name) || null,
-    memo: text(row.memo) || null,
-    slip_image_urls: list(row.slip_image_urls),
+    payee_account: text(row.payee_account) || null,
+    slip_memo: text(row.slip_memo) || null,
+    slip_storage_bucket: text(row.slip_storage_bucket) || null,
     slip_storage_paths: list(row.slip_storage_paths),
-    drive_status: drive === "SYNCED" || drive === "PENDING_CONFIG" || drive === "FAILED" ? drive : null,
+    slip_image_urls: list(row.slip_image_urls),
+    drive_sync_status: drive === "SYNCED" || drive === "PENDING_CONFIG" || drive === "FAILED" ? drive : null,
     drive_file_id: text(row.drive_file_id) || null,
     drive_file_url: text(row.drive_file_url) || null,
+    drive_file_name: text(row.drive_file_name) || null,
     drive_folder_path: text(row.drive_folder_path) || null,
+    drive_last_error: text(row.drive_last_error) || null,
     status: status === "COMPLETED" || status === "CANCELLED" ? status : "DRAFT_PENDING_BILL",
-    completed_document_id: text(row.completed_document_id) || null,
-    completed_doc_no: text(row.completed_doc_no) || null,
+    linked_document_id: text(row.linked_document_id) || null,
+    linked_doc_no: text(row.linked_doc_no) || null,
+    notes: text(row.notes) || null,
     created_at: text(row.created_at) || null,
   };
 }
@@ -98,7 +121,7 @@ export async function listLineOaCommandsAction(channelCode: string): Promise<{ d
   const loaded = await schemaAdmin()
     .schema("holding")
     .from("line_oa_commands")
-    .select("id, channel_code, command_key, title_th, reply_mode, visibility, reply_text, image_url, flex_url, is_active, sort_order")
+    .select("id, channel_code, workspace_key, command_key, aliases, display_syntax, badge_label, badge_tone, audience_scope, handler_type, system_handler_code, description_th, example_chips, reply_mode, reply_text, reply_image_url, reply_link_url, reply_link_label, sort_order, is_active")
     .eq("channel_code", channelCode)
     .order("sort_order", { ascending: true })
     .limit(80);
@@ -106,19 +129,30 @@ export async function listLineOaCommandsAction(channelCode: string): Promise<{ d
   const data = (Array.isArray(loaded.data) ? loaded.data : []).map((item) => {
     const row = item as Record<string, unknown>;
     const mode = text(row.reply_mode);
-    const visibility = text(row.visibility);
+    const audience = text(row.audience_scope);
+    const handler = text(row.handler_type);
+    const workspace = text(row.workspace_key);
     return {
       id: text(row.id),
       channel_code: text(row.channel_code),
+      workspace_key: (workspace || workspaceForChannel(text(row.channel_code))) as WorkspaceKey,
       command_key: text(row.command_key).replace(/^#/, ""),
-      title_th: text(row.title_th),
-      reply_mode: mode === "IMAGE_TEXT" || mode === "FLEX_LINK" || mode === "SLIP_TO_DRAFT" ? mode : "TEXT",
-      visibility: visibility === "INTERNAL_ONLY" ? "INTERNAL_ONLY" : "PUBLIC",
+      aliases: list(row.aliases),
+      display_syntax: text(row.display_syntax) || `#${text(row.command_key)}`,
+      badge_label: text(row.badge_label),
+      badge_tone: text(row.badge_tone) || "slate",
+      audience_scope: audience === "INTERNAL_ONLY" ? "INTERNAL_ONLY" : "PUBLIC_SAFE",
+      handler_type: handler === "SYSTEM_BUILTIN" ? "SYSTEM_BUILTIN" : "CUSTOM_REPLY",
+      system_handler_code: text(row.system_handler_code) || null,
+      description_th: text(row.description_th),
+      example_chips: list(row.example_chips),
+      reply_mode: mode === "IMAGE_TEXT" || mode === "FLEX_LINK" ? mode : "TEXT",
       reply_text: text(row.reply_text) || null,
-      image_url: text(row.image_url) || null,
-      flex_url: text(row.flex_url) || null,
-      is_active: row.is_active !== false,
+      reply_image_url: text(row.reply_image_url) || null,
+      reply_link_url: text(row.reply_link_url) || null,
+      reply_link_label: text(row.reply_link_label) || null,
       sort_order: Number(row.sort_order) || 0,
+      is_active: row.is_active !== false,
     } satisfies LineOaCommandRow;
   });
   return { data, error: null };
@@ -128,13 +162,22 @@ export async function saveLineOaCommandAction(input: {
   id?: string | null;
   channelCode: string;
   commandKey: string;
-  titleTh: string;
+  aliases?: string[];
+  displaySyntax?: string | null;
+  badgeLabel?: string | null;
+  badgeTone?: string | null;
+  audienceScope: LineOaCommandRow["audience_scope"];
+  handlerType?: LineOaCommandRow["handler_type"];
+  systemHandlerCode?: string | null;
+  descriptionTh?: string | null;
+  exampleChips?: string[];
   replyMode: LineOaCommandRow["reply_mode"];
-  visibility: LineOaCommandRow["visibility"];
   replyText?: string | null;
-  imageUrl?: string | null;
-  flexUrl?: string | null;
+  replyImageUrl?: string | null;
+  replyLinkUrl?: string | null;
+  replyLinkLabel?: string | null;
   isActive: boolean;
+  sortOrder?: number;
 }): Promise<{ error: string | null }> {
   const owner = await requireSessionUserId();
   if (!owner.ok) return { error: owner.error };
@@ -142,13 +185,23 @@ export async function saveLineOaCommandAction(input: {
   if (!input.channelCode.trim() || !commandKey) return { error: "ระบุช่องและคำสั่ง" };
   const row = {
     channel_code: input.channelCode.trim(),
+    workspace_key: workspaceForChannel(input.channelCode.trim()),
     command_key: commandKey,
-    title_th: input.titleTh.trim(),
+    aliases: input.aliases ?? [],
+    display_syntax: input.displaySyntax?.trim() || `#${commandKey}`,
+    badge_label: input.badgeLabel?.trim() || commandKey,
+    badge_tone: input.badgeTone?.trim() || "slate",
+    audience_scope: input.audienceScope,
+    handler_type: input.handlerType || "CUSTOM_REPLY",
+    system_handler_code: input.systemHandlerCode?.trim() || null,
+    description_th: input.descriptionTh?.trim() || "",
+    example_chips: input.exampleChips ?? [],
     reply_mode: input.replyMode,
-    visibility: input.visibility,
     reply_text: input.replyText?.trim() || null,
-    image_url: input.imageUrl?.trim() || null,
-    flex_url: input.flexUrl?.trim() || null,
+    reply_image_url: input.replyImageUrl?.trim() || null,
+    reply_link_url: input.replyLinkUrl?.trim() || null,
+    reply_link_label: input.replyLinkLabel?.trim() || null,
+    sort_order: input.sortOrder ?? 100,
     is_active: input.isActive,
     updated_at: new Date().toISOString(),
   };
@@ -161,6 +214,9 @@ export async function saveLineOaCommandAction(input: {
 export async function deleteLineOaCommandAction(id: string): Promise<{ error: string | null }> {
   const owner = await requireSessionUserId();
   if (!owner.ok) return { error: owner.error };
+  const existing = await schemaAdmin().schema("holding").from("line_oa_commands").select("id, handler_type").eq("id", id).limit(1);
+  const handler = text((Array.isArray(existing.data) ? existing.data[0] as { handler_type?: string } : undefined)?.handler_type);
+  if (handler === "SYSTEM_BUILTIN") return { error: "คำสั่งระบบปิดได้ด้วยสวิตช์ is_active ไม่สามารถลบแถว SYSTEM_BUILTIN" };
   const saved = await schemaAdmin().schema("holding").from("line_oa_commands").delete().eq("id", id);
   return { error: saved.error?.message || null };
 }
@@ -168,51 +224,70 @@ export async function deleteLineOaCommandAction(id: string): Promise<{ error: st
 export async function listKnownGroupsForRoutingAction(): Promise<{ data: LineGroupRoutingRow[]; error: string | null }> {
   const owner = await requireSessionUserId();
   if (!owner.ok) return { data: [], error: owner.error };
-  const [groups, routes] = await Promise.all([
+  const [groups, fnbGroups, routes] = await Promise.all([
     schemaAdmin().from("line_known_groups").select("group_id, group_name").order("last_active_at", { ascending: false }).limit(80),
-    schemaAdmin().schema("holding").from("line_group_routings").select("id, channel_code, group_id, group_name, is_internal_authorized, default_workspace_key").limit(200),
+    schemaAdmin().schema("fnb").from("oa_known_groups").select("channel_code, group_id, group_name").order("last_seen_at", { ascending: false }).limit(80),
+    schemaAdmin().schema("holding").from("line_group_routings").select("id, channel_code, group_id, group_label, is_internal_authorized, default_workspace_key, default_legal_entity_id, default_branch_code, allow_slip_to_draft, notes").limit(200),
   ]);
   if (groups.error) return { data: [], error: groups.error.message || "โหลดกลุ่มไม่สำเร็จ" };
   const routed = new Map<string, Record<string, unknown>>();
   for (const item of Array.isArray(routes.data) ? routes.data : []) {
     const row = item as Record<string, unknown>;
-    routed.set(text(row.group_id), row);
+    routed.set(`${text(row.channel_code)}::${text(row.group_id)}`, row);
   }
-  const data = (Array.isArray(groups.data) ? groups.data : []).map((item) => {
-    const group = item as Record<string, unknown>;
-    const route = routed.get(text(group.group_id));
-    const workspace = text(route?.default_workspace_key);
+  const known = [
+    ...(Array.isArray(groups.data) ? groups.data : []).map((item) => {
+      const group = item as Record<string, unknown>;
+      return { channel_code: "SUPTHAVEE_MAIN", group_id: text(group.group_id), group_name: text(group.group_name) };
+    }),
+    ...(Array.isArray(fnbGroups.data) ? fnbGroups.data : []).map((item) => {
+      const group = item as Record<string, unknown>;
+      return { channel_code: text(group.channel_code), group_id: text(group.group_id), group_name: text(group.group_name) };
+    }),
+  ];
+  const data = known.filter((group) => group.group_id).map((group) => {
+    const route = routed.get(`${group.channel_code}::${group.group_id}`);
+    const workspace = text(route?.default_workspace_key) || workspaceForChannel(group.channel_code);
     return {
-      id: text(route?.id) || text(group.group_id),
-      channel_code: text(route?.channel_code) || null,
-      group_id: text(group.group_id),
-      group_name: text(group.group_name) || text(route?.group_name) || null,
+      id: text(route?.id) || `${group.channel_code}:${group.group_id}`,
+      channel_code: text(route?.channel_code) || group.channel_code,
+      group_id: group.group_id,
+      group_label: text(route?.group_label) || group.group_name || "",
       is_internal_authorized: route?.is_internal_authorized === true,
-      default_workspace_key: (workspace || null) as WorkspaceKey | null,
+      default_workspace_key: workspace as WorkspaceKey,
+      default_legal_entity_id: text(route?.default_legal_entity_id) || null,
+      default_branch_code: text(route?.default_branch_code) || null,
+      allow_slip_to_draft: route?.allow_slip_to_draft !== false,
+      notes: text(route?.notes) || null,
     } satisfies LineGroupRoutingRow;
   });
-  return { data, error: routes.error?.message || null };
+  return { data, error: routes.error?.message || fnbGroups.error?.message || null };
 }
 
 export async function saveLineGroupRoutingAction(input: {
   groupId: string;
-  groupName?: string | null;
+  groupLabel?: string | null;
   channelCode?: string | null;
   isInternalAuthorized: boolean;
   defaultWorkspaceKey: string | null;
+  defaultBranchCode?: string | null;
+  allowSlipToDraft?: boolean;
 }): Promise<{ error: string | null }> {
   const owner = await requireSessionUserId();
   if (!owner.ok) return { error: owner.error };
+  const channelCode = input.channelCode?.trim() || "SUPTHAVEE_MAIN";
   const saved = await schemaAdmin().schema("holding").from("line_group_routings").upsert(
     {
+      channel_code: channelCode,
       group_id: input.groupId,
-      group_name: input.groupName?.trim() || null,
-      channel_code: input.channelCode?.trim() || null,
+      group_label: input.groupLabel?.trim() || "",
       is_internal_authorized: input.isInternalAuthorized,
-      default_workspace_key: input.defaultWorkspaceKey,
+      default_workspace_key: input.defaultWorkspaceKey || workspaceForChannel(channelCode),
+      default_branch_code: input.defaultBranchCode?.trim() || null,
+      allow_slip_to_draft: input.allowSlipToDraft !== false,
       updated_at: new Date().toISOString(),
     },
-    { onConflict: "group_id" },
+    { onConflict: "channel_code,group_id" },
   );
   return { error: saved.error?.message || null };
 }
@@ -255,9 +330,7 @@ export async function saveGoogleDriveSlipConfigAction(input: {
   const saved = await schemaAdmin().schema("holding").from("system_integrations").upsert(
     {
       integration_key: "GOOGLE_DRIVE_SLIP_ARCHIVER",
-      webapp_url: input.webappUrl.trim(),
-      shared_secret: input.sharedSecret.trim(),
-      root_folder_name: root,
+      is_enabled: true,
       config_json: { webapp_url: input.webappUrl.trim(), shared_secret: input.sharedSecret.trim(), root_folder_name: root },
       updated_at: new Date().toISOString(),
     },
@@ -289,14 +362,14 @@ export async function syncPendingSlipsToGoogleDriveAction(): Promise<{ error: st
   const loaded = await schemaAdmin()
     .schema("holding")
     .from("line_payment_slip_drafts")
-    .select("id, draft_no, entity_code, transfer_date, amount, trans_ref, vendor_hint, matched_contact_name, slip_storage_paths, slip_image_urls, drive_status, drive_folder_path, status")
+    .select(DRAFT_COLUMNS)
     .order("created_at", { ascending: false })
     .limit(40);
   if (loaded.error) return { error: loaded.error.message || "โหลดสลิปค้างไม่สำเร็จ", synced: 0 };
   let synced = 0;
   for (const item of Array.isArray(loaded.data) ? loaded.data : []) {
     const draft = draftOf(item);
-    if (!draft || draft.status === "CANCELLED" || draft.drive_status === "SYNCED") continue;
+    if (!draft || draft.status === "CANCELLED" || draft.drive_sync_status === "SYNCED") continue;
     const path = draft.slip_storage_paths[0];
     const source = path ? schemaAdmin().storage.from(BUCKET).getPublicUrl(path).data.publicUrl : draft.slip_image_urls[0];
     if (!source) continue;
@@ -310,10 +383,12 @@ export async function syncPendingSlipsToGoogleDriveAction(): Promise<{ error: st
       yearMonthFolder: (draft.transfer_date || new Date().toISOString()).slice(0, 7),
     });
     await schemaAdmin().schema("holding").from("line_payment_slip_drafts").update({
-      drive_status: archived.status,
+      drive_sync_status: archived.status,
       drive_file_id: archived.fileId,
       drive_file_url: archived.fileUrl,
+      drive_file_name: `${draft.draft_no}.jpg`,
       drive_folder_path: archived.folderPath,
+      drive_last_error: archived.error,
     }).eq("id", draft.id);
     if (archived.status === "SYNCED") synced += 1;
   }
@@ -326,7 +401,7 @@ export async function listLinePaymentSlipDraftsAction(workspace = "supthavee"): 
   const loaded = await schemaAdmin()
     .schema("holding")
     .from("line_payment_slip_drafts")
-    .select("id, draft_no, workspace_key, channel_code, entity_code, branch_code, vendor_hint, matched_contact_id, matched_contact_name, transfer_date, transfer_time, amount, trans_ref, sender_bank, payee_name, memo, slip_image_urls, slip_storage_paths, drive_status, drive_file_id, drive_file_url, drive_folder_path, status, completed_document_id, completed_doc_no, created_at")
+    .select(DRAFT_COLUMNS)
     .eq("workspace_key", workspace)
     .eq("status", "DRAFT_PENDING_BILL")
     .order("created_at", { ascending: false })
@@ -342,7 +417,7 @@ export async function getLinePaymentSlipDraftByIdAction(id: string): Promise<{ d
   const loaded = await schemaAdmin()
     .schema("holding")
     .from("line_payment_slip_drafts")
-    .select("id, draft_no, workspace_key, channel_code, entity_code, branch_code, vendor_hint, matched_contact_id, matched_contact_name, transfer_date, transfer_time, amount, trans_ref, sender_bank, payee_name, memo, slip_image_urls, slip_storage_paths, drive_status, drive_file_id, drive_file_url, drive_folder_path, status, completed_document_id, completed_doc_no, created_at")
+    .select(DRAFT_COLUMNS)
     .eq("id", id)
     .limit(1);
   if (loaded.error) return { data: null, error: loaded.error.message || "โหลดร่างสลิปไม่สำเร็จ" };
@@ -359,11 +434,12 @@ export async function markLineSlipDraftCompletedAction(input: {
   if (!owner.ok) return { error: owner.error };
   const loaded = await getLinePaymentSlipDraftByIdAction(input.draftId);
   if (!loaded.data) return { error: loaded.error || "ไม่พบร่างสลิป" };
-  const attached = await attachDraftSlips(loaded.data, input.documentId);
+  const canAttach = loaded.data.workspace_key === "supthavee" && DOCUMENT_UUID.test(input.documentId);
+  const attached = canAttach ? await attachDraftSlips(loaded.data, input.documentId) : null;
   const saved = await schemaAdmin().schema("holding").from("line_payment_slip_drafts").update({
     status: "COMPLETED",
-    completed_document_id: input.documentId,
-    completed_doc_no: input.docNo,
+    linked_document_id: canAttach ? input.documentId : null,
+    linked_doc_no: input.docNo || null,
     updated_at: new Date().toISOString(),
   }).eq("id", input.draftId);
   return { error: saved.error?.message || attached };
