@@ -1,6 +1,6 @@
-# Supthavee ERP — Database Schema Reference (Phase 34.71 — 08 ธันวาคม 2569)
+# Supthavee ERP — Database Schema Reference (Phase 34.80 / FnBSystem rev108 — 16 ธันวาคม 2569)
 
-PART A ด้านล่างคือสคีมา `public` ของทรัพย์ทวีหาดใหญ่ จาก `Supabase Snippet-SchemaDump.csv` และคอลัมน์/RPC ถึง Phase 32.4 ห้ามเปลี่ยนชื่อหรือชนิดคอลัมน์ในส่วนนี้ PART B–D คือ `holding`, `fnb`, `prop` และ `agri` ตามที่โค้ดเรียกจริง ฝั่ง fnb เติมถึง Phase 34.71 (08 ธันวาคม 2569) โดยไม่แก้รายการเดิมของ Phase 34.23
+PART A ด้านล่างคือสคีมา `public` ของทรัพย์ทวีหาดใหญ่ จาก `Supabase Snippet-SchemaDump.csv` และคอลัมน์/RPC ถึง Phase 32.4 ห้ามเปลี่ยนชื่อหรือชนิดคอลัมน์ในส่วนนี้ PART B–D คือ `holding`, `fnb`, `prop` และ `agri` ตามที่โค้ดเรียกจริง ฝั่ง fnb เติมถึง Phase 34.71 (08 ธันวาคม 2569) แล้วต่อถึง Phase 34.80 (16 ธันวาคม 2569) โดยไม่แก้รายการเดิมของ Phase 34.23 PART E เป็นแผนสคีมา `media` ที่ยังไม่มีในฐานข้อมูล ห้ามอ่าน ห้ามสร้าง และห้ามอ้างเป็นตารางที่มีอยู่
 
 CRITICAL INSTRUCTION FOR AI: STRICTLY use the table names, column names, views, triggers, and RPC functions listed below. DO NOT invent, assume, or create new tables. (`bank_accounts` ใน `public` is DEPRECATED — always use `public.mst_bank_accounts`). ห้ามเขียน `public.expenses.grand_total` และ `fnb.shift_closings.cash_variance` เพราะทั้งคู่เป็น `GENERATED ALWAYS`. ชื่อนิติบุคคลของโฮลดิ้งคือ `holding.legal_entities.entity_name_th`
 
@@ -217,7 +217,29 @@ CRITICAL INSTRUCTION FOR AI: STRICTLY use the table names, column names, views, 
 - `branch_stock_requests.governance_status` มี `EXEC_ACKNOWLEDGED` เมื่อผู้บริหารรับทราบคำขอยืม ยกเลิกคำขอได้ก่อนตัด `stock_ledger` เสียงโหวตอยู่ที่ `branch_stock_request_approvals`
 - มาสเตอร์ที่เพิ่มใน Phase 34.69–34.70: กระดาษและไส้กรอง Lucky Cup `X410034`, `X410035`, `X360003`, `X360006`, `X360007` และบรรจุภัณฑ์จากใบกำกับอาณาจักรเบเกอรี่ 12 รายการแบบ `INC_VAT` พร้อมแพ็กผู้ขายกับหน่วยลัง
 
+### fnb เพิ่มถึง Phase 34.80 / FnBSystem rev108 (16 ธันวาคม 2569)
+
+รายการ Phase 34.1–34.71 ด้านบนคงไว้ทั้งชุด รายการนี้คือตาราง คอลัมน์ และพฤติกรรมที่โค้ดเรียกเพิ่มใน `rev82`–`rev108`
+
+- `wfm_line_known_targets` เก็บปลายทาง LINE ที่โค้ดอ่านและอัปเดตสำหรับแจ้งเตือน 1-on-1 กับกลุ่มของตารางกะ การเช็กอินนอกตารางสร้างใบคำขออัตโนมัติ สุ่มตรวจสลิปรวมทั้งวันเรียก Server Action `runFullDaySlipAuditSpotCheckAction` หน้าล็อกอิน PIN จำเส้นทาง `/fnb` และ `/liff` ปลายทาง
+- ซีรีส์เลขบิลขายออนไลน์ของตัวนำเข้าปัจจุบันคือ `SPYYMM-XXXX` สำหรับ Shopee และ `LZYYMM-XXXX` สำหรับ Lazada ข้อความซีรีส์เก่า `SPMM/XX` กับ `LZMM/XX` ในมาตรฐาน Phase 24 คงเป็นประวัติ
+- เวลาคำขอและเวลาอนุมัติที่จอแสดงเป็น `DD/MM/2569 · HH:mm น.` จาก `formatFnbDateTimeTH` ห้ามเติม `Date.now()` เมื่อคอลัมน์เวลาว่าง ป้ายอายุค้างมาจาก `formatFnbAgeBadgeTH` ใช้ครบ 9 หมวดใน `/fnb/approvals` แบนเนอร์โอนหรือยืม และตารางคำขอกะกับลา
+- `bar_active_sauce_lots` มี Partial Unique Index `uq_bar_active_sauce_one_active_per_item` ให้เหลือขวด `ACTIVE` ได้หนึ่งแถวต่อสินค้า วันหมดอายุคำนวณผ่าน `correctOpenedExpiry` จุดเดียว `lot_status` ที่ปิดเมื่อแจ้งของหมดคือ `CONSUMED`
+- `branch_daily_shortages` บันทึกของหมดคลังด้วย `.upsert` ตามคู่สาขา วันที่ และรหัสเป้าหมาย
+- `storage_locations.zone_type` รับ 4 ระดับเรียง `FRONT_DISPLAY` (`sort_order` 10) → `SUB_STOCK` ใต้เคาน์เตอร์ เช่น `LC-PSU-MID` (`sort_order` 15) → `BACKROOM` (20) → `WAREHOUSE` (30) `branch_storage_zones` ของ `SUB_STOCK` ตั้ง `prefer_carton_input = false` และ `allow_open_pack_weight = true` ทุกการแก้จุดเก็บเขียน `mapped_location_code` คู่กับจุดนั้น การโอนภายในสาขาเลือกต้นทางและปลายทางจากจุดเก็บจริงได้ทุกโซน
+- RPC `get_branch_live_snapshot_fast` กรองแบตช์ด้วยเงื่อนไข `w.batch_status = 'ACTIVE'` เมื่อ `get_eod_waste_detailed_breakdown` สำเร็จ แอปคืนผลนั้นทันทีและไม่เรียกสแนปชอตเร็วซ้ำ
+- ถัง `fnb_operations` เซ็น URL ผ่าน `createSignedUrls` เป็นชุด และแคชในโปรเซส 45 นาที ไฟล์ PDF สลิปถูกแปลงใน `lib/fnb/pdf-raster-extract.ts` เฉพาะตอนตรวจพบ PDF โมดูลนี้เป็น `server-only` และห้ามถูก `import` แบบ static จากไฟล์ `'use server'` ถ้า `sharp` โหลดไม่ได้ สตรีม `/DCTDecode` ที่ขึ้นต้น `FF D8` คืน JPEG และสตรีม `/FlateDecode` คืน PNG ขาวดำ 8-bit จาก `node:zlib`
+
 ## PART D: prop และ agri (โครง Phase 35–36)
 
 - `prop.land_estates` อ่านจากหน้า `/property` เมื่อสคีมาพร้อม งานโฉนด ภ.ด.ส. และ LIFF ลูกบ้านยังไม่เปิดปฏิบัติการ
 - `agri.plantation_zones` (`zone_code`, `zone_name_th`, `product_mode`) อ่านจากหน้า `/plantation` งานบิลชั่งและราคากลาง `thainr.com` ยังไม่เปิดปฏิบัติการ
+
+## PART E: media (Phase 37 — [PLANNED IN ROADMAP ONLY — สถานะโค้ด 0% ยังไม่เริ่มพัฒนา ห้ามเขียนโค้ดตอนนี้])
+
+ส่วนนี้เป็นชื่อที่จองไว้ในแผนเท่านั้น ยังไม่มีสคีมา `media` ใน Supabase ยังไม่มีถัง `media_studio` และยังไม่มีโฟลเดอร์ `tools/media-worker/` ห้าม `SELECT` ห้ามสร้างตาราง และห้ามเขียนเส้นทาง `/holding/media-studio/*` จนกว่าจะมีคำสั่งเปิดเฟส
+
+- ห้อง PostgreSQL ที่ 6 ตามแผนชื่อ `media` ตารางตามแผนคือ `brand_kits`, `episodes`, `episode_scenes`, `render_jobs`, `social_posts` ถังตามแผนชื่อ `media_studio` และพาธไฟล์ต้องเป็น ASCII
+- หน้าตามแผนอยู่ที่ `/holding/media-studio/*` เปิดเฉพาะ `is_super_admin = true` และซ่อนจากพนักงานกับ LIFF ทั้งชุด
+- แบรนด์ตามแผน 4 ชื่อ: `P'Owen Lab` สี `#E6B655` คลิป 3D Storybook Low-Stimulation 60–65 วินาที, `Supthavee` อ่านอย่างเดียวจาก `public.products`, `Lucky Cup` สี `#DC2626` อ่านอย่างเดียวจาก `fnb.items.image_urls`, `ชาทรตะโหมด` สี `#6B0F1A` อ่านอย่างเดียวจาก `fnb.items.image_urls`
+- เครื่องตัดต่อตามแผนเป็น Python บน Windows ในเครื่อง ที่ `tools/media-worker/auto_editor.py` และ `tools/media-worker/worker.py` เสียง `-16 LUFS` พร้อม Sidechain Auto-Ducking ภาพ `1080x1920` ที่ 30fps จากซูเปอร์แซมเพิล `2160x3840` Ken Burns และ `xfade` 0.3 วินาที คำบรรยาย `faster-whisper` เป็น `.ass` พร้อม Brand Overlay โฟลเดอร์นี้ต้องถูกกันออกจาก `.gitignore`, `.vercelignore` และ `tsconfig.json` เมื่อถึงวันที่สร้างจริง เพื่อไม่ให้เข้า `npm run build` บน Vercel

@@ -1,6 +1,7 @@
 # สรุปความคืบหน้า Supthavee ERP
 
-อัปเดตถึง Phase 32.4 / เตรียม Holding ERP v33.0 — พฤศจิกายน 2026
+อัปเดตถึง Phase 34.80 / FnBSystem rev108 — 16 ธันวาคม 2569
+ประวัติ Phase 32.4 / เตรียม Holding ERP v33.0 (พฤศจิกายน 2026) และรายการ 1–246 ด้านล่างคงเดิม
 สถิติภาพรวมปัจจุบัน:
 - โครงสร้างฐานข้อมูล Master Data, เอกสารบัญชี และคลังสินค้า: [✅ ทำงานบน Supabase Cloud & Vercel Production 100%]
 - สินค้าสำเร็จรูปและงานบริการ: 5,923+ SKUs (ตาราง `products` Schema Dump est_rows=6042) ผูกซัพพลายเออร์ `vendor_product_mapping` ประมาณ 6,357 แถว และทะเบียนวัตถุดิบโรงงาน `mst_materials` ประมาณ 22 รายการแยกจาก SKU เสื้อ
@@ -266,3 +267,8 @@
 244. Three-Tier UOM Ladder (Phase 34.67–34.68): `base_uom_label` กับ `mst_uoms.allow_as_base_uom` ให้กรอก หน่วยย่อย × หน่วยนับ × ลัง ในฟอร์มเดียวทุกหมวด `recipe_uom` คงเป็น `g` | `ml` | `pcs` สรุปใบนับใต้ชื่อสินค้าเป็นภาษาไทยสั้นและใช้ชื่อโซนไทย
 245. Paper, Filters & Bakery Packaging Masters (Phase 34.69–34.70): กระดาษและไส้กรอง Lucky Cup `X410034`, `X410035`, `X360003`, `X360006`, `X360007` และบรรจุภัณฑ์อาณาจักรเบเกอรี่ 12 รายการแบบ `INC_VAT` พร้อมแพ็กผู้ขายและหน่วยลัง
 246. Discrete Sub-Pack Zone Count (Phase 34.71): `ZoneCountDesk` ได้หน่วยย่อยและหน่วยลังจากมาสเตอร์อัตโนมัติ ค่าเริ่มต้นโซนหน้าบาร์ยังเป็น `count_uom` RPC `sync_zone_count_to_stock_ledger` เก็บจำนวนม้วนหรือใบเป็นจำนวนเต็ม และป้ายโซนแสดง `ตู้หน้า 3 ม้วน` แทนการปัดเศษแพ็คทิ้ง
+247. Mobile Roster, LINE Alerts & Full-Day Slip Audit (Phase 34.72–34.80, rev82–rev103): ตารางกะ WFM บนมือถือ เช็กอินนอกตารางสร้างใบคำขอเอง แจ้ง LINE ได้ทั้ง 1-on-1 และกลุ่ม สุ่มตรวจสลิปทั้งวันด้วย `runFullDaySlipAuditSpotCheckAction` ล็อกอิน PIN จำลิงก์สาขาหรือ LIFF และเลขบิลออนไลน์เป็น `SPYYMM-XXXX` กับ `LZYYMM-XXXX`
+248. Request Clock & SLA Badge (rev104): เวลาคำขอและเวลาอนุมัติเป็น `DD/MM/2569 · HH:mm น.` จาก `formatFnbDateTimeTH` โดยไม่สร้างเวลาหลอกด้วย `Date.now()` ป้ายอายุค้างจาก `formatFnbAgeBadgeTH` ครบ 9 หมวดใน `/fnb/approvals` รวมแบนเนอร์ยืมหรือโอนและตารางคำขอกะกับลา
+249. One Active Sauce Bottle (rev105): `fnb.bar_active_sauce_lots` ล็อกด้วย `uq_bar_active_sauce_one_active_per_item` วันหมดอายุผ่าน `correctOpenedExpiry` ที่เดียว ของหมดคลัง `.upsert` ลง `fnb.branch_daily_shortages` แล้วปิดขวด `ACTIVE` เป็น `CONSUMED`
+250. Four-Level Storage & Under-Counter Zone (rev106): `FRONT_DISPLAY` → `SUB_STOCK` ใต้เคาน์เตอร์ เช่น `LC-PSU-MID` ที่ `sort_order` 15 พร้อม `prefer_carton_input = false` และ `allow_open_pack_weight = true` → `BACKROOM` → `WAREHOUSE` ซิงก์ `mapped_location_code` ทุกครั้ง และย้ายของได้ทุกโซน
+251. Lazy PDF Raster & Warm Operations Page (rev107–rev108): `lib/fnb/pdf-raster-extract.ts` เป็น `server-only` ไม่มี `import sharp` ที่หัวไฟล์ โหลด `sharp` ตอนแปลง PDF และสำรองด้วย PNG ขาวดำจาก `node:zlib` OCR ใช้ `gemini-2.5-flash` แบบ `fastOcr` ที่ `thinkingBudget: 0` ปุ่มสแกนหมดเวลาใน 45 วินาที ยกเลิกได้ และเตือนวันที่สลิปคนละวัน `get_branch_live_snapshot_fast` กรอง `w.batch_status = 'ACTIVE'` รูปเซ็น URL เป็นชุดพร้อมแคช 45 นาที และหยุดโพลเมื่อพับแท็บ

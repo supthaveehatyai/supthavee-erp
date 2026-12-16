@@ -1,6 +1,6 @@
 # แผนการพัฒนาระบบ Supthavee ERP SuperApp
 
-อัปเดตล่าสุด: Phase 34.71 (08 ธันวาคม 2569) — หน่วยนับ 3 ระดับ แคตตาล็อกสินค้า การตรวจย้อนหลัง และป้ายเศษสต็อกของฝั่ง fnb บน Supabase Cloud Pro โตเกียว รายการ Phase 1–32.4, Phase 33 และ Phase 34.1–34.23 ด้านล่างคงเดิม
+อัปเดตล่าสุด: Phase 34.80 / FnBSystem rev108 (16 ธันวาคม 2569) — ตารางกะ ซอสหน้าบาร์ จุดเก็บ 4 ระดับ และตัวแปลง PDF สลิปของฝั่ง fnb บน Supabase Cloud Pro โตเกียว รายการ Phase 1–34.71 ด้านล่างคงเดิม
 
 
 
@@ -515,6 +515,14 @@
 - [✅] Phase 34.69–34.70: กระดาษและไส้กรอง Lucky Cup `X410034`, `X410035`, `X360003`, `X360006`, `X360007` และบรรจุภัณฑ์อาณาจักรเบเกอรี่ 12 รายการแบบ `INC_VAT` พร้อมแพ็กผู้ขายและหน่วยลัง
 - [✅] Phase 34.71: Dropdown ของ `ZoneCountDesk` ได้ครบ `ลัง` / `count_uom` / หน่วยย่อยจาก `base_uom_label` โดยค่าเริ่มต้นโซนหน้าบาร์ยังเป็น `count_uom` RPC `sync_zone_count_to_stock_ledger` เก็บจำนวนหน่วยย่อยเป็นจำนวนเต็ม และป้ายโซนแสดงเศษนั้นโดยไม่ตัดทศนิยมทิ้ง
 
+## Phase 34.72–34.80: ตารางกะ ซอส โซนใต้เคาน์เตอร์ และ OCR สลิป PDF — [✅ เสร็จสมบูรณ์ 16 ธันวาคม 2569 / FnBSystem rev108]
+
+- [✅] `rev82`–`rev103`: ตารางกะ WFM บนมือถือ เช็กอินนอกตารางสร้างใบคำขออัตโนมัติ แจ้งเตือน LINE ทั้ง 1-on-1 และกลุ่ม สุ่มตรวจสลิปรวมทั้งวันด้วย `runFullDaySlipAuditSpotCheckAction` ล็อกอิน PIN จำลิงก์สาขาและ LIFF ปลายทาง และออกเลขบิล Shopee/Lazada เป็น `SPYYMM-XXXX` กับ `LZYYMM-XXXX`
+- [✅] `rev104`: เวลาคำขอและเวลาอนุมัติเป็น `DD/MM/2569 · HH:mm น.` จาก `formatFnbDateTimeTH` โดยห้ามใช้ `Date.now()` สร้างเวลาหลอก ป้ายอายุงานค้าง SLA จาก `formatFnbAgeBadgeTH` ครบ 9 หมวดใน `/fnb/approvals` รวมแบนเนอร์โอนหรือยืมค้าง และตารางคำขอกะกับลา
+- [✅] `rev105`: `fnb.bar_active_sauce_lots` บังคับ Partial Unique Index `uq_bar_active_sauce_one_active_per_item` วันหมดอายุผ่าน `correctOpenedExpiry` จุดเดียว ของหมดคลังลง `fnb.branch_daily_shortages` แบบ `.upsert` และปิดขวด `ACTIVE` เดิมเป็น `CONSUMED`
+- [✅] `rev106`: จุดเก็บ 4 ระดับ `FRONT_DISPLAY` → `SUB_STOCK` "ใต้เคาน์เตอร์" เช่น `LC-PSU-MID` ที่ `sort_order = 15`, `prefer_carton_input = false`, `allow_open_pack_weight = true` → `BACKROOM` → `WAREHOUSE` ซิงก์ `mapped_location_code` ทุกครั้ง และโอนย้ายระหว่างทุกโซนแบบ Dynamic
+- [✅] `rev107`–`rev108`: `lib/fnb/pdf-raster-extract.ts` เป็น `server-only` ห้าม static top-level `import sharp` ในสาย Server Action ใช้ Lazy Dynamic Import คู่ตัวเข้ารหัสสำรอง Pure Node.js `node:zlib` เป็น PNG ขาวดำ 8-bit `gemini-2.5-flash` โหมด `fastOcr` ที่ `thinkingBudget: 0` ปุ่มสแกนมี Timeout 45 วินาที ปุ่มยกเลิก และเตือนวันที่สลิปไม่ตรงวันทำงาน `fnb.get_branch_live_snapshot_fast` กรอง `w.batch_status = 'ACTIVE'` แคช Signed URL 45 นาทีกับ Batch `createSignedUrls` และพัก Background Polling เมื่อพับแท็บ
+
 ## งานถัดไป
 
 ## Phase 34B: ชาทรตะโหมดก่อนเปิดร้าน ภาษีซื้อ และเงินเดือน F&B — [⏳ ถัดไป]
@@ -530,3 +538,11 @@
 ## Phase 36: สวนยางพารา (`agri`) — [ ]
 
 - [ ] สงขลาน้ำยางสดรายสายกรีด สกลนครขี้ยางรายโซน และราคากลางรายวันจาก `thainr.com`
+
+## Phase 37: Multi-Brand Media & Content Studio — [PLANNED IN ROADMAP ONLY — สถานะโค้ด 0% ยังไม่เริ่มพัฒนา ห้ามเขียนโค้ดตอนนี้]
+
+- [ ] เปิด `/holding/media-studio/*` เฉพาะ `is_super_admin = true` และซ่อนจากพนักงานกับ LIFF 100%
+- [ ] รองรับ 4 แบรนด์: `P'Owen Lab` `#E6B655` คลิป 3D Storybook Low-Stimulation 60–65 วินาที, `Supthavee` อ่านอย่างเดียวจาก `public.products`, `Lucky Cup` `#DC2626` อ่านอย่างเดียวจาก `fnb.items.image_urls`, `ชาทรตะโหมด` `#6B0F1A` อ่านอย่างเดียวจาก `fnb.items.image_urls`
+- [ ] แยก PostgreSQL Schema ห้องที่ 6 ชื่อ `media` ตาราง `brand_kits`, `episodes`, `episode_scenes`, `render_jobs`, `social_posts` และถัง `media_studio` พาธ ASCII
+- [ ] เครื่องตัดต่อ Local Windows Python ที่ `tools/media-worker/auto_editor.py` กับ `worker.py`: เสียง `-16 LUFS` และ Sidechain Auto-Ducking, ภาพ `1080x1920@30fps` จากซูเปอร์แซมเพิล `2160x3840` Ken Burns กับ `xfade` 0.3 วินาที, คำบรรยาย `faster-whisper` เป็น `.ass` พร้อม Brand Overlay
+- [ ] เมื่อถึงวันสร้างโฟลเดอร์เครื่องตัดต่อ ให้กันออกใน `.gitignore`, `.vercelignore` และ `tsconfig.json` เพื่อไม่ให้กระทบ `npm run build` บน Vercel

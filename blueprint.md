@@ -1,6 +1,6 @@
 # System Blueprint: Supthavee ERP SuperApp
 
-Version: 34.71 (08 ธันวาคม 2569 — สถานะล่าสุดของฝั่ง fnb ถึง Phase 34.71 เนื้อหาทรัพย์ทวี Phase 1–32.4, โฮลดิ้ง Phase 33 และปฏิบัติการ Lucky Cup ถึง Phase 34.23 ด้านล่างคงเดิม)
+Version: 34.80 (16 ธันวาคม 2569 — สถานะล่าสุด FnBSystem rev108 เนื้อหาทรัพย์ทวี Phase 1–32.4, โฮลดิ้ง Phase 33, ปฏิบัติการ Lucky Cup ถึง Phase 34.23 และโต๊ะ fnb ถึง Phase 34.71 ด้านล่างคงเดิม)
 
 
 
@@ -167,6 +167,7 @@ Module I: Colorway Visual Catalog & LINE Group Sales Bot (Phase 32 / 32.4 — Co
 - Phase 34B: ชาทรตะโหมดก่อนเปิดร้าน 26 ธันวาคม 2569, ตัวนำเข้า Excel `堂食订单` ของ Lucky Cup, จับคู่ภาษีซื้อสำนักงานคุณจวง, และเงินเดือน F&B
 - Phase 35: บ้านเช่า ห้องเช่า ที่ดิน และ Land Estate Grouping (หลายโฉนดต่อกลุ่ม, ภ.ด.ส., รายงาน MAT, LIFF สลิปลูกบ้าน)
 - Phase 36: สวนยางน้ำยางสด สงขลา และขี้ยางสกลนคร พร้อมราคากลางรายวันจาก `thainr.com`
+- Phase 37: Multi-Brand Media & Content Studio — ดูหัวข้อ 9 แผนนี้ยังไม่มีโค้ด
 
 7. F&B Desk, Catalog, Audit และหน่วยนับ 3 ระดับ ถึง Phase 34.71 (08 ธันวาคม 2569 — Completed)
 
@@ -179,4 +180,26 @@ Module I: Colorway Visual Catalog & LINE Group Sales Bot (Phase 32 / 32.4 — Co
 ผู้บริหารระงับสินค้าชั่วคราวหรือลบถาวรได้หลังตรวจยอด `stock_ledger` ทุกสาขาและสูตร BOM ช่องกรอกซ้าย-ขวาอยู่ระนาบเดียวกัน หมวดใน `/fnb/items` และ `/fnb/inventory` หุบไว้เป็นค่าเริ่มต้น ล็อตวันหมดอายุรวมแบบ FEFO ทุกช่องทาง พร้อมชื่อผู้บันทึก ป้ายขวดซอสที่เปิดใช้หน้าบาร์ และชื่อเมนูไทยแทน UUID โครงสร้างหน่วยนับ 3 ระดับใช้ `items.base_uom_label` กับ `mst_uoms.allow_as_base_uom` กรอกเป็นบันไดคูณทีละขั้นในฟอร์มเดียวทุกหมวด โดย `recipe_uom` ยังเป็น `g` | `ml` | `pcs` สรุปใบนับใต้ชื่อสินค้าในบัตรสต็อกเป็นภาษาไทยสั้น ๆ ชื่อโซนเช่น ตู้หน้า ด้านหลัง โกดัง และไม่โชว์ผลต่างเทียมจากสถานะตรวจเริ่มต้น
 
 Phase 34.69–34.70 เพิ่มกระดาษสิ้นเปลืองและไส้กรองน้ำ Lucky Cup 5 รายการ `X410034`, `X410035`, `X360003`, `X360006`, `X360007` และบรรจุภัณฑ์กับวัสดุสิ้นเปลืองจากใบกำกับภาษีอาณาจักรเบเกอรี่ 12 รายการ โหมด `INC_VAT` พร้อมแพ็กผู้ขายและหน่วยลัง Phase 34.71 ดึงบันได `ลัง` ↔ `แพ็ค` ↔ `ม้วน`/`ใบ` จาก `base_uom_label` เข้า Dropdown ของ `ZoneCountDesk` อัตโนมัติ ค่าเริ่มต้นของโซนหน้าบาร์ยังเป็น `count_uom` พนักงานเลือกนับเศษหน่วยย่อยที่หน้าบาร์ได้ทันที RPC `fnb.sync_zone_count_to_stock_ledger` รักษาจำนวนหน่วยย่อยเป็นจำนวนเต็มเป๊ะ และป้ายโซนในบัตรสต็อกแสดงเศษนั้นตามจริง เช่น `ตู้หน้า 3 ม้วน`
+
+8. F&B Operations ถึง Phase 34.80 / FnBSystem rev108 (16 ธันวาคม 2569 — Completed)
+
+Phase 34.72–34.80 คือชุด `rev82` ถึง `rev108` ที่ต่อจาก Phase 34.71 โดยไม่เปลี่ยนปุ่มและลำดับงานที่พนักงานคุ้นบนมือถือ
+
+`rev82`–`rev103` เปิดตารางกะ WFM บนมือถือ การเช็กอินนอกตารางสร้างใบคำขออัตโนมัติ และแจ้งเตือน LINE ได้ทั้งแชท 1-on-1 กับกลุ่ม สุ่มตรวจสลิปรวมทั้งวันด้วย AI ผ่าน `runFullDaySlipAuditSpotCheckAction` หน้าล็อกอิน PIN จำลิงก์สาขาและ LIFF ปลายทางไว้ให้กลับเข้าที่เดิม เลขบิล Shopee และ Lazada ใช้ซีรีส์ `SPYYMM-XXXX` กับ `LZYYMM-XXXX`
+
+`rev104` กำหนดเวลามาตรฐานของคำขอและการอนุมัติเป็น `DD/MM/2569 · HH:mm น.` ผ่าน `formatFnbDateTimeTH` ฟังก์ชันนี้ห้ามใช้ `Date.now()` สร้างเวลาหลอกเมื่อต้นทางว่าง ป้ายอายุงานค้าง SLA มาจาก `formatFnbAgeBadgeTH` และโชว์ครบ 9 หมวดใน `/fnb/approvals` พร้อมแบนเนอร์โอนหรือยืมค้าง และตารางคำขอกะกับลา
+
+`rev105` ล็อกซอสหน้าบาร์ที่ `fnb.bar_active_sauce_lots` ด้วย Partial Unique Index `uq_bar_active_sauce_one_active_per_item` วันหมดอายุคำนวณผ่าน `correctOpenedExpiry` จุดเดียว การแจ้งของหมดคลังลง `fnb.branch_daily_shortages` แบบ `.upsert` และปิดขวดซอส `ACTIVE` เดิมเป็น `CONSUMED` อัตโนมัติ
+
+`rev106` จัดจุดเก็บ 4 ระดับเรียง `FRONT_DISPLAY` แล้ว `SUB_STOCK` ชื่อไทย "ใต้เคาน์เตอร์" เช่น `LC-PSU-MID` ที่ `sort_order = 15`, `prefer_carton_input = false`, `allow_open_pack_weight = true` จากนั้น `BACKROOM` และ `WAREHOUSE` ทุกครั้งที่แก้จุดเก็บต้องซิงก์ `mapped_location_code` และการโอนย้ายทำได้ระหว่างทุกโซนแบบ Dynamic
+
+`rev107`–`rev108` แยกตัวแปลง PDF สลิปไว้ที่ `lib/fnb/pdf-raster-extract.ts` เป็นโมดูล `server-only` ห้ามมี static top-level `import sharp` ในสาย Server Action เด็ดขาด ให้โหลด `sharp` แบบ Lazy Dynamic Import และเมื่อโหลดไม่ได้ให้เข้ารหัสสำรองด้วย Pure Node.js `node:zlib` เป็น PNG ขาวดำ 8-bit OCR สลิปใช้ `gemini-2.5-flash` โหมด `fastOcr` ที่ `thinkingBudget: 0` ปุ่มสแกนฝั่ง Client มี Timeout 45 วินาที ปุ่มยกเลิก และเตือนเมื่อวันที่บนสลิปไม่ตรงวันทำงาน RPC `fnb.get_branch_live_snapshot_fast` กรอง `w.batch_status = 'ACTIVE'` รูปปฏิบัติการแคช Signed URL 45 นาทีแล้วยิง `createSignedUrls` ทีละชุด และการซิงก์พื้นหลังพักเมื่อผู้ใช้พับแท็บ
+
+9. Phase 37: Multi-Brand Media & Content Studio — [PLANNED IN ROADMAP ONLY — สถานะโค้ด 0% ยังไม่เริ่มพัฒนา ห้ามเขียนโค้ดตอนนี้]
+
+แผนนี้อยู่ต่อคิวหลังงานที่เปิดอยู่ ยังไม่มีเส้นทาง ไม่มีสคีมา และไม่มีเครื่องตัดต่อในรีโป ห้ามสร้างไฟล์หรือตารางของเฟสนี้จนกว่าจะมีคำสั่งเปิดเฟส
+
+สตูดิโออยู่ใต้ `/holding/media-studio/*` และเปิดเฉพาะ `is_super_admin = true` ซ่อนจากพนักงานและ LIFF 100% รองรับ 4 แบรนด์: (1) `P'Owen Lab` สี `#E6B655` โทน 3D Storybook Low-Stimulation ความยาว 60–65 วินาที (2) `Supthavee` อ่านอย่างเดียวจาก `public.products` (3) `Lucky Cup` สี `#DC2626` อ่านอย่างเดียวจาก `fnb.items.image_urls` (4) `ชาทรตะโหมด` สี `#6B0F1A` อ่านอย่างเดียวจาก `fnb.items.image_urls`
+
+ห้อง PostgreSQL ที่ 6 ชื่อ `media` มีตารางแผน `brand_kits`, `episodes`, `episode_scenes`, `render_jobs`, `social_posts` คู่ถัง `media_studio` ที่พาธเป็น ASCII เท่านั้น เครื่องตัดต่ออัตโนมัติเป็น Python บน Windows ในเครื่อง ที่ `tools/media-worker/` มี `auto_editor.py` กับ `worker.py` เสียงปรับที่ `-16 LUFS` พร้อม Sidechain Auto-Ducking ภาพออก `1080x1920` ที่ 30fps โดยเรนเดอร์ขยาย `2160x3840` แล้วทำ Ken Burns กับ `xfade` 0.3 วินาที คำบรรยายใช้ `faster-whisper` เป็นไฟล์ `.ass` พร้อม Brand Overlay โฟลเดอร์นี้ต้องถูกตัดออกใน `.gitignore`, `.vercelignore` และ `tsconfig.json` เพื่อไม่ให้เข้า `npm run build` บน Vercel
 
