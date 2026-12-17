@@ -418,11 +418,30 @@ export type HoldingPartnerBankAccountRow = {
   notes: string | null;
 };
 
+export type GoogleDriveEntityFolderMap = {
+  JASMINE_PLUS: string;
+  SUPTHAVEE: string;
+  LIMWONWIWAT: string;
+};
+
+export type GoogleDriveFnbBranchFolderMap = {
+  "LC-HDY": string;
+  "LC-PSU": string;
+  "CT-KLN": string;
+  "CT-BNP": string;
+  "CT-NMM": string;
+  UNSPECIFIED: string;
+};
+
 export type GoogleDriveArchiverConfig = {
   integration_key: "GOOGLE_DRIVE_SLIP_ARCHIVER";
   webapp_url: string;
   shared_secret: string;
   root_folder_name: string;
+  month_folder_format: "YYYY_MM" | "YYYY-MM";
+  file_naming_mode: "JUANG_CLEAN" | "FULL_AUDIT";
+  entity_folder_ids: GoogleDriveEntityFolderMap;
+  fnb_branch_folder_names: GoogleDriveFnbBranchFolderMap;
   updated_at: string | null;
 };
 

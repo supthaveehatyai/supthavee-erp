@@ -5,6 +5,9 @@ import { schemaAdmin } from "@/lib/holding/schema-db";
 import { saveDocumentProcurementBills } from "@/lib/actions/procurement-bills";
 import {
   archiveSlipToGoogleDrive,
+  buildSlipDriveFileName,
+  DEFAULT_FNB_BRANCH_FOLDERS,
+  extractGoogleDriveFolderId,
   GOOGLE_APPS_SCRIPT_SLIP_BRIDGE_CODE,
   loadGoogleDriveSlipConfig,
 } from "@/lib/system/server/google-drive-archiver";
@@ -303,6 +306,10 @@ export async function getGoogleDriveSlipConfigAction(): Promise<{
     webapp_url: "",
     shared_secret: "",
     root_folder_name: "สลิปโอนจ่าย",
+    month_folder_format: "YYYY_MM",
+    file_naming_mode: "JUANG_CLEAN",
+    entity_folder_ids: { JASMINE_PLUS: "", SUPTHAVEE: "", LIMWONWIWAT: "" },
+    fnb_branch_folder_names: { ...DEFAULT_FNB_BRANCH_FOLDERS },
     updated_at: null,
   };
   if (!owner.ok) return { data: empty, appsScript: GOOGLE_APPS_SCRIPT_SLIP_BRIDGE_CODE, error: owner.error };
@@ -313,25 +320,61 @@ export async function getGoogleDriveSlipConfigAction(): Promise<{
       webapp_url: config?.webappUrl || "",
       shared_secret: config?.secret || "",
       root_folder_name: config?.rootFolder || "สลิปโอนจ่าย",
+      month_folder_format: config?.monthFolderFormat || "YYYY_MM",
+      file_naming_mode: config?.fileNamingMode || "JUANG_CLEAN",
+      entity_folder_ids: config?.entityFolderIds || empty.entity_folder_ids,
+      fnb_branch_folder_names: config?.fnbBranchFolderNames || empty.fnb_branch_folder_names,
+      updated_at: config?.updatedAt ?? null,
     },
     appsScript: GOOGLE_APPS_SCRIPT_SLIP_BRIDGE_CODE,
     error: null,
   };
 }
 
+function storedFolderRef(value: string, fallback = ""): string {
+  const raw = value.trim() || fallback;
+  if (!raw) return "";
+  if (/\/folders\/|[?&]id=/.test(raw) || /^[A-Za-z0-9_-]{20,}$/.test(raw)) return extractGoogleDriveFolderId(raw);
+  return raw;
+}
+
 export async function saveGoogleDriveSlipConfigAction(input: {
   webappUrl: string;
   sharedSecret: string;
   rootFolderName?: string;
+  monthFolderFormat?: "YYYY_MM" | "YYYY-MM";
+  fileNamingMode?: "JUANG_CLEAN" | "FULL_AUDIT";
+  entityFolderIds?: { JASMINE_PLUS?: string; SUPTHAVEE?: string; LIMWONWIWAT?: string };
+  fnbBranchFolderNames?: Partial<GoogleDriveArchiverConfig["fnb_branch_folder_names"]>;
 }): Promise<{ error: string | null }> {
   const owner = await requireSessionUserId();
   if (!owner.ok) return { error: owner.error };
   const root = input.rootFolderName?.trim() || "สลิปโอนจ่าย";
+  const branches = input.fnbBranchFolderNames ?? {};
   const saved = await schemaAdmin().schema("holding").from("system_integrations").upsert(
     {
       integration_key: "GOOGLE_DRIVE_SLIP_ARCHIVER",
       is_enabled: true,
-      config_json: { webapp_url: input.webappUrl.trim(), shared_secret: input.sharedSecret.trim(), root_folder_name: root },
+      config_json: {
+        webapp_url: input.webappUrl.trim(),
+        shared_secret: input.sharedSecret.trim(),
+        root_folder_name: root,
+        month_folder_format: input.monthFolderFormat === "YYYY-MM" ? "YYYY-MM" : "YYYY_MM",
+        file_naming_mode: input.fileNamingMode === "FULL_AUDIT" ? "FULL_AUDIT" : "JUANG_CLEAN",
+        entity_folder_ids: {
+          JASMINE_PLUS: storedFolderRef(input.entityFolderIds?.JASMINE_PLUS || ""),
+          SUPTHAVEE: storedFolderRef(input.entityFolderIds?.SUPTHAVEE || ""),
+          LIMWONWIWAT: storedFolderRef(input.entityFolderIds?.LIMWONWIWAT || ""),
+        },
+        fnb_branch_folder_names: {
+          "LC-HDY": storedFolderRef(branches["LC-HDY"] || "", DEFAULT_FNB_BRANCH_FOLDERS["LC-HDY"]),
+          "LC-PSU": storedFolderRef(branches["LC-PSU"] || "", DEFAULT_FNB_BRANCH_FOLDERS["LC-PSU"]),
+          "CT-KLN": storedFolderRef(branches["CT-KLN"] || "", DEFAULT_FNB_BRANCH_FOLDERS["CT-KLN"]),
+          "CT-BNP": storedFolderRef(branches["CT-BNP"] || "", DEFAULT_FNB_BRANCH_FOLDERS["CT-BNP"]),
+          "CT-NMM": storedFolderRef(branches["CT-NMM"] || "", DEFAULT_FNB_BRANCH_FOLDERS["CT-NMM"]),
+          UNSPECIFIED: storedFolderRef(branches.UNSPECIFIED || "", DEFAULT_FNB_BRANCH_FOLDERS.UNSPECIFIED),
+        },
+      },
       updated_at: new Date().toISOString(),
     },
     { onConflict: "integration_key" },
@@ -339,21 +382,25 @@ export async function saveGoogleDriveSlipConfigAction(input: {
   return { error: saved.error?.message || null };
 }
 
-export async function testGoogleDriveSlipUploadAction(): Promise<{ error: string | null; status: string }> {
+export async function testGoogleDriveSlipUploadAction(targetScope?: "JASMINE_LC_HDY" | "JASMINE_LC_PSU" | "SUPTHAVEE" | "DEFAULT"): Promise<{ error: string | null; status: string; folderPath: string; fileUrl: string | null }> {
   const owner = await requireSessionUserId();
-  if (!owner.ok) return { error: owner.error, status: "FAILED" };
+  if (!owner.ok) return { error: owner.error, status: "FAILED", folderPath: "", fileUrl: null };
   const png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
     "base64",
   );
-  const result = await archiveSlipToGoogleDrive({
-    buffer: png,
-    mimeType: "image/png",
-    fileName: `test_${Date.now()}.png`,
-    entityFolderName: "ทดสอบ",
-    yearMonthFolder: new Date().toISOString().slice(0, 7),
-  });
-  return { error: result.error, status: result.status };
+  const today = new Date().toISOString().slice(0, 10);
+  const config = await loadGoogleDriveSlipConfig();
+  const fileName = buildSlipDriveFileName(config, { transferDateIso: today, labelHint: "ทดสอบสลิป", amount: 1, ext: "png" });
+  const scoped = targetScope === "JASMINE_LC_HDY" || targetScope === "JASMINE_LC_PSU"
+    ? { entityCode: "JASMINE_PLUS", workspaceKey: "fnb", branchCode: targetScope === "JASMINE_LC_PSU" ? "LC-PSU" : "LC-HDY", transferDateIso: today }
+    : targetScope === "SUPTHAVEE"
+      ? { entityCode: "SUPTHAVEE", workspaceKey: "supthavee", branchCode: null, transferDateIso: today }
+      : null;
+  const result = scoped
+    ? await archiveSlipToGoogleDrive({ buffer: png, mimeType: "image/png", fileName, ...scoped })
+    : await archiveSlipToGoogleDrive({ buffer: png, mimeType: "image/png", fileName, entityFolderName: "ทดสอบ", yearMonthFolder: today.slice(0, 7) });
+  return { error: result.error, status: result.status, folderPath: [result.folderPath, result.finalFileName || fileName].filter(Boolean).join(" / "), fileUrl: result.fileUrl };
 }
 
 export async function syncPendingSlipsToGoogleDriveAction(): Promise<{ error: string | null; synced: number }> {
@@ -366,6 +413,7 @@ export async function syncPendingSlipsToGoogleDriveAction(): Promise<{ error: st
     .order("created_at", { ascending: false })
     .limit(40);
   if (loaded.error) return { error: loaded.error.message || "โหลดสลิปค้างไม่สำเร็จ", synced: 0 };
+  const driveConfig = await loadGoogleDriveSlipConfig();
   let synced = 0;
   for (const item of Array.isArray(loaded.data) ? loaded.data : []) {
     const draft = draftOf(item);
@@ -375,18 +423,29 @@ export async function syncPendingSlipsToGoogleDriveAction(): Promise<{ error: st
     if (!source) continue;
     const file = await fetch(source).then((response) => (response.ok ? response.arrayBuffer() : null)).catch(() => null);
     if (!file) continue;
+    const transferDateIso = (draft.transfer_date || new Date().toISOString()).slice(0, 10);
+    const fileName = buildSlipDriveFileName(driveConfig, {
+      transferDateIso,
+      transferTime: draft.transfer_time,
+      labelHint: draft.vendor_hint || draft.matched_vendor_name || draft.draft_no,
+      amount: draft.slip_amount ?? 0,
+      transRef: draft.trans_ref,
+      ext: "jpg",
+    });
     const archived = await archiveSlipToGoogleDrive({
       buffer: Buffer.from(file),
       mimeType: "image/jpeg",
-      fileName: `${draft.draft_no}.jpg`,
-      entityFolderName: draft.entity_code === "JASMINE_PLUS" ? "บริษัท จัสมิน พลัส จำกัด" : draft.entity_code === "LIMWONWIWAT" ? "บริษัท ลิ่มวรวิวัฒน์ จำกัด" : "บริษัท ทรัพย์ทวี หาดใหญ่ จำกัด",
-      yearMonthFolder: (draft.transfer_date || new Date().toISOString()).slice(0, 7),
+      fileName,
+      entityCode: draft.entity_code,
+      workspaceKey: draft.workspace_key,
+      branchCode: draft.branch_code,
+      transferDateIso,
     });
     await schemaAdmin().schema("holding").from("line_payment_slip_drafts").update({
       drive_sync_status: archived.status,
       drive_file_id: archived.fileId,
       drive_file_url: archived.fileUrl,
-      drive_file_name: `${draft.draft_no}.jpg`,
+      drive_file_name: archived.finalFileName || fileName,
       drive_folder_path: archived.folderPath,
       drive_last_error: archived.error,
     }).eq("id", draft.id);

@@ -38,6 +38,18 @@ export function SystemLineCommandGuide() {
   const [webappUrl, setWebappUrl] = useState("");
   const [secret, setSecret] = useState("");
   const [script, setScript] = useState("");
+  const [monthFormat, setMonthFormat] = useState<"YYYY_MM" | "YYYY-MM">("YYYY_MM");
+  const [namingMode, setNamingMode] = useState<"JUANG_CLEAN" | "FULL_AUDIT">("JUANG_CLEAN");
+  const [entityFolders, setEntityFolders] = useState({ JASMINE_PLUS: "", SUPTHAVEE: "", LIMWONWIWAT: "" });
+  const [branchFolders, setBranchFolders] = useState({
+    "LC-HDY": "LuckyCupHY_จัสมิน00001",
+    "LC-PSU": "LuckyCupPSU_จัสมิน00002",
+    "CT-KLN": "ChatornKLN_คลองแงะ",
+    "CT-BNP": "ChatornBNP_บ้านพรุ",
+    "CT-NMM": "ChatornNMM_นาหม่อม",
+    UNSPECIFIED: "จัสมินพลัส_รอระบุสาขา",
+  });
+  const [testResult, setTestResult] = useState<{ status: string; folderPath: string; fileUrl: string | null } | null>(null);
   const [form, setForm] = useState({
     commandKey: "",
     aliases: "",
@@ -67,6 +79,10 @@ export function SystemLineCommandGuide() {
       setGroups(routed.data);
       setWebappUrl(drive.data.webapp_url);
       setSecret(drive.data.shared_secret);
+      setMonthFormat(drive.data.month_folder_format || "YYYY_MM");
+      setNamingMode(drive.data.file_naming_mode || "JUANG_CLEAN");
+      setEntityFolders(drive.data.entity_folder_ids);
+      setBranchFolders(drive.data.fnb_branch_folder_names);
       setScript(drive.appsScript);
     });
   }
@@ -203,27 +219,75 @@ export function SystemLineCommandGuide() {
       </section>
 
       <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="text-base font-bold">☁️ เชื่อมต่อ Google Drive โฟลเดอร์ `สลิปโอนจ่าย` (`SYS-18`)</h2>
+        <h2 className="text-base font-bold">☁️ เชื่อมต่อ Google Drive โฟลเดอร์ สลิปโอนจ่าย (SYS-18)</h2>
         <input value={webappUrl} onChange={(event) => setWebappUrl(event.target.value)} placeholder="Google Apps Script Web App URL" className="h-10 w-full rounded border border-slate-200 px-3 text-sm" />
         <input value={secret} onChange={(event) => setSecret(event.target.value)} placeholder="รหัสลับ SLIP_SECRET" className="h-10 w-full rounded border border-slate-200 px-3 text-sm" />
+        <div className="space-y-2">
+          <p className="text-sm font-semibold">📂 ลิงก์หรือรหัสโฟลเดอร์ปลายทางแยกตามบริษัท (วางลิงก์ Copy link จาก Google Drive ได้เลย ระบบดึง ID ให้อัตโนมัติ)</p>
+          <label className="block text-xs text-slate-600">บจก. จัสมิน พลัส จำกัด (โฟลเดอร์ เอกสารค่าใช้จ่าย ของคุณจวง)
+            <input value={entityFolders.JASMINE_PLUS} onChange={(event) => setEntityFolders({ ...entityFolders, JASMINE_PLUS: event.target.value })} className="mt-1 h-10 w-full rounded border border-slate-200 px-3 text-sm" />
+          </label>
+          <button type="button" className="rounded border border-slate-300 px-2 py-1 text-xs" onClick={() => setEntityFolders({ ...entityFolders, JASMINE_PLUS: "1CNMpY-U2Z1SDLLHVaBiCBahZFQUcCXTA" })}>[ เติมรหัสโฟลเดอร์ เอกสารค่าใช้จ่าย (1CNMpY...CXTA) ]</button>
+          <label className="block text-xs text-slate-600">บจก. ทรัพย์ทวี หาดใหญ่ จำกัด (เว้นว่างเพื่อใช้โฟลเดอร์เริ่มต้น หรือวางลิงก์โฟลเดอร์จริง)
+            <input value={entityFolders.SUPTHAVEE} onChange={(event) => setEntityFolders({ ...entityFolders, SUPTHAVEE: event.target.value })} className="mt-1 h-10 w-full rounded border border-slate-200 px-3 text-sm" />
+          </label>
+          <label className="block text-xs text-slate-600">บจก. ลิ่มวรวิวัฒน์ จำกัด (บ้านเช่า & สวนยาง)
+            <input value={entityFolders.LIMWONWIWAT} onChange={(event) => setEntityFolders({ ...entityFolders, LIMWONWIWAT: event.target.value })} className="mt-1 h-10 w-full rounded border border-slate-200 px-3 text-sm" />
+          </label>
+        </div>
+        <details className="rounded border border-slate-200 p-3">
+          <summary className="cursor-pointer text-sm font-semibold">🏪 ชื่อโฟลเดอร์ย่อยรายสาขาร้านน้ำ (ใต้โฟลเดอร์ เอกสารค่าใช้จ่าย)</summary>
+          <div className="mt-2 grid gap-2 md:grid-cols-2">
+            {(["LC-HDY", "LC-PSU", "CT-KLN", "CT-BNP", "CT-NMM"] as const).map((code) => (
+              <label key={code} className="text-xs text-slate-600">{code}
+                <input value={branchFolders[code]} onChange={(event) => setBranchFolders({ ...branchFolders, [code]: event.target.value })} className="mt-1 h-10 w-full rounded border border-slate-200 px-3 text-sm" />
+              </label>
+            ))}
+          </div>
+        </details>
+        <div className="grid gap-2 md:grid-cols-2">
+          <select value={monthFormat} onChange={(event) => setMonthFormat(event.target.value === "YYYY-MM" ? "YYYY-MM" : "YYYY_MM")} className="h-10 rounded border border-slate-200 px-3 text-sm">
+            <option value="YYYY_MM">2026_12 (ขีดล่างแบบคุณจวง)</option>
+            <option value="YYYY-MM">2026-12</option>
+          </select>
+          <select value={namingMode} onChange={(event) => setNamingMode(event.target.value === "FULL_AUDIT" ? "FULL_AUDIT" : "JUANG_CLEAN")} className="h-10 rounded border border-slate-200 px-3 text-sm">
+            <option value="JUANG_CLEAN">20261208_ชื่อรายการ.jpg (แบบคุณจวง)</option>
+            <option value="FULL_AUDIT">20261208_1052_ชื่อรายการ_ยอดเงิน_เลขอ้างอิง.jpg</option>
+          </select>
+        </div>
         <div className="flex flex-wrap gap-2">
           <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" onClick={() => startTransition(async () => {
-            const saved = await saveGoogleDriveSlipConfigAction({ webappUrl, sharedSecret: secret });
+            const saved = await saveGoogleDriveSlipConfigAction({
+              webappUrl,
+              sharedSecret: secret,
+              monthFolderFormat: monthFormat,
+              fileNamingMode: namingMode,
+              entityFolderIds: entityFolders,
+              fnbBranchFolderNames: branchFolders,
+            });
             if (saved.error) toast.error(saved.error);
-            else toast.success("บันทึก Google Drive แล้ว");
-          })}>บันทึก URL</button>
-          <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" onClick={() => void navigator.clipboard.writeText(script).then(() => toast.success("คัดลอกโค้ด Apps Script แล้ว"))}>📋 คัดลอกโค้ด Apps Script สำหรับวางใน Google Drive</button>
+            else toast.success("บันทึกการตั้งค่าทั้งหมดแล้ว");
+          })}>บันทึกการตั้งค่าทั้งหมด</button>
+          <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" onClick={() => void navigator.clipboard.writeText(script).then(() => toast.success("คัดลอกโค้ด Apps Script แล้ว"))}>📋 คัดลอกโค้ด Apps Script รุ่นรองรับ Folder ID</button>
           <button type="button" disabled={pending} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" onClick={() => startTransition(async () => {
-            const result = await testGoogleDriveSlipUploadAction();
+            const result = await testGoogleDriveSlipUploadAction("JASMINE_LC_HDY");
+            setTestResult(result);
             if (result.error) toast.error(result.error);
             else toast.success(`ทดสอบ: ${result.status}`);
-          })}>🧪 ทดสอบส่งไฟล์</button>
+          })}>🧪 ทดสอบส่งเข้า LuckyCupHY_จัสมิน00001</button>
+          <button type="button" disabled={pending} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" onClick={() => startTransition(async () => {
+            const result = await testGoogleDriveSlipUploadAction("DEFAULT");
+            setTestResult(result);
+            if (result.error) toast.error(result.error);
+            else toast.success(`ทดสอบ: ${result.status}`);
+          })}>🧪 ทดสอบส่งไฟล์ทั่วไป</button>
           <button type="button" disabled={pending} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" onClick={() => startTransition(async () => {
             const result = await syncPendingSlipsToGoogleDriveAction();
             if (result.error) toast.error(result.error);
             else toast.success(`ซิงก์แล้ว ${result.synced} ใบ`);
           })}>🔄 ซิงก์สลิปที่ค้างขึ้น Google Drive</button>
         </div>
+        {testResult ? <p className="text-sm text-slate-700">ผลทดสอบ {testResult.status}: {testResult.folderPath} {testResult.fileUrl ? <a className="text-blue-700 underline" href={testResult.fileUrl} target="_blank" rel="noreferrer">เปิดไฟล์</a> : null}</p> : null}
       </section>
     </div>
   );

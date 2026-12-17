@@ -7,7 +7,7 @@ import { resolveCanonicalProductionBaseUrl } from "@/lib/line/line-target";
 import { normalizeThaiVendorKeyword } from "@/lib/system/pure/thai-identity";
 import { bangkokTodayIso } from "@/lib/system/pure/buddhist-date";
 import { nextHoldingDocumentNo } from "@/lib/system/server/document-sequence";
-import { archiveSlipToGoogleDrive } from "@/lib/system/server/google-drive-archiver";
+import { archiveSlipToGoogleDrive, buildSlipDriveFileName, loadGoogleDriveSlipConfig } from "@/lib/system/server/google-drive-archiver";
 import { runSystemTransferSlipOcr } from "@/lib/system/server/ocr-presets";
 
 const BUCKET = "procurement_bills";
@@ -351,12 +351,22 @@ async function existingDraft(transRef: string): Promise<string | null> {
   return hit ? String((hit as { draft_no?: string }).draft_no ?? "") : null;
 }
 
-function driveName(date: string, time: string | null, vendor: string, amount: number, transRef: string | null): string {
-  const ymd = date.replace(/-/g, "");
-  const hhmm = (time || "0000").replace(":", "").slice(0, 4);
-  const safeVendor = vendor.replace(/[\\/:*?"<>|]/g, "").replace(/\s+/g, "_").slice(0, 40) || "vendor";
-  const safeRef = (transRef || "noref").replace(/[^\w-]/g, "").slice(0, 24);
-  return `${ymd}_${hhmm}_${safeVendor}_${amount.toFixed(2)}_${safeRef}.jpg`;
+function branchFromMemo(memo: string): string | null {
+  const raw = memo.toLowerCase();
+  if (/lc-hdy|หาดใหญ่|เพชรเกษม|00001/.test(raw)) return "LC-HDY";
+  if (/lc-psu|\bpsu\b|ทุ่งรี|โรงช้าง|00002/.test(raw)) return "LC-PSU";
+  if (/ct-kln|คลองแงะ/.test(raw)) return "CT-KLN";
+  if (/ct-bnp|บ้านพรุ/.test(raw)) return "CT-BNP";
+  if (/ct-nmm|นาหม่อม/.test(raw)) return "CT-NMM";
+  return null;
+}
+
+function cleanMemoLabel(memo: string): string {
+  return memo
+    .replace(/LC-HDY|LC-PSU|CT-KLN|CT-BNP|CT-NMM|หาดใหญ่|เพชรเกษม|ทุ่งรี|โรงช้าง|คลองแงะ|บ้านพรุ|นาหม่อม|\bPSU\b|00001|00002/gi, "")
+    .replace(/\b20\d{2}[-_/]?\d{2}(?:[-_/]?\d{2})?\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 async function buildDraft(input: {
@@ -385,22 +395,35 @@ async function buildDraft(input: {
     const prior = await existingDraft(ocr.transRef);
     if (prior) return reply(input.token, input.replyToken, `สลิปอ้างอิงนี้เคยบันทึกร่างเลขที่ ${prior} ไปแล้ว`);
   }
+  let branchCode = input.route.branchCode;
+  if (input.route.workspaceKey === "fnb" && !branchCode) branchCode = branchFromMemo(ocr?.memo || "");
   const vendor = await matchVendor(input.route.workspaceKey, input.route.vendorHint || ocr?.payeeName || "");
   const entity = await schemaAdmin().schema("holding").from("legal_entities").select("id").eq("entity_code", input.route.entityCode).limit(1);
   const legalEntityId = String((rowsOf(entity.data)[0] as { id?: string } | undefined)?.id ?? "") || null;
   const draftNo = await nextHoldingDocumentNo(input.route.workspaceKey, "SLIP", transferDate, legalEntityId);
-  const fileName = driveName(transferDate, ocr?.transferTime ?? null, vendor.name || input.route.vendorHint || "vendor", amount, ocr?.transRef ?? null);
+  const driveConfig = await loadGoogleDriveSlipConfig();
+  const labelHint = input.route.vendorHint.trim() || cleanMemoLabel(ocr?.memo || "") || vendor.name || ocr?.payeeName || "รายการ";
+  const fileName = buildSlipDriveFileName(driveConfig, {
+    transferDateIso: transferDate,
+    transferTime: ocr?.transferTime ?? null,
+    labelHint,
+    amount,
+    transRef: ocr?.transRef ?? null,
+    ext: "jpg",
+  });
   let paidFromBank: string | null = null;
-  if (input.route.workspaceKey === "fnb" && input.route.branchCode) {
-    const branchBank = await schemaAdmin().schema("fnb").from("branches").select("default_bank_account_id").eq("branch_code", input.route.branchCode).maybeSingle();
+  if (input.route.workspaceKey === "fnb" && branchCode) {
+    const branchBank = await schemaAdmin().schema("fnb").from("branches").select("default_bank_account_id").eq("branch_code", branchCode).maybeSingle();
     paidFromBank = String((branchBank.data as { default_bank_account_id?: string | null } | null)?.default_bank_account_id ?? "") || null;
   }
   const drive = await archiveSlipToGoogleDrive({
     buffer: first.buffer,
     mimeType: first.mimeType,
     fileName,
-    entityFolderName: input.route.branchCode ? `${input.route.entityFolder} / ${input.route.branchCode}` : input.route.entityFolder,
-    yearMonthFolder: transferDate.slice(0, 7),
+    entityCode: input.route.entityCode,
+    workspaceKey: input.route.workspaceKey,
+    branchCode,
+    transferDateIso: transferDate,
   });
   const inserted = await schemaAdmin().schema("holding").from("line_payment_slip_drafts").insert({
     draft_no: draftNo,
@@ -409,7 +432,7 @@ async function buildDraft(input: {
     legal_entity_id: legalEntityId,
     entity_code: input.route.entityCode,
     target_doc_kind: input.route.targetDocKind,
-    branch_code: input.route.branchCode,
+    branch_code: branchCode,
     source_group_id: input.groupId,
     sender_line_user_id: input.userId,
     raw_command_text: input.route.rawCommandText || "#โอนจ่าย",
@@ -453,7 +476,7 @@ async function buildDraft(input: {
   return reply(
     input.token,
     input.replyToken,
-    `📝 ร่าง ${draftNo}\nคู่ค้า: ${vendor.name || input.route.vendorHint || "ยังไม่จับคู่"}\nยอด: ${amount.toLocaleString("th-TH", { minimumFractionDigits: 2 })} บาท\n${driveLabel}${link}`,
+    `📝 ร่าง ${draftNo}\nคู่ค้า: ${vendor.name || input.route.vendorHint || "ยังไม่จับคู่"}\nยอด: ${amount.toLocaleString("th-TH", { minimumFractionDigits: 2 })} บาท\n${driveLabel}\n☁️ Google Drive: ${[drive.folderPath, drive.finalFileName || fileName].filter(Boolean).join(" / ")}${link}`,
   );
 }
 
