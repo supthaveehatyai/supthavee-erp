@@ -9,6 +9,8 @@ export type TransferSlipOcr = {
   amount: number | null;
   transRef: string | null;
   senderBank: string | null;
+  senderName: string | null;
+  senderAccount: string | null;
   payeeName: string | null;
   payeeAccount: string | null;
   memo: string | null;
@@ -16,7 +18,8 @@ export type TransferSlipOcr = {
 
 const PROMPT = [
   "อ่านสลิปโอนเงินไทย ตอบเป็น JSON เท่านั้น",
-  '{"transferDate":"YYYY-MM-DD","transferTime":"HH:mm","amount":0,"transRef":"","senderBank":"","payeeName":"","payeeAccount":"","memo":""}',
+  '{"transferDate":"YYYY-MM-DD","transferTime":"HH:mm","amount":0,"transRef":"","senderBank":"","senderName":"","senderAccount":"","payeeName":"","payeeAccount":"","memo":""}',
+  "senderAccount คือเลขบัญชีผู้โอนด้านบน (From/จาก) ให้คงตัว x หรือตัวเลขตามที่เห็น เช่น xxx-x-x6019-x",
   "ถ้าปีเป็น พ.ศ. ให้แปลงเป็น ค.ศ. ถ้าอ่านไม่ได้ให้ใส่ null",
 ].join("\n");
 
@@ -65,6 +68,8 @@ function parseSlip(text: string): TransferSlipOcr {
     amount: toAmount(row.amount),
     transRef: textOf(row.transRef),
     senderBank: textOf(row.senderBank),
+    senderName: textOf(row.senderName),
+    senderAccount: textOf(row.senderAccount),
     payeeName: textOf(row.payeeName),
     payeeAccount: textOf(row.payeeAccount),
     memo: textOf(row.memo),

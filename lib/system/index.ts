@@ -19,6 +19,7 @@ export {
 export { calculateHarvestProfitShare, calculateProRataPeriodPay, calculateThaiSsoContribution } from "@/lib/system/pure/payroll-sso-math";
 export { formatJasmineBranchTaxHeader } from "@/lib/system/pure/fnb-branch-tax-profile";
 export { buildTransferSlipFingerprint, evaluateSlipToBillMatch } from "@/lib/system/pure/slip-reconcile-math";
+export { compactAccountHint, normalizeAccountMaskPattern, scoreMaskedAccountMatch } from "@/lib/system/pure/masked-account-match";
 export {
   SYSTEM_VENDOR_TAX_TIER_LABELS,
   buildWht50TawiPayload,

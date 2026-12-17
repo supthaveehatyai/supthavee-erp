@@ -24,7 +24,7 @@ type LineEvent = {
   type?: string;
   replyToken?: string;
   source?: { type?: string; userId?: string; groupId?: string };
-  message?: { type?: string; text?: string; id?: string; fileName?: string };
+  message?: { type?: string; text?: string; id?: string; fileName?: string; imageSet?: { id?: string; index?: number; total?: number } };
 };
 
 function ok() {
@@ -80,7 +80,8 @@ export async function POST(
     ? (row.workspace_key as WorkspaceKey)
     : "holding";
 
-  for (const event of events) {
+  for (let index = 0; index < events.length; index += 1) {
+    const event = events[index];
     const text = String(event.message?.text ?? "").trim();
     const bankCommand = text.match(BANK_COMMAND);
     let replyStatus = "SKIPPED";
@@ -118,6 +119,13 @@ export async function POST(
         userId: event.source?.userId ?? null,
         groupId: event.source?.groupId ?? null,
         workspaceKey: workspace,
+        imageSet: event.message?.imageSet ?? null,
+        deferWaitingCommandClaim: events.slice(index + 1).some((next) => {
+          const nextType = next.message?.type;
+          return (nextType === "image" || nextType === "file")
+            && (next.source?.groupId ?? "") === (event.source?.groupId ?? "")
+            && (next.source?.userId ?? "") === (event.source?.userId ?? "");
+        }),
       });
       replyStatus = buffered.status;
       replyError = buffered.error;

@@ -13,7 +13,9 @@ export const DEFAULT_FNB_BRANCH_FOLDERS: GoogleDriveFnbBranchFolderMap = {
 };
 
 export const GOOGLE_APPS_SCRIPT_SLIP_BRIDGE_CODE = `function doPost(e) {
+  var lock = LockService.getScriptLock();
   try {
+    lock.waitLock(15000);
     var body = JSON.parse(e.postData.contents);
     var secret = PropertiesService.getScriptProperties().getProperty("SLIP_SECRET");
     if (secret && body.secret !== secret) {
@@ -46,6 +48,8 @@ export const GOOGLE_APPS_SCRIPT_SLIP_BRIDGE_CODE = `function doPost(e) {
       ok: false,
       error: String(err && err.message ? err.message : err)
     })).setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    try { lock.releaseLock(); } catch (_) {}
   }
 }
 function uniqueFileName(folder, desiredName) {

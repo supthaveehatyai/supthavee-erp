@@ -28,7 +28,7 @@ type LineWebhookEvent = {
   type?: string;
   replyToken?: string;
   source?: LineSource;
-  message?: { type?: string; text?: string; id?: string; fileName?: string };
+  message?: { type?: string; text?: string; id?: string; fileName?: string; imageSet?: { id?: string; index?: number; total?: number } };
   timestamp?: number;
 };
 
@@ -101,7 +101,7 @@ export async function POST(request: Request) {
       if (trusted || !secret) {
         const token = await loadLineChannelAccessToken();
         for (let index = 0; index < events.length; index += 1) {
-          const outcome = await replyCatalogIfCommand(events[index], token);
+          const outcome = await replyCatalogIfCommand(events[index], token, events, index);
           const logId = logIds[index];
           if (logId) await stampBotReply(logId, outcome.status, outcome.error);
         }
@@ -226,9 +226,23 @@ async function recordLineWebhook(
   return logIds;
 }
 
+function laterImageFromSameSender(events: LineWebhookEvent[], index: number): boolean {
+  const event = events[index];
+  const type = event?.message?.type;
+  if (type !== "image" && type !== "file") return false;
+  const groupId = event.source?.groupId ?? "";
+  const userId = event.source?.userId ?? "";
+  return events.slice(index + 1).some((next) => {
+    const nextType = next.message?.type;
+    return (nextType === "image" || nextType === "file") && (next.source?.groupId ?? "") === groupId && (next.source?.userId ?? "") === userId;
+  });
+}
+
 async function replyCatalogIfCommand(
   event: LineWebhookEvent,
   token: string | null,
+  events: LineWebhookEvent[] = [],
+  index = 0,
 ): Promise<LineBotReplyResult> {
   const text = event.message?.text ?? "";
   const messageType = event.message?.type;
@@ -247,6 +261,8 @@ async function replyCatalogIfCommand(
       userId: event.source?.userId ?? null,
       groupId: event.source?.groupId ?? null,
       workspaceKey: "supthavee",
+      imageSet: event.message?.imageSet ?? null,
+      deferWaitingCommandClaim: laterImageFromSameSender(events, index),
     });
   }
   if (event.type !== "message" || messageType !== "text") {
