@@ -644,6 +644,8 @@ type ReceiptJoin = {
   doc_type?: string | null;
   doc_date?: string | null;
   notes?: string | null;
+  status?: string | null;
+  is_voided?: boolean | null;
 };
 
 type DepositAllocQueryRow = {
@@ -694,6 +696,7 @@ function extractActionRemark(
   receiptNotes: string | null | undefined,
 ): string | null {
   const reason = String(adjustmentReason ?? "").trim();
+  if (reason.toUpperCase().startsWith("SO_DEPOSIT_LINK")) return "ผูกหักยอดใบสั่งขาย";
   if (reason.includes(":")) {
     const after = reason.slice(reason.indexOf(":") + 1).trim();
     if (after) return after;
@@ -735,7 +738,9 @@ export async function getDepositAllocationHistory(
           doc_no,
           doc_type,
           doc_date,
-          notes
+          notes,
+          status,
+          is_voided
         )
       `,
       )
@@ -746,7 +751,11 @@ export async function getDepositAllocationHistory(
       return { data: [], error: error.message };
     }
 
-    const rows = (data ?? []) as DepositAllocQueryRow[];
+    const rows = ((data ?? []) as DepositAllocQueryRow[]).filter((row) => {
+      const receipt = unwrapReceipt(row.receipt);
+      const status = String(receipt?.status ?? "").toUpperCase();
+      return receipt?.is_voided !== true && status !== "VOID" && status !== "CANCELLED";
+    });
     if (rows.length === 0) return { data: [], error: null };
 
     const applyReceiptIds = [
@@ -814,6 +823,37 @@ export async function getDepositAllocationHistory(
         const list = invoicesByReceipt.get(receiptId) ?? [];
         if (!list.includes(invoiceDocNo)) list.push(invoiceDocNo);
         invoicesByReceipt.set(receiptId, list);
+      }
+    }
+
+    const soIds = [
+      ...new Set(
+        rows
+          .filter((row) => {
+            const receipt = unwrapReceipt(row.receipt);
+            const docType = String(receipt?.doc_type ?? "");
+            return docType === "SO" || docType === "QT" || String(row.adjustment_reason ?? "").toUpperCase().startsWith("SO_DEPOSIT_LINK");
+          })
+          .map((row) => row.receipt_doc_id)
+          .filter(Boolean),
+      ),
+    ];
+    if (soIds.length > 0) {
+      const children = await supabase
+        .from("documents")
+        .select("doc_no, doc_type, status, is_voided, ref_document_id")
+        .in("ref_document_id", soIds)
+        .in("doc_type", ["ABB", "CS_TAX", "TAX_INV", "INV_DO"]);
+      if (children.error) return { data: [], error: children.error.message };
+      for (const child of children.data ?? []) {
+        const status = String(child.status ?? "").toUpperCase();
+        if (child.is_voided === true || status === "VOID" || status === "CANCELLED") continue;
+        const soId = String(child.ref_document_id ?? "");
+        const docNo = String(child.doc_no ?? "").trim();
+        if (!soId || !docNo) continue;
+        const list = invoicesByReceipt.get(soId) ?? [];
+        if (!list.includes(docNo)) list.push(docNo);
+        invoicesByReceipt.set(soId, list);
       }
     }
 

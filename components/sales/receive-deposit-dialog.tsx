@@ -5,7 +5,14 @@ import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { HandCoins, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { createDepositDocument } from "@/app/actions/finance/deposit-actions";
+import {
+  applyCustomerDepositToOrderAction,
+  createDepositDocument,
+  listAvailableCustomerDepositsAction,
+} from "@/app/actions/finance/deposit-actions";
+import { UnlinkOrderDepositButton } from "@/components/sales/unlink-order-deposit-button";
+import type { AvailableCustomerDeposit } from "@/types/deposit";
+import type { LinkedDepositReceipt } from "@/types/document";
 import { parseTransferSlipOcr } from "@/lib/actions/sales-ocr-actions";
 import { PaymentChannelPicker } from "@/components/finance/payment-channel-picker";
 import {
@@ -67,6 +74,10 @@ export function ReceiveDepositDialog({
   bankAccounts = [],
   docDate = "",
   lastPaymentDate = null,
+  existingDepositDeducted = 0,
+  paidAmount = 0,
+  linkedDeposits = [],
+  lockedByChildInvoice = false,
 }: {
   documentId: string;
   docNo: string;
@@ -77,6 +88,10 @@ export function ReceiveDepositDialog({
   bankAccounts?: ActiveBankAccount[];
   docDate?: string;
   lastPaymentDate?: string | null;
+  existingDepositDeducted?: number;
+  paidAmount?: number;
+  linkedDeposits?: LinkedDepositReceipt[];
+  lockedByChildInvoice?: boolean;
 }) {
   const router = useRouter();
   const sourceDocDate = isoDate(docDate);
@@ -99,6 +114,11 @@ export function ReceiveDepositDialog({
   const [slipFile, setSlipFile] = useState<File | null>(null);
   const [isReadingSlip, setIsReadingSlip] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const [availableDeposits, setAvailableDeposits] = useState<AvailableCustomerDeposit[]>([]);
+  const [tab, setTab] = useState<"link" | "new">("new");
+  const [selectedDepositId, setSelectedDepositId] = useState("");
+  const [applyAmount, setApplyAmount] = useState("");
+  const orderRemainingCap = Math.max(0, orderTotal - existingDepositDeducted - Math.max(0, paidAmount - existingDepositDeducted));
 
   const half = Math.round(Math.max(0, orderTotal) * 50) / 100;
   const summary = useMemo(() => {
@@ -155,6 +175,59 @@ export function ReceiveDepositDialog({
     } finally {
       setIsReadingSlip(false);
     }
+  }
+
+  useEffect(() => {
+    if (!contactId) {
+      setAvailableDeposits([]);
+      return;
+    }
+    let active = true;
+    void listAvailableCustomerDepositsAction(contactId).then((loaded) => {
+      if (!active) return;
+      setAvailableDeposits(loaded.data);
+    });
+    return () => {
+      active = false;
+    };
+  }, [contactId]);
+
+  const selectedDeposit = availableDeposits.find((row) => row.id === selectedDepositId) ?? null;
+  const applyCap = selectedDeposit ? Math.min(selectedDeposit.available_amount, orderRemainingCap) : 0;
+  const applyGross = Math.min(applyCap, Math.max(0, Number(applyAmount) || 0));
+  const applyRatio = selectedDeposit && selectedDeposit.grand_total > 0 ? applyGross / selectedDeposit.grand_total : 0;
+  const applyNet = Math.round((selectedDeposit?.net_before_vat ?? 0) * applyRatio * 100) / 100;
+  const applyVat = Math.round((selectedDeposit?.vat_amount ?? 0) * applyRatio * 100) / 100;
+
+  function openDialog() {
+    setTab(availableDeposits.length > 0 ? "link" : "new");
+    setOpen(true);
+  }
+
+  function applyExisting() {
+    if (!selectedDeposit) {
+      toast.error("เลือกใบมัดจำที่ต้องการใช้");
+      return;
+    }
+    if (applyGross <= 0) {
+      toast.error("ระบุยอดมัดจำที่ต้องการนำมาหัก");
+      return;
+    }
+    startTransition(async () => {
+      const result = await applyCustomerDepositToOrderAction({
+        soDocumentId: documentId,
+        depositId: selectedDeposit.id,
+        amount: applyGross,
+      });
+      if (!result.success) {
+        toast.error(result.error ?? "ผูกมัดจำไม่สำเร็จ");
+        return;
+      }
+      toast.success(`ดึง ${selectedDeposit.doc_no} มาหัก ${formatMoney(applyGross)} ฿ แล้ว`);
+      setOpen(false);
+      setApplyAmount("");
+      router.refresh();
+    });
   }
 
   useEffect(() => {
@@ -218,10 +291,12 @@ export function ReceiveDepositDialog({
         type="button"
         variant="outline"
         className="h-10 gap-2 border-amber-200 bg-amber-50 font-semibold text-amber-900 hover:bg-amber-100"
-        onClick={() => setOpen(true)}
+        onClick={openDialog}
       >
         <HandCoins className="size-4" />
-        💰 รับเงินมัดจำ (ออกใบกำกับภาษีมัดจำ)
+        {availableDeposits.length > 0
+          ? `💰 รับ/ดึงเงินมัดจำ (มีมัดจำรอใช้ ${availableDeposits.length} ใบ)`
+          : "💰 รับเงินมัดจำ (ออกใบกำกับภาษีมัดจำ)"}
       </Button>
       {open
         ? createPortal(
@@ -252,6 +327,45 @@ export function ReceiveDepositDialog({
               </button>
             </div>
             <div className="min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 py-4 text-sm">
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setTab("link")} className={`rounded-lg border px-2 py-2 text-xs font-semibold ${tab === "link" ? "border-amber-400 bg-amber-50 text-amber-900" : "border-slate-200 text-slate-600"}`}>🔗 ใช้ใบมัดจำเดิมของลูกค้า ({availableDeposits.length})</button>
+              <button type="button" onClick={() => setTab("new")} className={`rounded-lg border px-2 py-2 text-xs font-semibold ${tab === "new" ? "border-amber-400 bg-amber-50 text-amber-900" : "border-slate-200 text-slate-600"}`}>➕ ออกใบมัดจำรับก้อนใหม่</button>
+            </div>
+            {tab === "link" ? (
+              <div className="space-y-3">
+                {availableDeposits.length === 0 ? <p className="text-xs text-slate-500">ลูกค้ารายนี้ไม่มีใบมัดจำคงเหลือ</p> : availableDeposits.map((row) => (
+                  <button key={row.id} type="button" onClick={() => { setSelectedDepositId(row.id); setApplyAmount(Math.min(row.available_amount, orderRemainingCap).toFixed(2)); }} className={`block w-full rounded-xl border px-3 py-2 text-left ${selectedDepositId === row.id ? "border-amber-400 bg-amber-50" : "border-slate-200"}`}>
+                    <span className="font-semibold">{row.doc_no}</span> · {row.doc_date}<br />
+                    เต็ม {formatMoney(row.grand_total)} · ใช้ไป {formatMoney(row.allocated_amount)} · คงเหลือใช้ได้ {formatMoney(row.available_amount)} ฿<br />
+                    <span className="text-xs text-slate-500">{row.receiving_bank_label || row.payment_channel || "—"}{row.reference_no ? ` · สลิป ${row.reference_no}` : ""}</span>
+                  </button>
+                ))}
+                <div className="space-y-1.5">
+                  <Label htmlFor="apply-deposit-amount">ยอดมัดจำที่ต้องการนำมาหักในใบสั่งขายนี้ (บาท)</Label>
+                  <Input id="apply-deposit-amount" inputMode="decimal" value={applyAmount} onChange={(event) => setApplyAmount(event.target.value)} />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" onClick={() => setApplyAmount(applyCap.toFixed(2))}>ใช้สูงสุดที่ใช้ได้</Button>
+                  <Button type="button" variant="outline" onClick={() => setApplyAmount((Math.round((selectedDeposit?.available_amount ?? 0) * 50) / 100).toFixed(2))}>แบ่งครึ่ง 50% ของมัดจำ</Button>
+                </div>
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                  หักรอบนี้ {formatMoney(applyGross)} ฿ (ฐาน {formatMoney(applyNet)} + VAT {formatMoney(applyVat)})<br />
+                  คงเหลือติดใบ {selectedDeposit?.doc_no ?? "DIN"} {formatMoney(Math.max(0, (selectedDeposit?.available_amount ?? 0) - applyGross))} ฿<br />
+                  ยอดคงค้างสุทธิของใบสั่งขายนี้หลังหักมัดจำ {formatMoney(Math.max(0, orderRemainingCap - applyGross))} ฿
+                </div>
+                {linkedDeposits.length > 0 ? (
+                  <div className="space-y-2 border-t pt-2">
+                    {linkedDeposits.map((deposit) => (
+                      <div key={deposit.id} className="flex items-center justify-between gap-2 text-xs">
+                        <span>{deposit.doc_no} · {formatMoney(deposit.grand_total)} ฿</span>
+                        {!lockedByChildInvoice ? <UnlinkOrderDepositButton soDocumentId={documentId} depositId={deposit.id} depositDocNo={deposit.doc_no} appliedAmount={deposit.grand_total} /> : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {tab === "new" ? <>
             <p className="text-xs text-slate-500">
               ลูกค้า {customerName} · ออกใบเสร็จรับเงิน/ใบกำกับภาษีมัดจำ (DEP_IN) และผูกกับบิลนี้ทันที
             </p>
@@ -373,6 +487,7 @@ export function ReceiveDepositDialog({
                 <p className="text-xs text-slate-500">{slipFile.name}</p>
               ) : null}
             </div>
+            </> : null}
             </div>
             <div className="flex shrink-0 items-center justify-end gap-2 border-t bg-slate-50 px-5 py-3">
               <Button
@@ -386,11 +501,11 @@ export function ReceiveDepositDialog({
               <Button
                 type="button"
                 disabled={isPending || isReadingSlip}
-                onClick={handleSubmit}
+                onClick={tab === "link" ? applyExisting : handleSubmit}
                 className="bg-amber-600 hover:bg-amber-700"
               >
                 {isPending ? <Loader2 className="size-4 animate-spin" /> : null}
-                ยืนยันออกใบมัดจำ
+                {tab === "link" ? "ยืนยันดึงมัดจำเดิม" : "ยืนยันออกใบมัดจำ"}
               </Button>
             </div>
           </div>

@@ -32,6 +32,8 @@ import { todayIsoDate } from "@/lib/utils/outstanding-summary";
 import { roundMoney } from "@/lib/utils/payment-fifo";
 import type { Json } from "@/src/types/supabase";
 import type {
+  ApplyDepositToSalesOrderResult,
+  AvailableCustomerDeposit,
   CreateDepositDocumentResult,
   DepositBalanceActionType,
   DepositDocument,
@@ -221,7 +223,7 @@ export async function getDepositDocuments(
     if (depositIds.length > 0) {
       const { data: allocRows, error: allocError } = await supabase
         .from("document_allocations")
-        .select("invoice_doc_id, allocated_amount")
+        .select("invoice_doc_id, allocated_amount, receipt:receipt_doc_id ( status, is_voided )")
         .in("invoice_doc_id", depositIds);
 
       if (allocError) {
@@ -229,6 +231,9 @@ export async function getDepositDocuments(
       }
 
       for (const row of allocRows ?? []) {
+        const receipt = Array.isArray(row.receipt) ? row.receipt[0] : row.receipt;
+        const receiptStatus = String(receipt?.status ?? "").toUpperCase();
+        if (receipt?.is_voided === true || receiptStatus === "VOID" || receiptStatus === "CANCELLED") continue;
         const id = String(row.invoice_doc_id ?? "");
         if (!id) continue;
         allocatedByDeposit.set(
@@ -385,7 +390,7 @@ export async function createDepositDocument(
       String(formData.get("reference_no") ?? "").trim() || null;
     const refDocumentId =
       String(formData.get("ref_document_id") ?? "").trim() || null;
-    const markPaid = String(formData.get("mark_paid") ?? "") === "1";
+    const markPaid = docTypeRaw === "DEP_IN" || String(formData.get("mark_paid") ?? "") === "1";
     const slipFile = formData.get("slip_file");
 
     if (docTypeRaw !== "DEP_IN" && docTypeRaw !== "DEP_OUT") {
@@ -613,6 +618,7 @@ export async function createDepositDocument(
         notes,
         created_by: owner.userId,
         updated_at: nowIso,
+        original_receipt_url: slipUrl,
       })
       .select("id, doc_no")
       .single();
@@ -671,6 +677,29 @@ export async function createDepositDocument(
     }
 
     headerId = header.id as string;
+
+    if (refDocumentId && docType === "DEP_IN") {
+      const linked = await supabase.from("document_allocations").insert({
+        receipt_doc_id: refDocumentId,
+        invoice_doc_id: documentId,
+        allocated_amount: grandTotal,
+        wht_amount: 0,
+        adjustment_amount: 0,
+        adjustment_reason: "SO_DEPOSIT_LINK",
+      });
+      if (linked.error) {
+        return {
+          success: false,
+          error: `ออกใบ ${docNo} แล้ว แต่ผูกใบสั่งขายไม่สำเร็จ: ${linked.error.message}`,
+          doc_no: docNo,
+          doc_type: docType,
+        };
+      }
+      const synced = await supabase.rpc("fn_sync_deposit_deducted_from_allocations", { p_deposit_id: documentId });
+      if (synced.error) console.warn("[createDepositDocument][sync deposit]", synced.error.message);
+      const recalced = await supabase.rpc("fn_recalc_so_deposit_deducted", { p_so_id: refDocumentId });
+      if (recalced.error) console.warn("[createDepositDocument][recalc so]", recalced.error.message);
+    }
 
     revalidatePath("/finance/deposits");
     revalidatePath("/sales");
@@ -1292,5 +1321,143 @@ export async function manageDepositBalance(
     const message =
       err instanceof Error ? err.message : "ทำรายการมัดจำไม่สำเร็จ";
     return { success: false, error: message };
+  }
+}
+
+function closedReceipt(receipt: { status?: string | null; is_voided?: boolean | null } | null | undefined): boolean {
+  if (!receipt) return false;
+  const status = String(receipt.status ?? "").toUpperCase();
+  return receipt.is_voided === true || status === "VOID" || status === "CANCELLED";
+}
+
+export async function listAvailableCustomerDepositsAction(
+  contactId: string,
+): Promise<{ data: AvailableCustomerDeposit[]; error: string | null }> {
+  const owner = await requireSessionUserId();
+  if (!owner.ok) return { data: [], error: owner.error };
+  const id = contactId.trim();
+  if (!id) return { data: [], error: null };
+  try {
+    const supabase = createSupabaseServerClient();
+    const { data, error } = await supabase
+      .from("documents")
+      .select("id, doc_no, doc_date, vat_type, vat_rate, grand_total, net_before_vat, vat_amount, deposit_deducted, payment_channel, receiving_bank_label, reference_no, status, is_voided, created_at")
+      .eq("doc_type", "DEP_IN")
+      .eq("contact_id", id)
+      .eq("status", "ISSUED")
+      .order("doc_date", { ascending: true })
+      .order("created_at", { ascending: true });
+    if (error) return { data: [], error: error.message };
+    const deposits = (data ?? []).filter((row) => row.is_voided !== true);
+    const depositIds = deposits.map((row) => String(row.id));
+    const allocatedByDeposit = new Map<string, number>();
+    if (depositIds.length > 0) {
+      const alloc = await supabase
+        .from("document_allocations")
+        .select("invoice_doc_id, allocated_amount, receipt:receipt_doc_id ( status, is_voided )")
+        .in("invoice_doc_id", depositIds);
+      if (alloc.error) return { data: [], error: alloc.error.message };
+      for (const row of alloc.data ?? []) {
+        const receipt = Array.isArray(row.receipt) ? row.receipt[0] : row.receipt;
+        if (closedReceipt(receipt)) continue;
+        const depositId = String(row.invoice_doc_id ?? "");
+        if (!depositId) continue;
+        allocatedByDeposit.set(depositId, roundMoney((allocatedByDeposit.get(depositId) ?? 0) + toMoney(row.allocated_amount)));
+      }
+    }
+    const rows: AvailableCustomerDeposit[] = [];
+    for (const row of deposits) {
+      const grandTotal = toMoney(row.grand_total);
+      const allocated = roundMoney(Math.max(allocatedByDeposit.get(String(row.id)) ?? 0, toMoney(row.deposit_deducted)));
+      const available = roundMoney(Math.max(0, grandTotal - allocated));
+      if (available <= MONEY_EPS) continue;
+      rows.push({
+        id: String(row.id),
+        doc_no: String(row.doc_no ?? ""),
+        doc_date: String(row.doc_date ?? "").slice(0, 10),
+        vat_type: String(row.vat_type ?? "NONE"),
+        vat_rate: Number(row.vat_rate ?? 0),
+        grand_total: grandTotal,
+        net_before_vat: toMoney(row.net_before_vat),
+        vat_amount: toMoney(row.vat_amount),
+        allocated_amount: allocated,
+        available_amount: available,
+        payment_channel: row.payment_channel ? String(row.payment_channel) : null,
+        receiving_bank_label: row.receiving_bank_label ? String(row.receiving_bank_label) : null,
+        reference_no: row.reference_no ? String(row.reference_no) : null,
+      });
+    }
+    return { data: rows, error: null };
+  } catch (err) {
+    return { data: [], error: err instanceof Error ? err.message : "โหลดมัดจำคงเหลือไม่สำเร็จ" };
+  }
+}
+
+function revalidateDepositOrder(soDocNo: string, depositDocNo: string) {
+  revalidatePath("/finance/deposits");
+  revalidatePath("/sales");
+  if (soDocNo) revalidatePath(`/sales/${encodeURIComponent(soDocNo)}`);
+  if (depositDocNo) revalidatePath(`/sales/${encodeURIComponent(depositDocNo)}`);
+}
+
+export async function applyCustomerDepositToOrderAction(input: {
+  soDocumentId: string;
+  depositId: string;
+  amount: number;
+}): Promise<ApplyDepositToSalesOrderResult> {
+  const owner = await requireSessionUserId();
+  if (!owner.ok) return { success: false, error: owner.error };
+  const actor = await getCurrentAuthUser();
+  if (!canAccessCustomerDeposits(actor?.accessibleModules, actor?.roleCode)) {
+    return { success: false, error: "Forbidden: ไม่มีสิทธิ์ใช้เงินมัดจำ" };
+  }
+  try {
+    const supabase = createSupabaseServerClient();
+    const rpc = await supabase.rpc("apply_customer_deposit_to_sales_order", {
+      p_so_id: input.soDocumentId.trim(),
+      p_deposit_id: input.depositId.trim(),
+      p_amount: roundMoney(input.amount),
+      p_actor_id: owner.userId,
+    });
+    if (rpc.error) return { success: false, error: rpc.error.message };
+    const row = Array.isArray(rpc.data) ? rpc.data[0] : rpc.data;
+    const record = row && typeof row === "object" ? (row as Record<string, unknown>) : {};
+    if (record.success === false) return { success: false, error: String(record.error ?? "ผูกมัดจำไม่สำเร็จ") };
+    const soDocNo = String(record.so_doc_no ?? record.sales_doc_no ?? "");
+    const depositDocNo = String(record.deposit_doc_no ?? "");
+    revalidateDepositOrder(soDocNo, depositDocNo);
+    return {
+      success: true,
+      error: null,
+      applied_amount: Number(record.applied_amount ?? input.amount),
+      deposit_doc_no: depositDocNo || undefined,
+      deposit_remaining: Number(record.deposit_remaining ?? record.remaining_amount ?? 0),
+    };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : "ผูกมัดจำไม่สำเร็จ" };
+  }
+}
+
+export async function unlinkCustomerDepositFromOrderAction(input: {
+  soDocumentId: string;
+  depositId: string;
+}): Promise<{ success: boolean; error: string | null }> {
+  const owner = await requireSessionUserId();
+  if (!owner.ok) return { success: false, error: owner.error };
+  try {
+    const supabase = createSupabaseServerClient();
+    const rpc = await supabase.rpc("unlink_customer_deposit_from_sales_order", {
+      p_so_id: input.soDocumentId.trim(),
+      p_deposit_id: input.depositId.trim(),
+      p_actor_id: owner.userId,
+    });
+    if (rpc.error) return { success: false, error: rpc.error.message };
+    const row = Array.isArray(rpc.data) ? rpc.data[0] : rpc.data;
+    const record = row && typeof row === "object" ? (row as Record<string, unknown>) : {};
+    if (record.success === false) return { success: false, error: String(record.error ?? "ปลดมัดจำไม่สำเร็จ") };
+    revalidateDepositOrder(String(record.so_doc_no ?? record.sales_doc_no ?? ""), String(record.deposit_doc_no ?? ""));
+    return { success: true, error: null };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : "ปลดมัดจำไม่สำเร็จ" };
   }
 }

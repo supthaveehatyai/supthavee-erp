@@ -82,6 +82,8 @@ import SalesChannelFields, {
 } from "@/components/sales/sales-channel-fields";
 import { CashReceiptPaymentBox } from "@/components/sales/cash-receipt-payment-box";
 import { GoodsQtyBadge } from "@/components/sales/goods-qty-badge";
+import { listAvailableCustomerDepositsAction, applyCustomerDepositToOrderAction } from "@/app/actions/finance/deposit-actions";
+import type { AvailableCustomerDeposit } from "@/types/deposit";
 import {
   bankAccountDisplay,
   findPlatformWalletAccount,
@@ -418,6 +420,8 @@ export default function SalesCreateWorkspace({
       : "",
   );
   const [contactPersonId, setContactPersonId] = useState("");
+  const [availableDeposits, setAvailableDeposits] = useState<AvailableCustomerDeposit[]>([]);
+  const [pickedDeposits, setPickedDeposits] = useState<Record<string, string>>({});
   const [customerOptions, setCustomerOptions] = useState(customers);
   const [contactPersons, setContactPersons] = useState<ContactPersonOption[]>(
     [],
@@ -760,6 +764,24 @@ export default function SalesCreateWorkspace({
       active = false;
     };
   }, [contactId]);
+
+  useEffect(() => {
+    const walkInId = findDefaultWalkinContact(customerOptions)?.id ?? "";
+    if (!contactId || contactId === walkInId) {
+      setAvailableDeposits([]);
+      setPickedDeposits({});
+      return;
+    }
+    let active = true;
+    void listAvailableCustomerDepositsAction(contactId).then((loaded) => {
+      if (!active) return;
+      setAvailableDeposits(loaded.data);
+      setPickedDeposits({});
+    });
+    return () => {
+      active = false;
+    };
+  }, [contactId, customerOptions]);
 
   /** After Quick Edit master-data save — keep draft form state intact. */
   function handleContactMasterSaved(contact: Contact) {
@@ -1204,6 +1226,18 @@ export default function SalesCreateWorkspace({
       }
 
       clearAutosave();
+      if ((docType === "SO" || docType === "QT") && issued.data.document_id) {
+        for (const [depositId, rawAmount] of Object.entries(pickedDeposits)) {
+          const amount = Number(rawAmount);
+          if (!(amount > 0)) continue;
+          const applied = await applyCustomerDepositToOrderAction({
+            soDocumentId: issued.data.document_id,
+            depositId,
+            amount,
+          });
+          if (!applied.success) toast.error(applied.error ?? "ผูกมัดจำไม่สำเร็จ");
+        }
+      }
       toast.success(
         issued.data.successMessage ?? `ออกบิล ${issued.data.document_no} แล้ว`,
       );
@@ -1466,6 +1500,44 @@ export default function SalesCreateWorkspace({
                 />
               </div>
             </div>
+            {availableDeposits.length > 0 ? (
+              <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 sm:col-span-2">
+                <p>💰 ลูกค้ารายนี้มีเงินมัดจำรับล่วงหน้าคงเหลือ {formatMoney(availableDeposits.reduce((sum, row) => sum + row.available_amount, 0))} ฿ ({availableDeposits.map((row) => row.doc_no).join(", ")})</p>
+                {docType !== "SO" && docType !== "QT" ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs">ลูกค้ามีใบกำกับภาษีมัดจำรับล่วงหน้าแล้ว แนะนำให้ออกเป็นใบสั่งขาย (SO) เพื่อดึงมัดจำมาหักยอดก่อนออกใบกำกับภาษี (ป้องกันเสียภาษีขายซ้ำ)</p>
+                    <Button type="button" variant="outline" className="h-8" onClick={() => handleDocTypeChange("SO")}>สลับเป็นใบสั่งขาย (SO)</Button>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {availableDeposits.map((row) => (
+                      <label key={row.id} className="flex flex-wrap items-center gap-2 text-xs">
+                        <input
+                          type="checkbox"
+                          checked={pickedDeposits[row.id] != null}
+                          onChange={(event) => {
+                            setPickedDeposits((current) => {
+                              const next = { ...current };
+                              if (event.target.checked) next[row.id] = row.available_amount.toFixed(2);
+                              else delete next[row.id];
+                              return next;
+                            });
+                          }}
+                        />
+                        [✓] นำมาหักในใบสั่งขายนี้ทันทีเมื่อกดออกบิล · {row.doc_no} คงเหลือ {formatMoney(row.available_amount)} ฿
+                        <Input
+                          className="h-8 w-28"
+                          inputMode="decimal"
+                          value={pickedDeposits[row.id] ?? ""}
+                          disabled={pickedDeposits[row.id] == null}
+                          onChange={(event) => setPickedDeposits((current) => ({ ...current, [row.id]: event.target.value }))}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : null}
 
             <div className="space-y-1.5">
               <Label>ผู้ติดต่อ (contact_person_id)</Label>
@@ -1847,6 +1919,18 @@ export default function SalesCreateWorkspace({
                       +{formatMoney(billSummary.shipping_fee)} ฿
                     </dd>
                   </div>
+                ) : null}
+                {(docType === "SO" || docType === "QT") && Object.values(pickedDeposits).some((value) => Number(value) > 0) ? (
+                  <>
+                    <div className="flex items-center justify-between gap-3">
+                      <dt className="text-slate-600">หักเงินมัดจำที่เลือก</dt>
+                      <dd className="font-semibold tabular-nums text-amber-800">−{formatMoney(Object.values(pickedDeposits).reduce((sum, value) => sum + (Number(value) > 0 ? Number(value) : 0), 0))} ฿</dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3">
+                      <dt className="text-slate-700">ยอดสุทธิคงค้างแจ้งลูกค้า</dt>
+                      <dd className="font-bold tabular-nums text-slate-900">{formatMoney(Math.max(0, billSummary.grand_total - Object.values(pickedDeposits).reduce((sum, value) => sum + (Number(value) > 0 ? Number(value) : 0), 0)))} ฿</dd>
+                    </div>
+                  </>
                 ) : null}
                 <div className="flex items-center justify-between gap-3 border-t border-slate-300 pt-3">
                   <dt className="text-base font-bold text-slate-900">

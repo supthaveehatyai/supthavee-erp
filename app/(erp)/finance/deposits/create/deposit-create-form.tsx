@@ -174,6 +174,7 @@ export function DepositCreateForm({
     formData.set("reference_no", referenceNo);
     formData.set("remark", remark);
     if (docType === "DEP_IN") {
+      formData.set("mark_paid", "1");
       const account = selectedBankAccount(bankAccounts, paymentChannel, bankAccountId);
       formData.set("payment_channel", paymentChannel);
       formData.set("bank_account_id", account?.id ?? "");

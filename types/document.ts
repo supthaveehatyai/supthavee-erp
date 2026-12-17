@@ -427,6 +427,8 @@ export type LinkedDepositReceipt = {
   doc_no: string;
   doc_date: string;
   grand_total: number;
+  deposit_face_total?: number;
+  allocation_id?: string | null;
   net_before_vat: number;
   vat_amount: number;
   status: string;

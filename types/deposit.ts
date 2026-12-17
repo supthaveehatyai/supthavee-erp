@@ -43,6 +43,30 @@ export type CreateDepositDocumentResult = {
 /** Deposit balance settlement actions. */
 export type DepositBalanceActionType = "REFUND" | "WRITE_OFF";
 
+export type AvailableCustomerDeposit = {
+  id: string;
+  doc_no: string;
+  doc_date: string;
+  vat_type: string;
+  vat_rate: number;
+  grand_total: number;
+  net_before_vat: number;
+  vat_amount: number;
+  allocated_amount: number;
+  available_amount: number;
+  payment_channel: string | null;
+  receiving_bank_label: string | null;
+  reference_no: string | null;
+};
+
+export type ApplyDepositToSalesOrderResult = {
+  success: boolean;
+  error: string | null;
+  applied_amount?: number;
+  deposit_doc_no?: string;
+  deposit_remaining?: number;
+};
+
 export type ManageDepositBalanceResult = {
   success: boolean;
   error: string | null;

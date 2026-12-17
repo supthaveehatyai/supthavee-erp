@@ -23,6 +23,7 @@ import {
 import PrintDocumentTemplate from "@/components/sales/print-document-template";
 import { GoodsQtyBadge } from "@/components/sales/goods-qty-badge";
 import { ReceiveDepositDialog } from "@/components/sales/receive-deposit-dialog";
+import { UnlinkOrderDepositButton } from "@/components/sales/unlink-order-deposit-button";
 import { ReceivePaymentDialog } from "@/components/sales/receive-payment-dialog";
 import { IssueSalesReceiptButton } from "./issue-sales-receipt-button";
 import { SalesWhtCertificatePanel } from "@/components/sales/sales-wht-certificate-panel";
@@ -685,6 +686,10 @@ export default async function SalesDocumentDetailPage({ params }: PageProps) {
               bankAccounts={bankAccounts.data}
               docDate={String(doc.doc_date ?? "").slice(0, 10)}
               lastPaymentDate={doc.last_payment_date ?? null}
+              existingDepositDeducted={Number(doc.deposit_deducted ?? 0)}
+              paidAmount={Number(doc.paid_amount ?? 0)}
+              linkedDeposits={linkedDeposits}
+              lockedByChildInvoice={isAlreadyConverted}
             />
           ) : null}
           {canReceivePayment ? (
@@ -1210,6 +1215,32 @@ export default async function SalesDocumentDetailPage({ params }: PageProps) {
                       />
                     </>
                   ) : null}
+                  {(doc.doc_type === "SO" || doc.doc_type === "QT") &&
+                  doc.status !== "VOID" &&
+                  doc.status !== "CANCELLED" &&
+                  !isAlreadyConverted &&
+                  linkedDeposits.length > 0 ? (
+                    <div className="space-y-1.5 border-t border-slate-100 pt-2">
+                      {linkedDeposits.map((deposit) => {
+                        const face = Number(deposit.deposit_face_total ?? deposit.grand_total);
+                        const partial = face - deposit.grand_total > 0.02;
+                        return (
+                          <div key={deposit.id} className="flex items-center justify-between gap-2 text-sm">
+                            <span className="text-slate-700">
+                              {deposit.doc_no} · {formatMoney(deposit.grand_total)} ฿
+                              {partial ? ` (แบ่งใช้ ${formatMoney(deposit.grand_total)} / ${formatMoney(face)} ฿)` : ""}
+                            </span>
+                            <UnlinkOrderDepositButton
+                              soDocumentId={doc.id}
+                              depositId={deposit.id}
+                              depositDocNo={deposit.doc_no}
+                              appliedAmount={deposit.grand_total}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
                   <SummaryRow
                     label={`ส่วนลดท้ายบิล${doc.discount_text ? ` (${doc.discount_text})` : ""}`}
                     value={`−${formatMoney(discountAmount)} ฿`}
@@ -1401,7 +1432,7 @@ export default async function SalesDocumentDetailPage({ params }: PageProps) {
                 ประวัติการใช้งานมัดจำ (Allocation History)
               </CardTitle>
               <CardDescription>
-                {depositHistoryResult.data.length} รายการที่นำไปตัดชำระผ่าน REC
+                {depositHistoryResult.data.length} รายการที่นำไปผูกใบสั่งขาย (SO) / ตัดชำระ (REC) / คืนเงิน
               </CardDescription>
             </CardHeader>
             <CardContent className="px-0 sm:px-6">

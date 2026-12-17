@@ -2558,14 +2558,39 @@ export async function getDocumentByNo(
     const linkedDeposits: LinkedDepositReceipt[] = [];
     {
       const parentId = String(data.ref_document_id ?? "").trim();
+      let grandparentId = "";
+      if (parentId) {
+        const parent = await supabase.from("documents").select("ref_document_id").eq("id", parentId).maybeSingle();
+        grandparentId = String(parent.data?.ref_document_id ?? "").trim();
+      }
+      const soLookupIds = [...new Set([documentId, parentId, grandparentId].filter(Boolean))];
+      const allocByDepId = new Map<string, { allocatedGross: number; allocationId: string }>();
+      if (soLookupIds.length > 0) {
+        const alloc = await supabase
+          .from("document_allocations")
+          .select("id, invoice_doc_id, allocated_amount")
+          .in("receipt_doc_id", soLookupIds)
+          .ilike("adjustment_reason", "SO_DEPOSIT_LINK%");
+        for (const row of alloc.data ?? []) {
+          const depositId = String(row.invoice_doc_id ?? "");
+          if (!depositId) continue;
+          const previous = allocByDepId.get(depositId);
+          allocByDepId.set(depositId, {
+            allocatedGross: (previous?.allocatedGross ?? 0) + Number(row.allocated_amount ?? 0),
+            allocationId: String(row.id ?? previous?.allocationId ?? ""),
+          });
+        }
+      }
       const depositDocId = String(data.deposit_doc_id ?? "").trim();
       const filters = [`ref_document_id.eq.${documentId}`];
       if (parentId) filters.push(`ref_document_id.eq.${parentId}`);
       if (depositDocId) filters.push(`id.eq.${depositDocId}`);
+      const allocIds = [...allocByDepId.keys()];
+      if (allocIds.length > 0) filters.push(`id.in.(${allocIds.join(",")})`);
       const { data: depositRows } = await supabase
         .from("documents")
         .select(
-          "id, doc_no, doc_date, status, grand_total, net_before_vat, vat_amount, original_receipt_url",
+          "id, doc_no, doc_date, status, grand_total, net_before_vat, vat_amount, original_receipt_url, is_voided, vat_type, vat_rate, attachment_url, attached_file_url",
         )
         .eq("doc_type", "DEP_IN")
         .or(filters.join(","))
@@ -2573,21 +2598,27 @@ export async function getDocumentByNo(
       const seen = new Set<string>();
       for (const row of depositRows ?? []) {
         const status = String(row.status ?? "");
-        if (status === "VOID" || status === "CANCELLED") continue;
+        if (status === "VOID" || status === "CANCELLED" || row.is_voided === true) continue;
         const depositId = String(row.id);
         if (seen.has(depositId)) continue;
         seen.add(depositId);
+        const faceGrand = Number(row.grand_total ?? 0);
+        const faceNet = Number(row.net_before_vat ?? 0);
+        const faceVat = Number(row.vat_amount ?? 0);
+        const appliedGross = allocByDepId.get(depositId)?.allocatedGross ?? faceGrand;
+        const ratio = faceGrand > 0 ? appliedGross / faceGrand : 1;
+        const slip = String(row.original_receipt_url || row.attachment_url || row.attached_file_url || "").trim();
         linkedDeposits.push({
           id: depositId,
           doc_no: String(row.doc_no ?? ""),
           doc_date: String(row.doc_date ?? "").slice(0, 10),
-          grand_total: Number(row.grand_total ?? 0),
-          net_before_vat: Number(row.net_before_vat ?? 0),
-          vat_amount: Number(row.vat_amount ?? 0),
+          grand_total: appliedGross,
+          deposit_face_total: faceGrand,
+          allocation_id: allocByDepId.get(depositId)?.allocationId ?? null,
+          net_before_vat: Math.round(faceNet * ratio * 100) / 100,
+          vat_amount: Math.round(faceVat * ratio * 100) / 100,
           status,
-          original_receipt_url: String(
-            (row as { original_receipt_url?: string | null }).original_receipt_url ?? "",
-          ).trim() || null,
+          original_receipt_url: slip || null,
         });
       }
     }
@@ -4762,6 +4793,41 @@ async function loadSalesOrderDepositSummary(
   const id = soDocumentId.trim();
   if (!id) return empty;
 
+  const rpc = await supabase.rpc("get_sales_order_deposit_summary", {
+    p_so_document_id: id,
+  });
+  const rpcRow = Array.isArray(rpc.data) ? rpc.data[0] : rpc.data;
+  if (!rpc.error && rpcRow && typeof rpcRow === "object") {
+    const record = rpcRow as Record<string, unknown>;
+    const gross = readDepositNumber(record, [
+      "total_deposit_gross",
+      "deposit_deducted",
+      "deposit_gross",
+      "grand_total",
+    ]);
+    if (gross != null && gross > 0) {
+      const net = readDepositNumber(record, [
+        "total_deposit_net",
+        "deposit_net_deducted",
+        "deposit_net",
+        "net_before_vat",
+      ]);
+      const vat = readDepositNumber(record, [
+        "total_deposit_vat",
+        "deposit_vat_deducted",
+        "deposit_vat",
+        "vat_amount",
+      ]);
+      const docId = record.latest_deposit_doc_id ?? record.deposit_doc_id ?? record.id;
+      return {
+        deposit_deducted: Math.round(gross * 100) / 100,
+        deposit_net_deducted: net != null ? Math.round(Math.max(0, net) * 100) / 100 : 0,
+        deposit_vat_deducted: vat != null ? Math.round(Math.max(0, vat) * 100) / 100 : 0,
+        deposit_doc_id: typeof docId === "string" && docId ? docId : null,
+      };
+    }
+  }
+
   const { data: rows, error } = await supabase
     .from("documents")
     .select(
@@ -4801,45 +4867,6 @@ async function loadSalesOrderDepositSummary(
       deposit_vat_deducted: Math.round(vat * 100) / 100,
       deposit_doc_id: deposits[0]?.id ? String(deposits[0].id) : null,
     };
-  }
-
-  if (fromRows.deposit_deducted > 0) return fromRows;
-
-  const rpc = await supabase.rpc("get_sales_order_deposit_summary", {
-    p_so_document_id: id,
-  });
-  const rpcRow = Array.isArray(rpc.data) ? rpc.data[0] : rpc.data;
-  if (!rpc.error && rpcRow && typeof rpcRow === "object") {
-    const record = rpcRow as Record<string, unknown>;
-    const gross = readDepositNumber(record, [
-      "deposit_deducted",
-      "deposit_gross",
-      "grand_total",
-    ]);
-    if (gross != null && gross > 0) {
-      const net = readDepositNumber(record, [
-        "deposit_net_deducted",
-        "deposit_net",
-        "net_before_vat",
-      ]);
-      const vat = readDepositNumber(record, [
-        "deposit_vat_deducted",
-        "deposit_vat",
-        "vat_amount",
-      ]);
-      const docId = record.deposit_doc_id ?? record.id;
-      return {
-        deposit_deducted: Math.round(gross * 100) / 100,
-        deposit_net_deducted:
-          net != null ? Math.round(Math.max(0, net) * 100) / 100 : fromRows.deposit_net_deducted,
-        deposit_vat_deducted:
-          vat != null ? Math.round(Math.max(0, vat) * 100) / 100 : fromRows.deposit_vat_deducted,
-        deposit_doc_id:
-          typeof docId === "string" && docId
-            ? docId
-            : fromRows.deposit_doc_id,
-      };
-    }
   }
 
   return fromRows;
