@@ -1,29 +1,38 @@
-/** Sales freight collected for the customer. VAT-exempt under Revenue Code section 81(1)(n). */
+/** ค่าจัดส่งบนบิลขายใหม่เป็นรายการบริการในตาราง และเข้าฐาน VAT ตามโหมดภาษีของเอกสาร */
+
+export const SALES_SHIPPING_LINE_DESCRIPTION = "ค่าจัดส่งสินค้า";
+export const SALES_SHIPPING_LINE_UOM = "ครั้ง";
+
+export function isSalesShippingServiceDescription(
+  description: string | null | undefined,
+): boolean {
+  return /^ค่า(จัดส่ง|ขนส่ง)/i.test(String(description ?? "").trim());
+}
 
 export const SALES_SHIPPING_METHODS = [
   {
     value: "VAN",
-    label: "🚐 ส่งรถตู้ (ไม่มี VAT / ออกใบรับรองแทนใบเสร็จ)",
+    label: "🚐 ส่งรถตู้",
     shortLabel: "ส่งรถตู้",
   },
   {
     value: "FLASH",
-    label: "⚡ Flash Express (ยกเว้น VAT - ใบเสร็จรับเงิน)",
+    label: "⚡ Flash Express",
     shortLabel: "Flash Express",
   },
   {
     value: "KERRY",
-    label: "📦 Kerry Express (ยกเว้น VAT - ใบเสร็จรับเงิน)",
+    label: "📦 Kerry Express",
     shortLabel: "Kerry Express",
   },
   {
     value: "THAILAND_POST",
-    label: "📮 ไปรษณีย์ไทย (ยกเว้น VAT - ใบเสร็จรับเงิน)",
+    label: "📮 ไปรษณีย์ไทย",
     shortLabel: "ไปรษณีย์ไทย",
   },
   {
     value: "OTHER",
-    label: "🚚 ขนส่งอื่นๆ (ตามจริง)",
+    label: "🚚 ขนส่งอื่นๆ",
     shortLabel: "ขนส่งอื่นๆ",
   },
 ] as const;
@@ -44,7 +53,7 @@ export function isSalesShippingMethod(value: string): value is SalesShippingMeth
 
 export function salesShippingMethodLabel(method: string | null | undefined): string {
   const found = SALES_SHIPPING_METHODS.find((row) => row.value === method);
-  return found?.shortLabel ?? "ไม่คิด VAT";
+  return found?.shortLabel ?? "ไม่ระบุขนส่ง";
 }
 
 export function normalizeSalesShipping(input: {

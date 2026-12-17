@@ -56,6 +56,9 @@ import {
   type VatCalculationType,
 } from "@/lib/utils/document-summary";
 import {
+  SALES_SHIPPING_LINE_DESCRIPTION,
+  SALES_SHIPPING_LINE_UOM,
+  isSalesShippingServiceDescription,
   normalizeSalesShipping,
   type SalesShippingFields,
 } from "@/lib/utils/sales-shipping";
@@ -696,6 +699,62 @@ function copySalesDocumentItems(
   });
 }
 
+function appendShippingServiceLine(
+  rows: ExpandedDraftRow[],
+  shipping: SalesShippingFields,
+): ExpandedDraftRow[] {
+  if (!(shipping.shipping_fee > 0) || rows.some((row) => isSalesShippingServiceDescription(row.description))) {
+    return rows;
+  }
+  const fee = shipping.shipping_fee;
+  shipping.shipping_fee = 0;
+  shipping.shipping_vat_mode = "NONE";
+  return [
+    ...rows,
+    {
+      product_id: null,
+      description: SALES_SHIPPING_LINE_DESCRIPTION,
+      qty: 1,
+      uom_used: SALES_SHIPPING_LINE_UOM,
+      unit_price: fee,
+      unit_cost_price: 0,
+      discount_text: null,
+      discount_amount: 0,
+      line_total: fee,
+      sort_order: rows.length,
+      is_service_item: true,
+    },
+  ];
+}
+
+function appendCopiedShippingLine(
+  items: CopiedDocumentItem[],
+  shipping: SalesShippingFields,
+): CopiedDocumentItem[] {
+  if (!(shipping.shipping_fee > 0) || items.some((row) => isSalesShippingServiceDescription(row.description))) {
+    return items;
+  }
+  const fee = shipping.shipping_fee;
+  shipping.shipping_fee = 0;
+  shipping.shipping_vat_mode = "NONE";
+  return [
+    ...items,
+    {
+      product_id: null,
+      description: SALES_SHIPPING_LINE_DESCRIPTION,
+      qty: 1,
+      uom_used: SALES_SHIPPING_LINE_UOM,
+      unit_price: fee,
+      unit_cost_price: 0,
+      discount_text: null,
+      discount_amount: 0,
+      line_total: fee,
+      sort_order: items.length,
+      is_service_item: true,
+    },
+  ];
+}
+
 function normalizeHandwrittenDocRef(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -1047,7 +1106,7 @@ export async function createDraftDocument(
       uomByProductId: productLookup.uomByProductId,
     });
     if (expanded.error) return { data: null, error: expanded.error };
-    const lineRows = stampProductionMockup(
+    let lineRows = stampProductionMockup(
       expanded.rows,
       attachmentUrl,
       productLookup.productionProductIds,
@@ -1063,6 +1122,7 @@ export async function createDraftDocument(
 
     // Always recompute server-side — never trust client money totals alone.
     const shipping = normalizeSalesShipping(payload);
+    lineRows = appendShippingServiceLine(lineRows, shipping);
     const summary = calculateDocumentSummary({
       lineTotals: lineRows.map((row) => Number(row.line_total)),
       discountText,
@@ -3145,7 +3205,7 @@ export async function updateDraftDocument(
       uomByProductId: productLookup.uomByProductId,
     });
     if (expanded.error) return { data: null, error: expanded.error };
-    const lineRows = stampProductionMockup(
+    let lineRows = stampProductionMockup(
       expanded.rows,
       attachmentUrl,
       productLookup.productionProductIds,
@@ -3165,6 +3225,7 @@ export async function updateDraftDocument(
         payload.shipping_tracking_no ??
         (await loadSalesShipping(supabase, documentId))?.shipping_tracking_no,
     });
+    lineRows = appendShippingServiceLine(lineRows, shipping);
     const summary = calculateDocumentSummary({
       lineTotals: lineRows.map((row) => Number(row.line_total)),
       discountText,
@@ -5209,6 +5270,7 @@ export async function convertDocument(
       : emptyDepositApply();
     const sourceShipping =
       (await loadSalesShipping(supabase, source.id)) ?? normalizeSalesShipping({});
+    const billedSourceItems = appendCopiedShippingLine(sourceItems as CopiedDocumentItem[], sourceShipping);
     const storedDeposit = await loadStoredSalesDeposit(supabase, source.id);
     const appliedDeposit: SalesDepositApply =
       storedDeposit.deposit_deducted > 0
@@ -5225,7 +5287,7 @@ export async function convertDocument(
             deposit_doc_id: storedDeposit.deposit_doc_id ?? deposit.deposit_doc_id,
           }
         : deposit;
-    const goodsSubtotal = sourceItems.reduce(
+    const goodsSubtotal = billedSourceItems.reduce(
       (sum, item) => sum + Number(item.line_total ?? 0),
       0,
     );
@@ -5352,10 +5414,10 @@ export async function convertDocument(
     );
     if (shippingCopyError) return { data: null, error: shippingCopyError };
 
-    if (sourceItems.length > 0) {
+    if (billedSourceItems.length > 0) {
       const itemsError = await insertSalesDocumentItems(
         supabase,
-        copySalesDocumentItems(newDocumentId, sourceItems),
+        copySalesDocumentItems(newDocumentId, billedSourceItems),
       );
 
       if (itemsError) {
@@ -5464,7 +5526,8 @@ export async function upgradeAbbToFullTaxInvoice(
     }
     const sourceShipping =
       (await loadSalesShipping(supabase, source.id)) ?? normalizeSalesShipping({});
-    const goodsSubtotal = sourceItems.reduce(
+    const billedSourceItems = appendCopiedShippingLine(sourceItems as CopiedDocumentItem[], sourceShipping);
+    const goodsSubtotal = billedSourceItems.reduce(
       (sum, item) => sum + Number(item.line_total ?? 0),
       0,
     );
@@ -5547,10 +5610,10 @@ export async function upgradeAbbToFullTaxInvoice(
       sourceShipping,
     );
     if (shippingCopyError) return { data: null, error: shippingCopyError };
-    if (sourceItems.length > 0) {
+    if (billedSourceItems.length > 0) {
       const itemsError = await insertSalesDocumentItems(
         supabase,
-        copySalesDocumentItems(newDocumentId, sourceItems),
+        copySalesDocumentItems(newDocumentId, billedSourceItems),
       );
       if (itemsError) {
         await supabase.from("documents").delete().eq("id", newDocumentId);

@@ -14,6 +14,7 @@ export function SalesShippingFields({
   onMethodChange,
   showFee = true,
   showMethod = true,
+  forceShowMethod = false,
 }: {
   fee: string;
   method: string;
@@ -24,16 +25,17 @@ export function SalesShippingFields({
   onMethodChange: (value: string) => void;
   showFee?: boolean;
   showMethod?: boolean;
+  forceShowMethod?: boolean;
 }) {
   const amount = Number(fee);
   const methodVisible =
-    showMethod && ((Number.isFinite(amount) && amount > 0) || Boolean(method));
+    showMethod && (forceShowMethod || (Number.isFinite(amount) && amount > 0) || Boolean(method));
 
   return (
     <>
       {showFee ? (
       <div className="space-y-1.5">
-        <Label htmlFor={feeId}>ค่าขนส่ง (บาท)</Label>
+        <Label htmlFor={feeId}>ค่าจัดส่งสินค้า (บาท)</Label>
         <Input
           id={feeId}
           type="number"
@@ -47,7 +49,7 @@ export function SalesShippingFields({
           className="h-10"
         />
         <p className="text-[11px] text-slate-400">
-          ค่าฝากส่งตามจริง ไม่นำไปคิด VAT 7% ของสินค้า
+          ระบบเพิ่มเป็นรายการขาย 'ค่าจัดส่งสินค้า (1 ครั้ง)' และคำนวณ VAT ตามประเภทภาษีของบิลอัตโนมัติ
         </p>
       </div>
       ) : null}

@@ -11,6 +11,11 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { SalesShippingFields } from "@/components/sales/sales-shipping-fields";
 import {
+  SALES_SHIPPING_LINE_DESCRIPTION,
+  SALES_SHIPPING_LINE_UOM,
+  isSalesShippingServiceDescription,
+} from "@/lib/utils/sales-shipping";
+import {
   getContactPersons,
   issueDocument,
   searchProductsForSales,
@@ -159,6 +164,52 @@ function createServiceLine(): SalesLineItem {
   };
 }
 
+function isShippingLine(row: SalesLineItem): boolean {
+  return !row.product_id && isSalesShippingServiceDescription(row.description);
+}
+
+function syncShippingLineItems(items: SalesLineItem[], feeRaw: string): SalesLineItem[] {
+  const amount = Math.round(Math.max(0, Number(feeRaw) || 0) * 100) / 100;
+  const index = items.findIndex((row) => isShippingLine(row));
+  if (amount > 0) {
+    const next = {
+      key: index >= 0 ? items[index].key : "sales-shipping-line",
+      product_id: null,
+      sku: "SERVICE",
+      description: SALES_SHIPPING_LINE_DESCRIPTION,
+      qty: 1,
+      uom_used: SALES_SHIPPING_LINE_UOM,
+      unit_price: amount,
+      cost_price: 0,
+      discount_text: "",
+      discount_amount: 0,
+      line_total: amount,
+      image_url: null,
+      is_service_item: true,
+      is_service: true,
+      is_manufactured: false,
+    } satisfies SalesLineItem;
+    if (index >= 0) return items.map((row, rowIndex) => (rowIndex === index ? next : row));
+    return [...items, next];
+  }
+  return items.filter((row) => !isShippingLine(row));
+}
+
+function seedEditShipping(doc: DocumentDetail): { items: SalesLineItem[]; fee: string } {
+  const items = linesFromDocument(doc);
+  const replacement = isCancelAndReplaceDraft({
+    refDocumentId: doc.ref_document_id,
+    docType: doc.doc_type,
+    notes: doc.notes,
+  });
+  const legacyFee = Number(doc.shipping_fee ?? 0);
+  const next = !replacement && legacyFee > 0 && !items.some((row) => isShippingLine(row))
+    ? syncShippingLineItems(items, String(legacyFee))
+    : items;
+  const line = next.find((row) => isShippingLine(row));
+  return { items: next, fee: Number(line?.line_total ?? 0).toFixed(2) };
+}
+
 function linesFromDocument(doc: DocumentDetail): SalesLineItem[] {
   const children = new Map<string, DocumentDetail["items"]>();
   for (const item of doc.items) {
@@ -227,9 +278,8 @@ export default function SalesEditWorkspace({
     [],
   );
   const [isPersonsLoading, setIsPersonsLoading] = useState(false);
-  const [lineItems, setLineItems] = useState<SalesLineItem[]>(() =>
-    linesFromDocument(initialDocument),
-  );
+  const seededShipping = seedEditShipping(initialDocument);
+  const [lineItems, setLineItems] = useState<SalesLineItem[]>(seededShipping.items);
   const [discountText, setDiscountText] = useState(
     initialDocument.discount_text ?? "",
   );
@@ -287,9 +337,7 @@ export default function SalesEditWorkspace({
     Number(initialDocument.platform_fee_amount ?? 0).toFixed(2),
   );
   const [slipUrl, setSlipUrl] = useState(initialDocument.original_receipt_url ?? "");
-  const [shippingFee, setShippingFee] = useState(
-    Number(initialDocument.shipping_fee ?? 0).toFixed(2),
-  );
+  const [shippingFee, setShippingFee] = useState(seededShipping.fee);
   const [shippingMethod, setShippingMethod] = useState(
     initialDocument.shipping_method ?? "",
   );
@@ -356,17 +404,18 @@ export default function SalesEditWorkspace({
         depositGross: Number(initialDocument.deposit_deducted ?? 0),
         depositNet: Number(initialDocument.deposit_net_deducted ?? 0),
         depositVat: Number(initialDocument.deposit_vat_deducted ?? 0),
-        shippingFee: Number(shippingFee) || 0,
+        shippingFee: 0,
       }),
-    [lineItems, discountText, vatType, initialDocument, shippingFee],
+    [lineItems, discountText, vatType, initialDocument],
   );
   const needsProductionMockup = useMemo(
     () =>
       lineItems.some(
         (row) =>
-          row.is_service_item === true ||
-          row.is_service === true ||
-          row.is_manufactured === true,
+          !isSalesShippingServiceDescription(row.description) &&
+          (row.is_service_item === true ||
+            row.is_service === true ||
+            row.is_manufactured === true),
       ),
     [lineItems],
   );
@@ -476,8 +525,8 @@ export default function SalesEditWorkspace({
   function updateLineQty(key: string, qtyRaw: string) {
     if (isReplacement) return;
     const qty = Number.parseFloat(qtyRaw);
-    setLineItems((current) =>
-      current.map((row) => {
+    setLineItems((current) => {
+      const next = current.map((row) => {
         if (row.key !== key) return row;
         const nextQty = Number.isFinite(qty) && qty >= 0 ? qty : 0;
         const money = moneyAfterQtyPrice({
@@ -491,15 +540,18 @@ export default function SalesEditWorkspace({
           qty: nextQty,
           ...money,
         };
-      }),
-    );
+      });
+      const touched = next.find((row) => row.key === key);
+      if (touched && isShippingLine(touched)) setShippingFee(touched.line_total.toFixed(2));
+      return next;
+    });
   }
 
   function updateLineUnitPrice(key: string, priceRaw: string) {
     if (isReplacement) return;
     const price = Number.parseFloat(priceRaw);
-    setLineItems((current) =>
-      current.map((row) => {
+    setLineItems((current) => {
+      const next = current.map((row) => {
         if (row.key !== key) return row;
         const nextPrice = Number.isFinite(price) && price >= 0 ? price : 0;
         const money = moneyAfterQtyPrice({
@@ -513,8 +565,11 @@ export default function SalesEditWorkspace({
           unit_price: nextPrice,
           ...money,
         };
-      }),
-    );
+      });
+      const touched = next.find((row) => row.key === key);
+      if (touched && isShippingLine(touched)) setShippingFee(touched.line_total.toFixed(2));
+      return next;
+    });
   }
 
   function includeServiceInGarment(key: string) {
@@ -571,7 +626,11 @@ export default function SalesEditWorkspace({
 
   function removeLine(key: string) {
     if (isReplacement) return;
-    setLineItems((current) => current.filter((row) => row.key !== key));
+    setLineItems((current) => {
+      const target = current.find((row) => row.key === key);
+      if (target && isShippingLine(target)) setShippingFee("0");
+      return current.filter((row) => row.key !== key);
+    });
   }
 
   function handleSave(issueNow = false) {
@@ -622,7 +681,7 @@ export default function SalesEditWorkspace({
         net_before_vat: billSummary.net_before_vat,
         vat_amount: billSummary.vat_amount,
         grand_total: billSummary.grand_total,
-        shipping_fee: Number(shippingFee) || 0,
+        shipping_fee: isReplacement ? Number(shippingFee) || 0 : 0,
         shipping_method: shippingMethod || null,
         shipping_tracking_no: initialDocument.shipping_tracking_no ?? null,
         platform_fee_amount:
@@ -1221,7 +1280,11 @@ export default function SalesEditWorkspace({
                   fee={shippingFee}
                   method={shippingMethod}
                   disabled={isPending || isReplacement}
-                  onFeeChange={setShippingFee}
+                  onFeeChange={(value) => {
+                    if (isReplacement) return;
+                    setShippingFee(value);
+                    setLineItems((current) => syncShippingLineItems(current, value));
+                  }}
                   onMethodChange={setShippingMethod}
                 />
               </div>

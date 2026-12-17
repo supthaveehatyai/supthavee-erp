@@ -451,6 +451,7 @@ export function SalesHeaderEditDialog({
                 disabled={pending}
                 feeId="issued-shipping-fee"
                 methodId="issued-shipping-method"
+                showFee={shippingFee > 0}
                 showMethod={false}
                 onFeeChange={setShippingText}
                 onMethodChange={setCarrier}
@@ -487,6 +488,8 @@ export function SalesHeaderEditDialog({
               feeId="issued-shipping-fee-method"
               methodId="issued-shipping-method"
               showFee={false}
+              showMethod
+              forceShowMethod
               onFeeChange={setShippingText}
               onMethodChange={setCarrier}
             />

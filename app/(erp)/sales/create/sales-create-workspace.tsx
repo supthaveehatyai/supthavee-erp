@@ -13,6 +13,11 @@ import { FilePlus2, Receipt, ShoppingCart, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { SalesShippingFields } from "@/components/sales/sales-shipping-fields";
 import {
+  SALES_SHIPPING_LINE_DESCRIPTION,
+  SALES_SHIPPING_LINE_UOM,
+  isSalesShippingServiceDescription,
+} from "@/lib/utils/sales-shipping";
+import {
   createDraftDocument,
   getContactPersons,
   issueDocument,
@@ -304,6 +309,37 @@ function createLineFromProduct(
     is_manufactured: product.is_manufactured === true,
     catalog_unit_price: unitPrice,
   };
+}
+
+function isShippingLine(row: SalesLineItem): boolean {
+  return !row.product_id && isSalesShippingServiceDescription(row.description);
+}
+
+function syncShippingLineItems(items: SalesLineItem[], feeRaw: string): SalesLineItem[] {
+  const amount = Math.round(Math.max(0, Number(feeRaw) || 0) * 100) / 100;
+  const index = items.findIndex((row) => isShippingLine(row));
+  if (amount > 0) {
+    const next = {
+      key: index >= 0 ? items[index].key : "sales-shipping-line",
+      product_id: null,
+      sku: "SERVICE",
+      description: SALES_SHIPPING_LINE_DESCRIPTION,
+      qty: 1,
+      uom_used: SALES_SHIPPING_LINE_UOM,
+      unit_price: amount,
+      cost_price: 0,
+      discount_text: "",
+      discount_amount: 0,
+      line_total: amount,
+      image_url: null,
+      is_service_item: true,
+      is_service: true,
+      is_manufactured: false,
+    } satisfies SalesLineItem;
+    if (index >= 0) return items.map((row, rowIndex) => (rowIndex === index ? next : row));
+    return [...items, next];
+  }
+  return items.filter((row) => !isShippingLine(row));
 }
 
 function createServiceLine(): SalesLineItem {
@@ -678,17 +714,18 @@ export default function SalesCreateWorkspace({
         discountText,
         vatType,
         vatRate: DEFAULT_VAT_RATE,
-        shippingFee: Number(shippingFee) || 0,
+        shippingFee: 0,
       }),
-    [lineItems, discountText, vatType, shippingFee],
+    [lineItems, discountText, vatType],
   );
   const needsProductionMockup = useMemo(
     () =>
       lineItems.some(
         (row) =>
-          row.is_service_item === true ||
-          row.is_service === true ||
-          row.is_manufactured === true,
+          !isSalesShippingServiceDescription(row.description) &&
+          (row.is_service_item === true ||
+            row.is_service === true ||
+            row.is_manufactured === true),
       ),
     [lineItems],
   );
@@ -851,8 +888,8 @@ export default function SalesCreateWorkspace({
   function updateLineQty(key: string, qtyRaw: string) {
     clearLastSavedArtifact();
     const qty = Number.parseFloat(qtyRaw);
-    setLineItems((current) =>
-      current.map((row) => {
+    setLineItems((current) => {
+      const next = current.map((row) => {
         if (row.key !== key) return row;
         const nextQty = Number.isFinite(qty) && qty >= 0 ? qty : 0;
         const money = moneyAfterQtyPrice({
@@ -866,15 +903,18 @@ export default function SalesCreateWorkspace({
           qty: nextQty,
           ...money,
         };
-      }),
-    );
+      });
+      const touched = next.find((row) => row.key === key);
+      if (touched && isShippingLine(touched)) setShippingFee(touched.line_total.toFixed(2));
+      return next;
+    });
   }
 
   function updateLineUnitPrice(key: string, priceRaw: string) {
     clearLastSavedArtifact();
     const price = Number.parseFloat(priceRaw);
-    setLineItems((current) =>
-      current.map((row) => {
+    setLineItems((current) => {
+      const next = current.map((row) => {
         if (row.key !== key) return row;
         const nextPrice = Number.isFinite(price) && price >= 0 ? price : 0;
         const money = moneyAfterQtyPrice({
@@ -888,8 +928,11 @@ export default function SalesCreateWorkspace({
           unit_price: nextPrice,
           ...money,
         };
-      }),
-    );
+      });
+      const touched = next.find((row) => row.key === key);
+      if (touched && isShippingLine(touched)) setShippingFee(touched.line_total.toFixed(2));
+      return next;
+    });
   }
 
   function includeServiceInGarment(key: string) {
@@ -946,7 +989,11 @@ export default function SalesCreateWorkspace({
 
   function removeLine(key: string) {
     clearLastSavedArtifact();
-    setLineItems((current) => current.filter((row) => row.key !== key));
+    setLineItems((current) => {
+      const target = current.find((row) => row.key === key);
+      if (target && isShippingLine(target)) setShippingFee("0");
+      return current.filter((row) => row.key !== key);
+    });
   }
 
   function addServiceLine() {
@@ -1071,7 +1118,7 @@ export default function SalesCreateWorkspace({
           net_before_vat: billSummary.net_before_vat,
           vat_amount: billSummary.vat_amount,
           grand_total: billSummary.grand_total,
-          shipping_fee: Number(shippingFee) || 0,
+          shipping_fee: 0,
           shipping_method: shippingMethod || null,
           platform_fee_amount:
             header.data.sales_channel === "SHOPEE" ||
@@ -1742,6 +1789,7 @@ export default function SalesCreateWorkspace({
                 onFeeChange={(value) => {
                   clearLastSavedArtifact();
                   setShippingFee(value);
+                  setLineItems((current) => syncShippingLineItems(current, value));
                 }}
                 onMethodChange={(value) => {
                   clearLastSavedArtifact();

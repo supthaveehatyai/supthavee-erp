@@ -30,7 +30,7 @@ import { SalesPrintOptions } from "@/components/sales/sales-print-controls";
 import PrintPaymentReceiptTemplate from "@/components/finance/PrintPaymentReceiptTemplate";
 import PrintSettlementVoucherTemplate from "@/components/finance/PrintSettlementVoucherTemplate";
 import { computePrintVatBreakdown } from "@/components/shared/print/DocumentPrintSummary";
-import { salesShippingMethodLabel } from "@/lib/utils/sales-shipping";
+import { isSalesShippingServiceDescription, salesShippingMethodLabel } from "@/lib/utils/sales-shipping";
 import {
   isVatCalculationType,
   salesPayableTotals,
@@ -488,6 +488,7 @@ export default async function SalesDocumentDetailPage({ params }: PageProps) {
   const kanbanDocTypes = new Set(["SO", "INV_DO", "TAX_INV", "CS_TAX", "ABB"]);
   const kanbanTargets = doc.items.filter(
     (item) =>
+      !isSalesShippingServiceDescription(item.description) &&
       item.qty > 0 &&
       (item.is_service === true ||
         item.is_service_item === true ||
@@ -495,9 +496,10 @@ export default async function SalesDocumentDetailPage({ params }: PageProps) {
   );
   const hasProductionWork = doc.items.some(
     (item) =>
-      item.is_service === true ||
-      item.is_service_item === true ||
-      item.is_manufactured === true,
+      !isSalesShippingServiceDescription(item.description) &&
+      (item.is_service === true ||
+        item.is_service_item === true ||
+        item.is_manufactured === true),
   );
   const isKanbanDoc = kanbanDocTypes.has(doc.doc_type);
   const canSendKanban =
@@ -1497,13 +1499,15 @@ export default async function SalesDocumentDetailPage({ params }: PageProps) {
                                 ? ` ${lineDiscountPresentation(item).note}`
                                 : ""}
                             </span>
-                            {item.is_manufactured || item.is_service || item.is_service_item
+                            {!isSalesShippingServiceDescription(item.description) &&
+                            (item.is_manufactured || item.is_service || item.is_service_item)
                               ? productionStatusBadge(
                                   item.production_status,
                                   item.production_job_no,
                                 )
                               : null}
-                            {(canSendKanban || showBatchMto) &&
+                            {!isSalesShippingServiceDescription(item.description) &&
+                            (canSendKanban || showBatchMto) &&
                             (item.is_service === true ||
                               item.is_service_item === true ||
                               item.is_manufactured === true) ? (
