@@ -97,7 +97,7 @@ function ApprovalForm(props: {
   );
 }
 
-export function RequestBoard({ payload }: { payload: WfmScheduleWorkspace }) {
+export function RequestBoard({ payload, onChanged }: { payload: WfmScheduleWorkspace; onChanged?: () => void }) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [requestType, setRequestType] = useState<string>(WFM_REQUEST_TYPES[0].code);
@@ -138,6 +138,7 @@ export function RequestBoard({ payload }: { payload: WfmScheduleWorkspace }) {
           if (!saved.ok) toast.error(saved.error);
           else {
             toast.success(saved.warning ? `ส่ง ${saved.requestNo} แล้ว — ${saved.warning}` : `ส่งคำขอ ${saved.requestNo} แล้ว`);
+            onChanged?.();
             router.refresh();
           }
         });
@@ -210,6 +211,7 @@ export function RequestBoard({ payload }: { payload: WfmScheduleWorkspace }) {
                         if (!saved.ok) toast.error(saved.error);
                         else {
                           toast.success(saved.warning || "บันทึกผลและแจ้ง LINE แล้ว");
+                          onChanged?.();
                           router.refresh();
                         }
                       })} />

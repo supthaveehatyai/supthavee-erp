@@ -9,7 +9,7 @@ import { formatFnbDateTimeTH } from "@/lib/utils/fnb-format";
 
 const field = "mt-1 w-full rounded-lg border px-3 py-2 text-sm";
 
-export function AdvanceBoard({ payload }: { payload: WfmScheduleWorkspace }) {
+export function AdvanceBoard({ payload, onChanged }: { payload: WfmScheduleWorkspace; onChanged?: () => void }) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [advanceType, setAdvanceType] = useState<string>("PREFERRED_WEEKLY_OFF");
@@ -40,6 +40,7 @@ export function AdvanceBoard({ payload }: { payload: WfmScheduleWorkspace }) {
           if (!saved.ok) toast.error(saved.error);
           else {
             toast.success(saved.warning || "ส่งคำขอแล้ว");
+            onChanged?.();
             router.refresh();
           }
         });
@@ -109,6 +110,7 @@ export function AdvanceBoard({ payload }: { payload: WfmScheduleWorkspace }) {
                           if (!saved.ok) toast.error(saved.error);
                           else {
                             toast.success(saved.warning || "บันทึกผลแล้ว");
+                            onChanged?.();
                             router.refresh();
                           }
                         });

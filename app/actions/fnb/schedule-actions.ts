@@ -348,7 +348,7 @@ function actorFlags(ctx: UserAccessContext, employees: WfmRosterEmployee[]): { a
   return {
     actorEmployeeId: mine?.id ?? null,
     canManage: ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || mine?.can_manage_schedule === true || ctx.fnbModulePermissions.sop_shift_settings === true,
-    canApprove: ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || mine?.can_approve_requests === true,
+    canApprove: ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || mine?.can_manage_schedule === true || mine?.can_approve_requests === true,
   };
 }
 
@@ -533,7 +533,8 @@ export async function getFnbScheduleWorkspaceAction(input: {
     const allBranches = rows(branches.data).map((row) => ({ code: text(row.branch_code), name: text(row.branch_name_th) }));
     const flags = actorFlags(ctx, people.employees);
     const actor = people.employees.find((item) => item.id === flags.actorEmployeeId);
-    const scoped = !ctx.isSuperAdmin && actor && actor.branch_codes.length > 0 ? allBranches.filter((item) => actor.branch_codes.includes(item.code)) : allBranches;
+    const permit = ctx.isSuperAdmin ? null : ctx.allowedBranchCodes.length > 0 ? ctx.allowedBranchCodes : actor?.branch_codes ?? [];
+    const scoped = permit && permit.length > 0 ? allBranches.filter((item) => permit.includes(item.code)) : allBranches;
     const branchRows = scoped.length > 0 ? scoped : allBranches;
     const branchCode = branchRows.some((item) => item.code === input.branchCode) ? text(input.branchCode) : branchRows[0]?.code ?? "";
     const codes = new Set(branchRows.map((item) => item.code));
@@ -1435,14 +1436,27 @@ export async function sendManagerDailyDigestTestAction(input: { brand: string; m
   }
 }
 
-export async function getScheduleManageFlagAction(): Promise<{ canManage: boolean }> {
+export async function getScheduleManageFlagAction(): Promise<{ canManage: boolean; canApprove: boolean; pendingCount?: number }> {
   try {
     const ctx = await gate();
     const brand = lockedBrand(ctx, ctx.assignedBrandCode || "LUCKY_CUP");
     const people = await loadPeople(brand);
-    return { canManage: actorFlags(ctx, people.employees).canManage };
+    const emp = people.employees.find((item) => item.user_id === ctx.userId);
+    const canManage = Boolean(ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || emp?.can_manage_schedule === true);
+    const canApprove = Boolean(canManage || emp?.can_approve_requests === true);
+    if (!canManage && !canApprove) return { canManage, canApprove, pendingCount: 0 };
+    const [shifts, advances] = await Promise.all([
+      schemaAdmin().schema("fnb").from("wfm_shift_requests").select("branch_code, status").eq("brand_code", brand).limit(400),
+      schemaAdmin().schema("fnb").from("wfm_advance_requests").select("primary_branch_code, status").eq("brand_code", brand).limit(400),
+    ]);
+    const codes = ctx.isSuperAdmin ? null : ctx.allowedBranchCodes;
+    const allowed = (code: string) => !codes || codes.length === 0 || codes.includes(code);
+    const waiting = (status: string) => !["APPROVED", "REJECTED", "CANCELLED", "ACKNOWLEDGED"].includes(status.toUpperCase());
+    const pendingCount = rows(shifts.data).filter((row) => allowed(text(row.branch_code)) && waiting(text(row.status))).length
+      + rows(advances.data).filter((row) => allowed(text(row.primary_branch_code)) && waiting(text(row.status))).length;
+    return { canManage, canApprove, pendingCount };
   } catch {
-    return { canManage: false };
+    return { canManage: false, canApprove: false, pendingCount: 0 };
   }
 }
 

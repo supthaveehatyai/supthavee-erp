@@ -42,6 +42,7 @@ export default async function ChatornLiffPage({ searchParams }: { searchParams: 
       initialBranch={listedBranch(visible, requestedBranch)}
       showGoodsReceipt={ctx.isSuperAdmin || ctx.fnbModulePermissions.goods_receipt_expiry}
       showMenuSales={ctx.isSuperAdmin || ctx.fnbModulePermissions.own_branch_menu_sales}
+      isBranchManager={ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER"}
     />
   );
 }

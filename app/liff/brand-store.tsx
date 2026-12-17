@@ -35,6 +35,7 @@ export function BrandStore({
   initialBranch,
   showGoodsReceipt = true,
   showMenuSales = false,
+  isBranchManager = false,
 }: {
   brand: FnbBrandCode;
   title: string;
@@ -50,6 +51,7 @@ export function BrandStore({
   initialBranch: string;
   showGoodsReceipt?: boolean;
   showMenuSales?: boolean;
+  isBranchManager?: boolean;
 }) {
   const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan" | "schedule" | "menus" | "stock">("ops");
   const [loanUrgent, setLoanUrgent] = useState(0);
@@ -59,7 +61,7 @@ export function BrandStore({
       <LineBrowserTip />
       <p className="sr-only">{title} {actorName} {branchLabel}</p>
       {schemaMessage ? <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{schemaMessage}</p> : null}
-      <LiffShiftSession userId={userId} actorName={actorName} branches={branches} brand={brand} preferredBranch={initialBranch}>
+      <LiffShiftSession userId={userId} actorName={actorName} branches={branches} brand={brand} preferredBranch={initialBranch} isBranchManager={isBranchManager}>
         {(lock) => (
           <>
             <AssignedMenuCard brand={brand} branch={lock.branchCode} />

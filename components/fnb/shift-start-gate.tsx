@@ -5,6 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { signOut } from "@/lib/actions/auth.actions";
 import { checkInShiftCrewAction, getEmployeeDailyCheckinContextAction, getLiveBranchShiftSnapshotAction, leaveUnusedShiftCrewSeatAction } from "@/lib/actions/fnb-live-sync";
+import { OffDutyPortal } from "@/components/fnb/schedule/off-duty-portal";
+import { getScheduleManageFlagAction } from "@/app/actions/fnb/schedule-actions";
 import { RosterDeviationSheet } from "@/components/fnb/roster-checkin-dialog";
 import { shouldSkipFnbBackgroundSync } from "@/lib/fnb/camera-guard";
 import type { FnbBranchOption, FnbBrandCode, FnbLiveSnapshot } from "@/types/fnb";
@@ -69,6 +71,7 @@ export function LiffShiftSession(props: {
   branches: FnbBranchOption[];
   brand: FnbBrandCode;
   preferredBranch?: string;
+  isBranchManager?: boolean;
   children: (lock: FnbShiftLock) => React.ReactNode;
 }) {
   const router = useRouter();
@@ -122,6 +125,7 @@ export function LiffShiftSession(props: {
         brand={props.brand}
         preferredBranch={props.preferredBranch}
         workDate={workDate}
+        isBranchManager={props.isBranchManager}
         onLock={remember}
       />
     );
@@ -151,6 +155,7 @@ function StartGate(props: {
   brand: FnbBrandCode;
   preferredBranch?: string;
   workDate: string;
+  isBranchManager?: boolean;
   onLock: (lock: FnbShiftLock) => void;
 }) {
   const [branchCode, setBranchCode] = useState(props.branches.some((branch) => branch.branch_code === props.preferredBranch) ? props.preferredBranch || "" : props.branches[0]?.branch_code || "");
@@ -160,7 +165,15 @@ function StartGate(props: {
   const [busy, setBusy] = useState(false);
   const [context, setContext] = useState<FnbDailyCheckinContext | null>(null);
   const [deviation, setDeviation] = useState(false);
+  const [offDutyTab, setOffDutyTab] = useState<null | "schedule" | "recipes" | "manager">(null);
+  const [flags, setFlags] = useState<{ canManage: boolean; canApprove: boolean; pendingCount?: number }>({ canManage: false, canApprove: false, pendingCount: 0 });
   const selected = props.branches.find((branch) => branch.branch_code === branchCode) ?? null;
+  const isSupervisor = Boolean(props.isBranchManager || flags.canManage || flags.canApprove);
+  const pendingCount = flags.pendingCount || 0;
+
+  useEffect(() => {
+    void getScheduleManageFlagAction().then((loaded) => setFlags(loaded));
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -235,9 +248,32 @@ function StartGate(props: {
   const plannedBranch = context?.plannedBranchCode || "";
   const wrongBranch = Boolean(plannedBranch && branchCode && branchCode !== plannedBranch);
 
+  if (offDutyTab) {
+    return (
+      <OffDutyPortal
+        brand={props.brand}
+        actorName={props.actorName}
+        branches={props.branches}
+        initialBranch={branchCode}
+        initialTab={offDutyTab}
+        isSupervisor={isSupervisor}
+        onBackToCheckIn={() => setOffDutyTab(null)}
+      />
+    );
+  }
+
   return (
     <section className="space-y-4 rounded-2xl bg-white p-4 shadow-sm" data-brand={props.brand}>
-      <h2 className="text-xl font-bold">🚪 เริ่มปฏิบัติงานประจำวัน — เลือกสาขาและกะงาน</h2>
+      <div className="flex items-start justify-between gap-2">
+        <h2 className="text-xl font-bold">🚪 เริ่มปฏิบัติงานประจำวัน — เลือกสาขาและกะงาน</h2>
+        <button type="button" className="shrink-0 rounded-lg border px-2 py-1 text-xs" onClick={() => { void signOut(); }}>ออกจากระบบ</button>
+      </div>
+      <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3">
+        <p className="text-sm font-semibold">🏠 วันหยุด / นอกเวลางาน — เข้าดูข้อมูลโดยไม่ต้องกดเข้ากะ</p>
+        <button type="button" className="block w-full rounded-xl bg-white px-3 py-3 text-left text-sm font-semibold ring-1 ring-slate-200" onClick={() => setOffDutyTab("schedule")}>[ 📅 ดูตารางกะ · แจ้งลา / ขอสลับกะ ]</button>
+        <button type="button" className="block w-full rounded-xl bg-white px-3 py-3 text-left text-sm font-semibold ring-1 ring-slate-200" onClick={() => setOffDutyTab("recipes")}>[ 🍹 ทบทวนคู่มือสูตรชง (อ่านอย่างเดียว) ]</button>
+        {isSupervisor ? <button type="button" className="block w-full rounded-xl bg-slate-900 px-3 py-3 text-left text-sm font-semibold text-white" onClick={() => setOffDutyTab("manager")}>[ 🛡️ ผู้จัดการกะ: ดูตารางรวมสาขา & อนุมัติคำขอลา/สลับกะ ] {pendingCount > 0 ? <span className="ml-1 rounded-full bg-red-600 px-2 py-0.5 text-xs">{pendingCount}</span> : null}</button> : null}
+      </div>
       {context?.plannedLabel && !wrongBranch ? <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">✅ ตารางกะของคุณวันนี้: {context.plannedLabel}</p> : null}
       {wrongBranch ? (
         <div className="space-y-2 rounded-xl bg-orange-100 px-3 py-3 text-sm text-orange-950">

@@ -153,7 +153,7 @@ function advanceHit(rows: WfmAdvanceRequest[], employeeId: string, date: string,
   });
 }
 
-export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
+export function ScheduleBoard({ payload, onChanged }: { payload: WfmScheduleWorkspace; onChanged?: () => void }) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [spotlight, setSpotlight] = useState<string | null>(null);
@@ -195,6 +195,7 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
       if (!saved.ok) toast.error(saved.error ?? "บันทึกไม่สำเร็จ");
       else {
         toast.success(success);
+        onChanged?.();
         router.refresh();
       }
     });
@@ -229,6 +230,7 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
             if (!saved.ok) { toast.error(saved.error ?? "บรรจุไม่สำเร็จ"); return; }
           }
           toast.success("บรรจุอันดับ 1 ครบทุกกะว่างแล้ว");
+          onChanged?.();
           router.refresh();
         });
       }} /> : null}
@@ -248,6 +250,7 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
           if (saved.alreadyDecided) {
             setQuick(null);
             toast.message(saved.warning || "มีผู้จัดการอนุมัติรายการนี้ไปก่อนแล้ว");
+            onChanged?.();
             router.refresh();
             return;
           }
@@ -255,6 +258,7 @@ export function ScheduleBoard({ payload }: { payload: WfmScheduleWorkspace }) {
           else {
             setQuick(null);
             toast.success("อนุมัติสลับกะแล้ว");
+            onChanged?.();
             router.refresh();
           }
         });

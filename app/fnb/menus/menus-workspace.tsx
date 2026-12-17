@@ -105,6 +105,7 @@ export function MenusWorkspace({
   canViewCost = false,
   activeBranch = "",
   actorSource = "desktop",
+  readOnlyStudy = false,
 }: {
   bases: FnbPrepBaseRow[];
   menus: FnbMenuRow[];
@@ -118,14 +119,15 @@ export function MenusWorkspace({
   canViewCost?: boolean;
   activeBranch?: string;
   actorSource?: "desktop" | "liff";
+  readOnlyStudy?: boolean;
 }) {
-  const showCost = isSuperAdmin && canViewCost;
+  const showCost = isSuperAdmin && canViewCost && !readOnlyStudy;
   const [tab, setTab] = useState<"directory" | "forecast">("directory");
   const branchCode = activeBranch || branches.find((item) => item.brand_code === brand)?.branch_code || branches[0]?.branch_code || "";
   return (
     <div className="space-y-4">
       {isSuperAdmin && actorSource !== "liff" ? <SlipQueueGate brand={brand} /> : null}
-      {branchCode ? <MenuProposalBanner brand={brand} branch={branchCode} /> : null}
+      {branchCode && !readOnlyStudy ? <MenuProposalBanner brand={brand} branch={branchCode} /> : null}
       {isSuperAdmin ? (
         <div className="flex flex-wrap gap-2">
           <button type="button" className={`rounded-full px-3 py-1 text-sm ${tab === "directory" ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setTab("directory")}>เมนูและสูตรชง</button>
@@ -133,7 +135,7 @@ export function MenusWorkspace({
         </div>
       ) : null}
       {tab === "forecast" && isSuperAdmin ? <ForecastPanel branches={branches} canViewCost={showCost} /> : (
-        <MenuDirectory bases={bases} menus={menus} lines={lines} catalog={catalog} posCategories={posCategories} brand={brand} branchCode={branchCode} isSuperAdmin={isSuperAdmin} showCost={showCost} actorSource={actorSource} />
+        <MenuDirectory bases={bases} menus={menus} lines={lines} catalog={catalog} posCategories={posCategories} brand={brand} branchCode={branchCode} isSuperAdmin={isSuperAdmin} showCost={showCost} actorSource={actorSource} readOnlyStudy={readOnlyStudy} />
       )}
     </div>
   );
@@ -157,6 +159,7 @@ function MenuDirectory(props: {
   isSuperAdmin: boolean;
   showCost: boolean;
   actorSource: "desktop" | "liff";
+  readOnlyStudy?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [cat, setCat] = useState("ALL");
@@ -231,7 +234,7 @@ function MenuDirectory(props: {
         <h1 className="text-2xl font-bold text-slate-900">เมนู สูตรชง และเบส</h1>
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" className="rounded-full border bg-white px-3 py-2 text-sm" onClick={() => setBasesOpen(true)}>[ 🫖 เบสเตรียมขาย & ช้อนตวง ({visibleBases.length}) ]</button>
-          <button type="button" className="rounded-full bg-[#DC2626] px-3 py-2 text-sm text-white" onClick={() => setProposal({ mode: "NEW_MENU" })}>[ ➕ ขอเพิ่มเมนู / ไซส์ / ปรับสูตร ]</button>
+          {props.readOnlyStudy ? null : <button type="button" className="rounded-full bg-[#DC2626] px-3 py-2 text-sm text-white" onClick={() => setProposal({ mode: "NEW_MENU" })}>[ ➕ ขอเพิ่มเมนู / ไซส์ / ปรับสูตร ]</button>}
           {props.isSuperAdmin ? <button type="button" className="rounded-full border border-slate-900 px-3 py-2 text-sm" onClick={() => setCreateOpen(true)}>[ ⚡ เพิ่มเมนูใหม่ (Admin) ]</button> : null}
         </div>
       </div>
@@ -284,7 +287,7 @@ function MenuDirectory(props: {
                     <span className={`block text-sm ${expanded ? "font-semibold text-slate-900" : menu.is_bom_pending ? "text-orange-700" : "text-slate-500"}`}>{cue}</span>
                   </span>
                 </button>
-                {expanded && selected ? <MobileRecipeCard menu={selected} siblings={siblings} lines={props.lines} catalog={props.catalog} bases={props.bases} categories={categories} brand={props.brand} branchCode={props.branchCode} isSuperAdmin={props.isSuperAdmin} showCost={props.showCost} requested={requested.has(selected.id)} bomOpen={bomOpen} setBomOpen={setBomOpen} channelPrices={channelPrices} setChannelPrices={setChannelPrices} pending={pending} start={start} onPick={setSelectedId} onPropose={setProposal} onCopied={setMessage} onCollapse={() => setSelectedId(null)} /> : null}
+                {expanded && selected ? <MobileRecipeCard menu={selected} siblings={siblings} lines={props.lines} catalog={props.catalog} bases={props.bases} categories={categories} brand={props.brand} branchCode={props.branchCode} isSuperAdmin={props.isSuperAdmin} showCost={props.readOnlyStudy ? false : props.showCost} readOnlyStudy={props.readOnlyStudy} requested={requested.has(selected.id)} bomOpen={bomOpen} setBomOpen={setBomOpen} channelPrices={channelPrices} setChannelPrices={setChannelPrices} pending={pending} start={start} onPick={setSelectedId} onPropose={setProposal} onCopied={setMessage} onCollapse={() => setSelectedId(null)} /> : null}
               </div>
             );
           })}
@@ -292,7 +295,7 @@ function MenuDirectory(props: {
       ))}
       <Sheet open={Boolean(selected && !isMobileView)} onOpenChange={(open) => { if (!open) setSelectedId(null); }}>
         <SheetContent className={drawerClass}>
-          {selected ? <MenuDrawer menu={selected} siblings={siblings} lines={props.lines} catalog={props.catalog} bases={props.bases} categories={categories} brand={props.brand} branchCode={props.branchCode} isSuperAdmin={props.isSuperAdmin} showCost={props.showCost} requested={requested.has(selected.id)} bomOpen={bomOpen} setBomOpen={setBomOpen} channelPrices={channelPrices} setChannelPrices={setChannelPrices} pending={pending} start={start} onPick={setSelectedId} onPropose={setProposal} onCopied={setMessage} /> : null}
+          {selected ? <MenuDrawer menu={selected} siblings={siblings} lines={props.lines} catalog={props.catalog} bases={props.bases} categories={categories} brand={props.brand} branchCode={props.branchCode} isSuperAdmin={props.isSuperAdmin} showCost={props.readOnlyStudy ? false : props.showCost} readOnlyStudy={props.readOnlyStudy} requested={requested.has(selected.id)} bomOpen={bomOpen} setBomOpen={setBomOpen} channelPrices={channelPrices} setChannelPrices={setChannelPrices} pending={pending} start={start} onPick={setSelectedId} onPropose={setProposal} onCopied={setMessage} /> : null}
         </SheetContent>
       </Sheet>
       <Sheet open={basesOpen} onOpenChange={setBasesOpen}>
@@ -490,6 +493,7 @@ function MobileRecipeCard(props: {
   branchCode: string;
   isSuperAdmin: boolean;
   showCost: boolean;
+  readOnlyStudy?: boolean;
   requested: boolean;
   bomOpen: boolean;
   setBomOpen: (value: boolean) => void;
@@ -571,6 +575,8 @@ function MobileRecipeCard(props: {
             <button type="button" className="rounded-md border px-3 py-3 text-sm" onClick={() => props.onPropose({ mode: "EDIT_BOM", sourceMenuId: menu.id, name: menu.menu_name_th })}>[ 🎯 ขอปรับสูตร / ยกเลิกหรือลบเมนู ]</button>
             {menu.brand_code === "LUCKY_CUP" ? <button type="button" className="rounded-md border px-3 py-3 text-sm" disabled={props.pending} onClick={() => props.start(async () => { const copied = await copyMenuToChatornAction(menu.id); props.onCopied(copied.error ?? `คัดลอกเป็น ${copied.data.menu_code}`); })}>คัดลอกไปชาทรตะโหมด</button> : null}
           </>
+        ) : !props.isSuperAdmin && props.readOnlyStudy ? (
+          <p className="text-xs text-slate-600">📖 โหมดทบทวนสูตรชงนอกเวลางาน (อ่านอย่างเดียว)</p>
         ) : (
           <>
             <button type="button" className="rounded-md bg-emerald-700 px-3 py-3 text-sm text-white" onClick={() => props.onPropose({ mode: "EDIT_BOM", sourceMenuId: menu.id, name: menu.menu_name_th })}>[ 📝 ผูกสูตร / ขอปรับสูตร ]</button>
@@ -595,6 +601,7 @@ function MenuDrawer(props: {
   branchCode: string;
   isSuperAdmin: boolean;
   showCost: boolean;
+  readOnlyStudy?: boolean;
   requested: boolean;
   bomOpen: boolean;
   setBomOpen: (value: boolean) => void;
@@ -691,6 +698,8 @@ function MenuDrawer(props: {
             <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => props.onPropose({ mode: "EDIT_BOM", sourceMenuId: menu.id, name: menu.menu_name_th })}>[ 🎯 ขอปรับสูตร / ยกเลิกหรือลบเมนู ]</button>
             {menu.brand_code === "LUCKY_CUP" ? <button type="button" className="rounded-md border px-3 py-2 text-sm" disabled={props.pending} onClick={() => props.start(async () => { const copied = await copyMenuToChatornAction(menu.id); props.onCopied(copied.error ?? `คัดลอกเป็น ${copied.data.menu_code}`); })}>คัดลอกไปชาทรตะโหมด</button> : null}
           </>
+        ) : !props.isSuperAdmin && props.readOnlyStudy ? (
+          <p className="text-xs text-slate-600">📖 โหมดทบทวนสูตรชงนอกเวลางาน (อ่านอย่างเดียว)</p>
         ) : (
           <>
             <button type="button" className="rounded-md bg-emerald-700 px-3 py-2 text-sm text-white" onClick={() => props.onPropose({ mode: "EDIT_BOM", sourceMenuId: menu.id, name: menu.menu_name_th })}>[ 📝 กดผูกสูตร / ขอปรับสูตรส่งอนุมัติ ]</button>

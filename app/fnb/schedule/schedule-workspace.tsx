@@ -24,10 +24,13 @@ const TABS = [
 
 export function ScheduleWorkspace({ payload, initialTab, mine }: { payload: WfmScheduleWorkspace; initialTab: string; mine: boolean }) {
   const router = useRouter();
-  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>(TABS.some((item) => item.id === initialTab) ? initialTab as (typeof TABS)[number]["id"] : "roster");
-  if (!payload.canManage || mine) {
+  const visibleTabs = TABS.filter((item) => payload.canManage || item.id === "roster" || item.id === "advance" || item.id === "requests");
+  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>(visibleTabs.some((item) => item.id === initialTab) ? initialTab as (typeof TABS)[number]["id"] : "roster");
+  const mobileHome = payload.brand === "CHATORN" ? "/liff/chatorn" : "/liff/luckycup";
+  if ((!payload.canManage && !payload.canApprove) || mine) {
     return (
       <div className="space-y-3">
+        {!payload.isSuperAdmin ? <Link href={mobileHome} className="text-sm font-semibold text-[var(--fnb-brand)]">← กลับหน้ามือถือหน้าร้าน</Link> : null}
         {payload.canManage ? <Link href={`/fnb/schedule?brand=${payload.brand}&branch=${payload.branchCode}`} className="text-sm font-semibold text-[var(--fnb-brand)]">กลับไปจัดตารางทั้งร้าน</Link> : null}
         <MySchedulePanel brand={payload.brand} />
       </div>
@@ -51,6 +54,7 @@ export function ScheduleWorkspace({ payload, initialTab, mine }: { payload: WfmS
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
+          {!payload.isSuperAdmin ? <Link href={mobileHome} className="text-sm font-semibold text-[var(--fnb-brand)]">← กลับหน้ามือถือหน้าร้าน</Link> : null}
           <h1 className="text-2xl font-bold">ตารางกะ & ปฏิทินโปรโมชั่น</h1>
           <p className="text-sm text-slate-500">{payload.brand === "CHATORN" ? "ชาทรตะโหมด" : "Lucky Cup"} · เลือกชื่อจากทะเบียนพนักงานเท่านั้น</p>
         </div>
@@ -62,7 +66,7 @@ export function ScheduleWorkspace({ payload, initialTab, mine }: { payload: WfmS
       </div>
       <RosterAlertBar payload={payload} />
       <div className="flex gap-2 overflow-x-auto pb-1">
-        {TABS.map((item) => (
+        {visibleTabs.map((item) => (
           <button key={item.id} type="button" className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${tab === item.id ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setTab(item.id)}>
             {item.label}
             {item.id === "requests" && payload.pendingCount > 0 ? <span className="ml-1 rounded-full bg-white px-1.5 text-xs text-red-700">{payload.pendingCount}</span> : null}
