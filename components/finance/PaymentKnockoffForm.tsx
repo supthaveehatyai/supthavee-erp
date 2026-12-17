@@ -6,7 +6,7 @@
  * Payment Details (date / bank / ref / slip) mirrors AP Payment layout.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { getInvoicesByBillingNote } from "@/app/actions/billing";
@@ -108,6 +108,7 @@ export function PaymentKnockoffForm({
 }: PaymentKnockoffFormProps) {
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
   const [isLoadingBn, setIsLoadingBn] = useState(false);
   const activeBanks = bankAccounts.filter((b) => b.is_active);
 
@@ -651,7 +652,7 @@ export function PaymentKnockoffForm({
   }
 
   async function handleSubmit(formData: FormData) {
-    if (isSubmitting) return;
+    if (isSubmitting || submitLockRef.current) return;
     if (recSummary.totalInvoices <= 0) {
       toast.error("กรุณาเลือกบิลขายที่ต้องการตัดยอดอย่างน้อย 1 รายการ");
       return;
@@ -668,6 +669,7 @@ export function PaymentKnockoffForm({
     }
 
     setIsSubmitting(true);
+    submitLockRef.current = true;
     try {
       const result = await processPaymentKnockoff(formData);
       if (!result.success) {
@@ -692,6 +694,7 @@ export function PaymentKnockoffForm({
         err instanceof Error ? err.message : "ตัดยอดไม่สำเร็จ";
       toast.error(message);
     } finally {
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
   }

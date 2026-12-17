@@ -987,10 +987,7 @@ export async function processPaymentKnockoff(
         .update({ payment_date: paymentDateIso })
         .eq("document_id", receiptDocId);
       if (stamped.error) {
-        return {
-          success: false,
-          error: `บันทึกใบเสร็จแล้ว แต่บันทึกเวลาที่รับเงินไม่สำเร็จ: ${stamped.error.message}`,
-        };
+        console.warn("[processPaymentKnockoff][stamp payment_date]", stamped.error.message);
       }
     }
     const receiptDocNo = parsed.receiptDocNo ?? "";
@@ -1008,11 +1005,7 @@ export async function processPaymentKnockoff(
         invoiceAllocations.map((row) => row.invoice_id),
       );
       if (bnSync.error) {
-        return {
-          success: false,
-          error: `บันทึกใบเสร็จ ${receiptDocNo} แล้ว แต่อัปเดตสถานะใบวางบิลไม่สำเร็จ: ${bnSync.error}`,
-          receipt_doc_no: receiptDocNo,
-        };
+        console.warn("[processPaymentKnockoff][sync BN]", bnSync.error);
       }
     }
 
