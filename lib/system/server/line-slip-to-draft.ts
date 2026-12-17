@@ -145,18 +145,21 @@ export function routeSlipTarget(rest: string, groupDefault: string | null, chann
   };
 }
 
-async function groupAuthorized(groupId: string | null): Promise<{ ok: boolean; workspace: string | null }> {
-  if (!groupId) return { ok: false, workspace: null };
+async function groupAuthorized(groupId: string | null): Promise<{ ok: boolean; allowSlip: boolean; workspace: string | null; slipClosed: boolean }> {
+  if (!groupId) return { ok: false, allowSlip: false, workspace: null, slipClosed: false };
   const loaded = await schemaAdmin()
     .schema("holding")
     .from("line_group_routings")
-    .select("group_id, is_internal_authorized, default_workspace_key")
+    .select("group_id, is_internal_authorized, allow_slip_to_draft, default_workspace_key")
     .eq("group_id", groupId)
     .limit(1);
-  const row = rowsOf(loaded.data)[0] as (BufferRow & { is_internal_authorized?: boolean; default_workspace_key?: string }) | undefined;
+  const row = rowsOf(loaded.data)[0] as (BufferRow & { is_internal_authorized?: boolean; allow_slip_to_draft?: boolean; default_workspace_key?: string }) | undefined;
+  const ok = row?.is_internal_authorized === true;
   return {
-    ok: row?.is_internal_authorized === true,
+    ok,
+    allowSlip: ok && row?.allow_slip_to_draft !== false,
     workspace: row?.default_workspace_key ? String(row.default_workspace_key) : null,
+    slipClosed: row != null && row.allow_slip_to_draft === false,
   };
 }
 
@@ -210,11 +213,16 @@ export async function isAuthorizedInternalLineSource(input: {
   userId: string | null;
   channelCode?: string;
   allowBootstrap?: boolean;
+  requireSlipPermission?: boolean;
 }): Promise<{ ok: boolean; workspace: string | null }> {
   const group = await groupAuthorized(input.groupId);
-  if (group.ok) return group;
+  const slipBlocked = Boolean(input.requireSlipPermission && input.groupId && group.slipClosed);
+  if (slipBlocked) return { ok: false, workspace: group.workspace };
+  if (group.ok && (!input.requireSlipPermission || group.allowSlip)) return { ok: true, workspace: group.workspace };
   if (input.allowBootstrap && (await bootstrapOwnerGroup(input.groupId, input.userId, input.channelCode || "SUPTHAVEE_MAIN"))) {
-    return groupAuthorized(input.groupId);
+    const again = await groupAuthorized(input.groupId);
+    if (input.requireSlipPermission && input.groupId && again.slipClosed) return { ok: false, workspace: again.workspace };
+    return { ok: again.ok && (!input.requireSlipPermission || again.allowSlip), workspace: again.workspace };
   }
   if (await userAuthorized(input.userId)) return { ok: true, workspace: group.workspace };
   return { ok: false, workspace: group.workspace };
@@ -496,6 +504,7 @@ export async function executeSlipToDraftCommand(input: {
     userId: input.userId,
     channelCode: input.channelCode,
     allowBootstrap: true,
+    requireSlipPermission: true,
   });
   if (!auth.ok) return { status: "SKIPPED", error: null };
   const route: SlipRoute = {
@@ -556,10 +565,17 @@ export async function bufferIncomingLineMediaIfAuthorized(input: {
   if (!imageFile(input.messageType, input.fileName ?? null) || !input.messageId) return { status: "SKIPPED", error: null };
   const scope = scopeKey(input.groupId, input.userId);
   const now = Date.now();
+  const auth = await isAuthorizedInternalLineSource({
+    groupId: input.groupId,
+    userId: input.userId,
+    channelCode: input.channelCode,
+    requireSlipPermission: true,
+  });
   const waiting = (await listBuffers(input.channelCode, scope, "CMD_WAITING_IMAGE")).filter((row) => alive(row, now));
   const mine = input.userId ? waiting.filter((row) => String(row.sender_user_id ?? "") === input.userId) : waiting;
   const command = (mine[0] || waiting[0]) ?? null;
   if (command?.id && input.replyToken) {
+    if (!auth.ok) return { status: "SKIPPED", error: null };
     await schemaAdmin().schema("holding").from("line_pending_media_buffers").update({ claimed_at: new Date().toISOString() }).eq("id", command.id);
     const route = routeFromParked(command.pending_command_text, input.workspaceKey);
     return buildDraft({
@@ -572,7 +588,6 @@ export async function bufferIncomingLineMediaIfAuthorized(input: {
       messageIds: [input.messageId],
     });
   }
-  const auth = await isAuthorizedInternalLineSource({ groupId: input.groupId, userId: input.userId, channelCode: input.channelCode });
   if (!auth.ok) return { status: "SKIPPED", error: null };
   await schemaAdmin().schema("holding").from("line_pending_media_buffers").insert({
     channel_code: input.channelCode,

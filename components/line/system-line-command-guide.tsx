@@ -66,6 +66,12 @@ export function SystemLineCommandGuide() {
     exampleChips: "",
   });
   const [pending, startTransition] = useTransition();
+  const [guideOpen, setGuideOpen] = useState(true);
+  const [customFormOpen, setCustomFormOpen] = useState(false);
+  const [groupsOpen, setGroupsOpen] = useState(true);
+  const [otherGroupsOpen, setOtherGroupsOpen] = useState(false);
+  const [groupQuery, setGroupQuery] = useState("");
+  const [groupChannel, setGroupChannel] = useState("ALL");
 
   function reload(next = channel) {
     startTransition(async () => {
@@ -92,10 +98,24 @@ export function SystemLineCommandGuide() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel]);
 
+  const authorizedGroups = groups.filter((group) => group.is_internal_authorized === true);
+  const otherGroups = groups.filter((group) => group.is_internal_authorized !== true);
+  const groupNeedle = groupQuery.trim().toLowerCase();
+  const visibleOtherGroups = otherGroups.filter((group) => {
+    if (groupChannel !== "ALL" && group.channel_code !== groupChannel) return false;
+    if (!groupNeedle) return true;
+    return `${group.group_label} ${group.group_id}`.toLowerCase().includes(groupNeedle);
+  });
+
   return (
     <div className="space-y-4">
       <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="text-base font-bold">📋 โพยคำสั่ง LINE OA ทุกธุรกิจ & เพิ่มคำสั่ง # กำหนดเอง (`SYS-17`)</h2>
+        <div className="flex items-start justify-between gap-2">
+          <h2 className="text-base font-bold">📋 โพยคำสั่ง LINE OA ทุกธุรกิจ & เพิ่มคำสั่ง # กำหนดเอง (`SYS-17`)</h2>
+          <button type="button" className="shrink-0 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold" onClick={() => setGuideOpen((open) => !open)}>{guideOpen ? "พับเก็บ" : "กาง"}</button>
+        </div>
+        {guideOpen ? (
+        <>
         <div className="flex flex-wrap gap-2">
           {CHANNELS.map((item) => (
             <button key={item.code} type="button" className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${channel === item.code ? "bg-slate-900 text-white" : "border border-slate-200"}`} onClick={() => setChannel(item.code)}>
@@ -130,7 +150,8 @@ export function SystemLineCommandGuide() {
             </div>
           </div>
         ))}
-        <form className="grid gap-2 md:grid-cols-2" onSubmit={(event) => {
+        <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold" onClick={() => setCustomFormOpen((open) => !open)}>{customFormOpen ? "พับฟอร์ม" : "กางฟอร์ม"} ➕ เพิ่มคำสั่ง # กำหนดเอง (CUSTOM_REPLY)</button>
+        {customFormOpen ? <form className="grid gap-2 md:grid-cols-2" onSubmit={(event) => {
           event.preventDefault();
           startTransition(async () => {
             const saved = await saveLineOaCommandAction({
@@ -181,41 +202,64 @@ export function SystemLineCommandGuide() {
           <input value={form.replyLinkUrl} onChange={(event) => setForm({ ...form, replyLinkUrl: event.target.value })} placeholder="reply_link_url" className="h-10 rounded border border-slate-200 px-3 text-sm" />
           <input value={form.replyLinkLabel} onChange={(event) => setForm({ ...form, replyLinkLabel: event.target.value })} placeholder="reply_link_label" className="h-10 rounded border border-slate-200 px-3 text-sm" />
           <button type="submit" disabled={pending} className="h-10 rounded-lg bg-slate-900 text-sm font-semibold text-white">เพิ่มคำสั่ง CUSTOM_REPLY</button>
-        </form>
+        </form> : null}
+        </>
+        ) : null}
       </section>
 
       <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="text-base font-bold">🛡️ ผูกสิทธิ์กลุ่ม LINE ภายใน & ธุรกิจเริ่มต้น (รองรับ @hzr1801v เก็บแชต 5 ปีข้ามธุรกิจ)</h2>
-        {groups.map((group) => (
-          <form key={`${group.channel_code}:${group.group_id}`} className="flex flex-wrap items-center gap-2 text-sm" onSubmit={(event) => {
-            event.preventDefault();
-            const formData = new FormData(event.currentTarget);
-            startTransition(async () => {
-              const saved = await saveLineGroupRoutingAction({
-                groupId: group.group_id,
-                groupLabel: group.group_label,
-                channelCode: group.channel_code,
-                isInternalAuthorized: formData.get("internal") === "on",
-                defaultWorkspaceKey: String(formData.get("workspace") || "supthavee"),
-                allowSlipToDraft: formData.get("slip") === "on",
-              });
-              if (saved.error) toast.error(saved.error);
-              else toast.success("บันทึกสิทธิ์กลุ่มแล้ว");
-            });
-          }}>
-            <span className="min-w-48 font-medium">{group.group_label || group.group_id}</span>
-            <span className="text-xs text-slate-500">{group.channel_code}</span>
-            <label className="flex items-center gap-1"><input name="internal" type="checkbox" defaultChecked={group.is_internal_authorized} /> กลุ่มบัญชี/จัดซื้อภายใน</label>
-            <label className="flex items-center gap-1"><input name="slip" type="checkbox" defaultChecked={group.allow_slip_to_draft} /> #โอนจ่าย</label>
-            <select name="workspace" defaultValue={group.default_workspace_key || "supthavee"} className="h-9 rounded border border-slate-200 px-2 text-sm">
-              <option value="supthavee">ทรัพย์ทวี</option>
-              <option value="fnb">ร้านน้ำ</option>
-              <option value="prop">บ้านเช่า</option>
-              <option value="agri">สวนยาง</option>
-            </select>
-            <button type="submit" disabled={pending} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">บันทึก</button>
-          </form>
-        ))}
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-bold">🛡️ ผูกสิทธิ์กลุ่ม LINE ภายใน & ธุรกิจเริ่มต้น (รองรับ @hzr1801v เก็บแชต 5 ปีข้ามธุรกิจ)</h2>
+            <p className="text-xs text-slate-600">เปิดสิทธิ์ภายในแล้ว {authorizedGroups.length} กลุ่ม · กลุ่มอื่นๆ {otherGroups.length} กลุ่ม</p>
+          </div>
+          <button type="button" className="shrink-0 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold" onClick={() => setGroupsOpen((open) => !open)}>{groupsOpen ? "พับเก็บ" : "กาง"}</button>
+        </div>
+        {groupsOpen ? (
+          <>
+            <p className="text-sm font-semibold text-emerald-900">🟢 กลุ่มภายในที่เปิดสิทธิ์แล้ว ({authorizedGroups.length})</p>
+            {authorizedGroups.length === 0 ? <p className="text-sm text-slate-600">ยังไม่มีกลุ่มภายใน — กดปุ่มด้านล่างเพื่อค้นหาและติ๊กเปิดกลุ่มภายใน</p> : authorizedGroups.map((group) => (
+              <GroupRoutingRow key={`${group.channel_code}:${group.group_id}`} group={group} pending={pending} onSave={(input) => {
+                startTransition(async () => {
+                  const saved = await saveLineGroupRoutingAction(input);
+                  if (saved.error) toast.error(saved.error);
+                  else {
+                    toast.success("บันทึกสิทธิ์กลุ่มแล้ว");
+                    reload();
+                  }
+                });
+              }} />
+            ))}
+            <button type="button" className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold" onClick={() => setOtherGroupsOpen((open) => !open)}>[ ➕ ค้นหา / เลือกผูกสิทธิ์จากกลุ่ม LINE อื่นๆ ({otherGroups.length} กลุ่ม) {otherGroupsOpen ? "▲" : "▼"} ]</button>
+            {otherGroupsOpen ? (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <input value={groupQuery} onChange={(event) => setGroupQuery(event.target.value)} placeholder="🔍 ค้นหาชื่อกลุ่ม หรือ Group ID..." className="h-10 min-w-64 flex-1 rounded border border-slate-200 px-3 text-sm" />
+                  <select value={groupChannel} onChange={(event) => setGroupChannel(event.target.value)} className="h-10 rounded border border-slate-200 px-2 text-sm">
+                    <option value="ALL">ALL</option>
+                    <option value="SUPTHAVEE_MAIN">SUPTHAVEE_MAIN</option>
+                    <option value="FNB_LUCKY_CUP">FNB_LUCKY_CUP</option>
+                    <option value="FNB_CHATORN">FNB_CHATORN</option>
+                  </select>
+                </div>
+                <div className="max-h-96 space-y-2 overflow-y-auto">
+                  {visibleOtherGroups.map((group) => (
+                    <GroupRoutingRow key={`${group.channel_code}:${group.group_id}`} group={group} pending={pending} onSave={(input) => {
+                      startTransition(async () => {
+                        const saved = await saveLineGroupRoutingAction(input);
+                        if (saved.error) toast.error(saved.error);
+                        else {
+                          toast.success("บันทึกสิทธิ์กลุ่มแล้ว");
+                          reload();
+                        }
+                      });
+                    }} />
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </>
+        ) : null}
       </section>
 
       <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
@@ -290,6 +334,58 @@ export function SystemLineCommandGuide() {
         {testResult ? <p className="text-sm text-slate-700">ผลทดสอบ {testResult.status}: {testResult.folderPath} {testResult.fileUrl ? <a className="text-blue-700 underline" href={testResult.fileUrl} target="_blank" rel="noreferrer">เปิดไฟล์</a> : null}</p> : null}
       </section>
     </div>
+  );
+}
+
+function savedSlip(group: LineGroupRoutingRow): boolean {
+  return group.is_internal_authorized ? group.allow_slip_to_draft !== false : false;
+}
+
+function GroupRoutingRow(props: {
+  group: LineGroupRoutingRow;
+  pending: boolean;
+  onSave: (input: { groupId: string; groupLabel: string; channelCode: string; isInternalAuthorized: boolean; defaultWorkspaceKey: string; allowSlipToDraft: boolean }) => void;
+}) {
+  const { group } = props;
+  const [isInternal, setIsInternal] = useState(group.is_internal_authorized);
+  const [allowSlip, setAllowSlip] = useState(savedSlip(group));
+  const [workspace, setWorkspace] = useState<string>(group.default_workspace_key || "supthavee");
+
+  useEffect(() => {
+    setIsInternal(group.is_internal_authorized);
+    setAllowSlip(savedSlip(group));
+    setWorkspace(group.default_workspace_key || "supthavee");
+  }, [group.is_internal_authorized, group.allow_slip_to_draft, group.default_workspace_key]);
+
+  const dirty = isInternal !== group.is_internal_authorized || allowSlip !== savedSlip(group) || workspace !== (group.default_workspace_key || "supthavee");
+  return (
+    <form className={`flex flex-wrap items-center gap-2 rounded-lg border p-2 text-sm ${group.is_internal_authorized ? "border-emerald-200 bg-emerald-50/60" : "border-slate-200 bg-white"}`} onSubmit={(event) => {
+      event.preventDefault();
+      props.onSave({
+        groupId: group.group_id,
+        groupLabel: group.group_label,
+        channelCode: group.channel_code,
+        isInternalAuthorized: isInternal,
+        defaultWorkspaceKey: workspace,
+        allowSlipToDraft: isInternal && allowSlip,
+      });
+    }}>
+      <span className="min-w-48 font-medium">{group.group_label || group.group_id}</span>
+      <span className="text-xs text-slate-500">{group.channel_code}</span>
+      <label className="flex items-center gap-1"><input type="checkbox" checked={isInternal} onChange={(event) => {
+        const nextInternal = event.target.checked;
+        setIsInternal(nextInternal);
+        setAllowSlip(nextInternal);
+      }} /> กลุ่มบัญชี/จัดซื้อภายใน</label>
+      <label className="flex items-center gap-1"><input type="checkbox" checked={isInternal && allowSlip} disabled={!isInternal} onChange={(event) => setAllowSlip(event.target.checked)} /> #โอนจ่าย</label>
+      <select value={workspace} onChange={(event) => setWorkspace(event.target.value)} className="h-9 rounded border border-slate-200 px-2 text-sm">
+        <option value="supthavee">ทรัพย์ทวี</option>
+        <option value="fnb">ร้านน้ำ</option>
+        <option value="prop">บ้านเช่า</option>
+        <option value="agri">สวนยาง</option>
+      </select>
+      <button type="submit" disabled={props.pending} className={dirty ? "rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-semibold text-white" : "rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold"}>{dirty ? "💾 บันทึก*" : "บันทึก"}</button>
+    </form>
   );
 }
 
