@@ -11,6 +11,7 @@ asks for alignment.
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import math
 import os
@@ -18,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -61,6 +63,7 @@ class BrandPreset:
     banner_text: str
     default_atempo: float
     tail_hold_sec: float
+    outline: str = "#000000"
 
 
 BRAND_PRESETS: dict[str, BrandPreset] = {
@@ -74,6 +77,7 @@ BRAND_PRESETS: dict[str, BrandPreset] = {
         "#F8FAFC",
         1.0,
         1.2,
+        "#2B1E16",
     ),
     "SUPTHAVEE": BrandPreset(
         "SUPTHAVEE",
@@ -167,6 +171,7 @@ class Episode:
     banner_bg_hex: str
     banner_border_hex: str
     banner_text_hex: str
+    outline_hex: str
     logo_path: Path | None
     whisper_model: str
     initial_prompt: str | None
@@ -403,42 +408,94 @@ def _flush_wrap(buf: list[str], lines: list[str]) -> tuple[list[str], int]:
     return [], 0
 
 
-def wrap_paragraph(text: str, limit: int) -> str:
-    if limit <= 0 or not text.strip():
-        return text.strip()
-    lines: list[str] = []
-    buf: list[str] = []
-    visible = 0
+def thai_base_len(text: str) -> int:
+    """Count columns without Thai vowels or tone marks stacked on the same cell."""
+    width = 0
+    for ch in text:
+        code = ord(ch)
+        if unicodedata.category(ch) == "Mn":
+            continue
+        if code == 0x0E31 or 0x0E34 <= code <= 0x0E3A or 0x0E47 <= code <= 0x0E4E:
+            continue
+        width += 1
+    return width
+
+
+def _token_width(token: str) -> int:
+    if len(token) >= 2 and token.startswith("[") and token.endswith("]"):
+        return thai_base_len(token[1:-1])
+    return thai_base_len(token)
+
+
+def _thai_atoms(text: str) -> list[str]:
+    atoms: list[str] = []
     index = 0
     while index < len(text):
         if text[index] == "[":
             end = text.find("]", index + 1)
             if end == -1:
-                token = text[index]
-                inner_len = 0 if token.isspace() else 1
+                atoms.append(text[index])
                 index += 1
-            else:
-                token = text[index : end + 1]
-                inner_len = max(1, end - index - 1)
-                index = end + 1
-        else:
-            token = text[index]
-            inner_len = 0 if token.isspace() else 1
-            index += 1
-        if visible > 0 and visible + inner_len > limit:
-            buf, visible = _flush_wrap(buf, lines)
-        buf.append(token)
-        visible += inner_len
-        if visible >= limit:
-            buf, visible = _flush_wrap(buf, lines)
-    _flush_wrap(buf, lines)
-    return "\n".join(lines) if lines else text.strip()
+                continue
+            atoms.append(text[index : end + 1])
+            index = end + 1
+            continue
+        if text[index].isspace():
+            end = index + 1
+            while end < len(text) and text[end].isspace():
+                end += 1
+            atoms.append(text[index:end])
+            index = end
+            continue
+        end = index + 1
+        while end < len(text) and not text[end].isspace() and text[end] != "[":
+            end += 1
+        atoms.append(text[index:end])
+        index = end
+    return atoms
+
+
+def wrap_thai_line_safe(text: str, limit: int) -> str:
+    """Keep authored line breaks. Add a break only at a space or a [keyword] edge."""
+    normalized = text.replace("\\n", "\n").strip()
+    if limit <= 0 or not normalized:
+        return normalized
+    lines: list[str] = []
+    for paragraph in normalized.split("\n"):
+        if not paragraph.strip():
+            continue
+        buf: list[str] = []
+        width = 0
+        pending_space = ""
+        for atom in _thai_atoms(paragraph):
+            if atom.isspace():
+                pending_space = atom
+                continue
+            atom_width = _token_width(atom)
+            space_width = thai_base_len(pending_space) if pending_space else 0
+            if buf and width + space_width + atom_width > limit:
+                lines.append("".join(buf).strip())
+                buf = [atom]
+                width = atom_width
+                pending_space = ""
+                continue
+            if pending_space and buf:
+                buf.append(pending_space)
+                width += space_width
+            buf.append(atom)
+            width += atom_width
+            pending_space = ""
+        if buf:
+            lines.append("".join(buf).strip())
+    return "\n".join(lines) if lines else normalized
+
+
+def wrap_paragraph(text: str, limit: int) -> str:
+    return wrap_thai_line_safe(text, limit)
 
 
 def soft_wrap(text: str, limit: int) -> str:
-    paragraphs = text.replace("\\n", "\n").split("\n")
-    wrapped = [wrap_paragraph(part, limit) for part in paragraphs if part.strip()]
-    return "\n".join(wrapped)
+    return wrap_thai_line_safe(text, limit)
 
 
 def convert_keywords(text: str, highlight_ass: str, reset: str) -> str:
@@ -1234,26 +1291,19 @@ def proportional_cues(lines: list[str], start: float, end: float) -> list[tuple[
 
 
 def cues_without_whisper(ep: Episode, lines: list[str], timeline: Timeline) -> list[tuple[float, float, str]]:
-    if not lines:
-        return []
-    if ep.captions and len(lines) == timeline.scene_count:
-        cues: list[tuple[float, float, str]] = []
-        for index, line in enumerate(lines):
-            start = timeline.target_start(index)
-            end = start + timeline.seconds(timeline.target_frames[index])
-            cues.append((start, end, line))
-        return cues
-    if not ep.captions:
-        cues = []
-        for index, scene in enumerate(ep.scenes):
-            parts = [part.strip() for part in scene.script_text.replace("\\n", "\n").split("\n") if part.strip()]
-            if not parts:
-                continue
-            start = timeline.target_start(index)
-            end = start + timeline.seconds(timeline.target_frames[index])
-            cues.extend(proportional_cues(parts, start, end))
-        return cues
-    return proportional_cues(lines, 0.0, timeline.voice_bed())
+    groups = scene_line_groups(ep)
+    if not any(groups):
+        if not lines:
+            return []
+        return proportional_cues(lines, 0.0, timeline.voice_bed())
+    cues: list[tuple[float, float, str]] = []
+    for index, cards in enumerate(groups):
+        if not cards or index >= timeline.scene_count:
+            continue
+        start = timeline.target_start(index)
+        end = start + timeline.seconds(timeline.target_frames[index])
+        cues.extend(proportional_cues(cards, start, end))
+    return cues
 
 
 def align_lines_to_words(
@@ -1320,16 +1370,18 @@ def normalize_cues(
             end_f = nxt
         cue[0] = start_f
         cue[1] = max(start_f, end_f)
-    if cleaned and tail_hold > 0:
-        cleaned[-1][1] = float(cleaned[-1][1]) + min(0.6, tail_hold)
+    if cleaned:
+        cleaned[-1][1] = bed + 0.05
+        if float(cleaned[-1][0]) >= float(cleaned[-1][1]):
+            cleaned[-1][0] = max(0.0, bed + 0.05 - 0.45)
+    _ = tail_hold
     return [(float(cue[0]), float(cue[1]), str(cue[2])) for cue in cleaned]
 
 
 def build_prompt(lines: list[str]) -> str:
-    keywords = " ".join(extract_keywords(lines))
-    spoken = " ".join(re.sub(r"[\[\]]", "", line) for line in lines)
-    prompt = f"บทพูดภาษาไทยสำหรับเด็ก {keywords} {spoken}".strip()
-    return prompt[:500]
+    """Never feed the script into Whisper. initial_prompt is treated as speech before 00:00."""
+    _ = lines
+    return ""
 
 
 def _decode_whisper_pcm16k(audio: Path) -> Any:
@@ -1372,7 +1424,9 @@ def _whisper_words(
     model_name: str,
     device: str,
     compute: str,
-    prompt: str,
+    prompt: str | None,
+    *,
+    vad_filter: bool = True,
 ) -> list[tuple[float, float, str]]:
     model_dir = ROOT / "models"
     model_dir.mkdir(parents=True, exist_ok=True)
@@ -1388,19 +1442,31 @@ def _whisper_words(
         language="th",
         word_timestamps=True,
         initial_prompt=prompt or None,
-        vad_filter=False,
+        condition_on_previous_text=False,
+        vad_filter=vad_filter,
+        vad_parameters={"min_silence_duration_ms": 250},
         beam_size=5,
     )
     words: list[tuple[float, float, str]] = []
     for segment in segments:
+        kept = False
         for word in segment.words or []:
             if word.word and float(word.end) > float(word.start):
                 words.append((float(word.start), float(word.end), str(word.word)))
+                kept = True
+        segment_text = str(getattr(segment, "text", "") or "").strip()
+        if not kept and segment_text and float(segment.end) > float(segment.start):
+            words.append((float(segment.start), float(segment.end), segment_text))
     return words
 
 
-def transcribe(audio: Path, ep: Episode, lines: list[str]) -> list[tuple[float, float, str]]:
+def transcribe(
+    audio: Path,
+    ep: Episode,
+    lines: list[str],
+) -> tuple[list[tuple[float, float, str]], Any]:
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    _ = lines
     try:
         from faster_whisper import WhisperModel
     except ImportError as exc:
@@ -1411,15 +1477,27 @@ def transcribe(audio: Path, ep: Episode, lines: list[str]) -> list[tuple[float, 
     device, compute, detail = detect_whisper_device()
     log(f"[WHISPER] {detail}")
     log(f"[WHISPER] ถอดจังหวะคำภาษาไทยด้วยโมเดล {ep.whisper_model} | aligning Thai words")
-    prompt = ep.initial_prompt or build_prompt(lines)
+    prompt = ep.initial_prompt.strip() if isinstance(ep.initial_prompt, str) and ep.initial_prompt.strip() else None
     audio_pcm = _decode_whisper_pcm16k(audio)
     try:
-        return _whisper_words(WhisperModel, audio_pcm, ep.whisper_model, device, compute, prompt)
+        words = _whisper_words(WhisperModel, audio_pcm, ep.whisper_model, device, compute, prompt)
     except Exception as exc:
         if device != "cuda":
             raise PipelineError(f"ถอดเสียงไม่สำเร็จ | Whisper failed: {exc}") from exc
         log(f"[WARN] CUDA ถอดเสียงไม่ได้ จะลอง CPU int8 | CUDA whisper failed, retrying on CPU: {exc}")
-        return _whisper_words(WhisperModel, audio_pcm, ep.whisper_model, "cpu", "int8", prompt)
+        words = _whisper_words(WhisperModel, audio_pcm, ep.whisper_model, "cpu", "int8", prompt)
+    if not words:
+        log("[WARN] VAD ไม่พบช่วงพูด จะถอดทั้งไฟล์ | VAD returned no speech, transcribing the whole file")
+        words = _whisper_words(
+            WhisperModel,
+            audio_pcm,
+            ep.whisper_model,
+            "cpu" if device == "cuda" else device,
+            "int8" if device == "cuda" else compute,
+            prompt,
+            vad_filter=False,
+        )
+    return words, audio_pcm
 
 
 def ass_style(
@@ -1468,15 +1546,22 @@ def ass_style(
     return "Style: " + ",".join(fields)
 
 
-def write_ass(path: Path, ep: Episode, cues: list[tuple[float, float, str]], total_seconds: float) -> None:
+def write_ass(
+    path: Path,
+    ep: Episode,
+    cues: list[tuple[float, float, str]],
+    total_seconds: float,
+    voice_bed: float | None = None,
+) -> None:
     highlight = hex_to_ass_bgr(ep.highlight_hex)
     banner_bg = hex_to_ass_bgr(ep.banner_bg_hex)
     banner_border = hex_to_ass_bgr(ep.banner_border_hex)
     banner_text = hex_to_ass_bgr(ep.banner_text_hex)
+    outline = hex_to_ass_bgr(ep.outline_hex)
     white = "&H00FFFFFF&"
     black = "&H00000000&"
     shadow = "&H64000000&"
-    subtitle_reset = "{\\r}"
+    subtitle_reset = "{\\1c&H00FFFFFF&}"
     header = [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -1493,11 +1578,11 @@ def write_ass(path: Path, ep: Episode, cues: list[tuple[float, float, str]], tot
             ep.font_size,
             white,
             "&H000000FF&",
-            black,
+            outline,
             shadow,
             bold=-1,
             border_style=1,
-            outline_px=4,
+            outline_px=5,
             shadow=2,
             align=2,
             margin_l=ep.margin_l,
@@ -1524,7 +1609,7 @@ def write_ass(path: Path, ep: Episode, cues: list[tuple[float, float, str]], tot
         ass_style(
             "Outro",
             ep.font_name,
-            max(ep.font_size - 8, 44),
+            max(ep.font_size - 10, 44),
             banner_text,
             "&H000000FF&",
             banner_bg,
@@ -1533,10 +1618,10 @@ def write_ass(path: Path, ep: Episode, cues: list[tuple[float, float, str]], tot
             border_style=3,
             outline_px=14,
             shadow=0,
-            align=8,
+            align=2,
             margin_l=90,
             margin_r=90,
-            margin_v=ep.hook_margin_v,
+            margin_v=ep.margin_v,
         ),
         "",
         "[Events]",
@@ -1560,17 +1645,18 @@ def write_ass(path: Path, ep: Episode, cues: list[tuple[float, float, str]], tot
         dialogue(2, start, end, style, inner)
 
     total = max(0.2, total_seconds)
+    bed = total if voice_bed is None else max(0.0, voice_bed)
     hook_end = min(max(0.2, ep.hook_duration_sec), total) if ep.hook_title.strip() else 0.0
     if ep.hook_title.strip():
-        banner("Hook", 0.0, hook_end, ep.hook_title, 16)
+        banner("Hook", 0.0, hook_end, ep.hook_title, 24)
     for start, end, text in cues:
-        dialogue(0, start, end, "Default", script_to_ass_text(text, highlight, wrap_at=20, reset=subtitle_reset))
+        dialogue(0, start, end, "Default", script_to_ass_text(text, highlight, wrap_at=35, reset=subtitle_reset))
     if ep.outro_badge_text.strip():
-        start = max(hook_end + 0.5, total - max(ep.tail_hold_sec + 1.3, 2.6))
+        start = bed + 0.12
         end = total - 0.05
         if start >= end:
             start = max(0.0, end - 0.4)
-        banner("Outro", start, end, ep.outro_badge_text, 18)
+        banner("Outro", start, end, ep.outro_badge_text, 34)
 
     path.write_text("\n".join(header + events) + "\n", encoding="utf-8-sig")
     body = path.read_text(encoding="utf-8-sig")
@@ -1682,6 +1768,228 @@ def scene_line_groups(ep: Episode) -> list[list[str]]:
             [part.strip() for part in scene.script_text.replace("\\n", "\n").split("\n") if part.strip()]
         )
     return groups
+
+
+def norm_spoken(text: str) -> str:
+    spoken = re.sub(r"\[([^\]]*)\]", r"\1", text).replace("ๆ", "")
+    return re.sub(r"[^0-9a-z\u0e00-\u0e7f]", "", spoken.lower())
+
+
+def snap_to_pause(
+    moment: float,
+    pcm_16k: Any,
+    bed: float,
+    window_sec: float = 0.35,
+    min_t: float = 0.0,
+    max_t: float | None = None,
+) -> float:
+    limit = bed if max_t is None else max_t
+    moment = min(max(moment, min_t), limit)
+    if pcm_16k is None or window_sec <= 0 or bed <= 0:
+        return moment
+    try:
+        import numpy as np
+    except ImportError:
+        return moment
+    samples = np.asarray(pcm_16k, dtype=np.float32).reshape(-1)
+    if int(samples.size) < 800:
+        return moment
+    rate = 16000
+    win = int(0.05 * rate)
+    hop = int(0.02 * rate)
+    lo = max(min_t, moment - window_sec)
+    hi = min(limit, bed, moment + window_sec)
+    if hi <= lo:
+        return moment
+    best_t = moment
+    best_score: float | None = None
+    pos = int(lo * rate)
+    stop = min(int(hi * rate), int(samples.size) - win)
+    while pos <= stop:
+        chunk = samples[pos : pos + win]
+        rms = float(np.sqrt(np.mean(chunk * chunk)))
+        cand_t = (pos + win / 2) / rate
+        score = rms + 0.18 * abs(cand_t - moment) / window_sec
+        if best_score is None or score < best_score:
+            best_score = score
+            best_t = cand_t
+        pos += hop
+    return float(min(max(best_t, min_t), limit))
+
+
+def _interp_time(knots: list[tuple[int, float]], index: int, bed: float) -> float:
+    if index <= knots[0][0]:
+        return knots[0][1]
+    for cursor in range(1, len(knots)):
+        left_i, left_t = knots[cursor - 1]
+        right_i, right_t = knots[cursor]
+        if index <= right_i:
+            if right_i <= left_i:
+                return right_t
+            frac = (index - left_i) / (right_i - left_i)
+            return left_t + (right_t - left_t) * frac
+    return bed
+
+
+def _pace_card_edges(
+    edges: list[float],
+    norms: list[str],
+    bed: float,
+    max_cps: float = 13.0,
+) -> list[float]:
+    """Stop a matched anchor from flashing a long Thai line faster than it can be read."""
+    count = len(norms)
+    if count == 0 or bed <= 0:
+        return edges
+    floors = [max(0.6, max(1, len(norm)) / max_cps) for norm in norms]
+    if sum(floors) >= bed:
+        scale = bed / sum(floors)
+        floors = [item * scale for item in floors]
+    current = [max(edges[index + 1] - edges[index], floors[index]) for index in range(count)]
+    extra = sum(current) - bed
+    if extra > 1e-6:
+        order = sorted(range(count), key=lambda index: current[index] - floors[index], reverse=True)
+        for index in order:
+            spare = current[index] - floors[index]
+            take = min(spare, extra)
+            current[index] -= take
+            extra -= take
+            if extra <= 1e-6:
+                break
+    elif extra < -1e-6:
+        current[-1] -= extra
+    paced = [0.0]
+    for length in current:
+        paced.append(paced[-1] + length)
+    paced[-1] = bed
+    return paced
+
+
+def align_scene_cards(
+    scene_cards: list[list[str]],
+    words: list[tuple[float, float, str]],
+    bed: float,
+    pcm_16k: Any = None,
+) -> tuple[list[float], list[tuple[float, float, str]], int]:
+    """Place each caption card on real speech, then cut scenes on those card edges."""
+    scene_count = len(scene_cards)
+    if scene_count == 0 or bed <= 0:
+        raise PipelineError("ไม่มีฉากหรือเสียงสำหรับจัดจังหวะ | No scenes or voice bed to align")
+    flat_cards = [card for group in scene_cards for card in group]
+    if not flat_cards:
+        share = bed / scene_count
+        log(f"[ALIGN] matched 0 character anchors across {scene_count} scenes")
+        return [share] * scene_count, [], 0
+    norms = [norm_spoken(card) for card in flat_cards]
+    script_str = "".join(norms)
+    total_chars = len(script_str)
+    asr_chars: list[tuple[str, float, float]] = []
+    for start, end, raw in words:
+        spoken = norm_spoken(raw)
+        if not spoken or end <= start:
+            continue
+        step = (end - start) / len(spoken)
+        for offset, char in enumerate(spoken):
+            asr_chars.append((char, start + offset * step, start + (offset + 1) * step))
+    asr_str = "".join(char for char, _start, _end in asr_chars)
+    raw_anchors: list[tuple[int, float]] = []
+    if script_str and asr_str:
+        matcher = difflib.SequenceMatcher(None, script_str, asr_str, autojunk=False)
+        for block in matcher.get_matching_blocks():
+            if block.size < 3:
+                continue
+            for offset in sorted(set(range(0, block.size, 6)) | {block.size - 1}):
+                script_index = block.a + offset
+                asr_index = block.b + offset
+                if asr_index >= len(asr_chars) or script_index > total_chars:
+                    continue
+                raw_anchors.append((script_index, asr_chars[asr_index][1]))
+    corridor = max(8.0, 0.22 * bed)
+    kept: list[tuple[int, float]] = []
+    prev_index, prev_time = 0, 0.0
+    for script_index, spoken_time in sorted(raw_anchors):
+        if total_chars <= 0 or spoken_time <= prev_time or script_index <= prev_index:
+            continue
+        expected = bed * (script_index / total_chars)
+        if abs(spoken_time - expected) > corridor:
+            continue
+        delta_chars = script_index - prev_index
+        delta_time = spoken_time - prev_time
+        slope = delta_chars / delta_time
+        remain_chars = total_chars - script_index
+        remain_time = bed - spoken_time
+        if remain_time <= 1e-4:
+            continue
+        remain_slope = remain_chars / remain_time if remain_chars else slope
+        if not (2.5 <= slope <= 40.0 and 2.5 <= remain_slope <= 40.0):
+            continue
+        kept.append((script_index, spoken_time))
+        prev_index, prev_time = script_index, spoken_time
+    knots = [(0, 0.0), *kept, (max(total_chars, 1), bed)]
+    edges = [0.0]
+    cursor = 0
+    for card_index, norm in enumerate(norms):
+        cursor += len(norm)
+        if card_index == len(norms) - 1:
+            edges.append(bed)
+        else:
+            edges.append(_interp_time(knots, cursor, bed))
+    for index in range(1, len(edges) - 1):
+        edges[index] = snap_to_pause(edges[index], pcm_16k, bed)
+    floor = 0.6 if 0.6 * len(norms) < bed - 1e-6 else bed / len(norms)
+    for index in range(1, len(edges)):
+        edges[index] = max(edges[index], edges[index - 1] + floor)
+    if edges[-1] > bed:
+        edges[-1] = bed
+        for index in range(len(edges) - 2, -1, -1):
+            edges[index] = min(edges[index], edges[index + 1] - floor)
+    edges[0] = 0.0
+    edges[-1] = bed
+    edges = _pace_card_edges(edges, norms, bed)
+    floors = [max(0.6, max(1, len(norm)) / 13.0) for norm in norms]
+    if sum(floors) >= bed and floors:
+        scale = bed / sum(floors)
+        floors = [item * scale for item in floors]
+    for index in range(1, len(edges) - 1):
+        min_t = edges[index - 1] + floors[index - 1]
+        max_t = edges[index + 1] - floors[index]
+        if max_t <= min_t:
+            continue
+        edges[index] = snap_to_pause(
+            edges[index],
+            pcm_16k,
+            bed,
+            min_t=min_t,
+            max_t=max_t,
+        )
+    cues = [
+        (edges[index], edges[index + 1], flat_cards[index])
+        for index in range(len(flat_cards))
+    ]
+    durations: list[float] = []
+    card_cursor = 0
+    missing: list[int] = []
+    for scene_index, group in enumerate(scene_cards):
+        if not group:
+            durations.append(0.0)
+            missing.append(scene_index)
+            continue
+        start = edges[card_cursor]
+        end = edges[card_cursor + len(group)]
+        durations.append(max(0.0, end - start))
+        card_cursor += len(group)
+    if missing and sum(durations) > 0:
+        spare = bed - sum(durations)
+        share = spare / len(missing) if spare > 0 else bed / scene_count
+        for scene_index in missing:
+            durations[scene_index] = share
+        scale = bed / sum(durations) if sum(durations) else 1.0
+        durations = [item * scale for item in durations]
+    drift = bed - sum(durations)
+    if durations:
+        durations[-1] += drift
+    log(f"[ALIGN] matched {len(kept)} character anchors across {scene_count} scenes")
+    return durations, cues, len(kept)
 
 
 def _enforce_floor(values: list[int], floor: int, total: int) -> list[int]:
@@ -1853,16 +2161,35 @@ def render_episode(ep: Episode, *, no_whisper: bool, keep_temp: bool) -> Path:
             groups = scene_line_groups(ep)
             flat = [line for group in groups for line in group]
             if flat:
-                words = transcribe(prepared.raw_path, ep, flat)
+                words, audio_pcm = transcribe(prepared.raw_path, ep, flat)
                 if words:
-                    flat_cues = align_lines_to_words(flat, words, voice_duration)
-                    durations, sync_notes = sync_scene_durations(
-                        _group_cues(flat_cues, groups),
-                        [scene.duration_sec for scene in ep.scenes],
+                    durations, flat_cues, _matched = align_scene_cards(
+                        groups,
+                        words,
                         voice_duration,
+                        audio_pcm,
                     )
+                    locks = [scene.duration_sec for scene in ep.scenes]
+                    if any(lock is not None and lock > 0 for lock in locks):
+                        fixed: list[float | None] = [
+                            None if lock is None or lock <= 0 else float(lock) for lock in locks
+                        ]
+                        free = [index for index, item in enumerate(fixed) if item is None]
+                        remain = voice_duration - sum(item for item in fixed if item is not None)
+                        if free:
+                            weight = [max(durations[index], 0.001) for index in free]
+                            weight_sum = sum(weight)
+                            pieces = [
+                                remain * item / weight_sum for item in weight
+                            ] if weight_sum and remain > 0 else [max(remain, 0.4) / len(free)] * len(free)
+                            for index, piece in zip(free, pieces):
+                                fixed[index] = max(0.4, piece)
+                        durations = [float(item or 0.4) for item in fixed]
+                        durations[free[-1]] += voice_duration - sum(durations)
                     prepared.durations = durations
-                    prepared.notes.extend(sync_notes)
+                    prepared.notes.append(
+                        "จุดตัดฉากอิงตัวอักษรที่ตรงกับเสียงพูด | Scene cuts follow matched speech"
+                    )
                     synced_cues = flat_cues
                     log("[WHISPER] ล็อกจุดตัดฉากตามเวลาพูดแล้ว จะไม่ถอดเสียงซ้ำ | scene cuts follow speech")
                 else:
@@ -1881,11 +2208,17 @@ def render_episode(ep: Episode, *, no_whisper: bool, keep_temp: bool) -> Path:
             log("[NOTE] " + note)
         if not prepared.durations:
             raise PipelineError("ยังไม่มีความยาวฉาก | Scene durations were not planned")
+        tail_hold = max(ep.tail_hold_sec, 1.8) if ep.outro_badge_text.strip() else ep.tail_hold_sec
+        if tail_hold > ep.tail_hold_sec + 1e-6:
+            log(
+                f"[TIME] ขยาย hold ท้ายเป็น {tail_hold:.2f}s สำหรับป้ายปิด | "
+                f"outro tail hold raised to {tail_hold:.2f}s"
+            )
         timeline = build_timeline(
             prepared.durations,
             fps=ep.fps,
             xfade_sec=ep.xfade_sec,
-            tail_sec=ep.tail_hold_sec,
+            tail_sec=tail_hold,
         )
         for index, duration in enumerate(prepared.durations):
             log(
@@ -1893,7 +2226,7 @@ def render_episode(ep: Episode, *, no_whisper: bool, keep_temp: bool) -> Path:
                 f"scene {index + 1}"
             )
         log(
-            f"[TIME] ภาพรวม {timeline.output_seconds():.2f}s รวม hold ท้าย {ep.tail_hold_sec:.2f}s | "
+            f"[TIME] ภาพรวม {timeline.output_seconds():.2f}s รวม hold ท้าย {tail_hold:.2f}s | "
             f"output {timeline.output_seconds():.2f}s"
         )
         if timeline.output_seconds() > 90:
@@ -1905,7 +2238,7 @@ def render_episode(ep: Episode, *, no_whisper: bool, keep_temp: bool) -> Path:
             fit_duration(prepared.raw_path, voice_bed, timeline.voice_bed())
         clip_beds = extract_clip_beds(ep, timeline, job_dir)
         speech = mix_speech(voice_bed, clip_beds, timeline.voice_bed(), job_dir / "speech.wav")
-        render_final_audio(speech, ep, timeline.output_seconds(), ep.tail_hold_sec, job_dir / "final_audio.wav")
+        render_final_audio(speech, ep, timeline.output_seconds(), tail_hold, job_dir / "final_audio.wav")
 
         scene_files: list[Path] = []
         for index, scene in enumerate(ep.scenes):
@@ -1919,9 +2252,14 @@ def render_episode(ep: Episode, *, no_whisper: bool, keep_temp: bool) -> Path:
         if synced_cues is not None:
             cues = synced_cues
         elif ep.audio_mode == "VOICEOVER" and not no_whisper and voice_bed is not None and lines:
-            words = transcribe(voice_bed, ep, lines)
+            words, audio_pcm = transcribe(voice_bed, ep, lines)
             if words:
-                cues = align_lines_to_words(lines, words, timeline.voice_bed())
+                _durations, cues, _matched = align_scene_cards(
+                    scene_line_groups(ep),
+                    words,
+                    timeline.voice_bed(),
+                    audio_pcm,
+                )
             else:
                 log("[WARN] Whisper ไม่ได้คำ จะจับเวลาจากสคริปต์ | Whisper returned no words, using script timing")
                 cues = cues_without_whisper(ep, lines, timeline)
@@ -1931,8 +2269,8 @@ def render_episode(ep: Episode, *, no_whisper: bool, keep_temp: bool) -> Path:
             elif ep.audio_mode == "BGM_ONLY":
                 log("[NOTE] BGM_ONLY จับเวลาซับจาก duration_sec | captions follow duration_sec")
             cues = cues_without_whisper(ep, lines, timeline)
-        cues = normalize_cues(cues, timeline.voice_bed(), ep.tail_hold_sec)
-        write_ass(job_dir / "subs.ass", ep, cues, timeline.output_seconds())
+        cues = normalize_cues(cues, timeline.voice_bed(), tail_hold)
+        write_ass(job_dir / "subs.ass", ep, cues, timeline.output_seconds(), timeline.voice_bed())
         log("[BURN] ฝังซับและเสียงด้วยพาธสัมพัทธ์ | burning subtitles from a relative path")
         burn(job_dir, ep, timeline.output_seconds())
         if not ep.output_path.is_file():
@@ -2040,6 +2378,7 @@ EPISODE_KEYS = {
     "banner_bg",
     "banner_border",
     "banner_text_color",
+    "outline_color",
     "logo_path",
     "whisper_model",
     "initial_prompt",
@@ -2086,28 +2425,43 @@ def detect_workspace(config_path: Path, data: dict[str, Any]) -> Path | None:
     return None
 
 
+def brand_kit_dirs(workspace: Path | None, slug: str) -> list[Path]:
+    if workspace is None:
+        return []
+    found: list[Path] = []
+    for folder in (
+        workspace / slug / "_brand_kit",
+        workspace / slug / "projects" / "_brand_kit",
+    ):
+        if folder.is_dir():
+            found.append(folder)
+    return found
+
+
 def resolve_optional_asset(
     base: Path,
     value: object,
-    brand_kit: Path | None,
+    brand_kits: list[Path],
     auto_name: str | None = None,
 ) -> tuple[Path | None, bool]:
     """Return ``(path, disabled)``. ``disabled`` is set when the config says ``none``."""
     if isinstance(value, str) and value.strip().lower() == "none":
         return None, True
     if value is None or (isinstance(value, str) and not value.strip()):
-        if auto_name and brand_kit is not None:
-            automatic = brand_kit / auto_name
-            if automatic.is_file():
-                return automatic.resolve(), False
+        if auto_name:
+            for brand_kit in brand_kits:
+                automatic = brand_kit / auto_name
+                if automatic.is_file():
+                    return automatic.resolve(), False
         return None, False
     path = _resolve_path(base, value)
     if path is not None and path.is_file():
         return path, False
-    if path is not None and brand_kit is not None:
-        alternate = brand_kit / path.name
-        if alternate.is_file():
-            return alternate.resolve(), False
+    if path is not None:
+        for brand_kit in brand_kits:
+            alternate = brand_kit / path.name
+            if alternate.is_file():
+                return alternate.resolve(), False
     return path, False
 
 
@@ -2155,11 +2509,7 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path, config_path: Path
         known = ", ".join(BRAND_PRESETS)
         raise PipelineError(f"brand_code ไม่รู้จัก '{requested_brand}' | Unknown brand_code. Use: {known}")
     workspace = detect_workspace(config_path or base_dir / "config.json", data)
-    brand_kit = None
-    if workspace is not None:
-        candidate = workspace / preset.slug / "_brand_kit"
-        if candidate.is_dir():
-            brand_kit = candidate
+    brand_kits = brand_kit_dirs(workspace, preset.slug)
     audio_mode = str(data.get("audio_mode") or "").strip().upper()
     audio_mode = _choice(audio_mode, "audio_mode", {"VOICEOVER", "BGM_ONLY"})
     scenes_raw = data.get("scenes")
@@ -2243,8 +2593,8 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path, config_path: Path
     prompt = data.get("initial_prompt")
     if prompt is not None and not isinstance(prompt, str):
         raise PipelineError("initial_prompt ต้องเป็นข้อความ | initial_prompt must be a string")
-    logo_path, logo_disabled = resolve_optional_asset(base_dir, data.get("logo_path"), brand_kit, "logo.png")
-    bgm_path, bgm_disabled = resolve_optional_asset(base_dir, data.get("bgm_path"), brand_kit)
+    logo_path, logo_disabled = resolve_optional_asset(base_dir, data.get("logo_path"), brand_kits, "logo.png")
+    bgm_path, bgm_disabled = resolve_optional_asset(base_dir, data.get("bgm_path"), brand_kits)
     if bgm_disabled:
         bgm_path = None
     hook_duration = _as_float(data, "hook_duration_sec", 3.8)
@@ -2283,7 +2633,7 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path, config_path: Path
         margin_l=_as_int(data, "margin_l", 76),
         margin_r=_as_int(data, "margin_r", 76),
         margin_v=_as_int(data, "margin_v", 370),
-        hook_margin_v=_as_int(data, "hook_margin_v", 210),
+        hook_margin_v=_as_int(data, "hook_margin_v", 130),
         outro_margin_v=_as_int(data, "outro_margin_v", 560),
         hook_duration_sec=hook_duration,
         trim_internal_silence=_as_bool(data, "trim_internal_silence", False),
@@ -2295,6 +2645,7 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path, config_path: Path
         banner_bg_hex=str(data.get("banner_bg") or preset.banner_bg),
         banner_border_hex=str(data.get("banner_border") or preset.banner_border),
         banner_text_hex=str(data.get("banner_text_color") or preset.banner_text),
+        outline_hex=str(data.get("outline_color") or preset.outline),
         logo_path=None if logo_disabled else logo_path,
         whisper_model=str(data.get("whisper_model") or "small").strip() or "small",
         initial_prompt=prompt if isinstance(prompt, str) and prompt.strip() else None,
@@ -2318,6 +2669,7 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path, config_path: Path
     hex_to_ass_bgr(episode.banner_bg_hex)
     hex_to_ass_bgr(episode.banner_border_hex)
     hex_to_ass_bgr(episode.banner_text_hex)
+    hex_to_ass_bgr(episode.outline_hex)
     return episode, notes
 
 
@@ -2476,10 +2828,10 @@ def smoke_test(keep_temp: bool) -> int:
         log("[NOTE] " + note)
     render_episode(episode, no_whisper=True, keep_temp=keep_temp)
     got = probe_duration(output)
-    if abs(got - 9.6) > 0.35:
+    if abs(got - 10.2) > 0.35:
         raise PipelineError(
-            f"ความยาว smoke test ได้ {got:.3f}s ไม่ใกล้ 9.6s | "
-            f"Smoke-test duration {got:.3f}s is not close to 9.6s"
+            f"ความยาว smoke test ได้ {got:.3f}s ไม่ใกล้ 10.2s | "
+            f"Smoke-test duration {got:.3f}s is not close to 10.2s"
         )
     if output.stat().st_size < 20_000:
         raise PipelineError("ไฟล์ smoke test เล็กผิดปกติ | Smoke-test file is unexpectedly small")
