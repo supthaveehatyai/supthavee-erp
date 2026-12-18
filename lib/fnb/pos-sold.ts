@@ -12,7 +12,7 @@ export async function posSoldQtyByItem(branchCode: string, workDate: string): Pr
   const sold = new Map<string, number>();
   const bomRows = bom.error ? [] : asRows(bom.data);
   const menusWithBom = new Set(bomRows.map((row) => text(row.menu_id)).filter(Boolean));
-  const bomLines = bomRows.filter((row) => text(row.component_type) !== "UTILITY" && text(row.menu_id) && text(row.item_id));
+  const bomLines = bomRows.filter((row) => !["UTILITY", "PREP_BASE"].includes(text(row.component_type).toUpperCase()) && text(row.menu_id) && text(row.item_id));
   const itemIds = [...new Set(bomLines.map((row) => text(row.item_id)))];
   const items = itemIds.length > 0 ? await db.from("items").select("id,recipe_per_count_uom").in("id", itemIds).limit(2000) : { data: [] };
   const recipePerCount = new Map(asRows(items.data).map((row) => [text(row.id), num(row.recipe_per_count_uom)]));

@@ -427,7 +427,8 @@ async function readSlip(input: { imageUrls: string[]; slipKind: "FINANCIAL_SUMMA
   const body = jsonObject(generated.text);
   const slipDate = slipDateOf(body);
   const windowDateText = text(body.windowDateText) || text(body.windowStart);
-  const fullDay = body.isFullDaySlip === true || body.isFullDayCumulative === true || windowDateText.includes("00:00");
+  const hasMorningToEveningSpan = /\b0?[6-9]:\d{2}|\b1[01]:\d{2}/.test(windowDateText) && /\b1[6-9]:\d{2}|\b2[0-3]:\d{2}/.test(windowDateText);
+  const fullDay = body.isFullDaySlip === true || body.isFullDayCumulative === true || windowDateText.includes("00:00") || hasMorningToEveningSpan;
   if (input.slipKind === "FINANCIAL_SUMMARY") {
     const windowStart = text(body.windowStart);
     const financial: FnbPosFinancialSlip = {

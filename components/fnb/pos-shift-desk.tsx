@@ -33,6 +33,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const [desk, setDesk] = useState<Awaited<ReturnType<typeof loadCurrentShiftDeskAction>>["data"]>(null);
   const [checkers, setCheckers] = useState<{ id: string; name: string }[]>([]);
   const [scope, setScope] = useState<"SHIFT_ONLY" | "FULL_DAY">("SHIFT_ONLY");
+  const [menuScope, setMenuScope] = useState<"SHIFT_ONLY" | "FULL_DAY">(props.shiftType === "AFTERNOON" ? "FULL_DAY" : "SHIFT_ONLY");
   const [makerId, setMakerId] = useState("");
   const [query, setQuery] = useState("");
   const [qty, setQty] = useState<Record<string, Qty>>({});
@@ -90,6 +91,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
     const draft = data?.draft;
     if (!draft) return;
     setScope(draft.periodScope);
+    setMenuScope(draft.menuPeriodScope || (props.shiftType === "AFTERNOON" ? "FULL_DAY" : "SHIFT_ONLY"));
     setMoney({ orders: draft.orders, gross: draft.gross, free: draft.free, instant: draft.instant, online: draft.online, gap: draft.gap, net: draft.net, cash: draft.cash, qr: draft.qr, lineman: draft.lineman, grab: draft.grab, webapp: draft.webapp, reason: draft.reason, footer: draft.footer });
     setDrawer(draft.actualDrawer);
     setDeposit(draft.depositChannel === "BANK_DIRECT" ? "BANK_DIRECT" : draft.depositChannel === "SEVEN_ELEVEN_EOD" ? "SEVEN_ELEVEN_EOD" : "SAFE_OVERNIGHT");
@@ -108,7 +110,10 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
     void listPosSlipCatalogAction(props.brand).then((loaded) => setCatalog(loaded.data));
     void loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType).then((loaded) => {
       takeDesk(loaded.data);
-      if (!loaded.data?.draft) setScope("SHIFT_ONLY");
+      if (!loaded.data?.draft) {
+        setScope("SHIFT_ONLY");
+        setMenuScope(props.shiftType === "AFTERNOON" ? "FULL_DAY" : "SHIFT_ONLY");
+      }
       setHydrated(true);
     });
     if (props.shiftType === "AFTERNOON") {
@@ -148,6 +153,13 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
     return value.trim() !== "" && Number.isFinite(amount) && Math.abs(amount - Math.round(amount)) > 0.001;
   };
   const channelSatang = !netBlank && Math.abs(tenders - netSales) >= 0.5 && (hasSatang(money.lineman) || hasSatang(money.grab));
+  const menuSlipAmount = ocrLines.filter((line) => !line.isToppingAddon).reduce((sum, line) => sum + line.salesAmount, 0);
+  const afternoonGrossForMenu = scope === "FULL_DAY" ? Math.max(0, number(money.gross) - (morning?.gross || 0)) : number(money.gross);
+  const fullDayMenuGap = Math.abs(menuSlipAmount - ((morning?.gross || 0) + afternoonGrossForMenu));
+  const shiftMenuGap = Math.abs(menuSlipAmount - afternoonGrossForMenu);
+  const menuLooksFullDay = Boolean(morning?.hasMorning) && (morning?.gross || 0) > 100 && afternoonGrossForMenu > 100 && menuSlipAmount > 100 && fullDayMenuGap < shiftMenuGap * 0.6;
+  const menuLooksShiftOnly = Boolean(morning?.hasMorning) && (morning?.gross || 0) > 100 && afternoonGrossForMenu > 100 && menuSlipAmount > 100 && shiftMenuGap < fullDayMenuGap * 0.6;
+  const menuScopeMismatch = props.shiftType === "AFTERNOON" && ((menuScope === "SHIFT_ONLY" && menuLooksFullDay) || (menuScope === "FULL_DAY" && menuLooksShiftOnly));
   const baht = (value: number) => `${value.toLocaleString()} ฿`;
   const cashDiff = drawer.trim() === "" ? 0 : actualDrawer - expectedDrawer;
   const depositCash = Math.max(0, actualDrawer - float);
@@ -259,7 +271,19 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       setToppingQty(extracted.data.toppingQtyReported);
       if (extracted.data.productQtyReported > 0) setMoney((current) => ({ ...current, footer: String(extracted.data.productQtyReported) }));
       setReviewMode("slip");
-      toast.success("อ่านรายการขายเมนูประจำกะแล้ว");
+      if (props.shiftType === "AFTERNOON" && morning?.hasMorning) {
+        const slipAmt = extracted.data.totalAmountReported || extracted.data.lines.filter((line) => !line.isToppingAddon).reduce((sum, line) => sum + line.salesAmount, 0);
+        const aftGross = scope === "FULL_DAY" ? Math.max(0, number(money.gross) - (morning.gross || 0)) : number(money.gross);
+        const fullGap = Math.abs(slipAmt - (morning.gross + aftGross));
+        const shiftGap = Math.abs(slipAmt - aftGross);
+        if (extracted.data.isFullDaySlip || (morning.gross > 100 && aftGross > 100 && slipAmt > 100 && fullGap < shiftGap * 0.6)) {
+          setMenuScope("FULL_DAY");
+          toast.success("🔄 ตรวจพบสลิปรายเมนูรวมทั้งวัน — ระบบหักลบจำนวนแก้วกะเช้าให้อัตโนมัติ");
+        } else if (morning.gross > 100 && aftGross > 100 && slipAmt > 100 && shiftGap < fullGap * 0.6) {
+          setMenuScope("SHIFT_ONLY");
+          toast.success("อ่านรายการขายเมนูประจำกะแล้ว");
+        } else toast.success("อ่านรายการขายเมนูประจำกะแล้ว");
+      } else toast.success("อ่านรายการขายเมนูประจำกะแล้ว");
     } catch (error) {
       if (scanCancelRef.current !== token) return;
       toast.error(error instanceof Error ? error.message : "อ่านรายการเมนูไม่สำเร็จ");
@@ -307,6 +331,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       shiftType: props.shiftType,
       staffName: props.staffName,
       periodScope: scope,
+      menuPeriodScope: props.shiftType === "AFTERNOON" ? menuScope : "SHIFT_ONLY",
       orderCount: number(money.orders),
       grossSales: number(money.gross),
       freeBillDiscount: number(money.free),
@@ -357,6 +382,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       staffName: props.staffName,
       makerEmployeeId: makerId || undefined,
       periodScope: scope,
+      menuPeriodScope: props.shiftType === "AFTERNOON" ? menuScope : "SHIFT_ONLY",
       orders: money.orders,
       gross: money.gross,
       free: money.free,
@@ -394,7 +420,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
     fullMenu: fullDayMenu.map((shot) => shot.url),
     ocr: ocrLines.map((line) => `${line.rawMenuName}|${line.qtySold}|${line.menuId || ""}`),
   });
-  const formStamp = JSON.stringify({ money, qty, drawer, deposit, scope, makerId });
+  const formStamp = JSON.stringify({ money, qty, drawer, deposit, scope, menuScope, makerId });
   useEffect(() => {
     if (!hydrated || !photoEditable) return;
     if (!draftBoot.current) { draftBoot.current = true; return; }
@@ -548,9 +574,22 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
           <button type="button" className={`rounded-full px-3 py-2 text-sm font-semibold ${reviewMode === "slip" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setReviewMode("slip")}>🧾 โหมดตรวจตามใบสลิป OCR</button>
           <button type="button" className={`rounded-full px-3 py-2 text-sm font-semibold ${reviewMode === "catalog" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setReviewMode("catalog")}>📑 โหมดเลือกจากหมวดหมู่ทั้งหมด</button>
         </div>
+        {props.shiftType === "AFTERNOON" && morning?.hasMorning ? (
+          <>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={`rounded-full px-3 py-2 text-sm font-semibold ${menuScope === "FULL_DAY" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setMenuScope("FULL_DAY")}>📊 สลิปเมนูรวมทั้งวัน (หักจำนวนแก้วกะเช้า {morning.morningMenuTotalQty || 0} ชิ้นอัตโนมัติ)</button>
+              <button type="button" className={`rounded-full px-3 py-2 text-sm font-semibold ${menuScope === "SHIFT_ONLY" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setMenuScope("SHIFT_ONLY")}>🌤️ สลิปเมนูเฉพาะช่วงกะบ่าย (ไม่หักกะเช้า)</button>
+            </div>
+            {menuScopeMismatch ? (
+              <button type="button" className="w-full rounded-md bg-amber-100 px-3 py-2 text-left text-sm font-semibold text-amber-950" onClick={() => setMenuScope(menuScope === "FULL_DAY" ? "SHIFT_ONLY" : "FULL_DAY")}>
+                {menuScope === "FULL_DAY" ? "ยอดบนสลิปเมนูใกล้เคียงยอดเฉพาะกะบ่าย — กดเพื่อสลับเป็นสลิปเฉพาะช่วงกะบ่าย" : "ยอดบนสลิปเมนูใกล้เคียงยอดรวมทั้งวัน — กดเพื่อสลับเป็นสลิปรวมทั้งวันและหักแก้วกะเช้า"}
+              </button>
+            ) : null}
+          </>
+        ) : null}
         <Money label="จำนวนสินค้ารวม (แก้ว/ชิ้น)" value={money.footer} onChange={(value) => setMoney({ ...money, footer: value })} />
         <p className="text-sm text-slate-700">จำนวนท็อปปิ้งรวมท้ายสลิป {toppingQty || ocrLines.filter((line) => line.isToppingAddon).reduce((sum, line) => sum + line.qtySold, 0)} ชิ้น</p>
-        {reviewMode === "slip" ? <SlipReview brand={props.brand} branch={props.branch} lines={ocrLines} subtotals={subtotals} catalog={catalog} footerQty={number(money.footer)} onChange={setOcrLines} /> : null}
+        {reviewMode === "slip" ? <SlipReview brand={props.brand} branch={props.branch} lines={ocrLines} subtotals={subtotals} catalog={catalog} footerQty={number(money.footer)} morningMenus={props.shiftType === "AFTERNOON" && menuScope === "FULL_DAY" ? (morning?.morningMenus ?? []) : []} onChange={setOcrLines} /> : null}
         {reviewMode === "catalog" ? <>
       <div className="flex flex-wrap items-center gap-2">
         <input className="h-10 min-w-0 flex-1 rounded-md border px-3 text-base" placeholder="🔍 ค้นหาด่วน (พิมพ์ชื่อเมนูหรือรหัสย่อ)" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -707,7 +746,35 @@ function ShiftReadCard(props: { desk: NonNullable<Awaited<ReturnType<typeof load
   );
 }
 
-function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSlipLine[]; subtotals: FnbPosCategorySubtotal[]; catalog: Catalog; footerQty: number; onChange: Dispatch<SetStateAction<FnbPosMenuSlipLine[]>> }) {
+function previewMenuNets(lines: FnbPosMenuSlipLine[], morningMenus: { menuId: string | null; itemId: string | null; linkedItemId: string | null; rawMenuName: string; cupSize: string; qtySold: number }[]) {
+  const pool = morningMenus.map((row) => ({ ...row, left: row.qtySold }));
+  const nameKey = (value: string) => value.toLowerCase().replace(/\s+/g, "");
+  const idOf = (value: string | null | undefined) => (value || "").trim();
+  return lines.map((line) => {
+    let indexes: number[] = [];
+    if (idOf(line.menuId)) indexes = pool.flatMap((item, index) => idOf(item.menuId) === idOf(line.menuId) && item.left > 0 ? [index] : []);
+    else if (idOf(line.itemId) || idOf(line.linkedItemId)) {
+      const wanted = [idOf(line.itemId), idOf(line.linkedItemId)].filter(Boolean);
+      indexes = pool.flatMap((item, index) => item.left > 0 && wanted.some((id) => [idOf(item.itemId), idOf(item.linkedItemId)].filter(Boolean).includes(id)) ? [index] : []);
+    } else {
+      const name = nameKey(line.rawMenuName);
+      const size = (line.cupSize || "").trim().toUpperCase();
+      indexes = pool.flatMap((item, index) => item.left > 0 && nameKey(item.rawMenuName) === name && (item.cupSize || "").trim().toUpperCase() === size ? [index] : []);
+    }
+    let need = line.qtySold;
+    let taken = 0;
+    for (const index of indexes) {
+      if (need <= 0) break;
+      const bite = Math.min(need, pool[index].left);
+      pool[index].left -= bite;
+      taken += bite;
+      need -= bite;
+    }
+    return { full: line.qtySold, taken, net: Math.max(0, line.qtySold - taken) };
+  });
+}
+
+function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSlipLine[]; subtotals: FnbPosCategorySubtotal[]; catalog: Catalog; footerQty: number; morningMenus?: { menuId: string | null; itemId: string | null; linkedItemId: string | null; rawMenuName: string; cupSize: string; qtySold: number; salesAmount: number }[]; onChange: Dispatch<SetStateAction<FnbPosMenuSlipLine[]>> }) {
   const groups = new Map<string, FnbPosMenuSlipLine[]>();
   for (const line of [...props.lines].sort((left, right) => (left.lineNo || 0) - (right.lineNo || 0))) {
     const name = line.posCategoryName || "ไม่ระบุหมวด";
@@ -745,6 +812,11 @@ function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSli
   if (props.lines.length === 0) return <p className="text-sm text-slate-600">ยังไม่มีรายการจากสลิป กดปุ่มสแกนรายการขายเมนูด้านบน</p>;
   const matchedCount = props.lines.filter((line) => line.matchTier === "EXACT" || line.matchTier === "ALIAS").length;
   const sumProductQty = props.lines.filter((line) => !line.isToppingAddon).reduce((sum, line) => sum + line.qtySold, 0);
+  const morningMenus = props.morningMenus ?? [];
+  const nets = morningMenus.length > 0 ? previewMenuNets(props.lines, morningMenus) : [];
+  const fullPieces = nets.reduce((sum, row) => sum + row.full, 0);
+  const morningPieces = nets.reduce((sum, row) => sum + row.taken, 0);
+  const netPieces = nets.reduce((sum, row) => sum + row.net, 0);
   return (
     <div className="space-y-3">
       {[...groups.entries()].map(([name, rows]) => {
@@ -755,6 +827,7 @@ function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSli
             <p className="bg-slate-50 px-3 py-2 text-sm font-semibold">ยอดรวมหมวด {name}: สแกนได้ {scanned}{reported != null ? ` / สลิปพิมพ์ ${reported} ชิ้น` : " ชิ้น"}</p>
             {rows.map((line) => {
               const sure = line.matchTier === "EXACT" || line.matchTier === "ALIAS";
+              const net = nets[props.lines.indexOf(line)];
               const ordered = [...menuChoices].sort((left, right) => {
                 const hit = (category: { name: string; header: string }) => name && (`${category.name} ${category.header}`.includes(name) || name.includes(category.name));
                 return Number(hit(right)) - Number(hit(left));
@@ -762,7 +835,7 @@ function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSli
               return (
                 <div key={`${line.lineNo}-${line.rawMenuName}-${line.cupSize}`} data-slip-unmapped={line.matchTier === "UNMAPPED" ? "1" : undefined} className={`space-y-1 border-t px-3 py-2 text-sm ${sure ? "bg-emerald-50" : line.matchTier === "FUZZY" ? "bg-amber-50" : "bg-red-50"}`}>
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="min-w-0 flex-1">{line.lineNo}. {line.rawMenuName} · {line.cupSize || "ชิ้น"} · {line.salesAmount.toLocaleString()} ฿</p>
+                    <p className="min-w-0 flex-1">{line.lineNo}. {line.rawMenuName} · {line.cupSize || "ชิ้น"} · {line.salesAmount.toLocaleString()} ฿{net ? <span className="mt-0.5 block text-xs font-semibold text-slate-700">สลิปทั้งวัน {net.full} − กะเช้า {net.taken} = สุทธิกะบ่าย {net.net}</span> : null}</p>
                     <input className="h-10 w-16 rounded-md border px-1 text-base" type="number" min={0} value={line.qtySold} onChange={(event) => patch(line.lineNo, line.rawMenuName, { qtySold: Math.max(0, Number(event.target.value) || 0) })} />
                     <button type="button" className="h-10 rounded-md border px-2" onClick={() => props.onChange((current) => current.filter((item) => !(item.lineNo === line.lineNo && item.rawMenuName === line.rawMenuName && item.cupSize === line.cupSize && item.salesAmount === line.salesAmount)))}>[×]</button>
                   </div>
@@ -794,7 +867,7 @@ function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSli
           </section>
         );
       })}
-      <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm font-semibold">รวมสินค้าที่จับคู่แล้ว {matchedCount}/{props.lines.length} รายการ · จำนวนสินค้ารวม {sumProductQty} / ท้ายสลิป {props.footerQty} ชิ้น</p>
+      <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm font-semibold">รวมสินค้าที่จับคู่แล้ว {matchedCount}/{props.lines.length} รายการ · จำนวนสินค้ารวม {sumProductQty} / ท้ายสลิป {props.footerQty} ชิ้น{nets.length > 0 ? ` · สลิปทั้งวัน ${fullPieces} ชิ้น − หักกะเช้า ${morningPieces} ชิ้น = ตัดสต็อกสุทธิกะบ่าย ${netPieces} ชิ้น` : ""}</p>
     </div>
   );
 }

@@ -104,7 +104,7 @@ export function WipPanel({
       <section className="space-y-2 rounded-xl border bg-white p-4">
         <h3 className="font-semibold">🫖 ต้มเบสชา / มัทฉะเพิ่มระหว่างวัน</h3>
         {(board?.brews ?? []).length === 0 ? <p className="text-sm text-slate-500">ยังไม่มีรอบต้มของวันนี้</p> : board?.brews.map((row, index) => (
-          <WipHistoryCard key={row.id} batchId={row.id} branch={branch} workDate={workDate} onDone={reload} title={`รอบที่ ${index + 1} · ${clock(row.opened_at)} น.`} lines={[`${row.item_label} · ${row.actual_usable_qty.toFixed(0)} ${row.recipe_uom} · ${row.brew_portion_mode === "HALF_LIQUID_FULL_PACK" ? "ครึ่งหม้อ" : "เต็มหม้อ"}`, row.sticker_label_text || "", `ผู้ต้ม ${row.opened_by_name}`]} photos={row.photo_urls ?? []} />
+          <WipHistoryCard key={row.id} batchId={row.id} branch={branch} workDate={workDate} onDone={reload} title={`รอบที่ ${index + 1} · ${clock(row.opened_at)} น.`} lines={[`${row.item_label} · ${row.actual_usable_qty.toFixed(0)} ${row.recipe_uom} · ${brewPortionLabel(row)}`, row.sticker_label_text || "", `ผู้ต้ม ${row.opened_by_name}`]} photos={row.photo_urls ?? []} />
         ))}
         <BrewForm brand={brand} actorSource={actorSource} branch={branch} workDate={workDate} actorName={actorName} enableShift3={enableShift3} bases={board?.bases ?? []} busy={busy} onDone={(label) => { setSticker(label); toast.success(`🏷️ เขียนป้ายติดภาชนะ: ${label}`); reload(); }} onError={(note) => { toast.error(note); setMessage(note); }} />
       </section>
@@ -139,6 +139,13 @@ export function WipPanel({
     </div>
     </SectionAuthorPicker>
   );
+}
+
+function brewPortionLabel(row: FnbWipBatchRow): string {
+  if (row.brew_portion_mode === "HALF_LIQUID_FULL_PACK") return "ครึ่งหม้อ (ตัดใบชาเต็มถุง)";
+  const pct = Math.round((row.packs_deducted || 1) * 100);
+  if (pct === 100) return "100% (เต็มสูตร)";
+  return `สัดส่วน ${pct}% (ตัดวัตถุดิบ ${pct}% ของสูตร)`;
 }
 
 function ShiftSlotSelect({ enableShift3 }: { enableShift3: boolean }) {
@@ -192,7 +199,8 @@ function BrewForm(props: {
       {selected ? <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="MIDDAY" targetKey={selected.base_code} code={selected.base_code} name={selected.base_name_th || selected.base_code} label="🚫 วัตถุดิบเบสหมดคลังสาขา" /> : null}
       {portion === "FULL_RECIPE" ? <div className="flex flex-wrap gap-2">{[0.25, 0.5, 0.75, 1].map((part) => <button key={part} type="button" className={`rounded-full px-3 py-1 text-sm ${pct === part ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setPct(part)}>{Math.round(part * 100)}% ({Math.round((selected?.yield_qty_ml ?? 0) * part)} ml)</button>)}</div> : null}
       <ShiftSlotSelect enableShift3={props.enableShift3} />
-      <label className="flex gap-2 text-sm"><input type="radio" checked={portion === "FULL_RECIPE"} onChange={() => setPortion("FULL_RECIPE")} />ต้มเต็มสูตรมาตรฐาน (1 ถุงเต็ม ได้น้ำเบสเต็มหม้อ)</label>
+      <label className="flex gap-2 text-sm"><input type="radio" checked={portion === "FULL_RECIPE"} onChange={() => setPortion("FULL_RECIPE")} />ต้มตามสัดส่วน % ที่เลือก ({Math.round(pct * 100)}% · ได้น้ำเบส {Math.round((selected?.yield_qty_ml ?? 0) * pct)} ml · ระบบตัดวัตถุดิบ {Math.round(pct * 100)}% ตามจริง)</label>
+      <p className="text-xs text-slate-600">💡 หากนำวัตถุดิบที่เหลือจากซอง/กล่องเดิมที่แกะค้างไว้มาต้มต่อ ระบบจะหักเฉพาะ % ที่ต้มเพิ่มในรอบนี้เท่านั้น (ไม่ต้องกด &quot;เบิกเปิดของขึ้นบาร์&quot; ซ้ำ)</p>
       <label className="flex gap-2 text-sm"><input type="radio" checked={portion === "HALF_LIQUID_FULL_PACK"} onChange={() => setPortion("HALF_LIQUID_FULL_PACK")} />ต้มครึ่งสูตรช่วงเย็นใกล้ปิดร้าน (ได้น้ำเบสครึ่งหม้อ — ระบบตัดสต็อกเต็ม 1 ถุงตามมาตรฐานแฟรนไชส์)</label>
       {portion === "HALF_LIQUID_FULL_PACK" ? <p className="text-sm text-amber-900">เหมาะสำหรับช่วงเย็น เช่น 16:00 น. ก่อนร้านปิด 20:00 น. เพื่อลดน้ำชาเหลือทิ้ง โดยระบบยังคงตัดสต็อกใบชาเต็ม 1 ถุงตามเกณฑ์แฟรนไชส์</p> : null}
       <LiveWatermarkCamera branchCode={props.branch} stage="WIP" staffName={props.actorName} taskTitle="ต้มเบสเพิ่ม" liveCameraOnly onUploadingChange={setUploadingPhoto} onUploaded={(url) => setUrls((current) => [...current, url])} />
