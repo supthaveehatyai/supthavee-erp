@@ -9,6 +9,8 @@ import { FnbApprovalBanner } from "@/app/fnb/approvals/fnb-approvals-workspace";
 import { StoreItemProposalModal } from "@/components/fnb/store-item-proposal-modal";
 import { WarehouseToBackroomButton } from "@/components/fnb/warehouse-to-backroom-modal";
 import { listZoneCountDeskAction, saveZoneItemCountAction, setItemCoverFromUploadAction } from "@/lib/actions/fnb-zone-uom";
+import { listBranchStockVoidStatusesAction } from "@/lib/actions/fnb-stock-voids";
+import { StockVoidRequestModal } from "@/components/fnb/stock-void-request-modal";
 import { FNB_OVERVIEW_CATEGORIES } from "@/lib/utils/fnb-inventory-groups";
 
 type Desk = Awaited<ReturnType<typeof listZoneCountDeskAction>>["data"];
@@ -55,6 +57,8 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
   const [quickUom, setQuickUom] = useState(false);
   const [skippedUom, setSkippedUom] = useState<Record<string, boolean>>({});
   const [pulled, setPulled] = useState<Record<string, { qty: number; zone: string }>>({});
+  const [voidMove, setVoidMove] = useState<Desk["todayMoves"][number] | null>(null);
+  const [voids, setVoids] = useState<{ targetId: string; status: string }[]>([]);
   useEffect(() => blockWindowFileDrop(), []);
   function releaseMoved(itemId: string, detail?: { qty: number; fromLocationCode: string; toLocationCode: string }) {
     const zones = desk.zones;
@@ -78,6 +82,9 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
     });
   }
   useEffect(() => { reload(); }, [props.branch, props.workDate]);
+  useEffect(() => {
+    void listBranchStockVoidStatusesAction(props.branch, props.workDate).then((loaded) => setVoids(loaded.data ?? []));
+  }, [props.branch, props.workDate, desk.todayMoves.length]);
   const currentZone = desk.zones.find((row) => row.code === zone);
   const savedInZone = desk.saved.filter((row) => row.zone === zone);
   function cellKey(itemId: string) { return `${zone}:${itemId}`; }
@@ -255,8 +262,12 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
       <article className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-950">
         <p className="font-semibold">📋 ประวัติย้ายของระหว่างคลังในร้านวันนี้ ({desk.todayMoves.length} รายการ)</p>
         {desk.todayMoves.length === 0 ? <p className="text-xs text-sky-800">ยังไม่มียอดย้ายในวันนี้</p> : desk.todayMoves.slice(0, 12).map((move) => (
-          <p key={move.id} className="mt-1 text-xs leading-5">{clockOf(move.at)} · {move.staffName || "พนักงาน"} · {move.itemCode} {move.itemName} {move.qty} {move.uom} · {move.fromZoneName} ➡️ {move.toZoneName}</p>
+          <p key={move.id} className="mt-1 flex flex-wrap items-center gap-2 text-xs leading-5">
+            <span>{clockOf(move.at)} · {move.staffName || "พนักงาน"} · {move.itemCode} {move.itemName} {move.qty} {move.uom} · {move.fromZoneName} ➡️ {move.toZoneName}</span>
+            {voids.some((item) => item.targetId === move.id && item.status === "PENDING_APPROVAL") ? <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-950">⏳ รออนุมัติยกเลิก</span> : <button type="button" className="rounded-md border border-red-300 bg-white px-2 py-0.5 text-red-700" onClick={() => setVoidMove(move)}>[ 🚫 ขอยกเลิก ]</button>}
+          </p>
         ))}
+        {voidMove ? <StockVoidRequestModal open branch={props.branch} brand={props.brand} workDate={props.workDate} targetType="INTERNAL_ZONE_TRANSFER" targetId={voidMove.id} itemLabel={`${voidMove.itemCode} ${voidMove.itemName}`} movementDetail={`${voidMove.qty} ${voidMove.uom} · ${voidMove.fromZoneName} ➡️ ${voidMove.toZoneName}`} onClose={() => setVoidMove(null)} onDone={() => { setVoidMove(null); reload(); props.onDataChanged?.(); void listBranchStockVoidStatusesAction(props.branch, props.workDate).then((loaded) => setVoids(loaded.data ?? [])); }} /> : null}
       </article>
       <div className="flex flex-wrap gap-2">
         {desk.zones.map((row, index) => {

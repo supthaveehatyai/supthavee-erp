@@ -5,7 +5,6 @@ import { toast } from "sonner";
 import { DeviationApprovalBanner } from "@/components/fnb/schedule/deviation-approval-banner";
 import { ShowcaseRestockList } from "@/components/fnb/showcase-restock-list";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
-import { cancelShowcaseRestockAction } from "@/lib/actions/fnb-store-day";
 import { VoidBarBatchButton } from "@/components/fnb/void-bar-batch-modal";
 import { mistakeLabel } from "@/components/fnb/shift-incident-block";
 import { EodWasteBreakdown } from "@/components/fnb/eod-waste-breakdown";
@@ -402,7 +401,7 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
                       <p className="text-xs text-slate-600">{row.badge} · {row.qtyLabel} · {row.staff} · {hm(row.at)} น.</p>
                       {rowPhotos.length > 0 ? <ZoomThumbs photos={rowPhotos.map((url) => ({ url, caption: row.label, staff: row.staff, at: row.at }))} /> : null}
                     </div>
-                    <VoidBarBatchButton batchId={row.id} label={row.label} qtyLabel={row.qtyLabel} staff={row.staff} at={hm(row.at)} sourceRefType={row.sourceRefType} actorName={props.actorName} onDone={props.onTick} />
+                    <VoidBarBatchButton batchId={row.id} label={row.label} qtyLabel={row.qtyLabel} staff={row.staff} at={hm(row.at)} sourceRefType={row.sourceRefType} actorName={props.actorName} branch={props.branch} workDate={props.workDate} brand={props.brand} onDone={props.onTick} />
                   </li>
                   );
                 })}
@@ -421,7 +420,7 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
                       <p className="text-xs text-slate-600">{row.badge} · หมดอายุ {row.expiryLabel} · {row.staff} · {hm(row.at)} น.</p>
                       <ZoomThumbs photos={row.photos.map((url) => ({ url, caption: row.label, staff: row.staff, at: row.at }))} />
                     </div>
-                    <VoidBarBatchButton batchId={row.id} label={row.label} qtyLabel={row.qtyLabel} staff={row.staff} at={hm(row.at)} sourceRefType={row.sourceRefType} actorName={props.actorName} onDone={props.onTick} />
+                    <VoidBarBatchButton batchId={row.id} label={row.label} qtyLabel={row.qtyLabel} staff={row.staff} at={hm(row.at)} sourceRefType={row.sourceRefType} actorName={props.actorName} branch={props.branch} workDate={props.workDate} brand={props.brand} onDone={props.onTick} />
                   </li>
                 ))}
               </ul>
@@ -431,14 +430,7 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
         <div className="grid gap-4 lg:grid-cols-2">
           <section className="rounded-xl border p-3 text-sm">
             <h3 className="font-semibold">📦 เบิกของหลังร้านเติมตู้โชว์ระหว่างวัน</h3>
-            <ShowcaseRestockList rows={detail?.replenishments ?? []} onCancel={(row) => {
-              const reason = window.prompt("สาเหตุที่ยกเลิกรายการเบิกเติม", "");
-              if (!reason || reason.trim().length < 3) { toast.error("ระบุสาเหตุสั้นๆ"); return; }
-              void cancelShowcaseRestockAction({ transferId: row.id, reason, actorSource: "desktop", brandLock: "" }).then((saved) => {
-                if (saved.error || !saved.data.ok) toast.error(saved.error || "ยกเลิกรายการไม่สำเร็จ");
-                else { toast.success("ยกเลิกรายการเบิกเติมและคืนสต็อกแล้ว"); props.onTick(); }
-              });
-            }} />
+            <ShowcaseRestockList rows={detail?.replenishments ?? []} branch={props.branch} workDate={props.workDate} brand={props.brand} onChanged={props.onTick} />
           </section>
           <section className="rounded-xl border p-3 text-sm">
             <h3 className="font-semibold">🗑️ แจ้งตัดของเสีย / แตกหัก / ขึ้นรา</h3>

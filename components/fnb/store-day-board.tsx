@@ -6,7 +6,6 @@ import { EodWasteBreakdown } from "@/components/fnb/eod-waste-breakdown";
 import { LiveWatermarkCamera } from "@/components/fnb/live-watermark-camera";
 import { postFnbInstantSave, readSectionDraft, writeSectionDraft } from "@/lib/fnb/instant-client";
 import {
-  cancelShowcaseRestockAction,
   getStoreDayBoardAction,
   listShowcaseMovesAction,
   saveDisplaySectionCountsAction,
@@ -718,14 +717,7 @@ function ShowcaseMoveForm(props: {
           }
         });
       }}>{busy ? "กำลังบันทึก..." : `📦 บันทึกเบิกเติมตู้โชว์ (${chosen.length} รายการ รวม ${pieces} ชิ้น)`}</button>
-      <ShowcaseRestockList rows={moves} onCancel={(row) => {
-        const reason = window.prompt("สาเหตุที่ยกเลิกรายการเบิกเติม", "");
-        if (!reason || reason.trim().length < 3) { toast.error("ระบุสาเหตุสั้นๆ"); return; }
-        void cancelShowcaseRestockAction({ transferId: row.id, reason, actorSource: props.actorSource, brandLock: props.brandLock }).then((saved) => {
-          if (saved.error || !saved.data.ok) toast.error(saved.error || "ยกเลิกรายการไม่สำเร็จ");
-          else { toast.success("ยกเลิกรายการเบิกเติมแล้ว"); reloadMoves(); props.onDone(); }
-        });
-      }} />
+      <ShowcaseRestockList rows={moves} branch={props.branch} workDate={props.workDate} brand={props.brandLock} onChanged={() => { reloadMoves(); props.onDone(); }} />
     </div>
   );
 }

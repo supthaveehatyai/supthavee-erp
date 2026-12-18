@@ -219,7 +219,7 @@ export function OperationsWorkspace({
         </div>
       )}
       <PinnedLoanBanner brand={activeBrand} branchCode={branch} actorSource={actorSource} isManagerOrAdmin={superAdmin || canApproveLoans} />
-      <ShortageOpsBanner brand={brand} workDate={workDate} />
+      <ShortageOpsBanner brand={brand} workDate={workDate} branchCode={branch} actorSource={actorSource} canDirectCancel={superAdmin || canApproveLoans} />
       <UomReviewBanner brand={brand} admin={superAdmin || canApproveLoans} />
       {branch ? <MenuProposalBanner brand={brand} branch={branch} /> : null}
       <LiveBranchProvider key={`${branch}|${workDate}`} branch={branch} workDate={workDate} shiftSlot={shiftSlot} pinSlot={sessionShift} showCrewChrome={actorSource !== "liff" && !(superAdmin && viewMode === "EXECUTIVE_INSPECTOR")}>

@@ -5,6 +5,7 @@ import { acknowledgeBranchLoanAction, describeBranchItemStockAction, lenderDecid
 import { reviewStoreItemProposalAction } from "@/lib/actions/fnb-item-proposals";
 import { reviewStoreMenuProposalAction } from "@/lib/actions/fnb-menu-proposals";
 import { reviewShiftChangeAction } from "@/lib/actions/fnb-operations";
+import { reviewStockVoidRequestAction } from "@/lib/actions/fnb-stock-voids";
 import { addFnbCalendarDays } from "@/lib/fnb/date-format";
 import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
 import { formatFnbDateTH, formatFnbDateTimeTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
@@ -293,18 +294,20 @@ export async function getFnbApprovalBannerAction(brand: string): Promise<FnbActi
     const show = ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits;
     if (!show) return result({ show: false, count: 0 });
     const db = schemaAdmin().schema("fnb");
-    const [menus, items, uom, shifts, loans] = await Promise.all([
+    const [menus, items, uom, shifts, loans, voids] = await Promise.all([
       db.from("store_menu_proposals").select("id,status,brand_code").eq("brand_code", brand).limit(200),
       db.from("item_master_proposals").select("id,status,brand_code").eq("brand_code", brand).limit(200),
       db.from("item_uom_conversion_logs").select("id,review_status,brand_code").eq("brand_code", brand).limit(80),
       db.from("wfm_shift_requests").select("id,status,brand_code").eq("brand_code", brand).limit(200),
       db.from("branch_stock_requests").select("id,status,governance_status,brand_code").eq("brand_code", brand).eq("status", "REQUESTED").limit(200),
+      db.from("stock_void_requests").select("id,status,brand_code").eq("brand_code", brand).eq("status", "PENDING_APPROVAL").limit(200),
     ]);
     const count = asRows(menus.data).filter((row) => MANAGER_OPEN.has(text(row.status))).length
       + asRows(items.data).filter((row) => MANAGER_OPEN.has(text(row.status))).length
       + asRows(uom.data).filter((row) => text(row.review_status) === "PENDING_MANAGER_REVIEW").length
       + asRows(shifts.data).filter((row) => MANAGER_OPEN.has(text(row.status))).length
-      + asRows(loans.data).filter((row) => ["PENDING_LENDER", "PENDING_QUORUM"].includes(text(row.governance_status))).length;
+      + asRows(loans.data).filter((row) => ["PENDING_LENDER", "PENDING_QUORUM"].includes(text(row.governance_status))).length
+      + (voids.error ? 0 : asRows(voids.data).length);
     return result({ show: true, count });
   } catch (error) {
     return caught({ show: false, count: 0 }, error, "อ่านคิวอนุมัติไม่สำเร็จ");
@@ -502,6 +505,17 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
           reviewedBy: text(row.exec_ack_by_name) || text(row.rejected_by_name) || text(row.lender_approved_by_name),
         });
       })),
+      readDomain("ยกเลิกเบิก/ย้ายคลัง", () => db.from("stock_void_requests").select("*").order("created_at", { ascending: false }).limit(120), (rows) => rows.map((row) => blankCard({
+        id: text(row.id), tab: "ops", kind: "STOCK_VOID", brand: text(row.brand_code) || brand, branch: text(row.branch_code),
+        title: `${text(row.request_no)} · ${text(row.item_label) || "รายการยกเลิก"}`,
+        detail: [`ประเภท: ${text(row.target_type) === "BAR_WIP_BATCH" ? "ต้มเบส/เบิกเปิดขึ้นบาร์" : "ย้ายคลังในร้าน"}`, text(row.movement_detail), `ผู้ขอ: ${text(row.requested_by_name) || "—"}`, `เหตุผล: ${text(row.reason) || "—"}`, text(row.reversal_summary) ? `ผลคืนสต็อก: ${text(row.reversal_summary)}` : "", text(row.review_note) ? `หมายเหตุผู้ตรวจ: ${text(row.review_note)}` : ""].filter(Boolean).join("\n"),
+        status: text(row.status), lane: text(row.status) === "PENDING_APPROVAL" ? "manager" : "done",
+        photo: text(row.photo_url),
+        requestedAt: text(row.created_at),
+        requestedBy: text(row.requested_by_name),
+        reviewedAt: text(row.reviewed_at),
+        reviewedBy: text(row.reviewed_by_name),
+      }))),
     ]);
     const cards = domains.flatMap((domain) => domain.cards).filter((card) => !brand || brand === "ALL" || !card.brand || card.brand === brand);
     cards.sort((left, right) => (right.requestedAt || "").localeCompare(left.requestedAt || ""));
@@ -607,6 +621,10 @@ export async function decideFnbApprovalAction(input: {
       }
       const saved = await reviewShiftChangeAction(input.id, input.decision === "REJECT" ? "REJECTED" : "APPROVED", note);
       return result({ ok: saved.data.ok }, saved.error || saved.data.message || null);
+    }
+    if (input.kind === "STOCK_VOID") {
+      const saved = await reviewStockVoidRequestAction({ requestId: input.id, decision: input.decision === "REJECT" ? "REJECT" : "APPROVE", note });
+      return result({ ok: saved.data.ok }, saved.error);
     }
     if (input.kind === "LOAN") {
       const current = asRows((await schemaAdmin().schema("fnb").from("branch_stock_requests").select("governance_status,requested_qty,original_requested_qty").eq("id", input.id).limit(1)).data)[0];

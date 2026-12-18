@@ -1,11 +1,12 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { findAffectedMenusByShortage } from "@/lib/fnb/affected-menus";
-import { resolveFnbActor } from "@/lib/fnb/actor";
+import { FNB_LIFF_COOKIE, resolveFnbActor } from "@/lib/fnb/actor";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { shortageReasonLabel } from "@/lib/fnb/shortage-labels";
 import { schemaAdmin } from "@/lib/holding/schema-db";
-import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
+import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import { pushFnbGroupText } from "@/lib/line/fnb-shortage-line";
 import type { FnbActionResult } from "@/types/fnb";
 
@@ -31,6 +32,35 @@ function normalizeShortageSection(section: string, hasItemId: boolean): string {
   if (raw === "SEC_1") return hasItemId ? "CAT1_FRESH_FRUIT" : "CAT1_PREP_BASE";
   if (raw) return raw;
   return hasItemId ? "CAT3_BAR_SAUCE" : "CAT1_PREP_BASE";
+}
+
+async function desktopManagerBypass(branchCode: string): Promise<boolean> {
+  const access = await requireFnbStoreOperationAccess(branchCode);
+  if (!access.ok) return false;
+  const jar = await cookies();
+  if (jar.get(FNB_LIFF_COOKIE)?.value) return false;
+  return access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER";
+}
+
+async function confirmEmployeePin(employeeId: string, pin: string): Promise<{ ok: true; name: string } | { ok: false; error: string }> {
+  if (!/^\d{6}$/.test(pin)) return { ok: false, error: "กรอกรหัส PIN 6 หลักก่อนยืนยัน" };
+  const employee = await schemaAdmin().schema("fnb").from("employees").select("id,nickname,full_name_th,user_id,employment_status,is_active").eq("id", employeeId).limit(1);
+  const row = asRows(employee.data)[0];
+  if (!row || text(row.employment_status) !== "ACTIVE" || row.is_active === false) return { ok: false, error: "ไม่พบพนักงานที่ใช้งานอยู่" };
+  const userId = text(row.user_id);
+  if (!userId) return { ok: false, error: "พนักงานคนนี้ยังไม่มีรหัส PIN" };
+  const profile = await schemaAdmin().from("user_profiles").select("pin_code").eq("id", userId).maybeSingle();
+  const saved = text((profile.data as { pin_code?: string } | null)?.pin_code);
+  if (!saved || saved !== pin) return { ok: false, error: "รหัส PIN ไม่ตรงกับพนักงานที่เลือก" };
+  return { ok: true, name: text(row.nickname) || text(row.full_name_th) || "พนักงาน" };
+}
+
+function zoneFace(zoneType: string, shortLabel: string, name: string): string {
+  if (zoneType === "FRONT_DISPLAY") return "ตู้หน้า";
+  if (zoneType === "SUB_STOCK") return "ใต้เคาน์เตอร์";
+  if (zoneType === "BACKROOM") return "คลังหลังร้าน";
+  if (zoneType === "WAREHOUSE") return "ชั้น 2 / โกดัง";
+  return shortLabel || name || "คลัง";
 }
 
 async function otherBranchHint(brandCode: string, branchCode: string, workDate: string, targetCode: string, itemIds: string[]): Promise<string> {
@@ -72,11 +102,20 @@ export async function reportBranchShortageAction(input: {
   note?: string;
   actorSource: string;
   brandLock: string;
+  employeeId?: string;
+  pin?: string;
 }): Promise<FnbActionResult<{ ok: boolean; menus: string[]; mismatch: boolean; stockQty: number; hint: string }>> {
   const blank = { ok: false, menus: [] as string[], mismatch: false, stockQty: 0, hint: "" };
   try {
     const actor = await resolveFnbActor({ actorSource: input.actorSource, brandLock: input.brandLock, branchCode: input.branchCode });
     if (!actor.ok) return result(blank, actor.error);
+    const bypass = await desktopManagerBypass(input.branchCode);
+    let reporterName = actor.actor.name;
+    if (!bypass) {
+      const confirmed = await confirmEmployeePin(input.employeeId || "", input.pin || "");
+      if (!confirmed.ok) return result(blank, confirmed.error);
+      reporterName = confirmed.name;
+    }
     const db = schemaAdmin().schema("fnb");
     const code = input.targetCode.trim().toUpperCase();
     const policyRow = await db.from("store_ops_policies").select("enable_stock_shortage_crosscheck,notify_mgmt_on_shortage,notify_branch_pos_menu_pause,mgmt_line_group_id,mgmt_line_channel_code").eq("brand_code", input.brandCode).maybeSingle();
@@ -122,14 +161,14 @@ export async function reportBranchShortageAction(input: {
       resolved_at: null,
       resolved_by_name: null,
       reported_by_user_id: actor.actor.userId,
-      reported_by_name: actor.actor.name,
+      reported_by_name: reporterName,
     }, { onConflict: "branch_code,business_date,target_key" });
     if (inserted.error) return fail(blank, inserted.error, "บันทึกของขาดไม่สำเร็จ");
     if (normalizedSection === "CAT3_BAR_SAUCE" && resolvedItemId) {
       await db.from("bar_active_sauce_lots").update({
         lot_status: "CONSUMED",
         closed_at: new Date().toISOString(),
-        closed_by_name: actor.actor.name,
+        closed_by_name: reporterName,
         close_note: "ขวดเดิมใช้หมดและแจ้งของหมดคลังสาขา",
       }).eq("branch_code", input.branchCode).eq("item_id", resolvedItemId).eq("lot_status", "ACTIVE");
     }
@@ -142,7 +181,7 @@ export async function reportBranchShortageAction(input: {
         stock_deducted_base_qty: 0,
         note: input.note || shortageReasonLabel(input.reason),
         acted_by_user_id: actor.actor.userId,
-        acted_by_name: actor.actor.name,
+        acted_by_name: reporterName,
       });
     }
     const reason = shortageReasonLabel(input.reason);
@@ -153,7 +192,7 @@ export async function reportBranchShortageAction(input: {
         `⚠️ ของขาดจากสาขา ${input.branchCode}`,
         `${code} · ${input.targetName}`,
         `สาเหตุ: ${reason}${input.note ? ` (${input.note})` : ""}`,
-        `ผู้แจ้ง: ${actor.actor.name} (${when})`,
+        `ผู้แจ้ง: ${reporterName} (${when})`,
         hint,
         mismatchLine,
       ].filter(Boolean).join("\n"));
@@ -162,7 +201,7 @@ export async function reportBranchShortageAction(input: {
       await pushFnbGroupText(input.brandCode, branchChannel, branchGroup, [
         `⛔ แจ้งระงับการขายเมนูชั่วคราว (${input.branchCode})`,
         `วัตถุดิบหมด: ${code} · ${input.targetName}`,
-        `ผู้แจ้ง: ${actor.actor.name} (${when})`,
+        `ผู้แจ้ง: ${reporterName} (${when})`,
         "",
         `👉 กรุณากด "ปิด/ระงับการขายชั่วคราว" บนเครื่อง POS หน้าร้าน, LINE MAN และ GrabFood ทันที สำหรับเมนูต่อไปนี้ (รวม ${menus.length} เมนู):`,
         menuText(menus) || "• ยังไม่พบเมนูที่ผูกสูตรนี้",
@@ -207,15 +246,139 @@ export async function resolveShortageAfterRestock(input: {
   }
 }
 
-export async function listBranchShortagesAction(brandCode: string, workDate: string): Promise<FnbActionResult<{ branchCode: string; code: string; name: string; reason: string; note: string; status: string; mismatch: boolean; stockQty: number; hint: string; menus: string[] }[]>> {
+export async function getShortageConfirmContextAction(input: { branchCode: string; brandCode: string; targetCode: string; itemId?: string }): Promise<FnbActionResult<{ zones: { label: string; qty: number }[]; menus: string[]; employees: { id: string; name: string; userId: string }[]; defaultEmployeeId: string; bypassPin: boolean }>> {
+  const empty = { zones: [] as { label: string; qty: number }[], menus: [] as string[], employees: [] as { id: string; name: string; userId: string }[], defaultEmployeeId: "", bypassPin: false };
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result(empty, access.error);
+    const db = schemaAdmin().schema("fnb");
+    const code = input.targetCode.trim().toUpperCase();
+    const itemIds: string[] = [];
+    if (input.itemId) itemIds.push(input.itemId);
+    if (!input.itemId && code) {
+      const item = await db.from("items").select("id").eq("short_code", code).eq("is_active", true).limit(1);
+      const id = text(asRows(item.data)[0]?.id);
+      if (id) itemIds.push(id);
+    }
+    const baseLines = code ? await db.from("prep_base_lines").select("item_id").eq("brand_code", input.brandCode).eq("base_code", code).limit(20) : null;
+    for (const row of asRows(baseLines?.data)) if (text(row.item_id)) itemIds.push(text(row.item_id));
+    const unique = [...new Set(itemIds)];
+    const [places, ledger, people] = await Promise.all([
+      db.from("storage_locations").select("location_code,location_name_th,short_label,zone_type,sort_order").eq("branch_code", input.branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(40),
+      unique.length > 0 ? db.from("stock_ledger").select("item_id,location_code,qty_delta").eq("branch_code", input.branchCode).limit(4000) : Promise.resolve({ data: [], error: null }),
+      db.from("employees").select("id,nickname,full_name_th,user_id,primary_branch_code,allowed_branch_codes,employment_status,is_active").eq("employment_status", "ACTIVE").eq("is_active", true).limit(200),
+    ]);
+    const wanted = new Set(unique);
+    const qtyByLocation = new Map<string, number>();
+    for (const row of asRows(ledger.data)) {
+      if (!wanted.has(text(row.item_id))) continue;
+      const codeKey = text(row.location_code) || "UNASSIGNED";
+      qtyByLocation.set(codeKey, (qtyByLocation.get(codeKey) || 0) + num(row.qty_delta));
+    }
+    const zones = asRows(places.data).map((row) => ({
+      label: zoneFace(text(row.zone_type), text(row.short_label), text(row.location_name_th)),
+      qty: Math.round((qtyByLocation.get(text(row.location_code)) || 0) * 1000) / 1000,
+    }));
+    const employees = asRows(people.data).filter((row) => {
+      const allowed = Array.isArray(row.allowed_branch_codes) ? row.allowed_branch_codes.map((code) => text(code)) : [];
+      return text(row.primary_branch_code) === input.branchCode || allowed.includes(input.branchCode);
+    }).map((row) => ({ id: text(row.id), name: text(row.nickname) || text(row.full_name_th), userId: text(row.user_id) }));
+    const menus = await findAffectedMenusByShortage({ brandCode: input.brandCode, prepBaseCode: code, itemId: input.itemId || unique[0] || "", itemCode: code });
+    const mine = employees.find((row) => row.userId && row.userId === access.userId);
+    return result({
+      zones,
+      menus,
+      employees,
+      defaultEmployeeId: mine?.id || employees[0]?.id || "",
+      bypassPin: await desktopManagerBypass(input.branchCode),
+    });
+  } catch (error) {
+    return caught(empty, error, "อ่านยอดคงเหลือไม่สำเร็จ");
+  }
+}
+
+export async function cancelBranchShortageAction(input: {
+  branchCode: string;
+  brandCode: string;
+  workDate: string;
+  targetCode: string;
+  targetKey?: string;
+  itemId?: string;
+  cancelMode: "FALSE_ALARM" | "RESTOCKED";
+  note?: string;
+  employeeId?: string;
+  pin?: string;
+  actorSource: string;
+}): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result({ ok: false }, access.error);
+    const bypass = await desktopManagerBypass(input.branchCode);
+    let resolverName = access.displayActorName;
+    if (!bypass) {
+      const confirmed = await confirmEmployeePin(input.employeeId || "", input.pin || "");
+      if (!confirmed.ok) return result({ ok: false }, confirmed.error);
+      resolverName = confirmed.name;
+    }
+    const db = schemaAdmin().schema("fnb");
+    const listed = await db.from("branch_daily_shortages").select("id,target_key,target_code,item_id,target_name_th,status,source_section,note").eq("branch_code", input.branchCode).eq("business_date", input.workDate).limit(80);
+    const key = input.targetCode.trim().toUpperCase();
+    const open = asRows(listed.data).filter((row) => text(row.status) !== "RESTOCKED_RESOLVED" && (text(row.target_code).toUpperCase() === key || (input.targetKey && text(row.target_key) === input.targetKey) || (input.itemId && text(row.item_id) === input.itemId)));
+    if (open.length === 0) return result({ ok: false }, "ไม่พบรายการแจ้งของหมดที่ยังเปิดอยู่");
+    const tag = input.cancelMode === "FALSE_ALARM" ? "[ยกเลิกแจ้งของหมด (เผลอกดผิด)]" : "[เติมของเข้าคลังแล้ว]";
+    const note = [tag, (input.note || "").trim()].filter(Boolean).join(" ");
+    const now = new Date().toISOString();
+    for (const row of open) {
+      const updated = await db.from("branch_daily_shortages").update({
+        status: "RESTOCKED_RESOLVED",
+        resolved_by_name: resolverName,
+        resolved_at: now,
+        note: [note, text(row.note)].filter(Boolean).join(" · "),
+      }).eq("id", text(row.id));
+      if (updated.error) return fail({ ok: false }, updated.error, "ยกเลิกการแจ้งของหมดไม่สำเร็จ");
+    }
+    const sauce = open.some((row) => text(row.source_section) === "CAT3_BAR_SAUCE");
+    const resolvedItemId = input.itemId || text(open.find((row) => text(row.item_id))?.item_id);
+    if (input.cancelMode === "FALSE_ALARM" && sauce && resolvedItemId) {
+      const active = await db.from("bar_active_sauce_lots").select("id").eq("branch_code", input.branchCode).eq("item_id", resolvedItemId).eq("lot_status", "ACTIVE").limit(3);
+      if (asRows(active.data).length === 0) {
+        const closed = await db.from("bar_active_sauce_lots").select("id,closed_at,bar_expires_date,close_note").eq("branch_code", input.branchCode).eq("item_id", resolvedItemId).eq("lot_status", "CONSUMED").eq("close_note", "ขวดเดิมใช้หมดและแจ้งของหมดคลังสาขา").limit(20);
+        const candidate = asRows(closed.data).filter((row) => text(row.closed_at).slice(0, 10) === input.workDate && text(row.bar_expires_date) > input.workDate).sort((left, right) => text(right.closed_at).localeCompare(text(left.closed_at)))[0];
+        if (candidate) {
+          await db.from("bar_active_sauce_lots").update({ lot_status: "ACTIVE", closed_at: null, closed_by_name: null, close_note: null }).eq("id", text(candidate.id));
+        }
+      }
+    }
+    const branch = await db.from("branches").select("branch_line_group_id,branch_line_channel_code").eq("branch_code", input.branchCode).maybeSingle();
+    const groupId = text((branch.data as { branch_line_group_id?: string } | null)?.branch_line_group_id);
+    const name = text(open[0]?.target_name_th) || input.targetCode;
+    if (groupId) {
+      await pushFnbGroupText(
+        input.brandCode,
+        text((branch.data as { branch_line_channel_code?: string } | null)?.branch_line_channel_code),
+        groupId,
+        `✅ ยกเลิกการแจ้งของหมด ${name} ที่สาขา ${input.branchCode} แล้ว — สามารถเปิดขายเมนูตามปกติบน POS, LINE MAN และ GrabFood`,
+      );
+    }
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "ยกเลิกการแจ้งของหมดไม่สำเร็จ");
+  }
+}
+
+export async function listBranchShortagesAction(brandCode: string, workDate: string): Promise<FnbActionResult<{ id: string; branchCode: string; targetKey: string; itemId: string; code: string; name: string; reason: string; note: string; status: string; mismatch: boolean; stockQty: number; hint: string; menus: string[]; reportedBy: string }[]>> {
   try {
     await requireAnyFnbModule(["store_portal", "sop_shift_settings", "master_items_bom"]);
-    const listed = await schemaAdmin().schema("fnb").from("branch_daily_shortages").select("branch_code,target_code,target_name_th,shortage_reason,note,status,stock_mismatch_warning,system_stock_qty_snapshot,other_branch_hint,affected_menus_json").eq("brand_code", brandCode).eq("business_date", workDate).limit(200);
+    const listed = await schemaAdmin().schema("fnb").from("branch_daily_shortages").select("id,branch_code,target_key,item_id,target_code,target_name_th,shortage_reason,note,status,stock_mismatch_warning,system_stock_qty_snapshot,other_branch_hint,affected_menus_json,reported_by_name").eq("brand_code", brandCode).eq("business_date", workDate).limit(200);
     if (listed.error) return fail([], listed.error, "อ่านของขาดไม่สำเร็จ");
     return result(asRows(listed.data).map((row) => ({
+      id: text(row.id),
       branchCode: text(row.branch_code),
+      targetKey: text(row.target_key),
+      itemId: text(row.item_id),
       code: text(row.target_code),
       name: text(row.target_name_th),
+      reportedBy: text(row.reported_by_name),
       reason: shortageReasonLabel(text(row.shortage_reason)),
       note: text(row.note),
       status: text(row.status),

@@ -6,6 +6,7 @@ import { confirmSauceLotAction } from "@/lib/actions/fnb-opening-precision";
 import { listBranchZonesAction } from "@/lib/actions/fnb-store-day";
 import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
 import { FranchisePauseBanner, ShortagePicker } from "@/components/fnb/shortage-picker";
+import { ShortageCancelButton } from "@/components/fnb/shortage-ops-banner";
 import type { FnbSauceWatch } from "@/types/fnb";
 
 export type SauceDeskRow = { code: string; name: string; badge: string; tone: "green" | "blue" | "slate" | "orange" | "red"; date: string };
@@ -144,7 +145,12 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
       {lot?.expired ? <p className="rounded-md bg-red-100 px-2 py-1 text-red-900">⚠️ ขวดเดิมหมดอายุแล้ว — ห้ามใช้ขาย</p> : null}
       {lot && !lot.expired ? <p>เปิดเมื่อ {formatFnbDateYYMMDD(lot.openedDate)} • หมดอายุ {formatFnbDateYYMMDD(lot.expiresDate)} (เหลืออีก {lot.daysLeft} วัน)</p> : null}
       {!lot && !shortageHold ? <p className="text-slate-600">🛠️ ตั้งค่าขวดที่เปิดค้างอยู่หน้าบาร์เริ่มต้น (ไม่ตัดสต็อกคลังซ้ำ)</p> : null}
-      {shortageHold ? <p className="rounded-md bg-red-50 px-2 py-1 text-red-900">🚫 แจ้งวัตถุดิบหมดคลังสาขาแล้ววันนี้ — เมื่อของเข้าหรือรับโอนแล้ว กด &quot;🔄 แกะขวด/ถุงใหม่ 1 หน่วย&quot; ได้ทันที</p> : null}
+      {shortageHold ? (
+        <div className="space-y-2 rounded-md bg-red-50 px-2 py-2 text-red-900">
+          <p>🚫 แจ้งวัตถุดิบหมดคลังสาขาแล้ววันนี้ — เมื่อของเข้าหรือรับโอนแล้ว กด &quot;🔄 แกะขวด/ถุงใหม่ 1 หน่วย&quot; ได้ทันที</p>
+          <ShortageCancelButton brand={props.brand} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} targetCode={sauce.code} targetKey={sauce.itemId || sauce.code} itemId={sauce.itemId || undefined} onDone={props.onDone} />
+        </div>
+      ) : null}
       {!shortageHold && (mode === "SEED" || !lot) ? (
         <div className="grid gap-2">
           <label>วันที่แกะเปิดขวดนี้<input className="mt-1 h-10 w-full rounded-md border px-2" type="date" value={openedDate} onChange={(event) => setOpenedDate(event.target.value)} /></label>

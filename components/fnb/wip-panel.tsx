@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { LiveWatermarkCamera } from "@/components/fnb/live-watermark-camera";
 import { PhotoLightbox } from "@/components/fnb/photo-attachment-slot";
 import { issueCatchWeightProduceSliceAction } from "@/lib/actions/fnb-produce";
-import { closeWipBatchAction, issueWipBatchAction, listWipBoardAction, voidStoreWipBatchAction } from "@/lib/actions/fnb-wip";
+import { closeWipBatchAction, issueWipBatchAction, listWipBoardAction } from "@/lib/actions/fnb-wip";
 import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
 import { produceProfile } from "@/lib/utils/fnb-format";
 import { ProduceSliceFields } from "@/components/fnb/produce-slice-form";
@@ -14,16 +14,17 @@ import { FranchisePauseBanner, ShortagePicker } from "@/components/fnb/shortage-
 import { ShiftDrinkRemakeModal } from "@/components/fnb/shift-incident-block";
 import { WriteOffBreakdownCard, WriteOffButton } from "@/components/fnb/write-off-panel";
 import { listBranchZonesAction } from "@/lib/actions/fnb-store-day";
+import { listBranchStockVoidStatusesAction } from "@/lib/actions/fnb-stock-voids";
+import { StockVoidRequestModal } from "@/components/fnb/stock-void-request-modal";
 import { barItemLabel, barOpenItems, itemMatches, prepBaseLabel } from "@/lib/fnb/item-search";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { SectionAuthorPicker } from "@/components/fnb/section-author-picker";
 import type { FnbBrandCode, FnbWipBatchRow, FnbWipBoard } from "@/types/fnb";
 
-function WipHistoryCard(props: { title: string; lines: string[]; photos: string[]; batchId: string; branch: string; workDate: string; onDone: () => void }) {
+function WipHistoryCard(props: { title: string; lines: string[]; photos: string[]; batchId: string; branch: string; brand: string; workDate: string; pending?: { requestNo: string; reason: string }; rejected?: { requestNo: string }; onDone: () => void }) {
   const [zoom, setZoom] = useState("");
   const [ask, setAsk] = useState(false);
-  const [reason, setReason] = useState("");
   return (
     <article className="space-y-1 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-sm">
       <p className="font-semibold">{props.title}</p>
@@ -31,18 +32,9 @@ function WipHistoryCard(props: { title: string; lines: string[]; photos: string[
       <div className="flex flex-wrap gap-2">
         {props.photos.map((url) => <button key={url} type="button" data-nav="1" onClick={() => setZoom(url)}><img src={url} alt="" className="h-16 w-16 rounded object-cover" /></button>)}
       </div>
-      {ask ? (
-        <div className="space-y-1">
-          <input className="h-10 w-full rounded-md border px-2" value={reason} placeholder="เหตุผลอย่างน้อย 4 ตัวอักษร" onChange={(event) => setReason(event.target.value)} />
-          <button type="button" className="rounded-md bg-red-700 px-3 py-2 text-xs text-white" onClick={() => {
-            if (reason.trim().length < 4) { toast.error("ระบุเหตุผลอย่างน้อย 4 ตัวอักษร"); return; }
-            void voidStoreWipBatchAction({ branchCode: props.branch, workDate: props.workDate, batchId: props.batchId, reason: reason.trim() }).then((saved) => {
-              if (saved.error || !saved.data.ok) toast.error(saved.error || "ยกเลิกรายการไม่สำเร็จ");
-              else { toast.success(saved.data.summary || "ยกเลิกและคืนสต็อกแล้ว"); setAsk(false); props.onDone(); }
-            });
-          }}>ยืนยันยกเลิกและลงใหม่</button>
-        </div>
-      ) : <button type="button" className="rounded-md border border-red-300 px-2 py-1 text-xs" onClick={() => setAsk(true)}>[ 🚫 ยกเลิก / ลงใหม่ (ระบุเหตุผล) ]</button>}
+      {props.pending ? <p className="rounded-md bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-950">⏳ รอผู้จัดการกะ/ผู้บริหารอนุมัติยกเลิก ({props.pending.requestNo} · เหตุผล: {props.pending.reason})</p> : <button type="button" className="rounded-md border border-red-300 px-2 py-1 text-xs" onClick={() => setAsk(true)}>[ 🚫 ขอยกเลิก / ลงใหม่ ]</button>}
+      {props.rejected && !props.pending ? <p className="text-xs font-semibold text-red-800">✕ ไม่อนุมัติยกเลิก ({props.rejected.requestNo})</p> : null}
+      <StockVoidRequestModal open={ask} onClose={() => setAsk(false)} branch={props.branch} brand={props.brand} workDate={props.workDate} targetType="BAR_WIP_BATCH" targetId={props.batchId} itemLabel={props.title} movementDetail={props.lines.filter(Boolean).join(" · ")} photoUrl={props.photos[0]} onDone={() => props.onDone()} />
       {zoom ? <PhotoLightbox src={zoom} label={props.title} onClose={() => setZoom("")} /> : null}
     </article>
   );
@@ -79,6 +71,7 @@ export function WipPanel({
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [locations, setLocations] = useState<{ locationCode: string; locationNameTh: string }[]>([]);
+  const [voids, setVoids] = useState<{ targetId: string; status: string; requestNo: string; reason: string }[]>([]);
   const [, start] = useTransition();
   const live = useLiveBranch();
 
@@ -92,7 +85,8 @@ export function WipPanel({
   useEffect(() => { reload(); }, [branch, workDate, brand, actorSource]);
   useEffect(() => {
     void listBranchZonesAction(branch).then((loaded) => setLocations(loaded.data.map((row) => ({ locationCode: row.locationCode, locationNameTh: row.locationNameTh }))));
-  }, [branch]);
+    void listBranchStockVoidStatusesAction(branch, workDate).then((loaded) => setVoids(loaded.data ?? []));
+  }, [branch, workDate]);
 
   return (
     <SectionAuthorPicker shift={live.shiftSlot}>
@@ -104,7 +98,7 @@ export function WipPanel({
       <section className="space-y-2 rounded-xl border bg-white p-4">
         <h3 className="font-semibold">🫖 ต้มเบสชา / มัทฉะเพิ่มระหว่างวัน</h3>
         {(board?.brews ?? []).length === 0 ? <p className="text-sm text-slate-500">ยังไม่มีรอบต้มของวันนี้</p> : board?.brews.map((row, index) => (
-          <WipHistoryCard key={row.id} batchId={row.id} branch={branch} workDate={workDate} onDone={reload} title={`รอบที่ ${index + 1} · ${clock(row.opened_at)} น.`} lines={[`${row.item_label} · ${row.actual_usable_qty.toFixed(0)} ${row.recipe_uom} · ${brewPortionLabel(row)}`, row.sticker_label_text || "", `ผู้ต้ม ${row.opened_by_name}`]} photos={row.photo_urls ?? []} />
+          <WipHistoryCard key={row.id} batchId={row.id} branch={branch} brand={brand} workDate={workDate} pending={voids.find((item) => item.targetId === row.id && item.status === "PENDING_APPROVAL")} rejected={voids.find((item) => item.targetId === row.id && item.status === "REJECTED")} onDone={() => { reload(); void listBranchStockVoidStatusesAction(branch, workDate).then((loaded) => setVoids(loaded.data ?? [])); }} title={`รอบที่ ${index + 1} · ${clock(row.opened_at)} น.`} lines={[`${row.item_label} · ${row.actual_usable_qty.toFixed(0)} ${row.recipe_uom} · ${brewPortionLabel(row)}`, row.sticker_label_text || "", `ผู้ต้ม ${row.opened_by_name}`]} photos={row.photo_urls ?? []} />
         ))}
         <BrewForm brand={brand} actorSource={actorSource} branch={branch} workDate={workDate} actorName={actorName} enableShift3={enableShift3} bases={board?.bases ?? []} busy={busy} onDone={(label) => { setSticker(label); toast.success(`🏷️ เขียนป้ายติดภาชนะ: ${label}`); reload(); }} onError={(note) => { toast.error(note); setMessage(note); }} />
       </section>
@@ -115,7 +109,7 @@ export function WipPanel({
         <div className="space-y-2 rounded-lg bg-emerald-50 p-3">
           <p className="font-semibold text-emerald-950">✅ รายการเบิกเปิดขึ้นบาร์และหั่นผลไม้ที่บันทึกแล้ววันนี้ ({(board?.todayOpenedItems ?? []).length} รายการ)</p>
           {(board?.todayOpenedItems ?? []).length === 0 ? <p className="text-sm text-emerald-900">ยังไม่มีรายการเบิกเปิดของวันนี้</p> : (board?.todayOpenedItems ?? []).map((row) => (
-            <WipHistoryCard key={row.id} batchId={row.id} branch={branch} workDate={workDate} onDone={reload} title={`${row.item_label} · ${row.actual_usable_qty.toLocaleString()} ${row.recipe_uom || row.packs_deducted}`} lines={[`ป้าย ${row.sticker_label_text || formatFnbDateYYMMDD(row.expires_at)}`, `ผู้บันทึก ${row.opened_by_name} · ${clock(row.opened_at)} น.`]} photos={row.photo_urls ?? []} />
+            <WipHistoryCard key={row.id} batchId={row.id} branch={branch} brand={brand} workDate={workDate} pending={voids.find((item) => item.targetId === row.id && item.status === "PENDING_APPROVAL")} rejected={voids.find((item) => item.targetId === row.id && item.status === "REJECTED")} onDone={() => { reload(); void listBranchStockVoidStatusesAction(branch, workDate).then((loaded) => setVoids(loaded.data ?? [])); }} title={`${row.item_label} · ${row.actual_usable_qty.toLocaleString()} ${row.recipe_uom || row.packs_deducted}`} lines={[`ป้าย ${row.sticker_label_text || formatFnbDateYYMMDD(row.expires_at)}`, `ผู้บันทึก ${row.opened_by_name} · ${clock(row.opened_at)} น.`]} photos={row.photo_urls ?? []} />
           ))}
         </div>
         <OpenItemForm brand={brand} actorSource={actorSource} branch={branch} workDate={workDate} actorName={actorName} enableShift3={enableShift3} items={board?.items ?? []} busy={busy} onDone={(label) => { setSticker(label); toast.success(`🏷️ ป้ายวันหมดอายุหลังเปิด: ${label}`); reload(); }} onError={(note) => { toast.error(note); setMessage(note); }} />

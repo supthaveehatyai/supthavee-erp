@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ShowcaseRestockList } from "@/components/fnb/showcase-restock-list";
-import { cancelShowcaseRestockAction, listBranchZonesAction, listShowcaseMovesAction, saveShowcaseRestockBatchAction } from "@/lib/actions/fnb-store-day";
+import { listBranchZonesAction, listShowcaseMovesAction, saveShowcaseRestockBatchAction } from "@/lib/actions/fnb-store-day";
 import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
 import { compareDisplayFamily } from "@/lib/fnb/display-order";
 import { addDays } from "@/lib/fnb/stage-progress";
@@ -189,14 +189,7 @@ export function ShowcaseRestockPanel(props: {
       }}>{busy ? "กำลังบันทึก..." : `📦 บันทึกเบิกเติมตู้หน้าร้าน (${chosen.length} รายการ)`}</button>
       <div>
         <h4 className="font-semibold">รายการเบิกเติมตู้หน้าร้านวันนี้</h4>
-        <ShowcaseRestockList rows={moves} onCancel={(row) => {
-          const reason = window.prompt("สาเหตุที่ยกเลิกรายการเบิกเติม", "");
-          if (!reason || reason.trim().length < 3) { toast.error("ระบุสาเหตุสั้นๆ"); return; }
-          void cancelShowcaseRestockAction({ transferId: row.id, reason, actorSource: props.actorSource, brandLock: props.brandLock }).then((saved) => {
-            if (saved.error || !saved.data.ok) toast.error(saved.error || "ยกเลิกรายการไม่สำเร็จ");
-            else { toast.success("ยกเลิกรายการเบิกเติมแล้ว"); reloadMoves(); props.onDone?.(); }
-          });
-        }} />
+        <ShowcaseRestockList rows={moves} branch={props.branch} workDate={props.workDate} brand={props.brandLock} onChanged={() => { reloadMoves(); props.onDone?.(); }} />
       </div>
     </div>
   );

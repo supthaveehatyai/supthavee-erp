@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { voidBarWipBatchAction } from "@/lib/actions/fnb-audit";
+import { requestOrApproveStockVoidAction } from "@/lib/actions/fnb-stock-voids";
 
 const REASONS = ["กดปุ่มซ้ำ", "เลือกวัตถุดิบผิดตัว", "กรอกจำนวนผิด"];
 
@@ -15,6 +15,9 @@ export function VoidBarBatchButton(props: {
   at: string;
   sourceRefType: string;
   actorName: string;
+  branch: string;
+  workDate: string;
+  brand: string;
   onDone: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -46,10 +49,19 @@ export function VoidBarBatchButton(props: {
             <AlertDialogCancel>ปิด</AlertDialogCancel>
             <button type="button" className="rounded-md bg-red-600 px-3 py-2 text-sm text-white" disabled={busy} onClick={() => {
               setBusy(true);
-              void voidBarWipBatchAction({ batchId: props.batchId, reason }).then((saved) => {
+              void requestOrApproveStockVoidAction({
+                branchCode: props.branch,
+                brandCode: props.brand,
+                workDate: props.workDate,
+                targetType: "BAR_WIP_BATCH",
+                targetId: props.batchId,
+                itemLabel: props.label,
+                movementDetail: `${props.qtyLabel} · ${props.staff} · ${props.at}`,
+                reason,
+              }).then((saved) => {
                 setBusy(false);
                 if (saved.error || !saved.data.ok) toast.error(saved.error || "ยกเลิกรายการไม่สำเร็จ");
-                else { toast.success("ยกเลิกรายการและบันทึกประวัติแล้ว"); setOpen(false); props.onDone(); }
+                else { toast.success(saved.data.summary || "ยกเลิกรายการและบันทึกประวัติแล้ว"); setOpen(false); props.onDone(); }
               });
             }}>🚨 ยืนยันยกเลิกและคืนสต็อก</button>
           </AlertDialogFooter>
