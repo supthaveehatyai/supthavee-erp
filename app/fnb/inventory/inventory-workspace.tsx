@@ -124,6 +124,7 @@ export function InventoryWorkspace({
   const [lots, setLots] = useState<Record<string, ExpiryLotDraft[]>>({});
   const [savedRow, setSavedRow] = useState<Record<string, string>>({});
   const [cardItem, setCardItem] = useState("");
+  const [cardInitialZone, setCardInitialZone] = useState("ALL");
   const [message, setMessage] = useState("");
   const [pending, start] = useTransition();
   const tone = brand === "CHATORN" ? "fnb-chatorn" : "fnb-lucky";
@@ -229,8 +230,8 @@ export function InventoryWorkspace({
       <PinnedLoanBanner brand={brand} branchCode={branch} actorSource="desktop" isManagerOrAdmin={canAudit} />
       <WarehouseToBackroomButton branch={branch} brand={brand} actorSource="desktop" items={items.map((item) => ({ id: item.id, code: item.short_code, name: item.name_th, uom: item.count_uom, ...loanPack(item) }))} onMoved={() => setAuditTick((value) => value + 1)} />
       {message ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{message}</p> : null}
-      <FnbStockCardSheet open={sheetOpen} onOpenChange={setSheetOpen} branch={branch} itemId={cardItem} category={items.find((item) => item.id === cardItem)?.item_category || overview?.items.find((item) => item.item_id === cardItem)?.item_category || ""} zones={zones} fromDate={ledgerFrom} toDate={ledgerTo} />
-      {tab === "work" && lens === "executive" ? <ExecutiveOverview overview={overview} zones={zones} zoneRows={zoneRows} showCost={showCost} canAudit={canAudit} fromDate={ledgerFrom} toDate={ledgerTo} onDates={(from, to) => { setLedgerFrom(from); setLedgerTo(to); }} onOpen={(itemId) => { setCardItem(itemId); setSheetOpen(true); }} onAudited={() => setAuditTick((value) => value + 1)} /> : null}
+      <FnbStockCardSheet open={sheetOpen} onOpenChange={setSheetOpen} branch={branch} itemId={cardItem} category={items.find((item) => item.id === cardItem)?.item_category || overview?.items.find((item) => item.item_id === cardItem)?.item_category || ""} zones={zones} fromDate={ledgerFrom} toDate={ledgerTo} initialZone={cardInitialZone} />
+      {tab === "work" && lens === "executive" ? <ExecutiveOverview overview={overview} zones={zones} zoneRows={zoneRows} showCost={showCost} canAudit={canAudit} fromDate={ledgerFrom} toDate={ledgerTo} onDates={(from, to) => { setLedgerFrom(from); setLedgerTo(to); }} onOpen={(itemId, zoneCode) => { setCardInitialZone(zoneCode || "ALL"); setCardItem(itemId); setSheetOpen(true); }} onAudited={() => setAuditTick((value) => value + 1)} /> : null}
       {tab === "work" && lens === "count" ? <ZoneCountDesk key={`count-${auditTick}`} branch={branch} workDate={workDate} brand={brand} staffName={actorName} stage="CLOSING" admin={showCost} onDataChanged={() => setAuditTick((value) => value + 1)} /> : null}
       {false ? (
         <section className="space-y-3">
@@ -476,7 +477,7 @@ function ExecutiveOverview(props: {
   fromDate: string;
   toDate: string;
   onDates: (from: string, to: string) => void;
-  onOpen: (itemId: string) => void;
+  onOpen: (itemId: string, zoneCode?: string) => void;
   onAudited: () => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -485,9 +486,11 @@ function ExecutiveOverview(props: {
   const [auditItem, setAuditItem] = useState("");
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => Object.fromEntries(FNB_OVERVIEW_CATEGORIES.map((group) => [group.key, false])));
   const rows = props.overview?.items ?? [];
-  const locations = (props.overview?.locations.length ? props.overview.locations : props.zones.map((zone) => ({ location_code: zone.locationCode, location_name_th: zone.locationNameTh, short_label: zone.shortLabel }))).map((zone) => ({
-    ...zone,
+  const locations = (props.overview?.locations.length ? props.overview.locations : props.zones.map((zone) => ({ location_code: zone.locationCode, location_name_th: zone.locationNameTh, short_label: zone.shortLabel, zone_type: zone.zoneType }))).map((zone) => ({
+    location_code: zone.location_code,
+    location_name_th: zone.location_name_th,
     short_label: locationShortLabel(zone.location_code, zone.location_name_th, zone.short_label),
+    zone_type: zone.zone_type || "",
   }));
   const visible = rows.filter((row) => {
     const low = row.total_count_qty < 0 || (row.reorder_point_count_qty > 0 && row.total_count_qty < row.reorder_point_count_qty);
@@ -650,8 +653,11 @@ function ExecutiveOverview(props: {
                                   <div className="flex flex-wrap gap-1">
                                     {locations.map((zone) => {
                                       const amount = row.by_location_count_qty[zone.location_code] ?? 0;
-                                      const tone = zoneQtyTone(amount, row);
-                                      return <span key={zone.location_code} title={zone.location_name_th} className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs tabular-nums ${tone}`}>{zone.short_label} {stockAmountText(amount, row)}</span>;
+                                      const isFrontGramMl = (zone.zone_type === "FRONT_DISPLAY" || zone.location_code.toUpperCase().includes("FRONT") || zone.short_label === "ตู้หน้า") && (row.recipe_uom === "g" || row.recipe_uom === "ml") && !row.is_catch_weight_produce && row.recipe_per_count_uom > 1;
+                                      const gQty = Math.round(row.by_location_recipe_qty?.[zone.location_code] ?? amount * row.recipe_per_count_uom);
+                                      const tone = isFrontGramMl ? (gQty < 0 ? "border border-red-200 bg-red-50 font-semibold text-red-700" : gQty > 0 ? "border border-emerald-200 bg-emerald-50 font-semibold text-emerald-800" : "bg-slate-50 text-slate-400") : zoneQtyTone(amount, row);
+                                      const label = isFrontGramMl ? `${zone.short_label} ${gQty.toLocaleString("th-TH")} ${row.recipe_uom}` : `${zone.short_label} ${stockAmountText(amount, row)}`;
+                                      return <button key={zone.location_code} type="button" title={zone.location_name_th} className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs tabular-nums ${tone}`} onClick={() => props.onOpen(row.item_id, zone.location_code)}>{label}</button>;
                                     })}
                                   </div>
                                 </td>

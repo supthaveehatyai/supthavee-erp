@@ -44,12 +44,17 @@ function movementWhen(raw: string): string {
   return formatFnbDateTH(value);
 }
 
-function flowBits(row: FnbStockCardMovement, countUom: string, recipeUom: string): { text: string; className: string }[] {
+function flowBits(row: FnbStockCardMovement, countUom: string, recipeUom: string, recipePerCountUom = 1, baseUomLabel = ""): { text: string; className: string }[] {
   const bits: { text: string; className: string }[] = [];
-  if (row.in_count_qty) bits.push({ text: `+${amount(row.in_count_qty)} ${countUom}`, className: "font-semibold text-emerald-700" });
-  else if (row.in_recipe_qty) bits.push({ text: `+${amount(row.in_recipe_qty)} ${recipeUom}`, className: "font-semibold text-emerald-700" });
-  if (row.out_count_qty) bits.push({ text: `-${amount(row.out_count_qty)} ${countUom}`, className: "font-semibold text-red-700" });
-  else if (row.out_recipe_qty) bits.push({ text: `-${amount(row.out_recipe_qty)} ${recipeUom}`, className: "font-semibold text-red-700" });
+  const per = recipePerCountUom > 0 ? recipePerCountUom : 1;
+  const subUnit = recipeUom === "pcs" ? (baseUomLabel || "ชิ้น") : (recipeUom || "g");
+  const tiny = (recipeQty: number) => recipeQty > 0 && per > 1 && recipeQty < per - 0.05;
+  if (tiny(row.in_recipe_qty)) bits.push({ text: `+${amount(row.in_recipe_qty)} ${subUnit}`, className: "font-semibold text-emerald-700" });
+  else if (row.in_count_qty) bits.push({ text: `+${amount(row.in_count_qty)} ${countUom}`, className: "font-semibold text-emerald-700" });
+  else if (row.in_recipe_qty) bits.push({ text: `+${amount(row.in_recipe_qty)} ${subUnit}`, className: "font-semibold text-emerald-700" });
+  if (tiny(row.out_recipe_qty)) bits.push({ text: `-${amount(row.out_recipe_qty)} ${subUnit}`, className: "font-semibold text-red-700" });
+  else if (row.out_count_qty) bits.push({ text: `-${amount(row.out_count_qty)} ${countUom}`, className: "font-semibold text-red-700" });
+  else if (row.out_recipe_qty) bits.push({ text: `-${amount(row.out_recipe_qty)} ${subUnit}`, className: "font-semibold text-red-700" });
   return bits;
 }
 
@@ -59,6 +64,10 @@ function moveLabel(type: string): string {
   if (type.startsWith("LOAN_")) return "🤝 ยืม-คืนสาขา";
   if (type === "BAR_ISSUE_OUT") return "🥫 เบิกเปิดขึ้นบาร์";
   if (type === "POS_SALE_OUT") return "🍹 ตัดขายตามสูตร";
+  if (type === "CALIBRATION_OUT" || type === "COFFEE_CALIBRATION") return "☕ เทสต์เครื่องเปิดร้าน";
+  if (type === "DRINK_ERROR_WASTE_OUT") return "🥤 ชงผิด/ทำหก";
+  if (type === "STAFF_DRINK_OUT") return "🧑‍🍳 สวัสดิการพนักงาน";
+  if (type === "VOID_RETURN_IN") return "↩️ คืนจากยกเลิกบิล";
   if (type === "NIGHT_WASTE_OUT") return "🗑️ ตัดเสีย/เททิ้ง";
   if (type.includes("ADJ") || type.includes("COUNT")) return "📋 ปรับตามนับจริง";
   return type || "รายการ";
@@ -218,10 +227,14 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
         {item.openRemainderRecipeQty > 0 ? <p className="text-sm text-sky-800">+ เปิดใช้หน้าบาร์ {Math.round(item.openRemainderRecipeQty)} {remainderUnit}</p> : null}
         <div className="flex flex-wrap gap-1">
           <button type="button" className={`rounded-md px-2 py-1 text-xs ${selected === "ALL" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => chooseZone(item.itemId, "ALL")}>ทั้งหมด</button>
-          {item.locations.map((zone) => {
-            const tone = zone.qty < 0 ? "bg-red-50 text-red-700 ring-1 ring-red-200 font-semibold" : zone.qty > 0 ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 font-semibold" : "bg-slate-100 text-slate-500";
-            return <button key={zone.code} type="button" className={`rounded-md px-2 py-1 text-xs ${tone} ${selected === zone.code ? "ring-2 ring-slate-900" : ""}`} onClick={() => chooseZone(item.itemId, zone.code)}>{zone.label} {wholeCount(zone.qty)}</button>;
-          })}
+              {item.locations.map((zone) => {
+                const isFrontGramMl = (zone.zoneType === "FRONT_DISPLAY" || zone.code.toUpperCase().includes("FRONT") || zone.label === "ตู้หน้า") && (item.recipeUom === "g" || item.recipeUom === "ml") && !item.isCatchWeight && item.recipePerCountUom > 1;
+                const gQty = Math.round(zone.recipeQty ?? zone.qty * item.recipePerCountUom);
+                const toneQty = isFrontGramMl ? gQty : zone.qty;
+                const tone = toneQty < 0 ? "bg-red-50 text-red-700 ring-1 ring-red-200 font-semibold" : toneQty > 0 ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 font-semibold" : "bg-slate-100 text-slate-500";
+                const chip = isFrontGramMl ? `${zone.label} ${gQty.toLocaleString("th-TH")} ${item.recipeUom}` : `${zone.label} ${wholeCount(zone.qty)} ${item.countUom}`;
+                return <button key={zone.code} type="button" className={`rounded-md px-2 py-1 text-xs ${tone} ${selected === zone.code ? "ring-2 ring-slate-900" : ""}`} onClick={() => chooseZone(item.itemId, zone.code)}>{chip}</button>;
+              })}
         </div>
         {barMeta ? <p className={`rounded-md px-2 py-1 text-xs font-semibold ${barMeta.badgeClass}`}>🫙 ขวด/ถุงเปิดใช้หน้าบาร์: ป้ายหมด {formatFnbDateTH(item.openedBarExpiry)} ({barMeta.label})</p> : null}
         {item.requiresExpiryTracking ? (
@@ -279,7 +292,7 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
                   <p className="font-medium text-slate-800">{moveLabel(row.tx_type)} · {row.location_name_th}</p>
                   <p className="break-words text-[11px] text-slate-500">{movementWhen(row.tx_datetime_th)} · {row.actor_name}{row.notes ? ` · ${row.notes}` : ""}</p>
                 </div>
-                <p className="shrink-0 text-right tabular-nums">{flowBits(row, item.countUom, item.recipeUom).map((bit) => <span key={bit.text} className={bit.className}>{bit.text}</span>)}</p>
+                <p className="shrink-0 text-right tabular-nums">{flowBits(row, item.countUom, item.recipeUom, item.recipePerCountUom, item.baseUomLabel).map((bit) => <span key={bit.text} className={bit.className}>{bit.text}</span>)}</p>
               </div>
             ))}
           </div>
@@ -379,7 +392,7 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
             branchCode: branch,
             locationCode: zone.code,
             locationNameTh: zone.label,
-            zoneType: zone.code,
+            zoneType: zone.zoneType || (zone.code.toUpperCase().includes("FRONT") ? "FRONT_DISPLAY" : zone.code),
             defaultCountSchedule: "",
             countWeekdays: [],
             isDefaultGrTarget: false,

@@ -248,8 +248,9 @@ export async function saveZoneItemCountAction(input: {
     const total = counted ? counted.total : input.rows.reduce((sum, row) => sum + (Number(row.qty) || 0) * (Number(row.multiplier) || 1), 0);
     const exactRecipeQty = counted ? counted.exact : total * per;
     const summary = counted ? counted.text : input.rows.filter((row) => row.qty > 0).map((row) => `${plainQty(row.qty)} ${row.label.split("(")[0]?.trim() || row.label}`).join(" + ");
-    const missing = tracksExpiry ? Math.max(0, total - (Number(input.lotPacks) || 0)) : 0;
-    const incomplete = tracksExpiry && total > 0 && (Number(input.lotPacks) || 0) < total;
+    const sealedWholePacks = Math.floor(total + 0.0001);
+    const missing = tracksExpiry ? Math.max(0, sealedWholePacks - (Number(input.lotPacks) || 0)) : 0;
+    const incomplete = tracksExpiry && sealedWholePacks > 0 && (Number(input.lotPacks) || 0) < sealedWholePacks;
     const zone = await db.from("branch_storage_zones").select("mapped_location_code,zone_code").eq("branch_code", input.branchCode).eq("zone_code", input.zoneCode).limit(1);
     let location = text(asRows(zone.data)[0]?.mapped_location_code);
     if (!location) {
@@ -295,7 +296,7 @@ export async function saveZoneItemCountAction(input: {
     const created = id ? null : await db.from("zone_stock_counts").select("id").eq("branch_code", input.branchCode).eq("count_date", payload.count_date).eq("item_id", input.itemId).eq("location_code", location).limit(1);
     const countId = id || text(asRows(created?.data)[0]?.id);
     const lots = (input.lots ?? []).filter((lot) => Number(lot.qty) > 0 && lot.expiry_date);
-    if (countId && total > 0 && lots.length > 0) {
+    if (countId && sealedWholePacks > 0 && lots.length > 0) {
       await db.from("zone_stock_count_lots").delete().eq("zone_count_id", countId);
       await db.from("zone_stock_count_lots").insert(lots.map((lot) => ({
         zone_count_id: countId,
@@ -328,12 +329,12 @@ export async function saveZoneItemCountAction(input: {
     } else if (countId) {
       await db.from("zone_stock_count_lots").delete().eq("zone_count_id", countId);
     }
-    if (location && (total === 0 || lots.length > 0)) {
-      const keep = total === 0 ? new Set<string>() : new Set(lots.map((lot) => lot.expiry_date.slice(0, 10)));
+    if (location && (sealedWholePacks === 0 || lots.length > 0)) {
+      const keep = sealedWholePacks === 0 ? new Set<string>() : new Set(lots.map((lot) => lot.expiry_date.slice(0, 10)));
       const stored = await db.from("inventory_expiry_lots").select("id,expiry_date").eq("branch_code", input.branchCode).eq("location_code", location).eq("item_id", input.itemId).limit(80);
       for (const row of asRows(stored.data)) {
         const expiry = text(row.expiry_date).slice(0, 10);
-        if (total === 0 || !keep.has(expiry)) await db.from("inventory_expiry_lots").delete().eq("id", text(row.id));
+        if (sealedWholePacks === 0 || !keep.has(expiry)) await db.from("inventory_expiry_lots").delete().eq("id", text(row.id));
       }
     }
     if (countId) {

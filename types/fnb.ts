@@ -577,6 +577,8 @@ export type FnbExecutiveInventoryItem = {
   total_recipe_qty: number;
   total_count_qty: number;
   by_location_count_qty: Record<string, number>;
+  by_location_recipe_qty?: Record<string, number>;
+  is_catch_weight_produce?: boolean;
   total_stock_value_thb: number | null;
   nearest_expiry_date: string;
   expiry_lots: FnbExecutiveExpiryLot[];
@@ -609,7 +611,7 @@ export type FnbExecutiveInventoryItem = {
 export type FnbExecutiveInventory = {
   branch_code: string;
   branch_name_th: string;
-  locations: { location_code: string; location_name_th: string; short_label: string }[];
+  locations: { location_code: string; location_name_th: string; short_label: string; zone_type?: string }[];
   items: FnbExecutiveInventoryItem[];
   stock_value_thb: number | null;
 };

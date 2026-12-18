@@ -29,6 +29,10 @@ function lotsKey(branch: string, date: string, zone: string, itemId: string) {
   return `fnb-count-lots:${branch}:${date}:${zone}:${itemId}`;
 }
 
+function isFrontSubUnitCount(item: Desk["items"][number], zoneCode: string, zoneObj?: Desk["zones"][number]): boolean {
+  return (zoneCode === "ZONE_1_BAR_DISPLAY" || zoneCode.toUpperCase().includes("FRONT") || (zoneObj?.mapped || "").toUpperCase().includes("FRONT")) && (item.recipeUom === "g" || item.recipeUom === "ml") && !item.catchWeight && item.recipePer > 1;
+}
+
 function clockOf(value: string) {
   if (!value) return "";
   const date = new Date(value);
@@ -80,6 +84,14 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
   function savedRecord(itemId: string) { return savedInZone.find((row) => row.itemId === itemId); }
   function unitsOf(item: Desk["items"][number]): UnitChoice[] {
     const list: UnitChoice[] = [{ label: item.countUom, shortLabel: item.countUom, multiplier: 1, isBaseUnit: false }];
+    if (!item.catchWeight && (item.recipeUom === "g" || item.recipeUom === "ml") && item.recipePer > 1) {
+      list.push({
+        label: item.recipeUom === "g" ? `กรัม (g) · หน่วยย่อยหน้าบาร์ (${item.recipePer.toLocaleString("th-TH")} g/${item.countUom})` : `มิลลิลิตร (ml) · หน่วยย่อยหน้าบาร์ (${item.recipePer.toLocaleString("th-TH")} ml/${item.countUom})`,
+        shortLabel: item.recipeUom,
+        multiplier: 1 / item.recipePer,
+        isBaseUnit: true,
+      });
+    }
     const legacyCarton = item.recipePer > 500 && item.countUom === "ลัง";
     if (item.recipeUom === "pcs" && !item.catchWeight && item.recipePer > 1 && item.baseUomLabel && item.baseUomLabel !== item.countUom && !legacyCarton) {
       list.push({
@@ -117,6 +129,10 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
     if (raw) {
       try { return (JSON.parse(raw) as Line[]).map((row) => adoptLine(row, units, item.countUom)); } catch { /* fresh row */ }
     }
+    if (isFrontSubUnitCount(item, zone, currentZone)) {
+      const base = units.find((unit) => unit.isBaseUnit && (unit.shortLabel === "g" || unit.shortLabel === "ml"));
+      if (base) return [{ qty: "", label: base.label, shortLabel: base.shortLabel, multiplier: base.multiplier, isBaseUnit: true }];
+    }
     const preferSubUnit = zone === "ZONE_1_BAR_DISPLAY" || currentZone?.preferCarton === false || currentZone?.allowOpen === true;
     if (preferSubUnit) return [{ qty: "", label: item.countUom, shortLabel: item.countUom, multiplier: 1, isBaseUnit: false }];
     const conversions = desk.conversions.filter((row) => row.itemId === item.id);
@@ -127,6 +143,17 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
   }
   function countBar(item: Desk["items"][number], entry: Line[]): string {
     const active = entry.filter((row) => Number(row.qty) > 0);
+    const gramItem = (item.recipeUom === "g" || item.recipeUom === "ml") && !item.catchWeight && item.recipePer > 1;
+    if (gramItem && (entry.some((row) => row.isBaseUnit) || Number(openOf(item.id)) > 0)) {
+      const usesBase = entry.some((row) => row.isBaseUnit);
+      const totalGrams = Math.round(entry.reduce((sum, row) => sum + (Number(row.qty) || 0) * (row.isBaseUnit ? 1 : row.multiplier * item.recipePer), 0) + (usesBase ? 0 : Number(openOf(item.id)) || 0));
+      if (totalGrams < item.recipePer) return `${totalGrams.toLocaleString("th-TH")} ${item.recipeUom}`;
+      const packs = Math.floor(totalGrams / item.recipePer);
+      const rem = totalGrams - packs * item.recipePer;
+      return rem > 0
+        ? `${packs.toLocaleString("th-TH")} ${item.countUom} + ${rem.toLocaleString("th-TH")} ${item.recipeUom} (รวม ${totalGrams.toLocaleString("th-TH")} ${item.recipeUom})`
+        : `${packs.toLocaleString("th-TH")} ${item.countUom} (รวม ${totalGrams.toLocaleString("th-TH")} ${item.recipeUom})`;
+    }
     const discrete = item.recipeUom === "pcs" && !item.catchWeight && item.recipePer > 1 && Boolean(item.baseUomLabel);
     const nameOf = (row: Line) => row.isBaseUnit ? item.baseUomLabel : (row.shortLabel || row.label.split("(")[0]?.trim() || item.countUom);
     if (!discrete) {
@@ -254,9 +281,10 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
               const units = unitsOf(item);
               const entry = rowsOf(item);
               const total = entry.reduce((sum, row) => sum + (Number(row.qty) || 0) * row.multiplier, 0);
+              const sealedTotal = Math.floor(total + 0.0001);
               const clock = savedAt[`${zone}:${item.id}`] || (savedInZone.find((row) => row.itemId === item.id)?.at ? new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" }).format(new Date(savedInZone.find((row) => row.itemId === item.id)?.at || "")) : "");
               const lotQty = lotsOf(item.id).reduce((sum, lot) => sum + (Number(lot.qty) || 0), 0);
-              const showOpen = currentZone?.allowOpen === true && item.category === "RAW_MATERIAL" && (item.recipeUom === "g" || item.recipeUom === "ml") && !item.catchWeight;
+              const showOpen = currentZone?.allowOpen === true && item.category === "RAW_MATERIAL" && (item.recipeUom === "g" || item.recipeUom === "ml") && !item.catchWeight && !entry.some((row) => row.isBaseUnit);
               return (
                 <div key={item.id} className="space-y-2 border-t p-3">
                   <div className="flex items-start gap-2">
@@ -295,7 +323,7 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
                   {desk.todayMoves.some((move) => move.itemCode === item.code) || pulled[`${zone}:${item.id}`] ? <p className="rounded-md bg-emerald-50 px-2 py-1 text-sm text-emerald-900">📦 อัปเดตยอดย้ายคลังทั้งต้นทางและปลายทางแล้ว</p> : null}
                   {item.tracksExpiry ? <button type="button" className="flex w-full items-center justify-between rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-left text-sm font-semibold text-amber-950" onClick={() => setLotOpen((current) => ({ ...current, [cellKey(item.id)]: !current[cellKey(item.id)] }))}>📅 วันหมดอายุล็อตในคลังนี้ (ระบุแล้ว {Math.round(lotQty * 100) / 100}/{Math.round(total * 100) / 100} {item.countUom}) {lotOpen[cellKey(item.id)] ? "⌃" : "⌄"}</button> : null}
                   {item.tracksExpiry && lotOpen[cellKey(item.id)] ? <MfdExpiryLotEditor lots={lotsOf(item.id).length ? lotsOf(item.id) : [emptyExpiryLot()]} countUom={item.countUom} expectedQty={total} onChange={(next) => { setLots((current) => ({ ...current, [cellKey(item.id)]: next })); window.localStorage.setItem(lotsKey(props.branch, props.workDate, zone, item.id), JSON.stringify(next)); }} /> : null}
-                  {item.tracksExpiry && total > 0 && lotQty < total ? <p className="text-sm font-semibold text-red-700">🔴 ข้อมูลวันหมดอายุยังไม่ครบ</p> : null}
+                  {item.tracksExpiry && sealedTotal > 0 && lotQty < sealedTotal ? <p className="text-sm font-semibold text-red-700">🔴 ข้อมูลวันหมดอายุยังไม่ครบ</p> : null}
                   <div className="flex gap-2">
                     <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => { void save(item.id); }}>💾 บันทึก</button>
                     {needsPack(item) ? <button type="button" className="rounded-md bg-amber-500 px-3 py-2 text-sm font-semibold text-white" onClick={() => openPack(item.id, true)}>⚡ กำหนดหน่วยแพ็ค/กล่อง (ใช้ได้ทันที)</button> : null}

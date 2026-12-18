@@ -517,9 +517,11 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
     if (body.ok !== true) return result(null, text(body.error) || "อ่านภาพรวมสต็อกไม่สำเร็จ");
     const canView = access.ctx.isSuperAdmin || access.ctx.fnbGuardrailPermissions.can_view_cost_price;
-    const zoneRows = await schemaAdmin().schema("fnb").from("storage_locations").select("location_code,location_name_th,short_label,sort_order").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(40);
-    const zoneShort = new Map(asRows(zoneRows.error ? [] : zoneRows.data).map((row) => [text(row.location_code), text(row.short_label)]));
-    const subgroupQuery = await schemaAdmin().schema("fnb").from("items").select("id,display_sub_group,has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty,base_uom_label").eq("is_active", true).limit(800);
+    const zoneRows = await schemaAdmin().schema("fnb").from("storage_locations").select("location_code,location_name_th,short_label,zone_type,sort_order").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(40);
+    const zoneRecords = asRows(zoneRows.error ? [] : zoneRows.data);
+    const zoneShort = new Map(zoneRecords.map((row) => [text(row.location_code), text(row.short_label)]));
+    const zoneTypeMap = new Map(zoneRecords.map((row) => [text(row.location_code), text(row.zone_type)]));
+    const subgroupQuery = await schemaAdmin().schema("fnb").from("items").select("id,display_sub_group,has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty,base_uom_label,is_catch_weight_produce").eq("is_active", true).limit(800);
     const subgroupRows = subgroupQuery.error
       ? await schemaAdmin().schema("fnb").from("items").select("id,display_sub_group,has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty").eq("is_active", true).limit(800)
       : subgroupQuery;
@@ -533,14 +535,18 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
     const locations = (Array.isArray(body.locations) ? body.locations : []).map((row) => {
       const rec = row && typeof row === "object" ? row as Record<string, unknown> : {};
       const code = text(rec.location_code);
-      return { location_code: code, location_name_th: text(rec.location_name_th), short_label: text(rec.short_label) || zoneShort.get(code) || "" };
+      return { location_code: code, location_name_th: text(rec.location_name_th), short_label: text(rec.short_label) || zoneShort.get(code) || "", zone_type: text(rec.zone_type) || zoneTypeMap.get(code) || "" };
     });
     const items: FnbExecutiveInventoryItem[] = (Array.isArray(body.items) ? body.items : []).map((row) => {
       const rec = row && typeof row === "object" ? row as Record<string, unknown> : {};
       const per = num(rec.recipe_per_count_uom) || 1;
       const recipeByLocation = rec.by_location_recipe_qty && typeof rec.by_location_recipe_qty === "object" ? rec.by_location_recipe_qty as Record<string, unknown> : {};
       const byLocation: Record<string, number> = {};
-      for (const [code, qty] of Object.entries(recipeByLocation)) byLocation[code] = Math.round((num(qty) / per) * 100) / 100;
+      const byLocationRecipe: Record<string, number> = {};
+      for (const [code, qty] of Object.entries(recipeByLocation)) {
+        byLocationRecipe[code] = Math.round(num(qty) * 10) / 10;
+        byLocation[code] = Math.round((num(qty) / per) * 10000) / 10000;
+      }
       const lots = (Array.isArray(rec.expiry_lots) ? rec.expiry_lots : []).map((lot) => {
         const item = lot && typeof lot === "object" ? lot as Record<string, unknown> : {};
         return { location_code: text(item.location_code), mfg_date: text(item.mfg_date), expiry_date: text(item.expiry_date), qty: num(item.qty), uom: text(item.uom), recorded_by: text(item.recorded_by) || text(item.recorded_by_name), recorded_date: text(item.recorded_date) || text(item.last_counted_date), lot_source: text(item.lot_source) };
@@ -561,6 +567,8 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
         total_recipe_qty: num(rec.total_recipe_qty),
         total_count_qty: num(rec.total_count_qty),
         by_location_count_qty: byLocation,
+        by_location_recipe_qty: byLocationRecipe,
+        is_catch_weight_produce: rec.is_catch_weight_produce === true || pack?.is_catch_weight_produce === true,
         total_stock_value_thb: canView ? num(rec.total_stock_value_thb) : null,
         nearest_expiry_date: text(rec.nearest_expiry_date),
         expiry_lots: lots,
@@ -702,7 +710,7 @@ function bangkokStamp(value: string): string {
 type StaffStockOverview = {
   branchCode: string;
   branchName: string;
-  locations: { code: string; name: string; shortLabel: string }[];
+  locations: { code: string; name: string; shortLabel: string; zoneType: string }[];
   items: {
     itemId: string;
     shortCode: string;
@@ -715,6 +723,7 @@ type StaffStockOverview = {
     imageUrl: string;
     countUom: string;
     recipeUom: string;
+    isCatchWeight: boolean;
     totalCountQty: number;
     packsPerCarton: number;
     cartonLabel: string;
@@ -730,7 +739,7 @@ type StaffStockOverview = {
     defaultDateStampMode: string;
     shelfLifeValue: number;
     shelfLifeUnit: string;
-    locations: { code: string; label: string; qty: number }[];
+    locations: { code: string; label: string; qty: number; zoneType: string; recipeQty: number }[];
     lots: { locationCode: string; location: string; mfg: string; expiry: string; qty: number; uom: string; recordedBy: string }[];
   }[];
   receipts: {
@@ -785,7 +794,7 @@ export async function getStaffBranchStockOverviewAction(branchCode: string): Pro
     return result({
       branchCode: board.branch_code,
       branchName: board.branch_name_th,
-      locations: board.locations.map((row) => ({ code: row.location_code, name: row.location_name_th, shortLabel: row.short_label })),
+      locations: board.locations.map((row) => ({ code: row.location_code, name: row.location_name_th, shortLabel: row.short_label, zoneType: row.zone_type || "" })),
       items: board.items.map((item) => {
         const meta = metaById.get(item.item_id);
         return {
@@ -800,6 +809,7 @@ export async function getStaffBranchStockOverviewAction(branchCode: string): Pro
         imageUrl: item.image_urls?.[0] || "",
         countUom: item.count_uom,
         recipeUom: item.recipe_uom,
+        isCatchWeight: item.is_catch_weight_produce === true,
         totalCountQty: item.total_count_qty,
         packsPerCarton: item.packs_per_carton,
         cartonLabel: item.carton_uom_label || "ลัง",
@@ -819,6 +829,8 @@ export async function getStaffBranchStockOverviewAction(branchCode: string): Pro
           code: zone.location_code,
           label: zone.short_label || zone.location_name_th,
           qty: item.by_location_count_qty[zone.location_code] ?? 0,
+          zoneType: zone.zone_type || "",
+          recipeQty: item.by_location_recipe_qty?.[zone.location_code] ?? Math.round((item.by_location_count_qty[zone.location_code] ?? 0) * (item.recipe_per_count_uom || 1) * 10) / 10,
         })),
         lots: item.expiry_lots.filter((lot) => lot.qty > 0).map((lot) => ({
           locationCode: lot.location_code,

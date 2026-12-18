@@ -33,21 +33,36 @@ function movementBadge(type: string): { label: string; className: string } {
   if (type === "BAR_ISSUE_OUT") return { label: "🥫 เบิกเปิดขึ้นบาร์", className: "bg-cyan-50 text-cyan-900 ring-cyan-200" };
   if (type === "POS_SALE_OUT") return { label: "🍹 ตัดขายตามสูตร", className: "bg-pink-100 text-pink-900 ring-pink-300" };
   if (type === "NIGHT_WASTE_OUT") return { label: "🗑️ ตัดเสีย/เททิ้ง", className: "bg-orange-100 text-orange-900 ring-orange-200" };
+  if (type === "CALIBRATION_OUT" || type === "COFFEE_CALIBRATION") return { label: "☕ เทสต์เครื่องเปิดร้าน", className: "bg-amber-50 text-amber-900 ring-amber-300" };
+  if (type === "DRINK_ERROR_WASTE_OUT") return { label: "🥤 ชงผิด/ทำหก", className: "bg-orange-100 text-orange-900 ring-orange-300" };
+  if (type === "STAFF_DRINK_OUT") return { label: "🧑‍🍳 สวัสดิการพนักงาน", className: "bg-indigo-50 text-indigo-800 ring-indigo-200" };
+  if (type === "VOID_RETURN_IN") return { label: "↩️ คืนจากยกเลิกบิล", className: "bg-teal-50 text-teal-800 ring-teal-200" };
   if (type === "CYCLE_COUNT_ADJ" || type === "BLIND_COUNT_ADJ") return { label: "📋 ปรับตามนับจริง (ADJ)", className: "bg-amber-50 text-amber-800 ring-amber-200" };
   return { label: type || "รายการ", className: "bg-slate-50 text-slate-700 ring-slate-200" };
 }
 
-function countMoveText(row: FnbStockCardMovement, direction: "in" | "out", card: FnbStockCard | null): string {
-  const count = direction === "in" ? row.in_count_qty : row.out_count_qty;
-  const recipe = direction === "in" ? row.in_recipe_qty : row.out_recipe_qty;
-  if (!count && !recipe) return "—";
-  if (row.tx_type === "POS_SALE_OUT" && direction === "out" && recipe > 0 && Math.abs(count) < 1) return `-${Math.round(recipe)} ${card?.recipe_uom || "ml"}`;
-  const whole = wholeCount(count);
-  if (row.tx_type === "GR_IN" && direction === "in") {
-    const parts = cartonParts(whole, card?.packs_per_carton || 0);
-    return parts ? `+${whole} (${parts.cartons} ${card?.carton_uom_label || "ลัง"})` : `+${whole}`;
+function formatSignedMovement(input: { countQty: number; recipeQty: number; direction: "in" | "out"; countMode: boolean; card: FnbStockCard | null; txType?: string }): string {
+  const c = Math.abs(input.countQty || 0);
+  const r = Math.abs(input.recipeQty || 0);
+  if (c < 0.00001 && r < 0.01) return "—";
+  const sign = input.direction === "in" ? "+" : "-";
+  const recUom = input.card?.recipe_uom === "pcs" ? (input.card?.base_uom_label || "ชิ้น") : (input.card?.recipe_uom || "g");
+  const cntUom = input.card?.count_uom || "ชิ้น";
+  const per = input.card && input.card.recipe_per_count_uom > 0 ? input.card.recipe_per_count_uom : 1;
+  const effRecipe = r > 0 ? r : c * per;
+  if (!input.countMode) return `${sign}${qty(Math.round(effRecipe * 10) / 10)} ${recUom}`;
+  if (per > 1 && effRecipe < per - 0.05) return `${sign}${qty(Math.round(effRecipe * 10) / 10)} ${recUom}`;
+  if (per > 1 && effRecipe >= per - 0.05) {
+    const wholePacks = Math.floor((effRecipe + 0.05) / per);
+    const remRecipe = Math.round((effRecipe - wholePacks * per) * 10) / 10;
+    if (remRecipe >= 0.5) return `${sign}${wholePacks.toLocaleString("th-TH")} ${cntUom} (${qty(remRecipe)} ${recUom})`;
+    if (input.txType === "GR_IN" && input.direction === "in") {
+      const parts = cartonParts(wholePacks, input.card?.packs_per_carton || 0);
+      if (parts) return `+${wholePacks.toLocaleString("th-TH")} ${cntUom} (${parts.cartons} ${input.card?.carton_uom_label || "ลัง"}${parts.loose > 0 ? ` + ${parts.loose}` : ""})`;
+    }
+    return `${sign}${wholePacks.toLocaleString("th-TH")} ${cntUom}`;
   }
-  return String(whole);
+  return `${sign}${qty(c)} ${cntUom}`;
 }
 
 function countBalanceLabel(countQty: number, recipeQty: number, card: FnbStockCard | null): { text: string; danger: boolean } {
@@ -80,6 +95,10 @@ function frontZone(zone: string, zones: FnbStorageZone[]): boolean {
   if (zone === "ALL") return true;
   const row = zones.find((item) => item.locationCode === zone);
   return row?.zoneType === "FRONT_DISPLAY" || zone.includes("FRONT");
+}
+
+function isFrontSubUnitZone(zoneCode: string, zones: FnbStorageZone[], card: FnbStockCard | null): boolean {
+  return zoneCode !== "ALL" && frontZone(zoneCode, zones) && Boolean(card && (card.recipe_uom === "g" || card.recipe_uom === "ml") && card.recipe_per_count_uom > 1);
 }
 
 function burnNotes(lots: FnbStockCardLot[], daily: number): Map<number, string> {
@@ -148,6 +167,11 @@ export function FnbStockCardSheet(props: {
   const [expandedPosKeys, setExpandedPosKeys] = useState<Record<string, boolean>>({});
   const [pending, start] = useTransition();
   useEffect(() => { if (props.open) setZone(props.initialZone || "ALL"); }, [props.open, props.itemId, props.initialZone]);
+  const frontRecipe = isFrontSubUnitZone(zone, props.zones, card);
+  useEffect(() => {
+    if (!card) return;
+    setUnit(frontRecipe ? "recipe" : "count");
+  }, [zone, card, frontRecipe]);
   useEffect(() => { if (props.fromDate) setFrom(props.fromDate); }, [props.fromDate, props.open]);
   useEffect(() => { if (props.toDate) setTo(props.toDate); }, [props.toDate, props.open]);
   useEffect(() => {
@@ -222,7 +246,7 @@ export function FnbStockCardSheet(props: {
               {props.category ? <p className="mt-2 text-[11px] text-slate-500">{props.category}</p> : null}
             </div>
             <div className="shrink-0 text-right">
-              <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">คงเหลือปลายงวด</p>
+              <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">{zone === "ALL" ? "คงเหลือรวมทุกคลัง" : `คงเหลือคลัง ${lotPlace(zone, props.zones)}`}</p>
               <p className={`text-xl font-bold tabular-nums ${headerBalance?.danger ? "text-red-700" : "text-slate-900"}`}>{headerBalance?.text || "—"}</p>
               {card && cartonParts(card.closing_count_qty, card.packs_per_carton) ? <p className="text-[11px] text-slate-500">{cartonParts(card.closing_count_qty, card.packs_per_carton)?.cartons} {card.carton_uom_label || "ลัง"} + {cartonParts(card.closing_count_qty, card.packs_per_carton)?.loose} {card.count_uom}</p> : null}
               {card && card.open_remainder_recipe_qty > 0 ? <p className="text-[11px] text-sky-700">+ เปิดใช้ {Math.round(card.open_remainder_recipe_qty)} {card.recipe_uom}</p> : null}
@@ -383,13 +407,15 @@ export function FnbStockCardSheet(props: {
               if (line.kind === "pos") {
                 const anchor = newestFirst ? line.items[0] : line.items[line.items.length - 1];
                 const balance = balanceCell(anchor.balance_count_qty, anchor.balance_recipe_qty, countMode, card);
-                const outQty = line.items.reduce((sum, row) => sum + (countMode ? row.out_count_qty : row.out_recipe_qty), 0);
+                const sumOutCount = line.items.reduce((sum, row) => sum + row.out_count_qty, 0);
+                const sumOutRecipe = line.items.reduce((sum, row) => sum + row.out_recipe_qty, 0);
+                const groupText = formatSignedMovement({ countQty: sumOutCount, recipeQty: sumOutRecipe, direction: "out", countMode, card, txType: "POS_SALE_OUT" });
                 const expanded = expandedPosKeys[line.key] === true;
                 return (
                   <div key={line.key} className="border-t px-3 py-2">
                     <div className="flex items-center justify-between gap-2">
                       <span className="whitespace-nowrap rounded-md bg-pink-100 px-2 py-0.5 text-[10px] font-bold text-pink-900 ring-1 ring-pink-300 ring-inset">🍹 ตัดขายตามสูตรรวม {line.items.length} เมนู</span>
-                      <span className="shrink-0 font-bold text-rose-600 tabular-nums">-{countMode ? wholeCount(outQty) : qty(outQty)}</span>
+                      <span className="shrink-0 font-bold text-rose-600 tabular-nums">{groupText}</span>
                     </div>
                     <div className="mt-1 flex items-baseline justify-between gap-2 text-[11px]">
                       <button type="button" className="min-w-0 flex-1 text-left text-slate-500" onClick={() => setExpandedPosKeys((current) => ({ ...current, [line.key]: !expanded }))}>[ แตะดู {line.items.length} เมนู {expanded ? "⌃" : "⌄"} ]</button>
@@ -397,11 +423,11 @@ export function FnbStockCardSheet(props: {
                     </div>
                     {expanded ? line.items.map((row) => {
                       const child = balanceCell(row.balance_count_qty, row.balance_recipe_qty, countMode, card);
-                      const childOut = countMode ? row.out_count_qty : row.out_recipe_qty;
+                      const childText = formatSignedMovement({ countQty: row.out_count_qty, recipeQty: row.out_recipe_qty, direction: "out", countMode, card, txType: row.tx_type });
                       return (
                         <div key={row.id} className="mt-1 flex items-baseline justify-between gap-2 pl-2 text-[11px] text-slate-600">
                           <p className="min-w-0 flex-1 break-words">{formatTimeHHMM(row.tx_datetime_th)} · {row.notes || row.actor_name || "เมนู"}</p>
-                          <span className="shrink-0 tabular-nums">{childOut ? `-${countMode ? wholeCount(childOut) : qty(childOut)}` : "—"} · คงเหลือ {child.text}</span>
+                          <span className="shrink-0 tabular-nums">{childText} · คงเหลือ {child.text}</span>
                         </div>
                       );
                     }) : null}
@@ -409,13 +435,11 @@ export function FnbStockCardSheet(props: {
                 );
               }
               const row = line.row;
-              const inbound = countMode ? row.in_count_qty : row.in_recipe_qty;
-              const outbound = countMode ? row.out_count_qty : row.out_recipe_qty;
               const balance = balanceCell(row.balance_count_qty, row.balance_recipe_qty, countMode, card);
               const badge = movementBadge(row.tx_type);
-              const inboundText = countMode ? countMoveText(row, "in", card) : inbound ? `+${qty(inbound)}` : "—";
-              const outboundText = countMode ? countMoveText(row, "out", card) : outbound ? `-${qty(outbound)}` : "—";
-              const signed = inbound ? inboundText : outboundText;
+              const inboundText = formatSignedMovement({ countQty: row.in_count_qty, recipeQty: row.in_recipe_qty, direction: "in", countMode, card, txType: row.tx_type });
+              const outboundText = formatSignedMovement({ countQty: row.out_count_qty, recipeQty: row.out_recipe_qty, direction: "out", countMode, card, txType: row.tx_type });
+              const signed = inboundText !== "—" ? inboundText : outboundText;
               return (
                 <div key={row.id} className="border-t px-3 py-2">
                   <div className="flex items-center justify-between gap-2">
@@ -423,7 +447,7 @@ export function FnbStockCardSheet(props: {
                       <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ring-1 ring-inset ${badge.className}`}>{badge.label}</span>
                       {row.location_name_th ? <span className="truncate text-[11px] text-slate-600">{row.location_name_th}</span> : null}
                     </div>
-                    <span className={`shrink-0 font-bold tabular-nums ${inbound ? "text-emerald-600" : "text-rose-600"}`}>{signed}</span>
+                    <span className={`shrink-0 font-bold tabular-nums ${inboundText !== "—" ? "text-emerald-600" : "text-rose-600"}`}>{signed}</span>
                   </div>
                   <div className="mt-1 flex items-baseline justify-between gap-2 text-[11px]">
                     <p className="min-w-0 flex-1 break-words text-slate-500">{formatShortDateTH(row.tx_datetime_th)} {formatTimeHHMM(row.tx_datetime_th)} · {row.actor_name || "—"}{row.notes ? ` · ${row.notes}` : ""}</p>
@@ -467,7 +491,9 @@ export function FnbStockCardSheet(props: {
                   if (line.kind === "pos") {
                     const anchor = newestFirst ? line.items[0] : line.items[line.items.length - 1];
                     const balance = balanceCell(anchor.balance_count_qty, anchor.balance_recipe_qty, countMode, card);
-                    const outQty = line.items.reduce((sum, row) => sum + (countMode ? row.out_count_qty : row.out_recipe_qty), 0);
+                    const sumOutCount = line.items.reduce((sum, row) => sum + row.out_count_qty, 0);
+                    const sumOutRecipe = line.items.reduce((sum, row) => sum + row.out_recipe_qty, 0);
+                    const groupText = formatSignedMovement({ countQty: sumOutCount, recipeQty: sumOutRecipe, direction: "out", countMode, card, txType: "POS_SALE_OUT" });
                     const expanded = expandedPosKeys[line.key] === true;
                     const summary = (
                       <tr key={line.key} className="cursor-pointer" onClick={() => setExpandedPosKeys((current) => ({ ...current, [line.key]: !expanded }))}>
@@ -477,17 +503,15 @@ export function FnbStockCardSheet(props: {
                         </td>
                         <td className="px-3 py-2.5"><span className="inline-flex rounded-md bg-pink-100 px-2 py-0.5 text-[10px] font-bold text-pink-900 ring-1 ring-pink-300 ring-inset">🍹 ตัดขายตามสูตรรวม {line.items.length} เมนู</span></td>
                         <td className="px-3 py-2.5 text-right text-slate-300">—</td>
-                        <td className="px-3 py-2.5 text-right font-semibold text-rose-600 tabular-nums">-{countMode ? wholeCount(outQty) : qty(outQty)}</td>
+                        <td className="px-3 py-2.5 text-right font-semibold text-rose-600 tabular-nums">{groupText}</td>
                         <td className={`px-3 py-2.5 text-right font-semibold tabular-nums ${balance.danger ? "text-red-700" : ""}`}>{balance.text}</td>
                       </tr>
                     );
                     if (!expanded) return [summary];
                     return [summary, ...line.items.map((row) => {
-                      const inbound = countMode ? row.in_count_qty : row.in_recipe_qty;
-                      const outbound = countMode ? row.out_count_qty : row.out_recipe_qty;
                       const childBalance = balanceCell(row.balance_count_qty, row.balance_recipe_qty, countMode, card);
-                      const inboundText = countMode ? countMoveText(row, "in", card) : inbound ? qty(inbound) : "—";
-                      const outboundText = countMode ? countMoveText(row, "out", card) : outbound ? qty(outbound) : "—";
+                      const inboundText = formatSignedMovement({ countQty: row.in_count_qty, recipeQty: row.in_recipe_qty, direction: "in", countMode, card, txType: row.tx_type });
+                      const outboundText = formatSignedMovement({ countQty: row.out_count_qty, recipeQty: row.out_recipe_qty, direction: "out", countMode, card, txType: row.tx_type });
                       return (
                         <tr key={row.id} className="bg-pink-50/40">
                           <td className="px-3 py-2.5 whitespace-nowrap">
@@ -504,12 +528,10 @@ export function FnbStockCardSheet(props: {
                     })];
                   }
                   const row = line.row;
-                  const inbound = countMode ? row.in_count_qty : row.in_recipe_qty;
-                  const outbound = countMode ? row.out_count_qty : row.out_recipe_qty;
                   const balance = balanceCell(row.balance_count_qty, row.balance_recipe_qty, countMode, card);
                   const badge = movementBadge(row.tx_type);
-                  const inboundText = countMode ? countMoveText(row, "in", card) : inbound ? qty(inbound) : "—";
-                  const outboundText = countMode ? countMoveText(row, "out", card) : outbound ? qty(outbound) : "—";
+                  const inboundText = formatSignedMovement({ countQty: row.in_count_qty, recipeQty: row.in_recipe_qty, direction: "in", countMode, card, txType: row.tx_type });
+                  const outboundText = formatSignedMovement({ countQty: row.out_count_qty, recipeQty: row.out_recipe_qty, direction: "out", countMode, card, txType: row.tx_type });
                   return [(
                     <tr key={row.id}>
                       <td className="px-3 py-2.5 whitespace-nowrap">
