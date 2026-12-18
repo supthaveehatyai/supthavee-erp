@@ -101,6 +101,31 @@ function burnNotes(lots: FnbStockCardLot[], daily: number): Map<number, string> 
   return notes;
 }
 
+type StockLine = { kind: "move"; row: FnbStockCardMovement } | { kind: "pos"; key: string; items: FnbStockCardMovement[] };
+
+function groupSaleLines(rows: FnbStockCardMovement[], groupSales: boolean): StockLine[] {
+  if (!groupSales) return rows.map((row) => ({ kind: "move", row }));
+  const lines: StockLine[] = [];
+  let bucket: FnbStockCardMovement[] = [];
+  const stamp = (row: FnbStockCardMovement) => `${formatShortDateTH(row.tx_datetime_th)}|${row.location_name_th}`;
+  const flush = () => {
+    if (bucket.length >= 2) lines.push({ kind: "pos", key: bucket.map((row) => row.id).join("|"), items: [...bucket] });
+    else if (bucket.length === 1) lines.push({ kind: "move", row: bucket[0] });
+    bucket = [];
+  };
+  for (const row of rows) {
+    if (row.tx_type !== "POS_SALE_OUT") {
+      flush();
+      lines.push({ kind: "move", row });
+      continue;
+    }
+    if (bucket.length > 0 && stamp(bucket[0]) !== stamp(row)) flush();
+    bucket.push(row);
+  }
+  flush();
+  return lines;
+}
+
 export function FnbStockCardSheet(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -110,6 +135,7 @@ export function FnbStockCardSheet(props: {
   zones: FnbStorageZone[];
   fromDate?: string;
   toDate?: string;
+  initialZone?: string;
 }) {
   const [from, setFrom] = useState(props.fromDate || isoDaysAgo(30));
   const [to, setTo] = useState(props.toDate || today());
@@ -117,7 +143,11 @@ export function FnbStockCardSheet(props: {
   const [unit, setUnit] = useState<"count" | "recipe">("count");
   const [newestFirst, setNewestFirst] = useState(true);
   const [card, setCard] = useState<FnbStockCard | null>(null);
+  const [mobileLotsOpen, setMobileLotsOpen] = useState(false);
+  const [txFilter, setTxFilter] = useState<"all" | "ops_only">("all");
+  const [expandedPosKeys, setExpandedPosKeys] = useState<Record<string, boolean>>({});
   const [pending, start] = useTransition();
+  useEffect(() => { if (props.open) setZone(props.initialZone || "ALL"); }, [props.open, props.itemId, props.initialZone]);
   useEffect(() => { if (props.fromDate) setFrom(props.fromDate); }, [props.fromDate, props.open]);
   useEffect(() => { if (props.toDate) setTo(props.toDate); }, [props.toDate, props.open]);
   useEffect(() => {
@@ -141,6 +171,9 @@ export function FnbStockCardSheet(props: {
   const brought = countMode ? card?.brought_forward_count_qty ?? 0 : card?.brought_forward_recipe_qty ?? 0;
   const closing = countMode ? card?.closing_count_qty ?? 0 : card?.closing_recipe_qty ?? 0;
   const movements = newestFirst ? [...(card?.movements ?? [])].reverse() : (card?.movements ?? []);
+  const opsCount = movements.filter((row) => row.tx_type !== "POS_SALE_OUT").length;
+  const visibleMoves = txFilter === "ops_only" ? movements.filter((row) => row.tx_type !== "POS_SALE_OUT") : movements;
+  const lines = groupSaleLines(visibleMoves, txFilter === "all");
   const broughtBalance = balanceCell(card?.brought_forward_count_qty ?? 0, card?.brought_forward_recipe_qty ?? 0, countMode, card);
   const closingBalance = balanceCell(card?.closing_count_qty ?? 0, card?.closing_recipe_qty ?? 0, countMode, card);
   const headerBalance = card ? countBalanceLabel(card.closing_count_qty, card.closing_recipe_qty, card) : null;
@@ -152,6 +185,7 @@ export function FnbStockCardSheet(props: {
   const supplyClass = supplyDays == null ? "text-slate-600" : supplyDays <= 3 ? "text-red-700" : supplyDays <= 7 ? "text-orange-800" : "text-emerald-800";
   const supplyNote = supplyDays == null ? "ยังไม่มีข้อมูลพอใช้" : supplyDays <= 3 ? "🚨 ควรสั่ง/โอนด่วน" : supplyDays <= 7 ? "⚠️ เตรียมสั่งเพิ่ม" : "🟢 เพียงพอ";
   const lots = card?.expiry_lots ?? [];
+  const nearestLot = [...lots].sort((left, right) => left.expiry_date.localeCompare(right.expiry_date))[0];
   const notes = burnNotes(lots, daily);
   const listedQty = lots.reduce((sum, lot) => sum + lot.qty, 0);
   const unlisted = card ? Math.max(0, Math.round((card.closing_count_qty - listedQty) * 100) / 100) : 0;
@@ -177,14 +211,14 @@ export function FnbStockCardSheet(props: {
   return (
     <Sheet open={props.open} onOpenChange={props.onOpenChange}>
       <SheetContent side="right" className="w-full gap-0 p-0 sm:max-w-3xl">
-        <SheetHeader>
+        <SheetHeader className="px-3.5 py-3 pr-10 sm:px-6 sm:py-4 sm:pr-12">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-red-50 text-[var(--fnb-brand)]">
               <Package className="h-5 w-5" />
             </div>
             <div className="min-w-0 flex-1">
-              <SheetTitle className="font-mono text-sm tracking-tight">{card?.short_code || "บัตรสต็อก (Stock Card)"}</SheetTitle>
-              <SheetDescription className="mt-0.5 text-sm font-medium text-slate-700">{card?.name_th || "ความเคลื่อนไหวสินค้าคงคลัง"}</SheetDescription>
+              <SheetTitle className="truncate font-mono text-sm tracking-tight">{card?.short_code || "บัตรสต็อก (Stock Card)"}</SheetTitle>
+              <SheetDescription className="mt-0.5 line-clamp-2 text-sm font-medium text-slate-700">{card?.name_th || "ความเคลื่อนไหวสินค้าคงคลัง"}</SheetDescription>
               {props.category ? <p className="mt-2 text-[11px] text-slate-500">{props.category}</p> : null}
             </div>
             <div className="shrink-0 text-right">
@@ -195,17 +229,20 @@ export function FnbStockCardSheet(props: {
             </div>
           </div>
         </SheetHeader>
-        <div className="flex-1 space-y-3 overflow-y-auto px-6 py-4">
-          <div className="flex flex-wrap gap-2">
+        <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3 sm:px-6 sm:py-4">
+          <div className="flex gap-1.5 overflow-x-auto pb-1 whitespace-nowrap sm:flex-wrap">
             <button type="button" className={`rounded-full px-3 py-1 text-xs font-semibold ${zone === "ALL" ? "bg-slate-900 text-white" : "border border-slate-200 bg-white text-slate-700"}`} onClick={() => setZone("ALL")}>ทั้งหมด</button>
             {props.zones.map((row) => {
               const label = locationShortLabel(row.locationCode, row.locationNameTh, row.shortLabel);
               return <button key={row.locationCode} type="button" title={row.locationNameTh} className={`rounded-full px-3 py-1 text-xs font-semibold ${zone === row.locationCode ? "bg-slate-900 text-white" : "border border-slate-200 bg-white text-slate-700"}`} onClick={() => setZone(row.locationCode)}>{label}</button>;
             })}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <input className="h-9 rounded-md border border-slate-200 px-2 text-sm" type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
-            <input className="h-9 rounded-md border border-slate-200 px-2 text-sm" type="date" value={to} onChange={(event) => setTo(event.target.value)} />
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-1.5 sm:flex">
+            <input className="h-8 rounded-md border border-slate-200 px-2 text-xs" type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+            <input className="h-8 rounded-md border border-slate-200 px-2 text-xs" type="date" value={to} onChange={(event) => setTo(event.target.value)} />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
             <button type="button" className={`rounded-full px-3 py-1 text-xs ${countMode ? "bg-[var(--fnb-brand)] text-white" : "bg-slate-100"}`} onClick={() => setUnit("count")}>หน่วยนับ</button>
             <button type="button" className={`rounded-full px-3 py-1 text-xs ${countMode ? "bg-slate-100" : "bg-[var(--fnb-brand)] text-white"}`} onClick={() => setUnit("recipe")}>หน่วยสูตร {card?.recipe_uom}</button>
             <button type="button" className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs" onClick={() => setNewestFirst((value) => !value)}>{newestFirst ? "⬇️ ล่าสุดอยู่บน" : "⬆️ เก่าสุดอยู่บน"}</button>
@@ -226,10 +263,26 @@ export function FnbStockCardSheet(props: {
               XLSX.utils.book_append_sheet(book, sheet, "StockCard");
               XLSX.writeFile(book, `fnb-stock-card-${card.short_code}.xlsx`);
             }}>📥 ดาวน์โหลด .xlsx</button>
+            </div>
           </div>
           {pending ? <p className="text-sm text-slate-500">กำลังอ่านความเคลื่อนไหว...</p> : null}
           {card ? (
-            <section className="grid gap-2 md:grid-cols-3">
+            <>
+            <section className="grid grid-cols-3 gap-1.5 md:hidden">
+              <article className="rounded-lg border bg-white p-2 text-[11px]">
+                <p className="text-slate-500">ใช้เฉลี่ย</p>
+                <p className="font-semibold tabular-nums">{qty(daily)} {card.count_uom}/วัน</p>
+              </article>
+              <article className="rounded-lg border bg-white p-2 text-[11px]">
+                <p className="text-slate-500">พอใช้อีก</p>
+                <p className={`font-semibold tabular-nums ${supplyClass}`}>{supplyDays == null ? "—" : `~${qty(supplyDays)} วัน`}</p>
+              </article>
+              <article className="rounded-lg border bg-white p-2 text-[11px]">
+                <p className="text-slate-500">เกณฑ์ FEFO</p>
+                <p className={`font-semibold ${burnText.startsWith("🔴") ? "text-red-700" : "text-emerald-800"}`}>{burnText.startsWith("🔴") ? "🔴 เสี่ยงเหลือหมดอายุ" : burnText.startsWith("🟢") ? "🟢 ใช้ทันทุกล็อต" : "—"}</p>
+              </article>
+            </section>
+            <section className="hidden gap-2 md:grid md:grid-cols-3">
               <article className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
                 <p className="text-xs font-semibold text-slate-500">ประเมินการใช้งาน & การสั่งซื้อ</p>
                 <p className="mt-1 font-semibold">อัตราใช้จริงเฉลี่ย</p>
@@ -247,6 +300,7 @@ export function FnbStockCardSheet(props: {
                 <p className={burnText.startsWith("🔴") ? "mt-1 font-semibold text-red-700" : "mt-1 font-semibold text-emerald-800"}>{burnText}</p>
               </article>
             </section>
+            </>
           ) : null}
           {showOpened && card?.opened_bar_lot ? (
             <article className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
@@ -256,9 +310,16 @@ export function FnbStockCardSheet(props: {
             </article>
           ) : null}
           <div className="overflow-hidden rounded-xl border border-amber-200">
-            <p className="bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950">📦 ล็อตวันหมดอายุสต็อกยังไม่แกะตามคลัง (FEFO Stock Lots)</p>
-            {lots.length === 0 ? <p className="px-3 py-2 text-xs text-slate-500">ยังไม่มีล็อตสต็อกที่ยังไม่แกะ</p> : (
-              <table className="min-w-full text-xs">
+            <p className="hidden bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-950 md:block">📦 ล็อตวันหมดอายุสต็อกยังไม่แกะตามคลัง (FEFO Stock Lots)</p>
+            <button type="button" className="flex w-full items-center justify-between gap-2 bg-amber-50 px-3 py-2 text-left text-xs font-semibold text-amber-950 md:hidden" onClick={() => setMobileLotsOpen((value) => !value)}>
+              <span>
+                <span className="block">📦 ล็อตวันหมดอายุ ({lots.length} ล็อต)</span>
+                <span className="font-medium text-amber-800">{nearestLot ? `ใกล้สุด ${formatFnbDateTH(nearestLot.expiry_date)}` : "ยังไม่มีล็อต"}</span>
+              </span>
+              <span className="shrink-0 rounded-full border border-amber-300 bg-white px-2 py-1">{mobileLotsOpen ? "หุบ ⌃" : "กางดู ⌄"}</span>
+            </button>
+            {lots.length === 0 ? <p className="hidden px-3 py-2 text-xs text-slate-500 md:block">ยังไม่มีล็อตสต็อกที่ยังไม่แกะ</p> : (
+              <table className="hidden min-w-full text-xs md:table">
                 <thead>
                   <tr className="text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                     <th className="h-8 px-3">จุดจัดเก็บ</th>
@@ -286,9 +347,98 @@ export function FnbStockCardSheet(props: {
                 </tbody>
               </table>
             )}
+            {mobileLotsOpen ? (
+              <div className="space-y-2 p-2 md:hidden">
+                {lots.length === 0 ? <p className="text-xs text-slate-500">ยังไม่มีล็อตสต็อกที่ยังไม่แกะ</p> : lots.map((lot, index) => {
+                  const meta = expiryAlertBadgeMeta(lot.expiry_date);
+                  return (
+                    <article key={`${lot.location_code}-${lot.expiry_date}-${index}`} className="rounded-lg border border-amber-100 bg-white px-2 py-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="min-w-0">{lotPlace(lot.location_code, props.zones)} <span className={`rounded px-1.5 py-0.5 font-semibold ${meta.badgeClass}`}>EXP {formatFnbDateTH(lot.expiry_date)}</span></p>
+                        <p className="shrink-0 font-bold tabular-nums">{qty(lot.qty)} {lot.uom}</p>
+                      </div>
+                      <div className="mt-1 flex items-baseline justify-between gap-2 text-[11px] text-slate-500">
+                        <p className="min-w-0 break-words">MFD {lot.mfg_date ? formatFnbDateTH(lot.mfg_date) : "—"} · {lot.recorded_by || "—"}</p>
+                        <p className={`shrink-0 ${notes.get(index)?.startsWith("เสี่ยง") ? "font-semibold text-red-700" : ""}`}>{notes.get(index) || "—"}</p>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : null}
             {card && unlisted > 0.05 && (card.requires_expiry_tracking || lots.length > 0) ? <p className="bg-amber-100 px-3 py-2 text-xs font-semibold text-amber-950">⚠️ มีสต็อกในคลังอีก {qty(unlisted)} {card.count_uom} ที่ยังไม่ได้ระบุวันหมดอายุ</p> : null}
           </div>
-          <div className="overflow-hidden rounded-xl border border-slate-200">
+          <div className="flex gap-1.5 overflow-x-auto pb-1 whitespace-nowrap text-xs">
+            <button type="button" className={`rounded-full px-3 py-1 font-semibold ${txFilter === "all" ? "bg-slate-900 text-white" : "border bg-white"}`} onClick={() => setTxFilter("all")}>ทั้งหมด ({movements.length})</button>
+            <button type="button" className={`rounded-full px-3 py-1 font-semibold ${txFilter === "ops_only" ? "bg-slate-900 text-white" : "border bg-white"}`} onClick={() => setTxFilter("ops_only")}>📦 เฉพาะรับ/ย้าย/นับ ({opsCount})</button>
+          </div>
+          {txFilter === "ops_only" ? <p className="text-[11px] text-slate-500">ซ่อนรายการตัดขาย POS ชั่วคราว · ยอดคงเหลืออิงตามสมุดคลังจริง</p> : null}
+          <div className="overflow-hidden rounded-xl border border-slate-200 md:hidden">
+            {newestFirst ? (
+              <div className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 text-xs"><span className="font-semibold">ยอดคงเหลือปัจจุบัน / ปลายงวด</span><span className={`font-bold tabular-nums ${closingBalance.danger ? "text-red-700" : ""}`}>{closingBalance.text}</span></div>
+            ) : (
+              <div className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 text-xs"><span className="font-semibold">ยอดยกมา (Brought Forward)</span><span className={`font-bold tabular-nums ${broughtBalance.danger ? "text-red-700" : ""}`}>{broughtBalance.text}</span></div>
+            )}
+            {lines.map((line) => {
+              if (line.kind === "pos") {
+                const anchor = newestFirst ? line.items[0] : line.items[line.items.length - 1];
+                const balance = balanceCell(anchor.balance_count_qty, anchor.balance_recipe_qty, countMode, card);
+                const outQty = line.items.reduce((sum, row) => sum + (countMode ? row.out_count_qty : row.out_recipe_qty), 0);
+                const expanded = expandedPosKeys[line.key] === true;
+                return (
+                  <div key={line.key} className="border-t px-3 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="whitespace-nowrap rounded-md bg-pink-100 px-2 py-0.5 text-[10px] font-bold text-pink-900 ring-1 ring-pink-300 ring-inset">🍹 ตัดขายตามสูตรรวม {line.items.length} เมนู</span>
+                      <span className="shrink-0 font-bold text-rose-600 tabular-nums">-{countMode ? wholeCount(outQty) : qty(outQty)}</span>
+                    </div>
+                    <div className="mt-1 flex items-baseline justify-between gap-2 text-[11px]">
+                      <button type="button" className="min-w-0 flex-1 text-left text-slate-500" onClick={() => setExpandedPosKeys((current) => ({ ...current, [line.key]: !expanded }))}>[ แตะดู {line.items.length} เมนู {expanded ? "⌃" : "⌄"} ]</button>
+                      <span className={`shrink-0 font-semibold whitespace-nowrap tabular-nums ${balance.danger ? "text-red-700" : ""}`}>คงเหลือ {balance.text}</span>
+                    </div>
+                    {expanded ? line.items.map((row) => {
+                      const child = balanceCell(row.balance_count_qty, row.balance_recipe_qty, countMode, card);
+                      const childOut = countMode ? row.out_count_qty : row.out_recipe_qty;
+                      return (
+                        <div key={row.id} className="mt-1 flex items-baseline justify-between gap-2 pl-2 text-[11px] text-slate-600">
+                          <p className="min-w-0 flex-1 break-words">{formatTimeHHMM(row.tx_datetime_th)} · {row.notes || row.actor_name || "เมนู"}</p>
+                          <span className="shrink-0 tabular-nums">{childOut ? `-${countMode ? wholeCount(childOut) : qty(childOut)}` : "—"} · คงเหลือ {child.text}</span>
+                        </div>
+                      );
+                    }) : null}
+                  </div>
+                );
+              }
+              const row = line.row;
+              const inbound = countMode ? row.in_count_qty : row.in_recipe_qty;
+              const outbound = countMode ? row.out_count_qty : row.out_recipe_qty;
+              const balance = balanceCell(row.balance_count_qty, row.balance_recipe_qty, countMode, card);
+              const badge = movementBadge(row.tx_type);
+              const inboundText = countMode ? countMoveText(row, "in", card) : inbound ? `+${qty(inbound)}` : "—";
+              const outboundText = countMode ? countMoveText(row, "out", card) : outbound ? `-${qty(outbound)}` : "—";
+              const signed = inbound ? inboundText : outboundText;
+              return (
+                <div key={row.id} className="border-t px-3 py-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1">
+                      <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ring-1 ring-inset ${badge.className}`}>{badge.label}</span>
+                      {row.location_name_th ? <span className="truncate text-[11px] text-slate-600">{row.location_name_th}</span> : null}
+                    </div>
+                    <span className={`shrink-0 font-bold tabular-nums ${inbound ? "text-emerald-600" : "text-rose-600"}`}>{signed}</span>
+                  </div>
+                  <div className="mt-1 flex items-baseline justify-between gap-2 text-[11px]">
+                    <p className="min-w-0 flex-1 break-words text-slate-500">{formatShortDateTH(row.tx_datetime_th)} {formatTimeHHMM(row.tx_datetime_th)} · {row.actor_name || "—"}{row.notes ? ` · ${row.notes}` : ""}</p>
+                    <span className={`shrink-0 font-semibold whitespace-nowrap tabular-nums ${balance.danger ? "text-red-700" : ""}`}>คงเหลือ {balance.text}</span>
+                  </div>
+                </div>
+              );
+            })}
+            {newestFirst ? (
+              <div className="flex items-center justify-between gap-2 border-t bg-slate-50 px-3 py-2 text-xs"><span className="font-semibold">ยอดยกมา (Brought Forward)</span><span className={`font-bold tabular-nums ${broughtBalance.danger ? "text-red-700" : ""}`}>{broughtBalance.text}</span></div>
+            ) : (
+              <div className="flex items-center justify-between gap-2 border-t bg-slate-50 px-3 py-2 text-xs"><span className="font-semibold">ยอดคงเหลือปัจจุบัน / ปลายงวด</span><span className={`font-bold tabular-nums ${closingBalance.danger ? "text-red-700" : ""}`}>{closingBalance.text}</span></div>
+            )}
+          </div>
+          <div className="hidden overflow-hidden rounded-xl border border-slate-200 md:block">
             <table className="min-w-full text-xs">
               <thead>
                 <tr className="bg-slate-50/90 text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -313,14 +463,54 @@ export function FnbStockCardSheet(props: {
                     <td className={`px-3 py-2.5 text-right font-bold tabular-nums ${broughtBalance.danger ? "text-red-700" : ""}`}>{broughtBalance.text}</td>
                   </tr>
                 )}
-                {movements.map((row) => {
+                {lines.flatMap((line) => {
+                  if (line.kind === "pos") {
+                    const anchor = newestFirst ? line.items[0] : line.items[line.items.length - 1];
+                    const balance = balanceCell(anchor.balance_count_qty, anchor.balance_recipe_qty, countMode, card);
+                    const outQty = line.items.reduce((sum, row) => sum + (countMode ? row.out_count_qty : row.out_recipe_qty), 0);
+                    const expanded = expandedPosKeys[line.key] === true;
+                    const summary = (
+                      <tr key={line.key} className="cursor-pointer" onClick={() => setExpandedPosKeys((current) => ({ ...current, [line.key]: !expanded }))}>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <p className="font-medium text-slate-700">{formatShortDateTH(line.items[0].tx_datetime_th)}</p>
+                          <p className="text-[11px] text-slate-500">{line.items[0].location_name_th} · [ แตะดู {line.items.length} เมนู {expanded ? "⌃" : "⌄"} ]</p>
+                        </td>
+                        <td className="px-3 py-2.5"><span className="inline-flex rounded-md bg-pink-100 px-2 py-0.5 text-[10px] font-bold text-pink-900 ring-1 ring-pink-300 ring-inset">🍹 ตัดขายตามสูตรรวม {line.items.length} เมนู</span></td>
+                        <td className="px-3 py-2.5 text-right text-slate-300">—</td>
+                        <td className="px-3 py-2.5 text-right font-semibold text-rose-600 tabular-nums">-{countMode ? wholeCount(outQty) : qty(outQty)}</td>
+                        <td className={`px-3 py-2.5 text-right font-semibold tabular-nums ${balance.danger ? "text-red-700" : ""}`}>{balance.text}</td>
+                      </tr>
+                    );
+                    if (!expanded) return [summary];
+                    return [summary, ...line.items.map((row) => {
+                      const inbound = countMode ? row.in_count_qty : row.in_recipe_qty;
+                      const outbound = countMode ? row.out_count_qty : row.out_recipe_qty;
+                      const childBalance = balanceCell(row.balance_count_qty, row.balance_recipe_qty, countMode, card);
+                      const inboundText = countMode ? countMoveText(row, "in", card) : inbound ? qty(inbound) : "—";
+                      const outboundText = countMode ? countMoveText(row, "out", card) : outbound ? qty(outbound) : "—";
+                      return (
+                        <tr key={row.id} className="bg-pink-50/40">
+                          <td className="px-3 py-2.5 whitespace-nowrap">
+                            <p className="font-medium text-slate-700">{formatShortDateTH(row.tx_datetime_th)} {formatTimeHHMM(row.tx_datetime_th)}</p>
+                            <p className="text-[11px] text-slate-400">{row.actor_name || "—"}</p>
+                            {row.notes ? <p className="max-w-48 text-[11px] text-slate-500">{row.notes}</p> : null}
+                          </td>
+                          <td className="px-3 py-2.5"><span className="inline-flex rounded-md bg-pink-100 px-2 py-0.5 text-[10px] font-bold text-pink-900 ring-1 ring-pink-300 ring-inset">🍹 ตัดขายตามสูตร</span></td>
+                          <td className={`px-3 py-2.5 text-right tabular-nums ${inboundText !== "—" ? "font-semibold text-emerald-600" : "text-slate-300"}`}>{inboundText}</td>
+                          <td className={`px-3 py-2.5 text-right tabular-nums ${outboundText !== "—" ? "font-semibold text-rose-600" : "text-slate-300"}`}>{outboundText}</td>
+                          <td className={`px-3 py-2.5 text-right font-semibold tabular-nums ${childBalance.danger ? "text-red-700" : ""}`}>{childBalance.text}</td>
+                        </tr>
+                      );
+                    })];
+                  }
+                  const row = line.row;
                   const inbound = countMode ? row.in_count_qty : row.in_recipe_qty;
                   const outbound = countMode ? row.out_count_qty : row.out_recipe_qty;
                   const balance = balanceCell(row.balance_count_qty, row.balance_recipe_qty, countMode, card);
                   const badge = movementBadge(row.tx_type);
                   const inboundText = countMode ? countMoveText(row, "in", card) : inbound ? qty(inbound) : "—";
                   const outboundText = countMode ? countMoveText(row, "out", card) : outbound ? qty(outbound) : "—";
-                  return (
+                  return [(
                     <tr key={row.id}>
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         <p className="font-medium text-slate-700">{formatShortDateTH(row.tx_datetime_th)} {formatTimeHHMM(row.tx_datetime_th)}</p>
@@ -333,7 +523,7 @@ export function FnbStockCardSheet(props: {
                       <td className={`px-3 py-2.5 text-right tabular-nums ${outboundText !== "—" ? "font-semibold text-rose-600" : "text-slate-300"}`}>{outboundText}</td>
                       <td className={`px-3 py-2.5 text-right font-semibold tabular-nums ${balance.danger ? "text-red-700" : ""}`}>{balance.text}</td>
                     </tr>
-                  );
+                  )];
                 })}
                 {newestFirst ? (
                   <tr className="bg-slate-50/50">

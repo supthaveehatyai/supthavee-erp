@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -7,12 +7,17 @@ import { FnbStockCardSheet } from "@/components/fnb/fnb-stock-card-sheet";
 import { getFnbItemStockCardAction, getStaffBranchStockOverviewAction, saveWarehouseExpiryLotsOnlyAction } from "@/lib/actions/fnb-inventory";
 import { expiryAlertBadgeMeta, shelfLifeUnit } from "@/lib/utils/fnb-expiry";
 import { formatFnbDateTH } from "@/lib/utils/fnb-format";
-import { cartonParts, daysUntilBangkok, wholeCount } from "@/lib/utils/fnb-stock-pack";
+import { FNB_OVERVIEW_CATEGORIES, inventorySections } from "@/lib/utils/fnb-inventory-groups";
+import { cartonParts, daysUntilBangkok, wholeCount, zoneDiscreteStockText } from "@/lib/utils/fnb-stock-pack";
 import type { FnbBranchOption, FnbStockCardMovement, FnbStorageZone } from "@/types/fnb";
 
 type Overview = NonNullable<Awaited<ReturnType<typeof getStaffBranchStockOverviewAction>>["data"]>;
 type StockItem = Overview["items"][number];
-type Filter = "all" | "stock" | "expiry" | "missing_exp" | "high" | "receipts";
+type Filter = "all" | "negative" | "stock" | "expiry" | "missing_exp" | "high" | "receipts";
+
+function closedGroups(): Record<string, boolean> {
+  return Object.fromEntries([...FNB_OVERVIEW_CATEGORIES.map((group) => [group.key, false]), ["OTHER", false]]);
+}
 
 function newestMovements(rows: FnbStockCardMovement[]): FnbStockCardMovement[] {
   return [...rows].reverse().slice(0, 10);
@@ -100,6 +105,7 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
   const [editor, setEditor] = useState<{ itemId: string; locationCode: string; lots: ExpiryLotDraft[] } | null>(null);
   const [savingLots, setSavingLots] = useState(false);
   const [cardItem, setCardItem] = useState<StockItem | null>(null);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(closedGroups);
   useEffect(() => { setBranch(props.branchCode); }, [props.branchCode]);
   useEffect(() => {
     if (!branch) return;
@@ -153,26 +159,134 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
     setTick((value) => value + 1);
   }
   const needle = query.trim().toLowerCase();
-  const items = (data?.items ?? []).filter((item) => `${item.shortCode} ${item.name}`.toLowerCase().includes(needle)).filter((item) => {
+  const knownCategories = new Set<string>(FNB_OVERVIEW_CATEGORIES.map((group) => group.key));
+  const items = (data?.items ?? []).filter((item) => `${item.shortCode} ${item.externalCode} ${item.name}`.toLowerCase().includes(needle)).filter((item) => {
+    if (filter === "negative") return item.totalCountQty < 0 || item.locations.some((zone) => zone.qty < 0);
     if (filter === "stock") return item.totalCountQty > 0 || item.openRemainderRecipeQty > 0;
     if (filter === "high") return (cartonParts(item.totalCountQty, item.packsPerCarton)?.cartons || 0) >= 2;
     if (filter === "missing_exp") return missingExpiry(item);
     if (filter === "expiry") return warehouseDates(item).some((date) => { const days = daysUntilBangkok(date); return days != null && days <= 60; });
     return true;
-  }).sort((left, right) => {
-    if (filter !== "expiry") return left.name.localeCompare(right.name, "th");
-    const leftDays = Math.min(...warehouseDates(left).map((date) => daysUntilBangkok(date) ?? 9999));
-    const rightDays = Math.min(...warehouseDates(right).map((date) => daysUntilBangkok(date) ?? 9999));
-    return leftDays - rightDays;
   });
+  if (filter === "expiry") {
+    items.sort((left, right) => {
+      const leftDays = Math.min(...warehouseDates(left).map((date) => daysUntilBangkok(date) ?? 9999));
+      const rightDays = Math.min(...warehouseDates(right).map((date) => daysUntilBangkok(date) ?? 9999));
+      return leftDays - rightDays;
+    });
+  }
+  const presentGroups = [...new Set(items.map((item) => knownCategories.has(item.itemCategory) ? item.itemCategory : "OTHER"))].sort().join("|");
+  useEffect(() => {
+    if (query.trim() === "" && filter === "all") {
+      setOpenGroups(closedGroups());
+      return;
+    }
+    if (filter === "receipts") return;
+    const next = closedGroups();
+    for (const key of presentGroups.split("|").filter(Boolean)) next[key] = true;
+    setOpenGroups(next);
+  }, [query, filter, presentGroups]);
   const filters: [Filter, string][] = [
     ["all", "ทั้งหมด"],
-    ["stock", "🟢 มีของในคลัง"],
-    ["expiry", "🔥 ใกล้หมดอายุ / แจ้งจัดโปรฯ ระบายของ (≤ 60 วัน)"],
-    ["missing_exp", "⚠️ มีของแต่ยังไม่ลงวันหมดอายุ"],
-    ["high", "📦 สต็อกสะสมสูง (≥ 2 ลัง)"],
-    ["receipts", "🧾 ประวัติรับของเข้าล่าสุด"],
+    ["negative", "🔴 ติดลบ (< 0)"],
+    ["stock", "🟢 มีของ (> 0)"],
+    ["expiry", "🔥 ใกล้หมดอายุ (≤ 60 วัน)"],
+    ["missing_exp", "⚠️ ยังไม่ลงวันหมดอายุ"],
+    ["high", "📦 สต็อกสูง (≥ 2 ลัง)"],
+    ["receipts", "🧾 ประวัติรับของเข้า"],
   ];
+  const groups = [
+    ...FNB_OVERVIEW_CATEGORIES.map((group) => ({ key: group.key, label: group.label, rows: items.filter((item) => item.itemCategory === group.key) })),
+    { key: "OTHER", label: "อื่นๆ", rows: items.filter((item) => !knownCategories.has(item.itemCategory)) },
+  ].filter((group) => group.rows.length > 0);
+  function renderStockCard(item: StockItem) {
+    const parts = cartonParts(item.totalCountQty, item.packsPerCarton);
+    const discrete = zoneDiscreteStockText(item.totalCountQty, { recipe_uom: item.recipeUom, recipe_per_count_uom: item.recipePerCountUom, count_uom: item.countUom, base_uom_label: item.baseUomLabel, packs_per_carton: item.packsPerCarton, carton_uom_label: item.cartonLabel });
+    const remainderUnit = item.recipeUom === "pcs" ? (item.baseUomLabel || "ชิ้น") : item.recipeUom;
+    const open = openId === item.itemId;
+    const selected = selectedZoneByItem[item.itemId] || "ALL";
+    const barMeta = item.openedBarExpiry ? expiryAlertBadgeMeta(item.openedBarExpiry) : null;
+    const zones = item.locations.filter((zone) => selected === "ALL" || zone.code === selected).filter((zone) => zone.qty > 0 || item.lots.some((lot) => lot.locationCode === zone.code));
+    const moves = movesByItem[item.itemId] ?? [];
+    return (
+      <article key={item.itemId} className="space-y-2 border-t border-slate-200 bg-white px-3 py-3">
+        <div className="flex items-start justify-between gap-2">
+          <p className="min-w-0 font-semibold"><span className="font-mono">{item.shortCode}</span> {item.name}</p>
+          <button type="button" className="shrink-0 rounded-md border px-2 py-1 text-xs font-semibold" onClick={() => setCardItem(item)}><span className="sm:hidden">📊 บัตรสต็อก</span><span className="hidden sm:inline">📊 เปิดบัตรสต็อกแยกคลัง</span></button>
+        </div>
+        <p className="text-sm">รวม {discrete || `${wholeCount(item.totalCountQty)} ${item.countUom}${parts ? ` (${parts.cartons} ${item.cartonLabel} + ${parts.loose} ${item.countUom})` : ""}`}</p>
+        {item.openRemainderRecipeQty > 0 ? <p className="text-sm text-sky-800">+ เปิดใช้หน้าบาร์ {Math.round(item.openRemainderRecipeQty)} {remainderUnit}</p> : null}
+        <div className="flex flex-wrap gap-1">
+          <button type="button" className={`rounded-md px-2 py-1 text-xs ${selected === "ALL" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => chooseZone(item.itemId, "ALL")}>ทั้งหมด</button>
+          {item.locations.map((zone) => {
+            const tone = zone.qty < 0 ? "bg-red-50 text-red-700 ring-1 ring-red-200 font-semibold" : zone.qty > 0 ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 font-semibold" : "bg-slate-100 text-slate-500";
+            return <button key={zone.code} type="button" className={`rounded-md px-2 py-1 text-xs ${tone} ${selected === zone.code ? "ring-2 ring-slate-900" : ""}`} onClick={() => chooseZone(item.itemId, zone.code)}>{zone.label} {wholeCount(zone.qty)}</button>;
+          })}
+        </div>
+        {barMeta ? <p className={`rounded-md px-2 py-1 text-xs font-semibold ${barMeta.badgeClass}`}>🫙 ขวด/ถุงเปิดใช้หน้าบาร์: ป้ายหมด {formatFnbDateTH(item.openedBarExpiry)} ({barMeta.label})</p> : null}
+        {item.requiresExpiryTracking ? (
+          <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/40 p-2">
+            <p className="text-xs font-semibold text-amber-950">📦 รายละเอียดจำนวน & วันหมดอายุแยกตามคลัง</p>
+            {zones.length === 0 ? <p className="text-xs text-slate-500">ไม่มีของในคลังที่เลือก</p> : zones.map((zone) => {
+              const lots = item.lots.filter((lot) => lot.locationCode === zone.code).sort((left, right) => left.expiry.localeCompare(right.expiry));
+              const covered = lots.reduce((sum, lot) => sum + lot.qty, 0);
+              const gap = Math.round((zone.qty - covered) * 100) / 100;
+              const editing = editor?.itemId === item.itemId && editor.locationCode === zone.code;
+              return (
+                <div key={zone.code} className="space-y-1 rounded-lg bg-white px-2 py-2 text-xs">
+                  {lots.length > 0 ? (
+                    <>
+                      {lots.map((lot) => {
+                        const meta = expiryAlertBadgeMeta(lot.expiry);
+                        return (
+                          <p key={`${lot.locationCode}-${lot.expiry}-${lot.qty}`}>
+                            <span className="font-semibold">{lot.location || zone.label}</span>
+                            {lot.mfg ? ` · MFD ${formatFnbDateTH(lot.mfg)}` : ""}
+                            {" · EXP "}
+                            <span className={`rounded px-1.5 py-0.5 font-semibold ${meta.badgeClass}`}>{formatFnbDateTH(lot.expiry)} ({meta.label || "—"})</span>
+                            {` · ${amount(lot.qty)} ${lot.uom}`}
+                            {lot.recordedBy ? ` · ${lot.recordedBy}` : ""}
+                          </p>
+                        );
+                      })}
+                      {gap > 0.05 ? <p className="text-amber-800">· ยังไม่ลงวันหมดอายุอีก {amount(gap)} {item.countUom}</p> : null}
+                      <button type="button" className="rounded-full border px-2 py-1" onClick={() => setEditor(editing ? null : { itemId: item.itemId, locationCode: zone.code, lots: draftsFromLots(item, zone.code) })}>[ ✏️ แก้ล็อต ]</button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-semibold text-amber-900">{zone.label}: มี {wholeCount(zone.qty)} {item.countUom} · ⚠️ ยังไม่ระบุวันหมดอายุ</p>
+                      <button type="button" className="rounded-full border border-amber-300 bg-amber-100 px-2 py-1 font-semibold text-amber-950" onClick={() => setEditor(editing ? null : { itemId: item.itemId, locationCode: zone.code, lots: draftsFromLots(item, zone.code) })}>[ 📅 ลงวันหมดอายุ ]</button>
+                    </>
+                  )}
+                  {editing && editor ? (
+                    <div className="space-y-2 border-t pt-2">
+                      <MfdExpiryLotEditor lots={editor.lots} countUom={item.countUom} expectedQty={Math.max(0, wholeCount(zone.qty))} packsPerCarton={item.packsPerCarton} allowDecimal={item.allowDecimal} defaults={{ mode: item.defaultDateStampMode, shelfLifeValue: item.shelfLifeValue, shelfLifeUnit: item.shelfLifeUnit }} onChange={(lots) => setEditor({ ...editor, lots })} />
+                      <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={savingLots} onClick={() => { void saveLots(item); }}>{savingLots ? "กำลังบันทึก..." : "บันทึกวันหมดอายุคลังนี้"}</button>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+        {item.avgDailyCountQty > 0 || item.daysOfSupply != null ? <p className="text-xs text-slate-600">📈 ใช้เฉลี่ย {amount(item.avgDailyCountQty)} {item.countUom}/วัน · ⏳ สต็อกรวมพอใช้อีก ~{item.daysOfSupply == null ? "—" : Math.round(item.daysOfSupply)} วัน</p> : null}
+        <button type="button" className="text-xs text-slate-500" onClick={() => { const next = open ? null : item.itemId; setOpenId(next); if (next) setMoveTarget(`${item.itemId}|${selected}`); }}>{open ? "พับกระแสความเคลื่อนไหว ⌃" : "ดูกระแสความเคลื่อนไหว 10 รายการล่าสุด ⌄"}</button>
+        {open ? (
+          <div className="space-y-1 border-t pt-2">
+            {moves.length === 0 ? <p className="text-sm text-slate-500">ไม่มีความเคลื่อนไหวในช่วง 120 วันล่าสุด</p> : moves.map((row) => (
+              <div key={row.id} className="flex items-start justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <p className="font-medium text-slate-800">{moveLabel(row.tx_type)} · {row.location_name_th}</p>
+                  <p className="break-words text-[11px] text-slate-500">{movementWhen(row.tx_datetime_th)} · {row.actor_name}{row.notes ? ` · ${row.notes}` : ""}</p>
+                </div>
+                <p className="shrink-0 text-right tabular-nums">{flowBits(row, item.countUom, item.recipeUom).map((bit) => <span key={bit.text} className={bit.className}>{bit.text}</span>)}</p>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </article>
+    );
+  }
   return (
     <section className="space-y-3">
       {props.branches.length > 1 ? (
@@ -183,8 +297,11 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
         </div>
       ) : <p className="text-sm font-semibold">{branch} {data?.branchName}</p>}
       {props.onOpenUomInspector ? <button type="button" className="rounded-md border border-red-300 bg-white px-3 py-2 text-sm font-semibold text-red-900" onClick={props.onOpenUomInspector}>[ 📐 ตรวจ/ขอแก้โครงสร้างหน่วยนับ 3 ระดับ ]</button> : null}
-      <input className="h-11 w-full rounded-md border bg-white px-3 text-base" placeholder="ค้นรหัสย่อหรือชื่อสินค้า" value={query} onChange={(event) => setQuery(event.target.value)} />
-      <div className="flex flex-wrap gap-2">
+      <div className="relative">
+        <input className="h-11 w-full rounded-md border bg-white px-3 pr-10 text-base" placeholder="ค้นรหัสย่อหรือชื่อสินค้า" value={query} onChange={(event) => setQuery(event.target.value)} />
+        {query ? <button type="button" className="absolute top-1/2 right-2 -translate-y-1/2 px-2 text-sm text-slate-500" onClick={() => setQuery("")}>✕</button> : null}
+      </div>
+      <div className="flex gap-1.5 overflow-x-auto pb-1 whitespace-nowrap">
         {filters.map(([key, label]) => (
           <button key={key} type="button" className={`rounded-full px-3 py-2 text-sm ${filter === key ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setFilter(key)}>{label}</button>
         ))}
@@ -204,86 +321,51 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
           ))}
           {data && data.receipts.length === 0 ? <p className="text-sm text-slate-600">ยังไม่มีใบรับของของสาขานี้</p> : null}
         </div>
-      ) : items.map((item) => {
-        const parts = cartonParts(item.totalCountQty, item.packsPerCarton);
-        const open = openId === item.itemId;
-        const selected = selectedZoneByItem[item.itemId] || "ALL";
-        const barMeta = item.openedBarExpiry ? expiryAlertBadgeMeta(item.openedBarExpiry) : null;
-        const zones = item.locations.filter((zone) => selected === "ALL" || zone.code === selected).filter((zone) => zone.qty > 0 || item.lots.some((lot) => lot.locationCode === zone.code));
-        const moves = movesByItem[item.itemId] ?? [];
-        return (
-          <article key={item.itemId} className="space-y-2 rounded-2xl border border-slate-200 bg-white px-3 py-3">
-            <div className="flex items-start justify-between gap-2">
-              <p className="font-semibold"><span className="font-mono">{item.shortCode}</span> {item.name}</p>
-              <button type="button" className="shrink-0 rounded-md border px-2 py-1 text-xs font-semibold" onClick={() => setCardItem(item)}>[ 📊 เปิดบัตรสต็อกแยกคลัง ]</button>
-            </div>
-            <p className="text-sm">รวม {wholeCount(item.totalCountQty)} {item.countUom}{parts ? ` (${parts.cartons} ${item.cartonLabel} + ${parts.loose} ${item.countUom})` : ""}</p>
-            {item.openRemainderRecipeQty > 0 ? <p className="text-sm text-sky-800">+ เปิดใช้หน้าบาร์ {Math.round(item.openRemainderRecipeQty)} {item.recipeUom}</p> : null}
-            <div className="flex flex-wrap gap-1">
-              <button type="button" className={`rounded-md px-2 py-1 text-xs ${selected === "ALL" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => chooseZone(item.itemId, "ALL")}>ทั้งหมด</button>
-              {item.locations.map((zone) => {
-                const tone = zone.qty < 0 ? "bg-red-50 text-red-700 ring-1 ring-red-200 font-semibold" : zone.qty > 0 ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 font-semibold" : "bg-slate-100 text-slate-500";
-                return <button key={zone.code} type="button" className={`rounded-md px-2 py-1 text-xs ${tone} ${selected === zone.code ? "ring-2 ring-slate-900" : ""}`} onClick={() => chooseZone(item.itemId, zone.code)}>{zone.label} {wholeCount(zone.qty)}</button>;
-              })}
-            </div>
-            {barMeta ? <p className={`rounded-md px-2 py-1 text-xs font-semibold ${barMeta.badgeClass}`}>🫙 ขวด/ถุงเปิดใช้หน้าบาร์: ป้ายหมด {formatFnbDateTH(item.openedBarExpiry)} ({barMeta.label})</p> : null}
-            {item.requiresExpiryTracking ? (
-              <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/40 p-2">
-                <p className="text-xs font-semibold text-amber-950">📦 รายละเอียดจำนวน & วันหมดอายุแยกตามคลัง</p>
-                {zones.length === 0 ? <p className="text-xs text-slate-500">ไม่มีของในคลังที่เลือก</p> : zones.map((zone) => {
-                  const lots = item.lots.filter((lot) => lot.locationCode === zone.code).sort((left, right) => left.expiry.localeCompare(right.expiry));
-                  const covered = lots.reduce((sum, lot) => sum + lot.qty, 0);
-                  const gap = Math.round((zone.qty - covered) * 100) / 100;
-                  const editing = editor?.itemId === item.itemId && editor.locationCode === zone.code;
-                  return (
-                    <div key={zone.code} className="space-y-1 rounded-lg bg-white px-2 py-2 text-xs">
-                      {lots.length > 0 ? (
-                        <>
-                          {lots.map((lot) => {
-                            const meta = expiryAlertBadgeMeta(lot.expiry);
-                            return (
-                              <p key={`${lot.locationCode}-${lot.expiry}-${lot.qty}`}>
-                                <span className="font-semibold">{lot.location || zone.label}</span>
-                                {lot.mfg ? ` · MFD ${formatFnbDateTH(lot.mfg)}` : ""}
-                                {" · EXP "}
-                                <span className={`rounded px-1.5 py-0.5 font-semibold ${meta.badgeClass}`}>{formatFnbDateTH(lot.expiry)} ({meta.label || "—"})</span>
-                                {` · ${amount(lot.qty)} ${lot.uom}`}
-                                {lot.recordedBy ? ` · ${lot.recordedBy}` : ""}
-                              </p>
-                            );
-                          })}
-                          {gap > 0.05 ? <p className="text-amber-800">· ยังไม่ลงวันหมดอายุอีก {amount(gap)} {item.countUom}</p> : null}
-                          <button type="button" className="rounded-full border px-2 py-1" onClick={() => setEditor(editing ? null : { itemId: item.itemId, locationCode: zone.code, lots: draftsFromLots(item, zone.code) })}>[ ✏️ แก้ล็อต ]</button>
-                        </>
-                      ) : (
-                        <>
-                          <p className="font-semibold text-amber-900">{zone.label}: มี {wholeCount(zone.qty)} {item.countUom} · ⚠️ ยังไม่ระบุวันหมดอายุ</p>
-                          <button type="button" className="rounded-full border border-amber-300 bg-amber-100 px-2 py-1 font-semibold text-amber-950" onClick={() => setEditor(editing ? null : { itemId: item.itemId, locationCode: zone.code, lots: draftsFromLots(item, zone.code) })}>[ 📅 ลงวันหมดอายุ ]</button>
-                        </>
-                      )}
-                      {editing && editor ? (
-                        <div className="space-y-2 border-t pt-2">
-                          <MfdExpiryLotEditor lots={editor.lots} countUom={item.countUom} expectedQty={Math.max(0, wholeCount(zone.qty))} packsPerCarton={item.packsPerCarton} allowDecimal={item.allowDecimal} defaults={{ mode: item.defaultDateStampMode, shelfLifeValue: item.shelfLifeValue, shelfLifeUnit: item.shelfLifeUnit }} onChange={(lots) => setEditor({ ...editor, lots })} />
-                          <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={savingLots} onClick={() => { void saveLots(item); }}>{savingLots ? "กำลังบันทึก..." : "บันทึกวันหมดอายุคลังนี้"}</button>
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
-            {item.avgDailyCountQty > 0 || item.daysOfSupply != null ? <p className="text-xs text-slate-600">📈 ใช้เฉลี่ย {amount(item.avgDailyCountQty)} {item.countUom}/วัน · ⏳ สต็อกรวมพอใช้อีก ~{item.daysOfSupply == null ? "—" : Math.round(item.daysOfSupply)} วัน</p> : null}
-            <button type="button" className="text-xs text-slate-500" onClick={() => { const next = open ? null : item.itemId; setOpenId(next); if (next) setMoveTarget(`${item.itemId}|${selected}`); }}>{open ? "พับกระแสความเคลื่อนไหว ⌃" : "ดูกระแสความเคลื่อนไหว 10 รายการล่าสุด ⌄"}</button>
-            {open ? (
-              <div className="space-y-1 border-t pt-2 text-sm">
-                {moves.length === 0 ? <p className="text-slate-500">ไม่มีความเคลื่อนไหวในช่วง 120 วันล่าสุด</p> : moves.map((row) => (
-                  <p key={row.id}>{moveLabel(row.tx_type)} · {movementWhen(row.tx_datetime_th)} · {row.location_name_th}{row.notes ? ` · ${row.notes}` : ""} · {row.actor_name} {flowBits(row, item.countUom, item.recipeUom).map((bit) => <span key={bit.text} className={bit.className}> {bit.text}</span>)}</p>
-                ))}
-              </div>
-            ) : null}
-          </article>
-        );
-      })}
+      ) : (
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-semibold text-slate-700">{items.length} รายการ</span>
+          <span className="flex gap-1.5">
+            <button type="button" className="rounded-full border bg-white px-2.5 py-1 font-semibold" onClick={() => setOpenGroups(Object.fromEntries([...FNB_OVERVIEW_CATEGORIES.map((group) => [group.key, true]), ["OTHER", true]]))}>[ ขยายทุกหมวด ]</button>
+            <button type="button" className="rounded-full border bg-white px-2.5 py-1 font-semibold" onClick={() => setOpenGroups(closedGroups())}>[ ยุบทุกหมวด ]</button>
+          </span>
+        </div>
+        {groups.map((group) => {
+          const inStock = group.rows.filter((row) => row.totalCountQty > 0).length;
+          const negCount = group.rows.filter((row) => row.totalCountQty < 0 || row.locations.some((zone) => zone.qty < 0)).length;
+          const missingCount = group.rows.filter((row) => missingExpiry(row)).length;
+          const open = openGroups[group.key] === true;
+          const sections = inventorySections(group.key, group.rows.map((row) => ({ ...row, name_th: row.name, display_sub_group: row.displaySubGroup })));
+          return (
+            <article key={group.key} className="overflow-hidden rounded-2xl border bg-white">
+              <button type="button" className="flex w-full items-center gap-2 bg-slate-50 px-3 py-2 text-left" onClick={() => setOpenGroups((current) => ({ ...current, [group.key]: !open }))}>
+                <span className="rounded bg-slate-900 px-1.5 py-0.5 text-[10px] font-bold text-white">CATEGORY</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold">{group.label}</span>
+                  <span className="text-[11px] text-slate-500">{group.rows.length} รายการ · มีของ {inStock}</span>
+                  {negCount > 0 ? <span className="ml-1 rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">ติดลบ {negCount}</span> : null}
+                  {missingCount > 0 ? <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">ขาดวันหมดอายุ {missingCount}</span> : null}
+                </span>
+                <span className="shrink-0 rounded-full border bg-white px-2 py-1 text-[11px] font-semibold">{open ? "หุบ ⌃" : `กางดู ${group.rows.length} ⌄`}</span>
+              </button>
+              {open ? sections.map((block) => {
+                const subKey = `${group.key}:${block.name || "all"}`;
+                const subOpen = block.name === "" || openGroups[subKey] !== false;
+                return (
+                  <div key={subKey}>
+                    {block.name ? <button type="button" className="flex w-full items-center justify-between bg-slate-50 px-3 py-1.5 text-left text-xs font-semibold" onClick={() => setOpenGroups((current) => ({ ...current, [subKey]: !subOpen }))}><span>{block.name}</span><span>{subOpen ? "หุบ ⌃" : `กางดู ${block.rows.length} ⌄`}</span></button> : null}
+                    {subOpen ? block.rows.map((row) => {
+                      const item = group.rows.find((entry) => entry.itemId === row.itemId) ?? row;
+                      return renderStockCard(item);
+                    }) : null}
+                  </div>
+                );
+              }) : null}
+            </article>
+          );
+        })}
+      </div>
+      )}
       {cardItem ? (
         <FnbStockCardSheet
           open
@@ -291,6 +373,7 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
           branch={branch}
           itemId={cardItem.itemId}
           category=""
+          initialZone={selectedZoneByItem[cardItem.itemId] || "ALL"}
           zones={cardItem.locations.map((zone, index): FnbStorageZone => ({
             id: zone.code,
             branchCode: branch,

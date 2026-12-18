@@ -707,6 +707,12 @@ type StaffStockOverview = {
     itemId: string;
     shortCode: string;
     name: string;
+    itemCategory: string;
+    displaySubGroup: string;
+    externalCode: string;
+    baseUomLabel: string;
+    recipePerCountUom: number;
+    imageUrl: string;
     countUom: string;
     recipeUom: string;
     totalCountQty: number;
@@ -786,6 +792,12 @@ export async function getStaffBranchStockOverviewAction(branchCode: string): Pro
         itemId: item.item_id,
         shortCode: item.short_code,
         name: item.name_th,
+        itemCategory: item.item_category || "RAW_MATERIAL",
+        displaySubGroup: item.display_sub_group || "",
+        externalCode: item.external_code || "",
+        baseUomLabel: item.base_uom_label || (item.recipe_uom === "pcs" ? "ชิ้น" : item.recipe_uom),
+        recipePerCountUom: item.recipe_per_count_uom || 1,
+        imageUrl: item.image_urls?.[0] || "",
         countUom: item.count_uom,
         recipeUom: item.recipe_uom,
         totalCountQty: item.total_count_qty,
