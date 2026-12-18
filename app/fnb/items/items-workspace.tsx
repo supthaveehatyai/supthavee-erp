@@ -12,6 +12,7 @@ import { UomLadderModal } from "@/components/fnb/uom-ladder-modal";
 import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
 import { QuickAddUomButton } from "@/components/fnb/quick-add-uom-button";
 import { commitFnbPriceExcelAction, copySelectedItemsToBrandAction, deleteFnbItemPermanentlyAction, inspectFnbItemLifecycleImpactAction, listCopyableStarterItemsAction, listFnbMasterUomsAction, previewFnbPriceExcelAction, saveFnbItemAction, saveFnbVendorPackAction, setFnbItemActiveStatusAction, toggleDirectFrontReceiveAction, uploadFnbItemPhotoAction } from "@/lib/actions/fnb-items";
+import { listPendingItemUomProposalsAction, submitStoreItemProposalAction } from "@/lib/actions/fnb-item-proposals";
 import { dateStampMode, shelfLifeLabel, shelfLifeUnit } from "@/lib/utils/fnb-expiry";
 import { itemMatches } from "@/lib/fnb/item-search";
 import { produceProfile } from "@/lib/utils/fnb-format";
@@ -27,7 +28,7 @@ function qtyText(value: number) {
   return (Math.round(value * 100) / 100).toLocaleString("th-TH", { maximumFractionDigits: 2 });
 }
 
-function UomCostTranslator(props: { baseUomLabel: string; countUom: string; recipePerCount: string; purchaseUom: string; packsPerPurchase: string; purchasePrice: string; vatMode: string; itemCategory?: string; recipeUom?: string }) {
+function UomCostTranslator(props: { baseUomLabel: string; countUom: string; recipePerCount: string; purchaseUom: string; packsPerPurchase: string; purchasePrice: string; vatMode: string; itemCategory?: string; recipeUom?: string; showCost?: boolean }) {
   const base = props.baseUomLabel.trim() || "ชิ้น";
   const count = props.countUom.trim() || "หน่วยนับสต็อก";
   const purchase = props.purchaseUom.trim() || "หน่วยซื้อใหญ่";
@@ -47,7 +48,7 @@ function UomCostTranslator(props: { baseUomLabel: string; countUom: string; reci
     <div className="space-y-1 rounded-lg border border-sky-300 bg-sky-100 px-3 py-2 text-sm leading-6 text-sky-950">
       {sameBuy ? <p>📦 รูปแบบสั่งซื้อ: ซื้อแยกเป็นราย{count}ตรงกับหน่วยนับสต็อก (1 {purchase} = {qtyText(perCount)} {base} · ไม่มียกลัง)</p> : <p>📦 หน่วยสั่งซื้อใหญ่: 1 {purchase} = {qtyText(packs)} {count} (รวมทั้งสิ้น {qtyText(total)} {base})</p>}
       <p>🛍️ หน่วยนับสต็อก: 1 {count} = {qtyText(perCount)} {base} | 🔹 หน่วยย่อยที่สุด: {base}{scoop ? ` · ตักขายลูกละ 60 g (~${Math.round(perCount / 60)} ลูก/${count})` : ""}</p>
-      <p>💰 ราคาต้นทุนอ้างอิง: {amount(price)} บาท/{purchase} ({vatNote}) ➡️ เฉลี่ย{count}ละ {amount(eachPack)} บาท (เฉลี่ย{base}ละ {amount(eachBase, tiny)} บาท){scoop ? ` · ต้นทุนเฉลี่ยต่อ 1 ลูก 60 g = ${amount(eachBase * 60, tiny)} บาท` : ""}</p>
+      {props.showCost === false ? null : <p>💰 ราคาต้นทุนอ้างอิง: {amount(price)} บาท/{purchase} ({vatNote}) ➡️ เฉลี่ย{count}ละ {amount(eachPack)} บาท (เฉลี่ย{base}ละ {amount(eachBase, tiny)} บาท){scoop ? ` · ต้นทุนเฉลี่ยต่อ 1 ลูก 60 g = ${amount(eachBase * 60, tiny)} บาท` : ""}</p>}
     </div>
   );
 }
@@ -124,7 +125,9 @@ function matchesStatus(item: FnbItemRow, status: StatusFilter) {
   return true;
 }
 
-export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admin = false }: { items: FnbItemRow[]; packs: FnbVendorPackRow[]; initialTab?: string; brand: "LUCKY_CUP" | "CHATORN"; admin?: boolean }) {
+type PendingUom = { status: string; requestedBy: string; beforeUomText: string; afterUomText: string; reason: string };
+
+export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admin = false, canViewCost = false, isBranchManager = false, defaultBranch = "" }: { items: FnbItemRow[]; packs: FnbVendorPackRow[]; initialTab?: string; brand: "LUCKY_CUP" | "CHATORN"; admin?: boolean; canViewCost?: boolean; isBranchManager?: boolean; defaultBranch?: string }) {
   const router = useRouter();
   const [tab, setTab] = useState(initialTab === "shelf" ? "shelf" : "items");
   const [category, setCategory] = useState("ALL");
@@ -143,6 +146,17 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
   const [cloneOpen, setCloneOpen] = useState(false);
   const [uoms, setUoms] = useState<FnbMasterUomRow[]>([]);
   const [uomAdmin, setUomAdmin] = useState(false);
+  const [pendingUom, setPendingUom] = useState<Record<string, PendingUom>>({});
+  useEffect(() => {
+    void listPendingItemUomProposalsAction(brand).then((loaded) => {
+      const next: Record<string, PendingUom> = {};
+      for (const row of loaded.data.proposals) {
+        if (next[row.itemId]) continue;
+        next[row.itemId] = { status: row.status, requestedBy: row.requestedBy, beforeUomText: row.beforeUomText, afterUomText: row.afterUomText, reason: row.reason };
+      }
+      setPendingUom(next);
+    });
+  }, [brand]);
   useEffect(() => {
     void listFnbMasterUomsAction().then((loaded) => { setUoms(loaded.data.uoms); setUomAdmin(loaded.data.isSuperAdmin); });
   }, []);
@@ -202,8 +216,8 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold text-slate-900">วัตถุดิบหลายแหล่งซื้อ & นำเข้าราคา</h1>
-        <Link href={`/fnb/approvals?brand=${brand}`} className="text-sm text-red-800">ไปศูนย์อนุมัติร้านน้ำ</Link>
+        <h1 className="text-2xl font-bold text-slate-900">{canViewCost ? "วัตถุดิบหลายแหล่งซื้อ & นำเข้าราคา" : "ทะเบียนวัตถุดิบ & ตรวจสอบโครงสร้างหน่วยนับ 3 ระดับ"}</h1>
+        {admin || isBranchManager ? <Link href={`/fnb/approvals?brand=${brand}`} className="text-sm text-red-800">ไปศูนย์อนุมัติร้านน้ำ</Link> : null}
       </div>
       {proposalOpen ? <StoreItemProposalModal brand={brand} branch="" onClose={() => { setProposalOpen(false); router.refresh(); }} /> : null}
       <UomReviewBanner brand={brand} admin={admin} />
@@ -220,7 +234,7 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
           <button type="button" className="rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setProposalOpen(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button>
           {admin ? <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white" onClick={() => { setSelected(""); setCreating(true); }}>⚡ เพิ่มวัตถุดิบใหม่ตรง (Admin)</button> : null}
           {admin && brand === "CHATORN" ? <button type="button" className="rounded-md border border-slate-300 px-3 py-2 text-sm font-semibold" onClick={() => setCloneOpen(true)}>📋 คัดลอกของใช้/วัตถุดิบพื้นฐานจากต้นแบบ</button> : null}
-          <button type="button" className={`rounded-md border px-3 py-2 text-sm ${excelOpen ? "border-red-700 bg-red-50 text-red-900" : "border-slate-200"}`} onClick={() => setExcelOpen((open) => !open)}>📥 นำเข้าราคา Excel</button>
+          {canViewCost ? <button type="button" className={`rounded-md border px-3 py-2 text-sm ${excelOpen ? "border-red-700 bg-red-50 text-red-900" : "border-slate-200"}`} onClick={() => setExcelOpen((open) => !open)}>📥 นำเข้าราคา Excel</button> : null}
         </div>
         <div className="flex flex-wrap gap-1.5">
           <button type="button" className={`rounded-full px-3 py-1 text-xs ${category === "ALL" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"}`} onClick={() => setCategory("ALL")}>ทั้งหมด ({statused.length})</button>
@@ -235,9 +249,9 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
               ["all", "ทั้งหมด"],
               ["photo", "🖼️ มีรูปแล้ว"],
               ["nophoto", "📷 ยังไม่มีรูป"],
-              ["nocost", "💰 ยังไม่ใส่ราคาทุน"],
+              ...(canViewCost ? [["nocost", "💰 ยังไม่ใส่ราคาทุน"]] : []),
               ["pending", "⏳ รออนุมัติ"],
-            ] as const).map(([key, label]) => (
+            ] as [StatusFilter, string][]).map(([key, label]) => (
               <button key={key} type="button" className={`rounded-full px-3 py-1 text-xs ${status === key ? "bg-red-800 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setStatus(key)}>[ {label} {statusCounts[key]} ]</button>
             ))}
             <button type="button" className={`rounded-full px-3 py-1 text-xs ${status === "inactive" ? "bg-amber-700 text-white" : "bg-white ring-1 ring-amber-300 text-amber-900"}`} onClick={() => setStatus("inactive")}>[ ⏸️ ระงับชั่วคราว {statusCounts.inactive} ]</button>
@@ -292,7 +306,7 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
                     <th className="px-3 py-2 font-medium">รูป</th>
                     <th className="px-3 py-2 font-medium">รหัส / ชื่อสินค้า</th>
                     <th className="px-3 py-2 font-medium">โครงสร้างหน่วยนับ</th>
-                    <th className="px-3 py-2 font-medium">ราคาทุน & แหล่งซื้อ</th>
+                    {canViewCost ? <th className="px-3 py-2 font-medium">ราคาทุน & แหล่งซื้อ</th> : null}
                     <th className="px-3 py-2 font-medium">อายุ & รอบนับ</th>
                     <th className="px-3 py-2 font-medium">จัดการ</th>
                   </tr>
@@ -324,6 +338,8 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
                             <span className="font-semibold">{row.short_code}</span>
                             {row.external_code ? <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-600">{row.external_code}</span> : null}
                             {row.approval_status === "PENDING_APPROVAL" ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">รออนุมัติ</span> : null}
+                            {pendingUom[row.id]?.status === "PENDING_MANAGER" ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">⏳ รอผู้จัดการตรวจแก้หน่วยนับ</span> : null}
+                            {pendingUom[row.id]?.status === "PENDING_EXEC" ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">⏳ รอผู้บริหารอนุมัติแก้หน่วยนับ</span> : null}
                             {row.is_catch_weight_produce ? <span className="text-xs">🍋 นับคู่</span> : null}
                           </p>
                           <p className="text-slate-700">{row.name_th}</p>
@@ -332,10 +348,10 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
                           <p>{line.text}</p>
                           {line.warn ? <span className="mt-1 inline-block rounded bg-orange-100 px-1.5 py-0.5 text-xs text-orange-800">หน่วยนับย่อยยังเป็นลัง</span> : null}
                         </td>
-                        <td className="px-3 py-2">
+                        {canViewCost ? <td className="px-3 py-2">
                           <p className={priceLine(row) ? "" : "text-slate-400"}>{priceLine(row) || "ยังไม่ระบุราคา"}</p>
                           {sources > 0 ? <span className="mt-1 inline-block rounded bg-emerald-50 px-1.5 py-0.5 text-xs text-emerald-800">🏪 {sources} แหล่งซื้อ</span> : null}
-                        </td>
+                        </td> : null}
                         <td className="px-3 py-2 whitespace-nowrap">{shelfText(row)}<p className="text-xs text-slate-500">{schedule}</p></td>
                         <td className="px-3 py-2">
                           <div className="flex flex-wrap gap-1">
@@ -367,6 +383,10 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
               packs={itemPacks}
               brand={brand}
               admin={admin}
+              canViewCost={canViewCost}
+              isBranchManager={isBranchManager}
+              defaultBranch={defaultBranch}
+              pendingUom={pendingUom[editorItem.id] ?? null}
               pending={pending}
               start={start}
               setMessage={setMessage}
@@ -522,6 +542,10 @@ function ItemEditor({
   packs,
   brand,
   admin,
+  canViewCost = false,
+  isBranchManager = false,
+  defaultBranch = "",
+  pendingUom = null,
   pending,
   start,
   setMessage,
@@ -538,6 +562,10 @@ function ItemEditor({
   packs: FnbVendorPackRow[];
   brand: "LUCKY_CUP" | "CHATORN";
   admin: boolean;
+  canViewCost?: boolean;
+  isBranchManager?: boolean;
+  defaultBranch?: string;
+  pendingUom?: PendingUom | null;
   pending: boolean;
   start: (callback: () => void) => void;
   setMessage: (message: string) => void;
@@ -569,6 +597,7 @@ function ItemEditor({
   const [packsPerPurchase, setPacksPerPurchase] = useState(openingPacks(item));
   const [purchasePrice, setPurchasePrice] = useState(String(item.reference_purchase_price ?? 0));
   const [vatMode, setVatMode] = useState(item.default_vat_mode || "EX_VAT");
+  const [uomReason, setUomReason] = useState("");
   const cover = photos[0]?.previewUrl || photos[0]?.url || "";
   const photosDirty = shotKey(photos) !== photoBaseline;
   const itemId = item.id;
@@ -661,19 +690,45 @@ function ItemEditor({
           <div className="flex flex-wrap items-center gap-2">
             {item.id ? <button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={() => setLadderOpen(true)}>{item.is_uom_locked && !admin ? "🔒 ล็อกหน่วยนับมาตรฐานแล้ว" : "⚙️ ตั้งค่า/แก้หน่วยนับ"}</button> : null}
             {admin && item.id ? <label className="inline-flex items-center gap-1 text-xs"><input type="checkbox" checked={allowFront} onChange={(event) => { const next = event.target.checked; setAllowFront(next); void toggleDirectFrontReceiveAction(item.id, next).then((saved) => { if (saved.error) { setAllowFront(!next); toast.error(saved.error); return; } toast.success(next ? "เปิดรับเข้าหน้าบาร์แล้ว" : "ปิดรับเข้าหน้าบาร์แล้ว"); onRefresh(); }); }} />🏪 อนุญาตรับของเข้าหน้าบาร์โดยตรง</label> : null}
+            {!admin && pendingUom ? <p className="rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-950">คำขอค้างโดย {pendingUom.requestedBy}: {pendingUom.beforeUomText} → {pendingUom.afterUomText}{pendingUom.reason ? ` · ${pendingUom.reason}` : ""}</p> : null}
           </div>
         </div>
       </header>
       <div className="flex flex-wrap gap-1 border-b px-4 py-2">
         <button type="button" className={tabClass("main")} onClick={() => setEditorTab("main")}>📐 ข้อมูลหลัก · หน่วยนับ & ราคาทุน</button>
-        {item.id ? <button type="button" className={tabClass("packs")} onClick={() => setEditorTab("packs")}>🏪 แหล่งซื้อหลายซัพพลายเออร์ ({packs.length})</button> : null}
-        <button type="button" className={tabClass("ops")} onClick={() => setEditorTab("ops")}>⚙️ วันหมดอายุ · ตู้โชว์ & รอบนับสต็อก</button>
+        {canViewCost && item.id ? <button type="button" className={tabClass("packs")} onClick={() => setEditorTab("packs")}>🏪 แหล่งซื้อหลายซัพพลายเออร์ ({packs.length})</button> : null}
+        {admin ? <button type="button" className={tabClass("ops")} onClick={() => setEditorTab("ops")}>⚙️ วันหมดอายุ · ตู้โชว์ & รอบนับสต็อก</button> : null}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <form ref={formRef} id="fnb-item-master-form" className={editorTab === "packs" ? "hidden" : ""} onSubmit={(event) => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
       start(async () => {
+        if (!admin && item.id) {
+          const saved = await submitStoreItemProposalAction({
+            brand,
+            branchCode: defaultBranch,
+            mode: "UPDATE_ITEM",
+            editScope: "UOM_3TIER",
+            actorSource: "desktop",
+            itemId: item.id,
+            name: String(form.get("name_th") ?? ""),
+            externalCode: String(form.get("external_code") ?? ""),
+            recipeUom,
+            baseUomLabel,
+            countUom,
+            recipePer: recipeUom === "pcs" && countUom === baseUomLabel ? 1 : Number(recipePerCount) || 1,
+            purchaseUom,
+            packsPerCarton: Number(packsPerPurchase) || 1,
+            recipePerPurchase: Math.round((((Number(packsPerPurchase) || 1) * (recipeUom === "pcs" && countUom === baseUomLabel ? 1 : Number(recipePerCount) || 1))) * 10000) / 10000,
+            photoUrl: photos[0]?.url || "",
+            reason: uomReason,
+          });
+          if (saved.error || !saved.data.ok) toast.error(saved.error || "ส่งคำขอไม่สำเร็จ");
+          else { toast.success("ส่งคำขอแก้หน่วยนับแล้ว"); onRefresh(); }
+          setMessage(saved.error ?? "ส่งคำขอแก้หน่วยนับแล้ว");
+          return;
+        }
         const saved = await saveFnbItemAction({
           id: item.id || undefined,
           short_code: String(form.get("short_code") ?? ""),
@@ -795,7 +850,7 @@ function ItemEditor({
             <span className="mt-1 block text-[11px] text-slate-500">{samePurchase ? `ซื้อแยกเป็นราย${countUom}ตรงกับหน่วยนับสต็อก (ไม่มียกลัง)` : `= รวม ${qtyText(computedRecipePerPurchase)} ${baseUomLabel} ต่อ 1 ${purchaseUom || "ลัง"}`}</span>
           </div>
         </div>
-        <p className="text-xs font-semibold text-slate-600">ราคาต้นทุนอ้างอิง</p>
+        {canViewCost ? <><p className="text-xs font-semibold text-slate-600">ราคาต้นทุนอ้างอิง</p>
         <div className="grid items-start gap-2 md:grid-cols-2">
           <div className="flex flex-col">
             <span className="mb-1.5 block truncate text-xs font-semibold text-slate-700">ราคาต้นทุนซื้อต่อ 1 หน่วยซื้อใหญ่ (บาท)</span>
@@ -809,8 +864,9 @@ function ItemEditor({
               <option value="EXEMPT">EXEMPT · ยกเว้นภาษี/ไม่มี VAT</option>
             </select>
           </div>
-        </div>
-        <UomCostTranslator baseUomLabel={baseUomLabel} countUom={countUom} recipePerCount={sameCount ? "1" : recipePerCount} purchaseUom={purchaseUom} packsPerPurchase={samePurchase ? "1" : packsPerPurchase} purchasePrice={purchasePrice} vatMode={vatMode} itemCategory={itemCategory} recipeUom={recipeUom} />
+        </div></> : null}
+        {!admin ? <label className="text-sm md:col-span-2">เหตุผลที่ขอแก้ไขโครงสร้างหน่วยนับ *<textarea className={field} value={uomReason} onChange={(event) => setUomReason(event.target.value)} placeholder="เช่น ตรวจฉลากข้างลังจริง 1 ลังมี 12 แกลลอน แกลลอนละ 1,200 กรัม" /></label> : null}
+        <UomCostTranslator showCost={canViewCost} baseUomLabel={baseUomLabel} countUom={countUom} recipePerCount={sameCount ? "1" : recipePerCount} purchaseUom={purchaseUom} packsPerPurchase={samePurchase ? "1" : packsPerPurchase} purchasePrice={purchasePrice} vatMode={vatMode} itemCategory={itemCategory} recipeUom={recipeUom} />
       </div>
       <div
         className="space-y-2 rounded-lg border border-dashed p-3 md:col-span-2"
@@ -888,7 +944,7 @@ function ItemEditor({
           </div>
           <div className="flex gap-2">
             <button type="button" className="rounded-md border px-4 py-2 text-sm" onClick={onClose}>ปิด</button>
-            <button type="submit" form="fnb-item-master-form" className="rounded-md bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={pending}>💾 บันทึกการแก้ไขข้อมูลสินค้า</button>
+            <button type="submit" form="fnb-item-master-form" className="rounded-md bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={pending}>{admin || !item.id ? "💾 บันทึกการแก้ไขข้อมูลสินค้า" : isBranchManager ? "📨 ส่งคำขอแก้หน่วยนับให้พี่มะเส็งอนุมัติ" : "📨 ส่งคำขอแก้หน่วยนับ (ผ่านผู้จัดการขั้นที่ 1)"}</button>
           </div>
         </div>
       </footer>

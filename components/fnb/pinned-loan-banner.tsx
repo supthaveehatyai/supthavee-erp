@@ -18,6 +18,7 @@ function itemLabel(row: LoanRow): string {
 
 export function PinnedLoanBanner(props: { brand: string; branchCode: string; actorSource: "desktop" | "liff"; isManagerOrAdmin: boolean; onChanged?: () => void; onOpenLoanTab?: () => void; onUrgentCount?: (count: number) => void }) {
   const [rows, setRows] = useState<LoanRow[]>([]);
+  const [expanded, setExpanded] = useState(false);
   const [passiveOpen, setPassiveOpen] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchSlot, setBatchSlot] = useState<Slot>("BACKROOM");
@@ -76,8 +77,18 @@ export function PinnedLoanBanner(props: { brand: string; branchCode: string; act
     else done(`ตัดสต็อกส่งออกครบ ${packable.length} รายการ`);
     if (failed > 0) { reload(); props.onChanged?.(); }
   }
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+  const dueSoon = actionable.some((row) => row.overdue || row.due === today);
   return (
     <div className="space-y-2">
+      <button type="button" className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-left text-sm" onClick={() => setExpanded((value) => !value)}>
+        <span className="font-semibold text-slate-900">🤝 งานโอน/ยืมสาขา {props.branchCode}</span>
+        {actionable.length > 0 ? <span className="rounded-full bg-red-700 px-2 py-0.5 text-xs font-semibold text-white">🔴 ต้องกดทำตอนนี้ {actionable.length} รายการ</span> : null}
+        {dueSoon ? <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">ครบกำหนดส่งคืน</span> : null}
+        {passive.length > 0 ? <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs font-semibold text-slate-700">⏳ รออีกสาขา {passive.length} รายการ</span> : null}
+        <span className="ml-auto text-xs font-semibold text-slate-700">{expanded ? "[ หุบเก็บ ⌃ ]" : `[ กางดูรายละเอียด (${rows.length}) ⌄ ]`}</span>
+      </button>
+      {expanded ? <>
       {props.actorSource === "desktop" && props.isManagerOrAdmin ? (
         <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
           <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-xs font-semibold text-white" onClick={() => void nudge(false)}>[ 📲 ส่ง LINE ตามงานสาขาต้นทางให้กดตัดสต็อก ]</button>
@@ -104,18 +115,12 @@ export function PinnedLoanBanner(props: { brand: string; branchCode: string; act
         </section>
       ) : null}
       {passive.length > 0 ? (
-        props.actorSource === "liff" ? (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm">
-            <button type="button" className="font-semibold" onClick={() => setPassiveOpen((value) => !value)}>[ กางดูรายการที่รออีกสาขา ({passive.length}) {passiveOpen ? "⌃" : "⌄"} ]</button>
-            {passiveOpen ? passive.map((row) => <PassiveLine key={row.id} row={row} />) : null}
-          </div>
-        ) : (
-          <section className="space-y-2">
-            <p className="text-sm font-semibold text-slate-700">⏳ รายการโอน/ยืมที่รออีกสาขาดำเนินการ ({passive.length} รายการ)</p>
-            {passive.map((row) => <LoanBannerCard key={row.id} row={row} branchCode={props.branchCode} actorSource={props.actorSource} isManagerOrAdmin={props.isManagerOrAdmin} onDone={done} />)}
-          </section>
-        )
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm">
+          <button type="button" className="font-semibold" onClick={() => setPassiveOpen((value) => !value)}>[ กางดูรายการที่รออีกสาขาดำเนินการ ({passive.length}) {passiveOpen ? "⌃" : "⌄"} ]</button>
+          {passiveOpen ? passive.map((row) => <LoanBannerCard key={row.id} row={row} branchCode={props.branchCode} actorSource={props.actorSource} isManagerOrAdmin={props.isManagerOrAdmin} onDone={done} />) : null}
+        </div>
       ) : null}
+      </> : null}
     </div>
   );
 }
@@ -134,15 +139,6 @@ function LoanClock({ row }: { row: LoanRow }) {
       <p className="flex flex-wrap items-center gap-2">🕒 ขอเมื่อ {formatFnbDateTimeTH(row.requestedAt)} · โดย {row.requestedBy} ({row.toBranch}) <LoanAge at={row.requestedAt} /></p>
       {row.lenderAt ? <p>✅ ต้นทางอนุมัติเมื่อ {formatFnbDateTimeTH(row.lenderAt)}{row.lenderName ? ` โดย ${row.lenderName}` : ""}</p> : null}
       {row.dispatchedAt ? <p>🛵 ส่งออกเมื่อ {formatFnbDateTimeTH(row.dispatchedAt)}{row.dispatchedBy ? ` โดย ${row.dispatchedBy}` : ""}</p> : null}
-    </div>
-  );
-}
-
-function PassiveLine({ row }: { row: LoanRow }) {
-  return (
-    <div className="mt-2 text-xs text-slate-700">
-      <LoanClock row={row} />
-      <p>{row.fromBranch} → {row.toBranch} · {itemLabel(row)} {row.qty} {row.uom}</p>
     </div>
   );
 }

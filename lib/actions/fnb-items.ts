@@ -105,6 +105,10 @@ function mapItem(row: Record<string, unknown>): FnbItemRow {
   };
 }
 
+function canActorViewCost(ctx: { isSuperAdmin: boolean; canViewCostPrice?: boolean; fnbGuardrailPermissions: { can_view_cost_price?: boolean } }): boolean {
+  return ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price === true || ctx.canViewCostPrice === true;
+}
+
 function cartonSnapshot(perCount: number, perPurchase: number, purchaseUom: string): { has_carton_uom: boolean; packs_per_carton: number | null; carton_uom_label: string } {
   const ratio = perCount > 0 ? perPurchase / perCount : 0;
   if (!(perPurchase > perCount) || ratio < 2) {
@@ -198,20 +202,30 @@ export async function createFnbMasterUomAction(input: { uomNameTh: string; tierM
 
 export async function listFnbItemsAction(): Promise<FnbActionResult<{ items: FnbItemRow[]; packs: FnbVendorPackRow[] }>> {
   try {
-    await requireAnyFnbModule(["master_items_bom", "sop_shift_settings"]);
+    const ctx = await requireAnyFnbModule(["master_items_bom", "sop_shift_settings", "store_portal", "branch_inventory_transfer"]);
+    const canViewCost = canActorViewCost(ctx);
     const db = schemaAdmin().schema("fnb");
-    const [items, packs] = await Promise.all([
-      db.from("items").select("*").order("short_code", { ascending: true }).limit(500),
-      db.from("item_vendor_packs").select("*").order("vendor_name", { ascending: true }).limit(1000),
-    ]);
+    let itemQuery = db.from("items").select("*");
+    if (!ctx.isSuperAdmin && (ctx.assignedBrandCode === "LUCKY_CUP" || ctx.assignedBrandCode === "CHATORN")) {
+      itemQuery = itemQuery.eq("brand_scope", ctx.assignedBrandCode);
+    }
+    const items = await itemQuery.order("short_code", { ascending: true }).limit(500);
+    const packs = canViewCost
+      ? await db.from("item_vendor_packs").select("*").order("vendor_name", { ascending: true }).limit(1000)
+      : { data: [], error: null };
     if (items.error) return fail({ items: [], packs: [] }, items.error, "อ่านวัตถุดิบไม่สำเร็จ");
     if (packs.error) return fail({ items: [], packs: [] }, packs.error, "อ่านแหล่งซื้อไม่สำเร็จ");
     const mapped = await Promise.all(asRows(items.data).map(async (row) => {
       const item = mapItem(row);
       item.image_preview_urls = await Promise.all(item.image_urls.map((url) => signFnbOperationsPhoto(url)));
+      if (!canViewCost) {
+        item.reference_purchase_price = 0;
+        item.moving_avg_cost_per_recipe_unit = 0;
+        item.default_vat_mode = "EX_VAT";
+      }
       return item;
     }));
-    return result({ items: mapped, packs: asRows(packs.data).map(mapPack) });
+    return result({ items: mapped, packs: canViewCost ? asRows(packs.data).map(mapPack) : [] });
   } catch (error) {
     return caught({ items: [], packs: [] }, error, "อ่านวัตถุดิบไม่สำเร็จ");
   }
@@ -258,6 +272,7 @@ export async function saveFnbItemAction(input: {
 }): Promise<FnbActionResult<{ ok: boolean; image_urls?: string[]; image_preview_urls?: string[]; image_captions?: string[] }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "พนักงานและผู้จัดการสาขากรุณากดส่งคำขออนุมัติแก้ไขหน่วยนับแทนการบันทึกตรง");
     if (input.brand_scope !== "LUCKY_CUP" && input.brand_scope !== "CHATORN") return result({ ok: false }, "วัตถุดิบต้องสังกัด Lucky Cup หรือชาทรตะโหมด");
     const shortCode = input.short_code.trim().toUpperCase();
     if (!shortCode) return result({ ok: false }, "กรอกรหัสย่อตามคู่มือ");
@@ -364,7 +379,8 @@ export async function saveFnbVendorPackAction(input: {
   is_local_urgent_pack: boolean;
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
-    await requireFnbModuleAccess("master_items_bom");
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!canActorViewCost(ctx)) return result({ ok: false }, "ไม่มีสิทธิ์เข้าถึงข้อมูลราคาต้นทุน");
     const payload = {
       item_id: input.item_id,
       vendor_name: input.vendor_name.trim(),
@@ -392,7 +408,7 @@ export async function saveFnbVendorPackAction(input: {
 
 export async function uploadFnbItemPhotoAction(formData: FormData): Promise<FnbActionResult<{ url: string; previewUrl: string }>> {
   try {
-    await requireFnbModuleAccess("master_items_bom");
+    await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer"]);
     const file = formData.get("file");
     if (!(file instanceof File) || file.size === 0) return result({ url: "", previewUrl: "" }, "ไม่พบรูปตัวอย่าง");
     const brand = text(formData.get("brand_code")).replace(/[^A-Za-z0-9]/g, "") || "BRAND";
@@ -414,7 +430,8 @@ export async function uploadFnbItemPhotoAction(formData: FormData): Promise<FnbA
 
 export async function previewFnbPriceExcelAction(formData: FormData): Promise<FnbActionResult<FnbExcelPriceRow[]>> {
   try {
-    await requireFnbModuleAccess("master_items_bom");
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!canActorViewCost(ctx)) return result([], "ไม่มีสิทธิ์เข้าถึงข้อมูลราคาต้นทุน");
     const file = formData.get("file");
     if (!(file instanceof File) || file.size === 0) return result([], "ไม่พบไฟล์ Excel");
     const brandScope = text(formData.get("brand_scope")) === "CHATORN" ? "CHATORN" : "LUCKY_CUP";
@@ -431,7 +448,8 @@ export async function previewFnbPriceExcelAction(formData: FormData): Promise<Fn
 
 export async function commitFnbPriceExcelAction(rows: FnbExcelPriceRow[], brandScope: "LUCKY_CUP" | "CHATORN" = "LUCKY_CUP"): Promise<FnbActionResult<{ saved: number }>> {
   try {
-    await requireFnbModuleAccess("master_items_bom");
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!canActorViewCost(ctx)) return result({ saved: 0 }, "ไม่มีสิทธิ์เข้าถึงข้อมูลราคาต้นทุน");
     const db = schemaAdmin().schema("fnb");
     const listed = await db.from("items").select("id,external_code,short_code,alias_codes").eq("brand_scope", brandScope).limit(1000);
     if (listed.error) return fail({ saved: 0 }, listed.error, "อ่านวัตถุดิบไม่สำเร็จ");
@@ -635,7 +653,8 @@ async function itemLifecycle(itemId: string) {
 export async function inspectFnbItemLifecycleImpactAction(itemId: string): Promise<FnbActionResult<{ branchBalances: { branchCode: string; qty: number; uom: string }[]; activeMenus: string[]; activeBases: string[]; ledgerTxCount: number; canHardDelete: boolean }>> {
   const empty = { branchBalances: [], activeMenus: [], activeBases: [], ledgerTxCount: 0, canHardDelete: false };
   try {
-    await requireFnbModuleAccess("master_items_bom");
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result(empty, "เฉพาะผู้บริหารดำเนินการระงับหรือลบวัตถุดิบได้");
     if (!itemId) return result(empty, "ไม่พบวัตถุดิบ");
     const impact = await itemLifecycle(itemId);
     if (!impact.item) return result(empty, "ไม่พบวัตถุดิบ");
@@ -648,6 +667,7 @@ export async function inspectFnbItemLifecycleImpactAction(itemId: string): Promi
 export async function setFnbItemActiveStatusAction(input: { itemId: string; isActive: boolean; reason?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารดำเนินการระงับหรือลบวัตถุดิบได้");
     const saved = await schemaAdmin().schema("fnb").from("items").update({
       is_active: input.isActive,
       archived_at: input.isActive ? null : new Date().toISOString(),
@@ -665,7 +685,8 @@ export async function setFnbItemActiveStatusAction(input: { itemId: string; isAc
 export async function deleteFnbItemPermanentlyAction(input: { itemId: string }): Promise<FnbActionResult<{ ok: boolean; blockedReason?: string; suggestArchive?: boolean }>> {
   const blocked = { ok: false, suggestArchive: true };
   try {
-    await requireFnbModuleAccess("master_items_bom");
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารดำเนินการระงับหรือลบวัตถุดิบได้");
     const impact = await itemLifecycle(input.itemId);
     if (!impact.item) return result({ ok: false }, "ไม่พบวัตถุดิบ");
     const stock = impact.branchBalances[0];

@@ -101,6 +101,7 @@ async function giveLots(branch: string, location: string, itemId: string, lots: 
 function zoneShort(zone: string, name: string): string {
   if (zone === "WAREHOUSE" || /โกดัง|ชั้น 2|FLOOR2/i.test(name)) return "โกดัง";
   if (zone === "BACKROOM" || /หลังร้าน/i.test(name)) return "หลังร้าน";
+  if (zone === "SUB_STOCK" || /ใต้เคาน์เตอร์|เคาน์เตอร์|-MID/i.test(name)) return "ใต้เคาน์เตอร์";
   if (zone === "FRONT_DISPLAY" || /หน้าบาร์|หน้า/.test(name)) return "หน้าบาร์";
   return name || "คลัง";
 }

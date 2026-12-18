@@ -75,6 +75,7 @@ export function InventoryWorkspace({
   blindCount = false,
   showCost = false,
   canAudit = false,
+  isSuperAdmin = false,
   initialBranch = "",
   actorName = "",
 }: {
@@ -85,11 +86,12 @@ export function InventoryWorkspace({
   blindCount?: boolean;
   showCost?: boolean;
   canAudit?: boolean;
+  isSuperAdmin?: boolean;
   initialBranch?: string;
   actorName?: string;
 }) {
   const [tab, setTab] = useState<"work" | "transfer">("work");
-  const [lens, setLens] = useState<"executive" | "count">(blindCount ? "count" : "executive");
+  const [lens, setLens] = useState<"executive" | "count">("executive");
   const [overview, setOverview] = useState<FnbExecutiveInventory | null>(null);
   const [ledgerFrom, setLedgerFrom] = useState("");
   const [ledgerTo, setLedgerTo] = useState("");
@@ -221,7 +223,7 @@ export function InventoryWorkspace({
             <button type="button" className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${mode === "count" ? "bg-[var(--fnb-brand)] text-white" : "border border-slate-200 bg-white text-slate-700"}`} onClick={() => { setTab("work"); setLens("count"); }}>[ ✍️ คีย์ตรวจนับหน้างาน ]</button>
             <button type="button" className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${mode === "transfer" ? "bg-[var(--fnb-brand)] text-white" : "border border-slate-200 bg-white text-slate-700"}`} onClick={() => setTab("transfer")}>[ 🤝 ยืม–คืน & โอนระหว่างสาขา ]</button>
           </div>
-          <Link href={`/fnb/sop-settings?brand=${brand}&branch=${branch}`} className="text-xs text-[var(--fnb-brand)]">ตั้งชื่อย่อจุดจัดเก็บ</Link>
+          {isSuperAdmin ? <Link href={`/fnb/sop-settings?brand=${brand}&branch=${branch}`} className="text-xs text-[var(--fnb-brand)]">ตั้งชื่อย่อจุดจัดเก็บ</Link> : null}
         </div>
       </div>
       <PinnedLoanBanner brand={brand} branchCode={branch} actorSource="desktop" isManagerOrAdmin={canAudit} />
@@ -657,7 +659,7 @@ function ExecutiveOverview(props: {
                                   <span className="block">{balanceText(row)}</span>
                                   {row.recipe_uom === "pcs" && row.recipe_per_count_uom > 1 ? null : cartonParts(row.total_count_qty, row.packs_per_carton) ? <span className="block text-[11px] font-normal text-slate-500">= {cartonParts(row.total_count_qty, row.packs_per_carton)?.cartons} {row.carton_uom_label || "ลัง"} + {cartonParts(row.total_count_qty, row.packs_per_carton)?.loose} {row.count_uom}</span> : null}
                                   {row.open_remainder_recipe_qty > 0 ? <span className="block text-[11px] font-normal text-sky-700">{row.recipe_uom === "pcs" ? `+ เศษ ${Math.round(row.open_remainder_recipe_qty)} ${row.base_uom_label || "ชิ้น"}` : `+ เปิดใช้หน้าบาร์ ${Math.round(row.open_remainder_recipe_qty)} ${row.recipe_uom}`}</span> : null}
-                                  {(row.avg_daily_count_qty ?? 0) > 0 && row.days_of_supply != null ? <span className="block text-[11px] font-normal text-slate-500">⏳ พอใช้อีก ~{Math.round(row.days_of_supply)} วัน</span> : null}
+                                  {(row.avg_daily_count_qty ?? 0) > 0 && row.days_of_supply != null ? <span className="block text-[11px] font-normal text-slate-500">⏳ พอใช้อีก ~{Math.abs(Math.round(row.days_of_supply))} วัน</span> : null}
                                 </td>
                                 {props.showCost ? <td className="px-3 py-2.5 text-right tabular-nums text-slate-700">฿{(row.unit_cost_per_count_uom ?? 0).toFixed(2)}{row.is_reference_cost_fallback ? <span className="block text-[10px] font-normal text-slate-400">อ้างอิง</span> : null}</td> : null}
                                 {props.showCost ? <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-slate-900">฿{(row.total_stock_value_thb ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td> : null}

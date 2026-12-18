@@ -3,11 +3,12 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { emptyExpiryLot, MfdExpiryLotEditor, resolvedExpiry, type ExpiryLotDraft } from "@/components/fnb/mfd-expiry-lot-editor";
+import { FnbStockCardSheet } from "@/components/fnb/fnb-stock-card-sheet";
 import { getFnbItemStockCardAction, getStaffBranchStockOverviewAction, saveWarehouseExpiryLotsOnlyAction } from "@/lib/actions/fnb-inventory";
 import { expiryAlertBadgeMeta, shelfLifeUnit } from "@/lib/utils/fnb-expiry";
 import { formatFnbDateTH } from "@/lib/utils/fnb-format";
 import { cartonParts, daysUntilBangkok, wholeCount } from "@/lib/utils/fnb-stock-pack";
-import type { FnbBranchOption, FnbStockCardMovement } from "@/types/fnb";
+import type { FnbBranchOption, FnbStockCardMovement, FnbStorageZone } from "@/types/fnb";
 
 type Overview = NonNullable<Awaited<ReturnType<typeof getStaffBranchStockOverviewAction>>["data"]>;
 type StockItem = Overview["items"][number];
@@ -85,7 +86,7 @@ function draftsFromLots(item: StockItem, locationCode: string): ExpiryLotDraft[]
   }));
 }
 
-export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branchCode: string }) {
+export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branchCode: string; onOpenUomInspector?: () => void }) {
   const [branch, setBranch] = useState(props.branchCode);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
@@ -98,6 +99,7 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
   const [movesByItem, setMovesByItem] = useState<Record<string, FnbStockCardMovement[]>>({});
   const [editor, setEditor] = useState<{ itemId: string; locationCode: string; lots: ExpiryLotDraft[] } | null>(null);
   const [savingLots, setSavingLots] = useState(false);
+  const [cardItem, setCardItem] = useState<StockItem | null>(null);
   useEffect(() => { setBranch(props.branchCode); }, [props.branchCode]);
   useEffect(() => {
     if (!branch) return;
@@ -180,6 +182,7 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
           ))}
         </div>
       ) : <p className="text-sm font-semibold">{branch} {data?.branchName}</p>}
+      {props.onOpenUomInspector ? <button type="button" className="rounded-md border border-red-300 bg-white px-3 py-2 text-sm font-semibold text-red-900" onClick={props.onOpenUomInspector}>[ 📐 ตรวจ/ขอแก้โครงสร้างหน่วยนับ 3 ระดับ ]</button> : null}
       <input className="h-11 w-full rounded-md border bg-white px-3 text-base" placeholder="ค้นรหัสย่อหรือชื่อสินค้า" value={query} onChange={(event) => setQuery(event.target.value)} />
       <div className="flex flex-wrap gap-2">
         {filters.map(([key, label]) => (
@@ -210,14 +213,18 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
         const moves = movesByItem[item.itemId] ?? [];
         return (
           <article key={item.itemId} className="space-y-2 rounded-2xl border border-slate-200 bg-white px-3 py-3">
-            <p className="font-semibold"><span className="font-mono">{item.shortCode}</span> {item.name}</p>
+            <div className="flex items-start justify-between gap-2">
+              <p className="font-semibold"><span className="font-mono">{item.shortCode}</span> {item.name}</p>
+              <button type="button" className="shrink-0 rounded-md border px-2 py-1 text-xs font-semibold" onClick={() => setCardItem(item)}>[ 📊 เปิดบัตรสต็อกแยกคลัง ]</button>
+            </div>
             <p className="text-sm">รวม {wholeCount(item.totalCountQty)} {item.countUom}{parts ? ` (${parts.cartons} ${item.cartonLabel} + ${parts.loose} ${item.countUom})` : ""}</p>
             {item.openRemainderRecipeQty > 0 ? <p className="text-sm text-sky-800">+ เปิดใช้หน้าบาร์ {Math.round(item.openRemainderRecipeQty)} {item.recipeUom}</p> : null}
             <div className="flex flex-wrap gap-1">
               <button type="button" className={`rounded-md px-2 py-1 text-xs ${selected === "ALL" ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => chooseZone(item.itemId, "ALL")}>ทั้งหมด</button>
-              {item.locations.map((zone) => (
-                <button key={zone.code} type="button" className={`rounded-md px-2 py-1 text-xs ${selected === zone.code ? "bg-slate-900 text-white" : "bg-slate-100"}`} onClick={() => chooseZone(item.itemId, zone.code)}>{zone.label} {wholeCount(zone.qty)}</button>
-              ))}
+              {item.locations.map((zone) => {
+                const tone = zone.qty < 0 ? "bg-red-50 text-red-700 ring-1 ring-red-200 font-semibold" : zone.qty > 0 ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 font-semibold" : "bg-slate-100 text-slate-500";
+                return <button key={zone.code} type="button" className={`rounded-md px-2 py-1 text-xs ${tone} ${selected === zone.code ? "ring-2 ring-slate-900" : ""}`} onClick={() => chooseZone(item.itemId, zone.code)}>{zone.label} {wholeCount(zone.qty)}</button>;
+              })}
             </div>
             {barMeta ? <p className={`rounded-md px-2 py-1 text-xs font-semibold ${barMeta.badgeClass}`}>🫙 ขวด/ถุงเปิดใช้หน้าบาร์: ป้ายหมด {formatFnbDateTH(item.openedBarExpiry)} ({barMeta.label})</p> : null}
             {item.requiresExpiryTracking ? (
@@ -277,6 +284,27 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
           </article>
         );
       })}
+      {cardItem ? (
+        <FnbStockCardSheet
+          open
+          onOpenChange={(open) => { if (!open) setCardItem(null); }}
+          branch={branch}
+          itemId={cardItem.itemId}
+          category=""
+          zones={cardItem.locations.map((zone, index): FnbStorageZone => ({
+            id: zone.code,
+            branchCode: branch,
+            locationCode: zone.code,
+            locationNameTh: zone.label,
+            zoneType: zone.code,
+            defaultCountSchedule: "",
+            countWeekdays: [],
+            isDefaultGrTarget: false,
+            sortOrder: index,
+            shortLabel: zone.label,
+          }))}
+        />
+      ) : null}
     </section>
   );
 }

@@ -64,6 +64,12 @@ export function allowsFnbHref(href: string, perms: FnbModulePermissions): boolea
   if (path === "/fnb/menus" || path.startsWith("/fnb/menus/")) {
     return perms.master_items_bom || perms.store_portal || perms.own_branch_menu_sales;
   }
+  if (path === "/fnb/items" || path.startsWith("/fnb/items/")) {
+    return perms.master_items_bom || perms.store_portal || perms.branch_inventory_transfer;
+  }
+  if (path === "/fnb/inventory" || path.startsWith("/fnb/inventory/")) {
+    return perms.branch_inventory_transfer || perms.store_portal;
+  }
   if (path.startsWith("/fnb/audit")) return perms.all_branch_analytics || perms.tax_accounting_reports;
   const key = fnbPermissionForPath(path);
   return key ? allowsFnbModule(perms, key) : false;
@@ -190,6 +196,12 @@ export function accessRedirect(pathname: string, ctx: UserAccessContext): string
         || ctx.fnbGuardrailPermissions.can_approve_financial_edits
         || perms.master_items_bom
         || perms.own_branch_menu_sales;
+      return allowed ? null : home;
+    } else if (path === "/fnb/items" || path.startsWith("/fnb/items/")) {
+      const allowed = perms.master_items_bom || perms.store_portal || perms.branch_inventory_transfer;
+      return allowed ? null : home;
+    } else if (path === "/fnb/inventory" || path.startsWith("/fnb/inventory/")) {
+      const allowed = perms.branch_inventory_transfer || perms.store_portal;
       return allowed ? null : home;
     } else {
       const needed = fnbPermissionForPath(path);

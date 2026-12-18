@@ -11,7 +11,7 @@ import { formatFnbAgeBadgeTH } from "@/lib/utils/fnb-format";
 type Center = Awaited<ReturnType<typeof listFnbApprovalCenterAction>>["data"];
 type Card = Center["cards"][number];
 type Tab = Card["tab"];
-type Lane = "all_open" | "exec" | "manager" | "done";
+type Lane = "all_open" | "exec" | "manager" | "active_loan" | "done";
 type MenuPreset = { brand: string; branch: string; mode: "EDIT_BOM" | "REMOVE_NONEXISTENT" | "NEW_MENU"; sourceMenuId?: string; name?: string };
 
 const TABS: { id: Tab; label: string }[] = [
@@ -40,14 +40,17 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
   }
   useEffect(() => { load(brandFilter); }, [brandFilter]);
   useEffect(() => {
-    const asked = new URLSearchParams(window.location.search).get("tab");
+    const params = new URLSearchParams(window.location.search);
+    const asked = params.get("tab");
     if (asked === "shift" || asked === "menu" || asked === "item" || asked === "ops") {
       setTab(asked);
       setTabPinned(true);
     }
+    const askedLane = params.get("lane");
+    if (askedLane === "manager" || askedLane === "exec" || askedLane === "active_loan" || askedLane === "all_open") setLane(askedLane);
   }, []);
   const all = center?.cards || [];
-  const visibleLane = (card: Card) => lane === "all_open" ? card.lane !== "done" : card.lane === lane;
+  const visibleLane = (card: Card) => lane === "all_open" ? card.lane === "exec" || card.lane === "manager" : card.lane === lane;
   const inBranch = (card: Card) => scopeBranch === "ALL" || !scopeBranch || (card.kind === "LOAN" ? card.branch === scopeBranch || card.counterBranch === scopeBranch : !card.branch || card.branch === scopeBranch);
   const cards = all.filter((card) => card.tab === tab && visibleLane(card) && inBranch(card)).slice().sort((left, right) => {
     const leftStamp = lane === "done" ? (left.reviewedAt || left.requestedAt || "") : (left.requestedAt || "");
@@ -62,6 +65,7 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
   const managerTotal = all.filter((card) => card.lane === "manager").length;
   const doneTotal = all.filter((card) => card.lane === "done").length;
   const openTotal = execTotal + managerTotal;
+  const activeLoanTotal = all.filter((card) => card.lane === "active_loan").length;
   const tabCount = (nextTab: Tab) => all.filter((card) => card.tab === nextTab && visibleLane(card) && inBranch(card)).length;
   useEffect(() => {
     if (tabPinned || !center) return;
@@ -115,6 +119,7 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
         <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "all_open" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("all_open")}>📌 งานค้างทั้งหมด ({openTotal})</button>
         <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "exec" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("exec")}>🔴 รอผู้บริหารอนุมัติ ({execTotal})</button>
         <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "manager" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("manager")}>🟡 รอผู้จัดการขั้นที่ 1 / รอผูกสูตร ({managerTotal})</button>
+        <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "active_loan" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("active_loan")}>🔄 ยืม-โอนกำลังดำเนินการ / ค้างส่งคืน ({activeLoanTotal})</button>
         <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${lane === "done" ? "bg-red-800 text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setLane("done")}>✅ ประวัติที่พิจารณาแล้ว ({doneTotal})</button>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -129,7 +134,12 @@ export function FnbApprovalsWorkspace({ brand, brandFilter = "ALL", scopeBranch 
       </div>
       {center?.warning ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{center.warning}</p> : null}
       <div className="space-y-3">
-        {cards.length === 0 ? <p className="rounded-xl bg-white p-4 text-sm text-slate-500">ไม่มีรายการในคิวนี้</p> : null}
+        {cards.length === 0 && lane !== "done" && lane !== "active_loan" && activeLoanTotal > 0 ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+            <p>✅ ไม่มีคำขอรออนุมัติค้างอยู่ · มีรายการยืม/โอนที่อนุมัติแล้วและกำลังติดตามส่งคืน {activeLoanTotal} รายการ</p>
+            <button type="button" className="mt-2 rounded-full bg-amber-800 px-3 py-1.5 text-white" onClick={() => setLane("active_loan")}>🔄 ยืม-โอนกำลังดำเนินการ / ค้างส่งคืน</button>
+          </div>
+        ) : cards.length === 0 ? <p className="rounded-xl bg-white p-4 text-sm text-slate-500">ไม่มีรายการในคิวนี้</p> : null}
         {cards.map((card) => (
           <article key={`${card.kind}-${card.id}`} className="space-y-2 rounded-xl border border-red-100 bg-white p-4">
             <CardTimestampBar card={card} />
@@ -310,7 +320,7 @@ export function FnbApprovalBanner({ brand }: { brand: string }) {
   useEffect(() => {
     void import("@/lib/actions/fnb-approvals").then((mod) => mod.getFnbApprovalBannerAction(brand).then((loaded) => setState(loaded.data)));
   }, [brand]);
-  if (!state?.show) return null;
+  if (!state?.show || state.count <= 0) return null;
   return (
     <a href={`/fnb/approvals?brand=${brand}&lane=manager`} className="block rounded-xl bg-red-800 px-3 py-2 text-sm font-semibold text-white">
       🔴 คิวรอผู้จัดการตรวจขั้นที่ 1 · {state.count} รายการ · กดเข้าศูนย์อนุมัติร้านน้ำ

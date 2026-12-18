@@ -4,7 +4,7 @@ import { resolveFnbActor } from "@/lib/fnb/actor";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
-import { requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
+import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { UserAccessContext } from "@/types/holding";
 import type { FnbActionResult, FnbExecutiveInventory, FnbExecutiveInventoryItem, FnbStockBalanceRow, FnbStockCard, FnbStockCardLot, FnbStockCardMovement } from "@/types/fnb";
 
@@ -15,7 +15,7 @@ function branchAllowed(ctx: UserAccessContext, branchCode: string): boolean {
 
 export async function listFnbStockAction(): Promise<FnbActionResult<FnbStockBalanceRow[]>> {
   try {
-    const ctx = await requireFnbModuleAccess("branch_inventory_transfer");
+    const ctx = await requireAnyFnbModule(["branch_inventory_transfer", "store_portal"]);
     const db = schemaAdmin().schema("fnb");
     const [items, ledger] = await Promise.all([
       db.from("items").select("id,short_code,alias_codes,external_code,name_th,count_uom,recipe_uom,recipe_per_count_uom,is_catch_weight_produce,piece_uom_label").eq("is_active", true).limit(500),
@@ -208,7 +208,7 @@ export async function submitBlindCountAction(input: {
 
 export async function listBrandCountItemsAction(brand: string): Promise<FnbActionResult<ReturnType<typeof mapCountItem>[]>> {
   try {
-    await requireFnbModuleAccess("branch_inventory_transfer");
+    await requireAnyFnbModule(["branch_inventory_transfer", "store_portal"]);
     const columns = "id,short_code,name_th,item_category,display_sub_group,count_uom,recipe_uom,allow_decimal_count_qty,recipe_per_count_uom,recipe_per_purchase_uom,default_purchase_uom,brand_scope,is_active,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,shelf_life_months,tare_weight_g,specific_gravity,image_urls,image_captions,external_code,spec_text,shelf_life_text,has_carton_uom,packs_per_carton,carton_uom_label";
     const fallbackColumns = "id,short_code,name_th,item_category,display_sub_group,count_uom,recipe_uom,allow_decimal_count_qty,recipe_per_count_uom,brand_scope,is_active,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,prep_yield_pct,default_date_stamp_mode,shelf_life_value,shelf_life_unit,shelf_life_months,tare_weight_g,specific_gravity,image_urls,image_captions";
     let listed = await schemaAdmin().schema("fnb").from("items").select(columns).eq("is_active", true).eq("brand_scope", brand).order("short_code", { ascending: true }).limit(800);
@@ -863,7 +863,8 @@ export async function saveWarehouseExpiryLotsOnlyAction(input: { branchCode: str
 
 export async function saveItemCartonPackAction(itemId: string, packsPerCarton: number): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
-    await requireFnbModuleAccess("branch_inventory_transfer");
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "กรุณาส่งเป็นคำขออนุมัติแก้ไขหน่วยนับ 3 ระดับ");
     const packs = Math.max(1, Math.round(packsPerCarton));
     const saved = await schemaAdmin().schema("fnb").from("items").update({ has_carton_uom: packs > 1, packs_per_carton: packs, carton_uom_label: "ลัง" }).eq("id", itemId);
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกจำนวนต่อลังไม่สำเร็จ");

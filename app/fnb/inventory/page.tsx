@@ -4,7 +4,7 @@ import { listBrandCountItemsAction, listFnbStockAction } from "@/lib/actions/fnb
 import { listFnbBranchOptionsAction } from "@/lib/actions/fnb-operations";
 import { fnbToneClass, resolveActiveBrand } from "@/lib/fnb/active-brand";
 import { listedBranch } from "@/lib/fnb/brand-branch";
-import { requireFnbModuleAccess } from "@/lib/holding/workspace-access";
+import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
 import { InventoryWorkspace } from "@/app/fnb/inventory/inventory-workspace";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 export default async function FnbInventoryPage({ searchParams }: { searchParams: Promise<{ brand?: string; branch?: string }> }) {
   const params = await searchParams;
   const requestedBranch = params.branch;
-  const ctx = await requireFnbModuleAccess("branch_inventory_transfer");
+  const ctx = await requireAnyFnbModule(["branch_inventory_transfer", "store_portal"]);
   const brand = resolveActiveBrand(ctx.isSuperAdmin, ctx.assignedBrandCode, params.brand);
   const [branches, stock, items] = await Promise.all([listFnbBranchOptionsAction(), listFnbStockAction(), listBrandCountItemsAction(brand)]);
   const visible = branches.data.filter((item) => item.brand_code === brand && (ctx.isSuperAdmin || ctx.allowedBranchCodes.includes(item.branch_code)));
@@ -29,6 +29,7 @@ export default async function FnbInventoryPage({ searchParams }: { searchParams:
         blindCount={!ctx.isSuperAdmin && ctx.fnbGuardrailPermissions.enforce_blind_count}
         showCost={ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price}
         canAudit={ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER"}
+        isSuperAdmin={ctx.isSuperAdmin}
       />
     </div>
   );

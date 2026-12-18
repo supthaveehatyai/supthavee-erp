@@ -15,6 +15,7 @@ import { BranchLoanDesk } from "@/components/fnb/branch-loan-desk";
 import { AssignedMenuCard } from "@/components/fnb/store-menu-proposal-modal";
 import { PinnedLoanBanner } from "@/components/fnb/pinned-loan-banner";
 import { StaffBranchStockView } from "@/components/fnb/staff-branch-stock-view";
+import { StaffUomInspector } from "@/components/fnb/staff-uom-inspector";
 import { MySchedulePanel } from "@/components/fnb/schedule/my-schedule-panel";
 import { StaffScheduleStrip } from "@/components/fnb/schedule/staff-schedule-strip";
 import { LiffShiftSession } from "@/components/fnb/shift-start-gate";
@@ -53,7 +54,7 @@ export function BrandStore({
   showMenuSales?: boolean;
   isBranchManager?: boolean;
 }) {
-  const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan" | "schedule" | "menus" | "stock">("ops");
+  const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan" | "schedule" | "menus" | "stock" | "uom">("ops");
   const [loanUrgent, setLoanUrgent] = useState(0);
   const [itemProposal, setItemProposal] = useState(false);
   return (
@@ -79,11 +80,13 @@ export function BrandStore({
               {showMenuSales ? <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "sales" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("sales")}>ยอดขายรายเมนูสาขา</button> : null}
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "reimburse" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("reimburse")}>💸 ขอโอนคืน / จ่ายตรง</button>
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "loan" ? "bg-[var(--fnb-brand)] text-white" : loanUrgent > 0 ? "bg-amber-100 font-semibold text-amber-950 ring-2 ring-amber-500" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("loan")}>{loanUrgent > 0 ? `🤝 ยืม–โอนสาขา (งานด่วน ${loanUrgent})` : "🤝 ยืม–โอนสาขา"}</button>
+              <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "uom" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("uom")}>📐 หน่วยนับ 3 ระดับ</button>
             </div>
             {tab === "ops" ? <OperationsWorkspace branches={branches} shelfItems={shelfItems} brandLock={brand} activeBrand={brand} superAdmin={false} actorName={actorName} actorSource="liff" initialBranch={lock.branchCode} lockedShift={lock.shiftSlot} /> : null}
             {tab === "menus" ? <LiffRecipeBook brand={brand} branch={lock.branchCode} /> : null}
             {tab === "schedule" ? <MySchedulePanel brand={brand} /> : null}
-            {tab === "stock" ? <StaffBranchStockView branches={branches} branchCode={lock.branchCode} /> : null}
+            {tab === "stock" ? <StaffBranchStockView branches={branches} branchCode={lock.branchCode} onOpenUomInspector={() => setTab("uom")} /> : null}
+            {tab === "uom" ? <StaffUomInspector brand={brand} branchCode={lock.branchCode} /> : null}
             {tab === "receive" && showGoodsReceipt ? <><button type="button" className="mb-3 rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setItemProposal(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button><ManualReceive branches={branches} items={items} brandLock={brand} revealCost={false} actorSource="liff" branchCode={lock.branchCode} onSwitchToInternalMove={() => setTab("count")} onViewStock={() => setTab("stock")} /></> : null}
             {itemProposal ? <StoreItemProposalModal brand={brand} branch={lock.branchCode} onClose={() => setItemProposal(false)} /> : null}
             {tab === "lots" && showGoodsReceipt ? <ExpiryPanel pending={pendingLots} lots={lots} brandLock={brand} actorSource="liff" /> : null}

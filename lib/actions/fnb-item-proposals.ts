@@ -12,6 +12,7 @@ type ItemContext = {
   userId: string;
   displayActorName: string;
   canApprove: boolean;
+  allowedBranchCodes: string[];
 };
 
 function queueOf(ctx: { isSuperAdmin: boolean; workspaceRole: string }): "PENDING_EXEC" | "PENDING_MANAGER" {
@@ -75,6 +76,7 @@ async function actorFor(branchCode: string): Promise<{ ok: true; ctx: ItemContex
         userId: access.userId,
         displayActorName: access.displayActorName,
         canApprove: access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits,
+        allowedBranchCodes: access.ctx.allowedBranchCodes,
       },
     };
   }
@@ -87,8 +89,50 @@ async function actorFor(branchCode: string): Promise<{ ok: true; ctx: ItemContex
       userId: ctx.userId,
       displayActorName: ctx.displayActorName,
       canApprove: ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits,
+      allowedBranchCodes: ctx.allowedBranchCodes,
     },
   };
+}
+
+function threeTierSummaryFrom(input: { recipeUom: string; baseUomLabel: string; countUom: string; recipePerCount: number; purchaseUom: string; recipePerPurchase: number }): string {
+  const base = input.recipeUom === "g" ? "g" : input.recipeUom === "ml" ? "ml" : (input.baseUomLabel || "ชิ้น");
+  const count = input.countUom || "ชิ้น";
+  const purchase = input.purchaseUom || count;
+  const per = Math.round((input.recipePerCount || 0) * 100) / 100;
+  const packs = input.recipePerCount > 0 ? Math.round((input.recipePerPurchase / input.recipePerCount) * 100) / 100 : 1;
+  const total = Math.round((input.recipePerPurchase || 0) * 100) / 100;
+  const tier3 = packs >= 2 && purchase !== count
+    ? `ขั้น 3 ซื้อใหญ่: 1 ${purchase} = ${packs.toLocaleString("th-TH")} ${count} (รวม ${total.toLocaleString("th-TH")} ${base})`
+    : `ขั้น 3 ซื้อแยกเป็นราย${count} (ไม่มียกลัง)`;
+  return `ขั้น 1 หน่วยย่อย: ${base} | ขั้น 2 นับสต็อก: 1 ${count} = ${per.toLocaleString("th-TH")} ${base} | ${tier3}`;
+}
+
+async function writeUomProposalTracingAudit(input: {
+  brandCode: string;
+  branchCode: string;
+  tableName: string;
+  recordId: string;
+  recordLabel: string;
+  action: string;
+  userId: string;
+  actorLabel: string;
+  oldData: Record<string, unknown>;
+  newData: Record<string, unknown>;
+}) {
+  const saved = await schemaAdmin().schema("fnb").from("audit_logs").insert({
+    brand_code: input.brandCode,
+    branch_code: input.branchCode || null,
+    module_code: "MASTER_UOM",
+    table_name: input.tableName,
+    record_id: input.recordId,
+    record_label: input.recordLabel,
+    action: input.action,
+    changed_by: input.userId || null,
+    changed_by_name: input.actorLabel,
+    old_data: input.oldData,
+    new_data: input.newData,
+  });
+  if (saved.error) console.warn("[fnb uom audit]", saved.error.message);
 }
 
 function buildCartonFields(perCount: number, perPurchase: number, purchaseUom: string) {
@@ -130,10 +174,39 @@ function snapshotOf(row: Record<string, unknown>) {
   };
 }
 
-export async function listStoreItemProposalContextAction(brand: string): Promise<FnbActionResult<{ items: { id: string; code: string; name: string; category: string; countUom: string; recipeUom: string; baseUom: string; recipePer: number; purchaseUom: string; packsPerCarton: number; shelfValue: number; shelfUnit: string; schedule: string; displayGroup: string }[] }>> {
+export async function listPendingItemUomProposalsAction(brand: string): Promise<FnbActionResult<{ proposals: { id: string; proposalNo: string; itemId: string; shortCode: string; itemName: string; status: string; requestedBy: string; branchCode: string; requestedAt: string; reason: string; beforeUomText: string; afterUomText: string }[] }>> {
   try {
     await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer"]);
-    const listed = await schemaAdmin().schema("fnb").from("items").select("id,short_code,name_th,item_category,count_uom,recipe_uom,base_uom_label,recipe_per_count_uom,default_purchase_uom,recipe_per_purchase_uom,has_carton_uom,packs_per_carton,shelf_life_value,shelf_life_unit,backroom_count_schedule,display_sub_group,brand_scope,is_active").eq("brand_scope", brand).eq("is_active", true).order("short_code", { ascending: true }).limit(800);
+    const listed = await schemaAdmin().schema("fnb").from("item_master_proposals").select("id,proposal_no,target_item_id,short_code,item_name_th,status,requested_by_name,branch_code,created_at,reason,proposed_payload_json").eq("brand_code", brand).in("status", ["PENDING_MANAGER", "PENDING_EXEC"]).order("created_at", { ascending: false }).limit(200);
+    if (listed.error) return fail({ proposals: [] }, listed.error, "อ่านคำขอแก้หน่วยนับไม่สำเร็จ");
+    return result({
+      proposals: asRows(listed.data).map((row) => {
+        const payload = row.proposed_payload_json && typeof row.proposed_payload_json === "object" ? row.proposed_payload_json as Record<string, unknown> : {};
+        return {
+          id: text(row.id),
+          proposalNo: text(row.proposal_no),
+          itemId: text(row.target_item_id),
+          shortCode: text(row.short_code),
+          itemName: text(row.item_name_th),
+          status: text(row.status),
+          requestedBy: text(row.requested_by_name),
+          branchCode: text(row.branch_code),
+          requestedAt: text(row.created_at),
+          reason: text(row.reason),
+          beforeUomText: text(payload.before_uom_text),
+          afterUomText: text(payload.after_uom_text),
+        };
+      }),
+    });
+  } catch (error) {
+    return caught({ proposals: [] }, error, "อ่านคำขอแก้หน่วยนับไม่สำเร็จ");
+  }
+}
+
+export async function listStoreItemProposalContextAction(brand: string): Promise<FnbActionResult<{ items: { id: string; code: string; name: string; category: string; countUom: string; recipeUom: string; baseUom: string; recipePer: number; purchaseUom: string; packsPerCarton: number; shelfValue: number; shelfUnit: string; schedule: string; displayGroup: string; externalCode: string; imageUrl: string; recipePerPurchase: number; uomSummaryTh: string }[] }>> {
+  try {
+    await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer"]);
+    const listed = await schemaAdmin().schema("fnb").from("items").select("id,short_code,name_th,item_category,count_uom,recipe_uom,base_uom_label,recipe_per_count_uom,default_purchase_uom,recipe_per_purchase_uom,has_carton_uom,packs_per_carton,shelf_life_value,shelf_life_unit,backroom_count_schedule,display_sub_group,brand_scope,is_active,external_code,image_urls,carton_uom_label").eq("brand_scope", brand).eq("is_active", true).order("short_code", { ascending: true }).limit(800);
     if (listed.error) return fail({ items: [] }, listed.error, "อ่านวัตถุดิบไม่สำเร็จ");
     return result({
       items: asRows(listed.data).map((row) => {
@@ -161,6 +234,17 @@ export async function listStoreItemProposalContextAction(brand: string): Promise
           shelfUnit: text(row.shelf_life_unit) || "MONTHS",
           schedule: text(row.backroom_count_schedule) || "WEEKLY_2X",
           displayGroup: text(row.display_sub_group),
+          externalCode: text(row.external_code),
+          imageUrl: Array.isArray(row.image_urls) ? text(row.image_urls[0]) : "",
+          recipePerPurchase: perPurchase || perCount || 1,
+          uomSummaryTh: threeTierSummaryFrom({
+            recipeUom: text(row.recipe_uom) || "g",
+            baseUomLabel: text(row.base_uom_label),
+            countUom: text(row.count_uom) || "ชิ้น",
+            recipePerCount: perCount || 1,
+            purchaseUom: text(row.default_purchase_uom) || text(row.count_uom) || "ชิ้น",
+            recipePerPurchase: perPurchase || perCount || 1,
+          }),
         };
       }),
     });
@@ -191,10 +275,13 @@ export async function submitStoreItemProposalAction(input: {
   displayGroup?: string;
   photoUrl?: string;
   reason?: string;
+  editScope?: "UOM_3TIER" | "FULL_ITEM";
+  actorSource?: "desktop" | "liff";
 }): Promise<FnbActionResult<{ ok: boolean; itemCode: string }>> {
   try {
     const actor = await actorFor(input.branchCode);
     if (!actor.ok) return result({ ok: false, itemCode: "" }, actor.error);
+    const effectiveBranch = input.branchCode?.trim() || (!actor.ctx.isSuperAdmin ? actor.ctx.allowedBranchCodes[0] || "" : "");
     if (input.brand !== "LUCKY_CUP" && input.brand !== "CHATORN") return result({ ok: false, itemCode: "" }, "เลือกแบรนด์ร้านน้ำ");
     const db = schemaAdmin().schema("fnb");
     const queue = queueOf(actor.ctx);
@@ -283,36 +370,103 @@ export async function submitStoreItemProposalAction(input: {
       const hasShelf = shelf > 0;
       const shelfUnit = input.shelfUnit || before.shelf_life_unit;
       const ledgerRecipe = input.recipeUom === "g" || input.recipeUom === "ml" ? input.recipeUom : "pcs";
+      const nextBaseLabel = ledgerRecipe === "g" ? "g" : ledgerRecipe === "ml" ? "ml" : (text(input.baseUomLabel).trim() || "ชิ้น");
       const nextCountUom = (input.countUom || before.count_uom).slice(0, 20);
       const nextRecipePer = Number(input.recipePer) || before.recipe_per_count_uom;
       const nextPurchaseUom = (input.purchaseUom || before.default_purchase_uom).slice(0, 20);
       const nextPerPurchase = nextPurchaseUom === nextCountUom
         ? nextRecipePer
         : Number(input.recipePerPurchase) || (Number(input.packsPerCarton) >= 2 ? nextRecipePer * Number(input.packsPerCarton) : before.recipe_per_purchase_uom);
-      const patch: Record<string, unknown> = {
-        name_th: name,
+      const cartonFields = buildCartonFields(nextRecipePer, nextPerPurchase, nextPurchaseUom);
+      const beforeUomText = threeTierSummaryFrom({ recipeUom: before.recipe_uom, baseUomLabel: before.base_uom_label, countUom: before.count_uom, recipePerCount: before.recipe_per_count_uom, purchaseUom: before.default_purchase_uom, recipePerPurchase: before.recipe_per_purchase_uom });
+      const afterUomText = threeTierSummaryFrom({ recipeUom: ledgerRecipe, baseUomLabel: nextBaseLabel, countUom: nextCountUom, recipePerCount: nextRecipePer, purchaseUom: nextPurchaseUom, recipePerPurchase: nextPerPurchase });
+      if (input.editScope === "UOM_3TIER" && (input.reason || "").trim().length < 3) return result({ ok: false, itemCode: text(current.short_code) }, "กรุณาระบุเหตุผลการแก้ไขหน่วยนับสั้นๆ (อย่างน้อย 3 ตัวอักษร)");
+      const stagedPayload = {
+        staged_only: !actor.ctx.isSuperAdmin,
+        edit_scope: input.editScope || "FULL_ITEM",
+        actor_source: input.actorSource || "desktop",
+        name: name || before.name_th,
+        external_code: input.externalCode ?? current.external_code ?? null,
         recipe_uom: ledgerRecipe,
-        base_uom_label: ledgerRecipe === "g" ? "g" : ledgerRecipe === "ml" ? "ml" : (text(input.baseUomLabel).trim() || "ชิ้น"),
+        base_uom_label: nextBaseLabel,
         count_uom: nextCountUom,
         recipe_per_count_uom: nextRecipePer,
         default_purchase_uom: nextPurchaseUom,
         recipe_per_purchase_uom: nextPerPurchase,
-        ...buildCartonFields(nextRecipePer, nextPerPurchase, nextPurchaseUom),
+        ...cartonFields,
         shelf_life_value: hasShelf ? shelf : null,
         shelf_life_unit: shelfUnit,
         shelf_life_months: hasShelf && shelfUnit === "MONTHS" ? shelf : null,
         backroom_count_schedule: input.schedule || before.backroom_count_schedule,
-        display_sub_group: input.displayGroup || null,
-        track_front_display_daily: Boolean(input.displayGroup),
-        approval_status: "PENDING_APPROVAL",
+        display_sub_group: input.displayGroup ?? before.display_sub_group,
+        photoUrl: input.photoUrl || "",
+        before_uom_text: beforeUomText,
+        after_uom_text: afterUomText,
       };
-      if (input.photoUrl) {
-        patch.image_urls = [input.photoUrl];
-        patch.image_url = input.photoUrl;
-        patch.image_storage_path = fnbOperationsStoragePath(input.photoUrl) || null;
+      const stagedQueue = actor.ctx.isSuperAdmin ? "APPROVED" : actor.ctx.workspaceRole === "FNB_BRANCH_MANAGER" ? "PENDING_EXEC" : "PENDING_MANAGER";
+      const proposal = itemProposalRow({
+        brand: input.brand,
+        branchCode: effectiveBranch,
+        mode: "UPDATE_ITEM",
+        itemId: text(current.id),
+        shortCode: text(current.short_code),
+        name: name || text(current.name_th),
+        category: text(current.item_category),
+        before,
+        payload: stagedPayload,
+        photoUrl: input.photoUrl || "",
+        reason: input.reason?.trim() || "UPDATE_ITEM",
+        userId: actor.ctx.userId,
+        actorName: actor.ctx.displayActorName,
+        queue: stagedQueue,
+      });
+      if (!actor.ctx.isSuperAdmin && actor.ctx.workspaceRole === "FNB_BRANCH_MANAGER") {
+        Object.assign(proposal, {
+          manager_reviewed_by_user_id: actor.ctx.userId,
+          manager_reviewed_by_name: actor.ctx.displayActorName,
+          manager_reviewed_at: new Date().toISOString(),
+          manager_review_note: "ผู้จัดการสาขาเป็นผู้ส่งคำขอ",
+        });
       }
-      const updated = await db.from("items").update(patch).eq("id", text(current.id));
-      if (updated.error) return fail({ ok: false, itemCode: text(current.short_code) }, updated.error, "แก้ไขวัตถุดิบชั่วคราวไม่สำเร็จ");
+      if (actor.ctx.isSuperAdmin) {
+        const updated = await db.from("items").update({
+          name_th: name,
+          external_code: input.externalCode ?? current.external_code ?? null,
+          recipe_uom: ledgerRecipe,
+          base_uom_label: nextBaseLabel,
+          count_uom: nextCountUom,
+          recipe_per_count_uom: nextRecipePer,
+          default_purchase_uom: nextPurchaseUom,
+          recipe_per_purchase_uom: nextPerPurchase,
+          ...cartonFields,
+          shelf_life_value: hasShelf ? shelf : null,
+          shelf_life_unit: shelfUnit,
+          shelf_life_months: hasShelf && shelfUnit === "MONTHS" ? shelf : null,
+          backroom_count_schedule: input.schedule || before.backroom_count_schedule,
+          display_sub_group: input.displayGroup ?? before.display_sub_group,
+          approval_status: "APPROVED",
+          is_provisional_hidden: false,
+          approved_by_name: actor.ctx.displayActorName,
+          approved_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }).eq("id", text(current.id));
+        if (updated.error) return fail({ ok: false, itemCode: text(current.short_code) }, updated.error, "แก้ไขวัตถุดิบไม่สำเร็จ");
+      }
+      const saved = await db.from("item_master_proposals").insert(proposal);
+      if (saved.error) return fail({ ok: false, itemCode: text(current.short_code) }, saved.error, "บันทึกคำขอวัตถุดิบไม่สำเร็จ");
+      await writeUomProposalTracingAudit({
+        brandCode: input.brand,
+        branchCode: effectiveBranch,
+        tableName: actor.ctx.isSuperAdmin ? "items" : "item_master_proposals",
+        recordId: text(current.id),
+        recordLabel: `${text(current.short_code)} ${text(current.name_th)} (${proposal.proposal_no})`,
+        action: actor.ctx.isSuperAdmin ? "UPDATE" : "INSERT",
+        userId: actor.ctx.userId,
+        actorLabel: actor.ctx.displayActorName,
+        oldData: { uom_3tier: beforeUomText, ...before },
+        newData: { ...stagedPayload, stage: stagedQueue, actor_source: input.actorSource || "desktop", reason: proposal.reason, uom_3tier: afterUomText },
+      });
+      return result({ ok: true, itemCode: text(current.short_code) });
     } else {
       const hidden = await db.from("items").update({ is_provisional_hidden: true, approval_status: "PENDING_APPROVAL" }).eq("id", text(current.id));
       if (hidden.error) return fail({ ok: false, itemCode: text(current.short_code) }, hidden.error, "ซ่อนวัตถุดิบชั่วคราวไม่สำเร็จ");
@@ -345,11 +499,38 @@ export async function submitStoreItemProposalAction(input: {
   }
 }
 
-async function finalizeItem(itemId: string, mode: string, actor: ItemContext, before: ReturnType<typeof snapshotOf> | undefined, price?: number, vatMode?: string): Promise<string | null> {
+async function finalizeItem(itemId: string, mode: string, actor: ItemContext, before: ReturnType<typeof snapshotOf> | undefined, price?: number, vatMode?: string, proposal?: Record<string, unknown>): Promise<string | null> {
   const db = schemaAdmin().schema("fnb");
   if (mode === "CREATE_ITEM" || mode === "UPDATE_ITEM") {
-    const patch: Record<string, unknown> = { approval_status: "APPROVED", is_provisional_hidden: false };
-    if (actor.isSuperAdmin && price != null && price > 0) {
+    const raw = proposal?.proposed_payload_json;
+    const payload = raw && typeof raw === "object" ? raw as Record<string, unknown> : null;
+    const staged = Boolean(payload && (text(payload.recipe_uom) || text(payload.count_uom) || payload.staged_only === true));
+    const nowIso = new Date().toISOString();
+    const patch: Record<string, unknown> = {
+      approval_status: "APPROVED",
+      is_provisional_hidden: false,
+      approved_by_name: actor.displayActorName,
+      approved_at: nowIso,
+      updated_at: nowIso,
+    };
+    if (mode === "UPDATE_ITEM" && staged && payload) {
+      const shelf = Number(payload.shelf_life_value);
+      patch.name_th = text(payload.name);
+      if (payload.external_code != null && text(payload.external_code)) patch.external_code = text(payload.external_code);
+      patch.recipe_uom = text(payload.recipe_uom);
+      patch.base_uom_label = text(payload.base_uom_label);
+      patch.count_uom = text(payload.count_uom);
+      patch.recipe_per_count_uom = num(payload.recipe_per_count_uom) || 1;
+      patch.default_purchase_uom = text(payload.default_purchase_uom);
+      patch.recipe_per_purchase_uom = num(payload.recipe_per_purchase_uom) || 1;
+      patch.has_carton_uom = payload.has_carton_uom === true;
+      patch.packs_per_carton = payload.packs_per_carton == null ? null : num(payload.packs_per_carton);
+      patch.carton_uom_label = text(payload.carton_uom_label) || "ลัง";
+      patch.shelf_life_value = shelf > 0 ? shelf : null;
+      patch.shelf_life_unit = text(payload.shelf_life_unit) || "MONTHS";
+      patch.shelf_life_months = num(payload.shelf_life_months) > 0 ? num(payload.shelf_life_months) : null;
+    }
+    if (price != null && price > 0) {
       patch.reference_purchase_price = price;
       patch.default_vat_mode = vatMode || "EX_VAT";
     }
@@ -391,6 +572,8 @@ async function rejectItem(proposal: Record<string, unknown>): Promise<string | n
     return hidden.error ? hidden.error.message || "ปิดวัตถุดิบไม่สำเร็จ" : null;
   }
   if (mode === "UPDATE_ITEM") {
+    const payload = proposal.proposed_payload_json && typeof proposal.proposed_payload_json === "object" ? proposal.proposed_payload_json as Record<string, unknown> : null;
+    if (payload?.staged_only === true) return null;
     const before = proposal.before_snapshot_json && typeof proposal.before_snapshot_json === "object" ? proposal.before_snapshot_json as Record<string, unknown> : null;
     if (!before) return "ไม่มีค่าเดิมให้ย้อนกลับ";
     const restored = await db.from("items").update({ ...snapshotOf(before), approval_status: text(before.approval_status) || "APPROVED" }).eq("id", itemId);
@@ -417,28 +600,88 @@ export async function reviewStoreItemProposalAction(input: {
     const status = text(proposal?.status);
     if (!proposal || !["PENDING_MANAGER", "PENDING_EXEC", "PENDING_APPROVAL"].includes(status)) return result({ ok: false }, "ไม่พบคำขอวัตถุดิบที่รออนุมัติ");
     if (!exec && status === "PENDING_EXEC") return result({ ok: false }, "รอพี่มะเส็งอนุมัติขั้นสุดท้าย");
+    const nowIso = new Date().toISOString();
+    const note = input.note?.trim() || null;
     if (input.decision === "REJECT") {
       const problem = await rejectItem(proposal);
       if (problem) return result({ ok: false }, problem);
-      const marked = await db.from("item_master_proposals").update({ status: "REJECTED" }).eq("id", input.proposalId);
+      const marked = await db.from("item_master_proposals").update({
+        status: "REJECTED",
+        updated_at: nowIso,
+        ...(exec
+          ? { exec_reviewed_by_user_id: ctx.userId, exec_reviewed_by_name: ctx.displayActorName, exec_reviewed_at: nowIso, exec_review_note: note }
+          : { manager_reviewed_by_user_id: ctx.userId, manager_reviewed_by_name: ctx.displayActorName, manager_reviewed_at: nowIso, manager_review_note: note }),
+      }).eq("id", input.proposalId);
       if (marked.error) return fail({ ok: false }, marked.error, "ปฏิเสธคำขอไม่สำเร็จ");
+      await writeUomProposalTracingAudit({
+        brandCode: text(proposal.brand_code),
+        branchCode: text(proposal.branch_code),
+        tableName: "item_master_proposals",
+        recordId: text(proposal.target_item_id) || input.proposalId,
+        recordLabel: `${text(proposal.short_code)} ${text(proposal.item_name_th)}`,
+        action: "UPDATE",
+        userId: ctx.userId,
+        actorLabel: ctx.displayActorName,
+        oldData: { status },
+        newData: { stage: exec ? "EXEC_REJECTED" : "MANAGER_STEP1_REJECTED", note },
+      });
       return result({ ok: true });
     }
-    if (!exec) {
-      const forwarded = await db.from("item_master_proposals").update({ status: "PENDING_EXEC" }).eq("id", input.proposalId);
+    if (!exec && input.decision === "PASS") {
+      const forwarded = await db.from("item_master_proposals").update({
+        status: "PENDING_EXEC",
+        manager_reviewed_by_user_id: ctx.userId,
+        manager_reviewed_by_name: ctx.displayActorName,
+        manager_reviewed_at: nowIso,
+        manager_review_note: note,
+        updated_at: nowIso,
+      }).eq("id", input.proposalId);
       if (forwarded.error) return fail({ ok: false }, forwarded.error, "ส่งต่อพี่มะเส็งไม่สำเร็จ");
+      await writeUomProposalTracingAudit({
+        brandCode: text(proposal.brand_code),
+        branchCode: text(proposal.branch_code),
+        tableName: "item_master_proposals",
+        recordId: text(proposal.target_item_id) || input.proposalId,
+        recordLabel: `${text(proposal.short_code)} ${text(proposal.item_name_th)}`,
+        action: "UPDATE",
+        userId: ctx.userId,
+        actorLabel: ctx.displayActorName,
+        oldData: { status },
+        newData: { stage: "MANAGER_STEP1_APPROVED", note },
+      });
       return result({ ok: true });
     }
+    if (!exec) return result({ ok: false }, "รอพี่มะเส็งอนุมัติขั้นสุดท้าย");
     const problem = await finalizeItem(text(proposal.target_item_id), text(proposal.proposal_type), {
       isSuperAdmin: true,
       workspaceRole: ctx.workspaceRole,
       userId: ctx.userId,
       displayActorName: ctx.displayActorName,
       canApprove: true,
-    }, undefined, Number(input.purchasePrice) || 0, input.vatMode);
+      allowedBranchCodes: ctx.allowedBranchCodes,
+    }, undefined, Number(input.purchasePrice) || 0, input.vatMode, proposal);
     if (problem) return result({ ok: false }, problem);
-    const marked = await db.from("item_master_proposals").update({ status: "APPROVED" }).eq("id", input.proposalId);
+    const marked = await db.from("item_master_proposals").update({
+      status: "APPROVED",
+      exec_reviewed_by_user_id: ctx.userId,
+      exec_reviewed_by_name: ctx.displayActorName,
+      exec_reviewed_at: nowIso,
+      exec_review_note: note,
+      updated_at: nowIso,
+    }).eq("id", input.proposalId);
     if (marked.error) return fail({ ok: false }, marked.error, "ปิดคำขอวัตถุดิบไม่สำเร็จ");
+    await writeUomProposalTracingAudit({
+      brandCode: text(proposal.brand_code),
+      branchCode: text(proposal.branch_code),
+      tableName: "items",
+      recordId: text(proposal.target_item_id) || input.proposalId,
+      recordLabel: `${text(proposal.short_code)} ${text(proposal.item_name_th)}`,
+      action: "UPDATE",
+      userId: ctx.userId,
+      actorLabel: ctx.displayActorName,
+      oldData: { status },
+      newData: { stage: input.decision === "SKIP" ? "EXEC_SKIP_APPROVED" : "EXEC_FINAL_APPROVED", note },
+    });
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "พิจารณาคำขอวัตถุดิบไม่สำเร็จ");
