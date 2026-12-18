@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Phase 37.1 local Windows 9:16 auto editor.
+"""Phase 37.1b local Windows 9:16 auto editor.
 
 This file stays inside ``tools/media-worker/`` and must never be imported by
 the Next.js app. It shells out to FFmpeg for picture, loudness, ducking, and
@@ -25,7 +25,8 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent
-PIPELINE_VERSION = "37.1"
+PIPELINE_VERSION = "37.1b"
+DEFAULT_MEDIA_ROOT = Path(r"C:\STV_MEDIA")
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm"}
 REQUIRED_FILTERS = (
@@ -52,6 +53,7 @@ class PipelineError(Exception):
 @dataclass(frozen=True)
 class BrandPreset:
     code: str
+    slug: str
     display_name: str
     highlight: str
     banner_bg: str
@@ -62,9 +64,10 @@ class BrandPreset:
 
 
 BRAND_PRESETS: dict[str, BrandPreset] = {
-    "POWEN_LAB": BrandPreset(
-        "POWEN_LAB",
-        "P'Owen Lab",
+    "OWEN108": BrandPreset(
+        "OWEN108",
+        "owen108",
+        "Owen108",
         "#E6B655",
         "#1E293B",
         "#E6B655",
@@ -74,6 +77,7 @@ BRAND_PRESETS: dict[str, BrandPreset] = {
     ),
     "SUPTHAVEE": BrandPreset(
         "SUPTHAVEE",
+        "supthavee",
         "ทรัพย์ทวี หาดใหญ่",
         "#38BDF8",
         "#1D4ED8",
@@ -84,6 +88,7 @@ BRAND_PRESETS: dict[str, BrandPreset] = {
     ),
     "LUCKY_CUP": BrandPreset(
         "LUCKY_CUP",
+        "lucky_cup",
         "Lucky Cup",
         "#FF4D4D",
         "#DC2626",
@@ -94,6 +99,7 @@ BRAND_PRESETS: dict[str, BrandPreset] = {
     ),
     "CHATORN": BrandPreset(
         "CHATORN",
+        "chatorn",
         "ชาทรตะโหมด",
         "#FDE047",
         "#6B0F1A",
@@ -103,6 +109,8 @@ BRAND_PRESETS: dict[str, BrandPreset] = {
         1.0,
     ),
 }
+BRAND_ALIASES = {"POWEN_LAB": "OWEN108"}
+BRAND_SLUGS = {preset.slug for preset in BRAND_PRESETS.values()}
 
 
 @dataclass
@@ -116,12 +124,16 @@ class Scene:
     clip_audio_volume: float
     short_clip_strategy: str
     voiceover_path: Path | None
+    captions: list[str] | None = None
+    weight: float | None = None
 
 
 @dataclass
 class Episode:
     brand_code: str
+    brand_slug: str
     display_name: str
+    workspace_root: Path | None
     episode_code: str
     title: str
     hook_title: str
@@ -145,6 +157,12 @@ class Episode:
     margin_v: int
     hook_margin_v: int
     outro_margin_v: int
+    hook_duration_sec: float
+    trim_internal_silence: bool
+    silence_min_duration: float
+    silence_threshold_db: float
+    keep_pause_sec: float
+    logo_disabled: bool
     highlight_hex: str
     banner_bg_hex: str
     banner_border_hex: str
@@ -273,6 +291,7 @@ def plan_scene_durations(
     scripts: list[str],
     voice_duration: float | None,
     audio_mode: str,
+    weights: list[float | None] | None = None,
 ) -> tuple[list[float], list[str]]:
     """Return per-scene seconds that sum to the voice bed when a master VO is used."""
     if len(locks) != len(scripts):
@@ -323,18 +342,31 @@ def plan_scene_durations(
 
     remain = voice_ms - locked_total
     min_each = 400
+    share_weights: list[int] = []
+    used_explicit_weight = False
+    for index in unlocked:
+        explicit = None if weights is None else weights[index]
+        if explicit is not None and explicit > 0:
+            share_weights.append(max(1, int(round(explicit * 1000))))
+            used_explicit_weight = True
+        else:
+            share_weights.append(char_weight(scripts[index]))
     if remain < min_each * len(unlocked):
         remain = min_each * len(unlocked)
         notes.append(
             "เวลาที่เหลือสั้นกว่าฉากที่ยังไม่ล็อก จึงให้ขั้นต่ำ 0.4 วินาทีต่อฉากและเติมความเงียบในเสียง | "
             "Remaining voice time was short; unlocked scenes get at least 0.4s and the audio is padded"
         )
+    elif used_explicit_weight:
+        notes.append(
+            "แบ่งเวลาฉากที่ไม่ได้ล็อกตาม weight | Unlocked scenes share the remaining time by weight"
+        )
     else:
         notes.append(
             "แบ่งเวลาฉากที่ไม่ได้ล็อกตามสัดส่วนตัวอักษรให้ครบความยาวเสียง | "
             "Unlocked scenes share the remaining time by script length"
         )
-    parts = distribute_ms(remain, [char_weight(scripts[index]) for index in unlocked])
+    parts = distribute_ms(remain, share_weights)
     result = [0] * len(parsed)
     for index, duration in enumerate(parsed):
         if duration is not None:
@@ -610,9 +642,10 @@ def check_env() -> int:
     log("Brands")
     for preset in BRAND_PRESETS.values():
         log(
-            f"  {preset.code:<12} {preset.highlight} -> {hex_to_ass_bgr(preset.highlight)}  "
+            f"  {preset.code:<12} {preset.slug:<12} {preset.highlight} -> {hex_to_ass_bgr(preset.highlight)}  "
             f"banner {preset.banner_bg}"
         )
+    log("Alias      POWEN_LAB -> OWEN108")
     blockers = (not ffmpeg_path) or (not ffprobe_path) or bool(missing)
     if blockers:
         log("Result     NOT READY  ยังเรนเดอร์ไม่ได้จนกว่าจะมี FFmpeg ครบฟิลเตอร์ | render blocked")
@@ -657,6 +690,32 @@ def atempo_filter(speed: float) -> str:
     return ",".join(parts)
 
 
+def _voice_loudness_chain(atempo: float, loudness_i: float) -> str:
+    filters: list[str] = []
+    tempo = atempo_filter(atempo)
+    if tempo:
+        filters.append(tempo)
+    filters.append(f"aresample=48000:ochl=stereo,loudnorm=I={loudness_i}:TP=-1.5:LRA=11")
+    return ",".join(filters)
+
+
+def _head_tail_silence_filter() -> str:
+    return (
+        "areverse,"
+        "silenceremove=start_periods=1:start_duration=0.20:start_threshold=-42dB,"
+        "areverse,"
+        "silenceremove=start_periods=1:start_duration=0.20:start_threshold=-42dB"
+    )
+
+
+def _silence_option_missing(exc: PipelineError) -> bool:
+    text = str(exc).lower()
+    return any(
+        token in text
+        for token in ("leave_silence", "no option", "option not found", "error parsing", "unknown option")
+    )
+
+
 def render_voice_file(
     src: Path,
     dest: Path,
@@ -664,19 +723,37 @@ def render_voice_file(
     trim_silence: bool,
     atempo: float,
     loudness_i: float,
+    trim_internal_silence: bool = False,
+    silence_min_duration: float = 0.55,
+    silence_threshold_db: float = -38.0,
+    keep_pause_sec: float = 0.25,
 ) -> None:
+    tail = _voice_loudness_chain(atempo, loudness_i)
+    if trim_silence and trim_internal_silence:
+        internal = (
+            "silenceremove="
+            "start_periods=1:start_duration=0.15:"
+            f"start_threshold={silence_threshold_db:.1f}dB:"
+            "stop_periods=-1:"
+            f"stop_duration={silence_min_duration:.3f}:"
+            f"stop_threshold={silence_threshold_db:.1f}dB:"
+            f"leave_silence={keep_pause_sec:.3f}"
+        )
+        try:
+            run_ffmpeg(["-i", str(src), "-af", internal + "," + tail, "-c:a", "pcm_s16le", str(dest)])
+            log("[AUDIO] ตัดความเงียบกลางไฟล์แบบนุ่ม | trimmed internal silence, keeping a short pause")
+            return
+        except PipelineError as exc:
+            if not _silence_option_missing(exc):
+                raise
+            log(
+                "[WARN] FFmpeg ไม่รองรับ leave_silence จะตัดเฉพาะหัว-ท้าย | "
+                "leave_silence is unavailable, falling back to head-tail trim"
+            )
     filters: list[str] = []
     if trim_silence:
-        filters.append(
-            "areverse,"
-            "silenceremove=start_periods=1:start_duration=0.20:start_threshold=-42dB,"
-            "areverse,"
-            "silenceremove=start_periods=1:start_duration=0.20:start_threshold=-42dB"
-        )
-    tempo = atempo_filter(atempo)
-    if tempo:
-        filters.append(tempo)
-    filters.append(f"aresample=48000:ochl=stereo,loudnorm=I={loudness_i}:TP=-1.5:LRA=11")
+        filters.append(_head_tail_silence_filter())
+    filters.append(tail)
     run_ffmpeg(["-i", str(src), "-af", ",".join(filters), "-c:a", "pcm_s16le", str(dest)])
 
 
@@ -708,13 +785,27 @@ def concat_audio(pieces: list[Path], dest: Path) -> None:
     run_ffmpeg([*inputs, "-filter_complex", graph, "-map", "[a]", "-c:a", "pcm_s16le", str(dest)])
 
 
-def prepare_voice(ep: Episode, job_dir: Path) -> PreparedVoice:
+def _voice_kwargs(ep: Episode) -> dict[str, float | bool]:
+    return {
+        "trim_silence": ep.trim_silence,
+        "atempo": ep.atempo,
+        "loudness_i": -16,
+        "trim_internal_silence": ep.trim_internal_silence,
+        "silence_min_duration": ep.silence_min_duration,
+        "silence_threshold_db": ep.silence_threshold_db,
+        "keep_pause_sec": ep.keep_pause_sec,
+    }
+
+
+def prepare_voice(ep: Episode, job_dir: Path, *, skip_master_plan: bool = False) -> PreparedVoice:
+    scene_weights = [scene.weight for scene in ep.scenes]
     if ep.audio_mode == "BGM_ONLY":
         durations, notes = plan_scene_durations(
             [scene.duration_sec for scene in ep.scenes],
             [scene.script_text for scene in ep.scenes],
             None,
             "BGM_ONLY",
+            scene_weights,
         )
         return PreparedVoice(None, durations, notes)
 
@@ -730,18 +821,16 @@ def prepare_voice(ep: Episode, job_dir: Path) -> PreparedVoice:
         require_file(ep.master_voiceover, "ไฟล์เสียงพากย์มาสเตอร์ | master voiceover")
         raw = job_dir / "voice_raw.wav"
         log("[AUDIO] ปรับเสียงพากย์มาสเตอร์ | normalizing master voiceover")
-        render_voice_file(
-            ep.master_voiceover,
-            raw,
-            trim_silence=ep.trim_silence,
-            atempo=ep.atempo,
-            loudness_i=-16,
-        )
+        render_voice_file(ep.master_voiceover, raw, **_voice_kwargs(ep))
+        if skip_master_plan:
+            notes.append("รอจังหวะคำจาก Whisper ก่อนล็อกความยาวฉาก | Waiting for Whisper before locking scene lengths")
+            return PreparedVoice(raw, [], notes)
         durations, plan_notes = plan_scene_durations(
             [scene.duration_sec for scene in ep.scenes],
             [scene.script_text for scene in ep.scenes],
             probe_duration(raw),
             "VOICEOVER",
+            scene_weights,
         )
         return PreparedVoice(raw, durations, notes + plan_notes)
 
@@ -757,7 +846,7 @@ def prepare_voice(ep: Episode, job_dir: Path) -> PreparedVoice:
         assert source is not None
         require_file(source, f"เสียงพากย์ฉาก {index + 1} | scene {index + 1} voiceover")
         raw = job_dir / f"vo_{index:02d}.wav"
-        render_voice_file(source, raw, trim_silence=ep.trim_silence, atempo=ep.atempo, loudness_i=-16)
+        render_voice_file(source, raw, **_voice_kwargs(ep))
         natural = probe_duration(raw)
         target = scene.duration_sec if scene.duration_sec is not None else natural
         if target <= 0:
@@ -1407,10 +1496,10 @@ def write_ass(path: Path, ep: Episode, cues: list[tuple[float, float, str]], tot
             border_style=3,
             outline_px=14,
             shadow=0,
-            align=2,
+            align=8,
             margin_l=90,
             margin_r=90,
-            margin_v=ep.outro_margin_v,
+            margin_v=ep.hook_margin_v,
         ),
         "",
         "[Events]",
@@ -1434,16 +1523,17 @@ def write_ass(path: Path, ep: Episode, cues: list[tuple[float, float, str]], tot
         dialogue(2, start, end, style, inner)
 
     total = max(0.2, total_seconds)
+    hook_end = min(max(0.2, ep.hook_duration_sec), total) if ep.hook_title.strip() else 0.0
     if ep.hook_title.strip():
-        banner("Hook", 0.0, min(3.5, total), ep.hook_title, 16)
+        banner("Hook", 0.0, hook_end, ep.hook_title, 16)
     for start, end, text in cues:
         dialogue(0, start, end, "Default", script_to_ass_text(text, highlight, wrap_at=20, reset=subtitle_reset))
     if ep.outro_badge_text.strip():
-        outro_dur = max(ep.tail_hold_sec + 1.0, 2.8)
-        start = max(0.0, total - outro_dur)
-        if ep.hook_title.strip() and start < 3.5:
-            start = min(3.5, max(0.0, total - 0.8))
-        banner("Outro", start, max(start + 0.4, total - 0.05), ep.outro_badge_text, 18)
+        start = max(hook_end + 0.5, total - max(ep.tail_hold_sec + 1.3, 2.6))
+        end = total - 0.05
+        if start >= end:
+            start = max(0.0, end - 0.4)
+        banner("Outro", start, end, ep.outro_badge_text, 18)
 
     path.write_text("\n".join(header + events) + "\n", encoding="utf-8-sig")
     body = path.read_text(encoding="utf-8-sig")
@@ -1455,11 +1545,22 @@ def write_ass(path: Path, ep: Episode, cues: list[tuple[float, float, str]], tot
         raise PipelineError("ไม่พบ Hook banner ในไฟล์ซับ | Hook banner is missing from the ASS file")
 
 
-def stage_fonts(job_dir: Path) -> bool:
-    source = ROOT / "assets" / "fonts"
-    if not source.is_dir():
-        return False
-    fonts = [item for item in source.iterdir() if item.suffix.lower() in {".ttf", ".otf", ".ttc"}]
+def stage_fonts(job_dir: Path, workspace: Path | None = None) -> bool:
+    sources: list[Path] = []
+    local = ROOT / "assets" / "fonts"
+    if local.is_dir():
+        sources.append(local)
+    if workspace is not None:
+        shared = workspace / "_shared" / "fonts"
+        if shared.is_dir():
+            sources.append(shared)
+    fonts: list[Path] = []
+    for source in sources:
+        fonts.extend(
+            item
+            for item in source.iterdir()
+            if item.is_file() and item.suffix.lower() in {".ttf", ".otf", ".ttc"}
+        )
     if not fonts:
         return False
     dest = job_dir / "fonts"
@@ -1485,7 +1586,7 @@ def stage_logo(job_dir: Path, logo: Path | None) -> str | None:
 
 
 def burn(job_dir: Path, ep: Episode, output_seconds: float) -> None:
-    has_fonts = stage_fonts(job_dir)
+    has_fonts = stage_fonts(job_dir, ep.workspace_root)
     logo_name = stage_logo(job_dir, ep.logo_path)
     ass = "ass=subs.ass:fontsdir=fonts" if has_fonts else "ass=subs.ass"
     encode = [
@@ -1530,11 +1631,171 @@ def burn(job_dir: Path, ep: Episode, output_seconds: float) -> None:
     )
 
 
+def scene_line_groups(ep: Episode) -> list[list[str]]:
+    if ep.captions:
+        cleaned = [line.strip() for line in ep.captions if line.strip()]
+        if len(cleaned) == len(ep.scenes):
+            return [[line] for line in cleaned]
+    groups: list[list[str]] = []
+    for scene in ep.scenes:
+        if scene.captions:
+            groups.append([line.strip() for line in scene.captions if line.strip()])
+            continue
+        groups.append(
+            [part.strip() for part in scene.script_text.replace("\\n", "\n").split("\n") if part.strip()]
+        )
+    return groups
+
+
+def _enforce_floor(values: list[int], floor: int, total: int) -> list[int]:
+    count = len(values)
+    if count == 0:
+        return []
+    if floor * count >= total:
+        return distribute_ms(total, [1] * count)
+    current = [max(floor, value) for value in values]
+    extra = sum(current) - total
+    if extra > 0:
+        order = sorted(range(count), key=lambda index: current[index], reverse=True)
+        for index in order:
+            spare = current[index] - floor
+            take = min(spare, extra)
+            current[index] -= take
+            extra -= take
+            if extra == 0:
+                break
+    elif extra < 0:
+        current[-1] -= extra
+    return current
+
+
+def sync_scene_durations(
+    groups: list[list[tuple[float, float, str]]],
+    locks: list[float | None],
+    voice_duration: float,
+    min_scene: float = 1.0,
+) -> tuple[list[float], list[str]]:
+    """Cut unlocked scenes at the midpoint between one scene's last word and the next scene's first."""
+    count = len(groups)
+    if count != len(locks):
+        raise PipelineError("จำนวนฉากไม่ตรงกับจุดล็อกเวลา | Scene count does not match duration locks")
+    if voice_duration <= 0:
+        raise PipelineError("เสียงพากย์สั้นเกินไป | Voiceover is too short")
+    notes = ["จุดตัดฉากอิงเวลาพูดจาก Whisper | Scene cuts follow Whisper word times"]
+    edges: list[float | None] = [None] * (count + 1)
+    edges[0] = 0.0
+    edges[count] = voice_duration
+    for index in range(count - 1):
+        left = groups[index]
+        right = groups[index + 1]
+        left_end = left[-1][1] if left else None
+        right_start = right[0][0] if right else None
+        if left_end is None and right_start is None:
+            edges[index + 1] = None
+        elif left_end is None:
+            edges[index + 1] = float(right_start)
+        elif right_start is None:
+            edges[index + 1] = float(left_end)
+        else:
+            edges[index + 1] = (float(left_end) + float(right_start)) / 2.0
+    cursor = 1
+    while cursor < count:
+        if edges[cursor] is not None:
+            cursor += 1
+            continue
+        end = cursor
+        while end < count and edges[end] is None:
+            end += 1
+        left_val = float(edges[cursor - 1])
+        right_val = float(edges[end])
+        span = end - (cursor - 1)
+        for step, slot in enumerate(range(cursor, end), start=1):
+            edges[slot] = left_val + (right_val - left_val) * step / span
+        cursor = end + 1
+    for index in range(1, count + 1):
+        previous = float(edges[index - 1])
+        current = min(voice_duration, max(0.0, float(edges[index])))
+        edges[index] = previous if current < previous else current
+    edges[count] = voice_duration
+    raw = [float(edges[index + 1]) - float(edges[index]) for index in range(count)]
+    voice_ms = int(round(voice_duration * 1000))
+    min_ms = max(1, int(round(min_scene * 1000)))
+    locked = [None if item is None else max(1, int(round(float(item) * 1000))) for item in locks]
+    unlocked = [index for index, item in enumerate(locked) if item is None]
+    if not unlocked:
+        result = [int(item) for item in locked if item is not None]
+        gap = voice_ms - sum(result)
+        if gap > 0:
+            result[-1] += gap
+            notes.append("ยืดฉากสุดท้ายให้คลุมเสียงพากย์ | Extended the last scene to cover the voiceover")
+        elif gap < 0:
+            notes.append(
+                "duration_sec ที่ล็อกไว้ยาวกว่าเสียง จะเติมความเงียบ | "
+                "Locked durations exceed the voiceover; audio will be padded"
+            )
+        return [ms / 1000.0 for ms in result], notes
+    if all(item is None for item in locks):
+        millis = [max(1, int(round(duration * 1000))) for duration in raw]
+        millis[-1] += voice_ms - sum(millis)
+        if min_ms * count > voice_ms:
+            notes.append("เสียงสั้นกว่า 1 วินาทีต่อฉาก จึงแบ่งเท่าที่มี | Voice is shorter than 1.0s per scene")
+            millis = distribute_ms(voice_ms, [1] * count)
+        else:
+            millis = _enforce_floor(millis, min_ms, voice_ms)
+            notes.append("กันความยาวขั้นต่ำฉากละ 1.0 วินาที | Each unlocked scene is at least 1.0s")
+        return [ms / 1000.0 for ms in millis], notes
+    locked_total = sum(item for item in locked if item is not None)
+    remain = voice_ms - locked_total
+    if remain < min_ms * len(unlocked):
+        remain = min_ms * len(unlocked)
+        notes.append(
+            "เวลาที่เหลือไม่พอ 1 วินาทีต่อฉากที่ยังไม่ล็อก จึงขยายและเติมความเงียบ | "
+            "Remaining voice is under 1.0s per unlocked scene; audio will be padded"
+        )
+    weights = [max(1, int(round(max(raw[index], 0.001) * 1000))) for index in unlocked]
+    parts = distribute_ms(remain, weights)
+    result_ms = [0] * count
+    for index, item in enumerate(locked):
+        if item is not None:
+            result_ms[index] = item
+    for index, part in zip(unlocked, parts):
+        result_ms[index] = part
+    drift = (locked_total + remain) - sum(result_ms)
+    if unlocked and drift != 0:
+        result_ms[unlocked[-1]] = max(1, result_ms[unlocked[-1]] + drift)
+    notes.append(
+        "ฉากที่ล็อก duration_sec คงเดิม ที่เหลือใช้จุดกึ่งกลางคำพูด | "
+        "Locked scenes stay fixed; the rest follow speech midpoints"
+    )
+    return [ms / 1000.0 for ms in result_ms], notes
+
+
+def _group_cues(
+    cues: list[tuple[float, float, str]],
+    groups: list[list[str]],
+) -> list[list[tuple[float, float, str]]]:
+    grouped: list[list[tuple[float, float, str]]] = []
+    cursor = 0
+    for lines in groups:
+        grouped.append(list(cues[cursor : cursor + len(lines)]))
+        cursor += len(lines)
+    return grouped
+
+
+def _job_dir_for(ep: Episode) -> Path:
+    job_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
+    scratch = ep.workspace_root / "_scratch" if ep.workspace_root else None
+    base = scratch if scratch is not None and scratch.is_dir() else ROOT / "_temp"
+    job_dir = base / job_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+    if scratch is not None and scratch.is_dir():
+        log(f"[JOB] ไฟล์ชั่วคราวอยู่ในคลังสื่อ | scratch {job_dir}")
+    return job_dir
+
+
 def render_episode(ep: Episode, *, no_whisper: bool, keep_temp: bool) -> Path:
     ensure_runtime()
-    job_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
-    job_dir = ROOT / "_temp" / job_id
-    job_dir.mkdir(parents=True, exist_ok=True)
+    job_dir = _job_dir_for(ep)
     ep.output_path.parent.mkdir(parents=True, exist_ok=True)
     success = False
     try:
@@ -1545,9 +1806,44 @@ def render_episode(ep: Episode, *, no_whisper: bool, keep_temp: bool) -> Path:
         )
         if ep.title:
             log(f"[JOB] {ep.title}")
-        prepared = prepare_voice(ep, job_dir)
+        if ep.workspace_root is not None:
+            log(f"[JOB] workspace {ep.workspace_root}")
+        will_sync = ep.audio_mode == "VOICEOVER" and ep.master_voiceover is not None and not no_whisper
+        prepared = prepare_voice(ep, job_dir, skip_master_plan=will_sync)
+        synced_cues: list[tuple[float, float, str]] | None = None
+        if will_sync and prepared.raw_path is not None:
+            voice_duration = probe_duration(prepared.raw_path)
+            groups = scene_line_groups(ep)
+            flat = [line for group in groups for line in group]
+            if flat:
+                words = transcribe(prepared.raw_path, ep, flat)
+                if words:
+                    flat_cues = align_lines_to_words(flat, words, voice_duration)
+                    durations, sync_notes = sync_scene_durations(
+                        _group_cues(flat_cues, groups),
+                        [scene.duration_sec for scene in ep.scenes],
+                        voice_duration,
+                    )
+                    prepared.durations = durations
+                    prepared.notes.extend(sync_notes)
+                    synced_cues = flat_cues
+                    log("[WHISPER] ล็อกจุดตัดฉากตามเวลาพูดแล้ว จะไม่ถอดเสียงซ้ำ | scene cuts follow speech")
+                else:
+                    log("[WARN] Whisper ไม่ได้คำ จะแบ่งฉากจากบท | Whisper returned no words; scene lengths follow the script")
+            if not prepared.durations:
+                durations, plan_notes = plan_scene_durations(
+                    [scene.duration_sec for scene in ep.scenes],
+                    [scene.script_text for scene in ep.scenes],
+                    voice_duration,
+                    "VOICEOVER",
+                    [scene.weight for scene in ep.scenes],
+                )
+                prepared.durations = durations
+                prepared.notes.extend(plan_notes)
         for note in prepared.notes:
             log("[NOTE] " + note)
+        if not prepared.durations:
+            raise PipelineError("ยังไม่มีความยาวฉาก | Scene durations were not planned")
         timeline = build_timeline(
             prepared.durations,
             fps=ep.fps,
@@ -1583,7 +1879,9 @@ def render_episode(ep: Episode, *, no_whisper: bool, keep_temp: bool) -> Path:
         concat_scenes(scene_files, timeline, job_dir / "silent.mp4")
 
         lines = collect_lines(ep)
-        if ep.audio_mode == "VOICEOVER" and not no_whisper and voice_bed is not None and lines:
+        if synced_cues is not None:
+            cues = synced_cues
+        elif ep.audio_mode == "VOICEOVER" and not no_whisper and voice_bed is not None and lines:
             words = transcribe(voice_bed, ep, lines)
             if words:
                 cues = align_lines_to_words(lines, words, timeline.voice_bed())
@@ -1711,6 +2009,12 @@ EPISODE_KEYS = {
     "captions",
     "output_path",
     "scenes",
+    "workspace_root",
+    "hook_duration_sec",
+    "trim_internal_silence",
+    "silence_min_duration",
+    "silence_threshold_db",
+    "keep_pause_sec",
 }
 SCENE_KEYS = {
     "visual_path",
@@ -1722,21 +2026,103 @@ SCENE_KEYS = {
     "clip_audio_volume",
     "short_clip_strategy",
     "voiceover_path",
+    "captions",
+    "weight",
 }
 
 
-def episode_from_mapping(data: dict[str, Any], base_dir: Path) -> tuple[Episode, list[str]]:
+def detect_workspace(config_path: Path, data: dict[str, Any]) -> Path | None:
+    explicit = data.get("workspace_root")
+    if isinstance(explicit, str) and explicit.strip():
+        return Path(explicit.strip()).expanduser().resolve()
+    env_root = os.environ.get("STV_MEDIA_ROOT", "").strip()
+    if env_root:
+        return Path(env_root).expanduser().resolve()
+    resolved = config_path.resolve()
+    episode_dir = resolved.parent
+    projects_dir = episode_dir.parent
+    brand_dir = projects_dir.parent
+    if projects_dir.name == "projects" and brand_dir.name in BRAND_SLUGS:
+        return brand_dir.parent
+    if DEFAULT_MEDIA_ROOT.is_dir():
+        return DEFAULT_MEDIA_ROOT
+    return None
+
+
+def resolve_optional_asset(
+    base: Path,
+    value: object,
+    brand_kit: Path | None,
+    auto_name: str | None = None,
+) -> tuple[Path | None, bool]:
+    """Return ``(path, disabled)``. ``disabled`` is set when the config says ``none``."""
+    if isinstance(value, str) and value.strip().lower() == "none":
+        return None, True
+    if value is None or (isinstance(value, str) and not value.strip()):
+        if auto_name and brand_kit is not None:
+            automatic = brand_kit / auto_name
+            if automatic.is_file():
+                return automatic.resolve(), False
+        return None, False
+    path = _resolve_path(base, value)
+    if path is not None and path.is_file():
+        return path, False
+    if path is not None and brand_kit is not None:
+        alternate = brand_kit / path.name
+        if alternate.is_file():
+            return alternate.resolve(), False
+    return path, False
+
+
+def init_workspace(path: Path) -> int:
+    root = path.expanduser().resolve()
+    created = [
+        root / "_shared" / "fonts",
+        root / "_scratch",
+    ]
+    for preset in BRAND_PRESETS.values():
+        created.extend(
+            [
+                root / preset.slug / "_brand_kit",
+                root / preset.slug / "projects",
+                root / preset.slug / "exports",
+            ]
+        )
+    for folder in created:
+        folder.mkdir(parents=True, exist_ok=True)
+    log(f"[OK] workspace {root}")
+    log("  _shared/fonts/")
+    log("  _scratch/")
+    for preset in BRAND_PRESETS.values():
+        log(f"  {preset.slug}/_brand_kit/")
+        log(f"  {preset.slug}/projects/")
+        log(f"  {preset.slug}/exports/")
+    return 0
+
+
+def episode_from_mapping(data: dict[str, Any], base_dir: Path, config_path: Path | None = None) -> tuple[Episode, list[str]]:
     if not isinstance(data, dict):
         raise PipelineError("คอนฟิกต้องเป็น object | Config root must be a JSON object")
     unknown = _ignored_keys(data, EPISODE_KEYS)
     notes: list[str] = []
     if unknown:
         notes.append("ข้ามคีย์ที่ไม่รู้จัก | Ignored unknown keys: " + ", ".join(unknown))
-    brand_code = str(data.get("brand_code") or "").strip().upper()
+    requested_brand = str(data.get("brand_code") or "").strip().upper()
+    brand_code = BRAND_ALIASES.get(requested_brand, requested_brand)
+    if requested_brand in BRAND_ALIASES:
+        notes.append(
+            f"brand_code {requested_brand} ถูกปรับเป็น {brand_code} | legacy alias mapped to {brand_code}"
+        )
     preset = BRAND_PRESETS.get(brand_code)
     if preset is None:
         known = ", ".join(BRAND_PRESETS)
-        raise PipelineError(f"brand_code ไม่รู้จัก '{brand_code}' | Unknown brand_code. Use: {known}")
+        raise PipelineError(f"brand_code ไม่รู้จัก '{requested_brand}' | Unknown brand_code. Use: {known}")
+    workspace = detect_workspace(config_path or base_dir / "config.json", data)
+    brand_kit = None
+    if workspace is not None:
+        candidate = workspace / preset.slug / "_brand_kit"
+        if candidate.is_dir():
+            brand_kit = candidate
     audio_mode = str(data.get("audio_mode") or "").strip().upper()
     audio_mode = _choice(audio_mode, "audio_mode", {"VOICEOVER", "BGM_ONLY"})
     scenes_raw = data.get("scenes")
@@ -1763,10 +2149,24 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path) -> tuple[Episode,
             "short_clip_strategy",
             {"freeze_tail", "slow_stretch"},
         )
+        scene_captions: list[str] | None = None
+        script_text = str(item.get("script_text") or "")
+        if "captions" in item and item.get("captions") is not None:
+            raw_captions = item.get("captions")
+            if not isinstance(raw_captions, list) or any(not isinstance(line, str) for line in raw_captions):
+                raise PipelineError(
+                    f"scenes[{index}].captions ต้องเป็นรายการข้อความ | scene captions must be a list of strings"
+                )
+            scene_captions = [line.strip() for line in raw_captions if line.strip()]
+            if scene_captions:
+                script_text = "\n".join(scene_captions)
+        scene_weight = _optional_float(item.get("weight"), f"scenes[{index}].weight")
+        if scene_weight is not None and scene_weight <= 0:
+            raise PipelineError(f"scenes[{index}].weight ต้องมากกว่า 0 | scene weight must be > 0")
         scenes.append(
             Scene(
                 visual_path=visual,
-                script_text=str(item.get("script_text") or ""),
+                script_text=script_text,
                 duration_sec=_optional_float(item.get("duration_sec"), f"scenes[{index}].duration_sec"),
                 motion=motion,
                 fit_mode=fit_mode,
@@ -1774,13 +2174,19 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path) -> tuple[Episode,
                 clip_audio_volume=_as_float(item, "clip_audio_volume", 0.35),
                 short_clip_strategy=strategy,
                 voiceover_path=_resolve_path(base_dir, item.get("voiceover_path")),
+                captions=scene_captions,
+                weight=scene_weight,
             )
         )
     episode_code = str(data.get("episode_code") or "episode").strip() or "episode"
     safe_episode = re.sub(r"[^A-Za-z0-9._-]+", "_", episode_code).strip("._") or "episode"
     output = _resolve_path(base_dir, data.get("output_path"))
+    if output is None and workspace is not None:
+        exports = workspace / preset.slug / "exports"
+        if exports.is_dir():
+            output = exports / f"{safe_episode}_{preset.slug}_9x16.mp4"
     if output is None:
-        output = ROOT / "output" / f"{safe_episode}_{brand_code.lower()}_9x16.mp4"
+        output = ROOT / "output" / f"{safe_episode}_{preset.slug}_9x16.mp4"
     captions_raw = data.get("captions")
     captions: list[str] | None = None
     if captions_raw is not None:
@@ -1800,9 +2206,25 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path) -> tuple[Episode,
     prompt = data.get("initial_prompt")
     if prompt is not None and not isinstance(prompt, str):
         raise PipelineError("initial_prompt ต้องเป็นข้อความ | initial_prompt must be a string")
+    logo_path, logo_disabled = resolve_optional_asset(base_dir, data.get("logo_path"), brand_kit, "logo.png")
+    bgm_path, bgm_disabled = resolve_optional_asset(base_dir, data.get("bgm_path"), brand_kit)
+    if bgm_disabled:
+        bgm_path = None
+    hook_duration = _as_float(data, "hook_duration_sec", 3.8)
+    if hook_duration <= 0 or hook_duration > 30:
+        raise PipelineError("hook_duration_sec ต้องอยู่ระหว่าง 0 ถึง 30 | hook_duration_sec must be between 0 and 30")
+    silence_min = _as_float(data, "silence_min_duration", 0.55)
+    silence_db = _as_float(data, "silence_threshold_db", -38.0)
+    keep_pause = _as_float(data, "keep_pause_sec", 0.25)
+    if silence_min <= 0:
+        raise PipelineError("silence_min_duration ต้องมากกว่า 0 | silence_min_duration must be > 0")
+    if keep_pause < 0:
+        raise PipelineError("keep_pause_sec ต้องไม่ติดลบ | keep_pause_sec must be >= 0")
     episode = Episode(
         brand_code=brand_code,
+        brand_slug=preset.slug,
         display_name=preset.display_name,
+        workspace_root=workspace,
         episode_code=episode_code,
         title=str(data.get("title") or ""),
         hook_title=str(data.get("hook_title") or ""),
@@ -1812,7 +2234,7 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path) -> tuple[Episode,
         master_voiceover=_resolve_path(base_dir, data.get("master_voiceover_path")),
         trim_silence=_as_bool(data, "trim_silence", False),
         atempo=_as_float(data, "atempo", preset.default_atempo),
-        bgm_path=_resolve_path(base_dir, data.get("bgm_path")),
+        bgm_path=bgm_path,
         bgm_volume=_as_float(data, "bgm_volume", 0.16),
         xfade_sec=_as_float(data, "xfade_sec", 0.3),
         tail_hold_sec=_as_float(data, "tail_hold_sec", preset.tail_hold_sec),
@@ -1826,11 +2248,17 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path) -> tuple[Episode,
         margin_v=_as_int(data, "margin_v", 370),
         hook_margin_v=_as_int(data, "hook_margin_v", 210),
         outro_margin_v=_as_int(data, "outro_margin_v", 560),
+        hook_duration_sec=hook_duration,
+        trim_internal_silence=_as_bool(data, "trim_internal_silence", False),
+        silence_min_duration=silence_min,
+        silence_threshold_db=silence_db,
+        keep_pause_sec=keep_pause,
+        logo_disabled=logo_disabled,
         highlight_hex=str(data.get("highlight_color") or preset.highlight),
         banner_bg_hex=str(data.get("banner_bg") or preset.banner_bg),
         banner_border_hex=str(data.get("banner_border") or preset.banner_border),
         banner_text_hex=str(data.get("banner_text_color") or preset.banner_text),
-        logo_path=_resolve_path(base_dir, data.get("logo_path")),
+        logo_path=None if logo_disabled else logo_path,
         whisper_model=str(data.get("whisper_model") or "small").strip() or "small",
         initial_prompt=prompt if isinstance(prompt, str) and prompt.strip() else None,
         captions=captions,
@@ -1864,7 +2292,7 @@ def load_episode(path: Path) -> tuple[Episode, list[str]]:
         data = json.loads(config_path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
         raise PipelineError(f"อ่าน JSON ไม่ได้: {exc} | Invalid JSON: {exc}") from exc
-    return episode_from_mapping(data, config_path.parent)
+    return episode_from_mapping(data, config_path.parent, config_path)
 
 
 def _load_font(size: int) -> Any:
@@ -1916,7 +2344,7 @@ def smoke_test(keep_temp: bool) -> int:
         shutil.rmtree(work)
     work.mkdir(parents=True)
     log(f"[SMOKE] สร้างฟุตเทจจำลอง | building synthetic footage in {work}")
-    _make_still(work / "still_a.png", "ท้องฟ้ายามเย็น", "P'Owen Lab", (11, 18, 32))
+    _make_still(work / "still_a.png", "ท้องฟ้ายามเย็น", "Owen108", (11, 18, 32))
     _make_still(work / "still_b.png", "อวกาศและดวงดาว", "Low Stimulation", (5, 8, 20))
     run_ffmpeg(
         [
@@ -1966,13 +2394,14 @@ def smoke_test(keep_temp: bool) -> int:
             str(work / "bgm.wav"),
         ]
     )
-    output = ROOT / "output" / "smoke_test_powen_9x16.mp4"
+    output = ROOT / "output" / "smoke_test_owen108_9x16.mp4"
     payload = {
-        "brand_code": "POWEN_LAB",
+        "brand_code": "OWEN108",
         "episode_code": "smoke-test",
         "title": "smoke test",
         "hook_title": "ทำไมตอนกลางคืน\nท้องฟ้าถึงมืด?",
-        "outro_badge_text": "P'Owen Lab",
+        "outro_badge_text": "Owen108",
+        "logo_path": "none",
         "audio_mode": "VOICEOVER",
         "master_voiceover_path": "voice.wav",
         "trim_silence": False,
@@ -2024,21 +2453,30 @@ def smoke_test(keep_temp: bool) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="auto_editor.py",
-        description="Phase 37.1 local 9:16 auto editor | เครื่องตัดคลิปสั้นแนวตั้งบน Windows",
+        description="Phase 37.1b local 9:16 auto editor | เครื่องตัดคลิปสั้นแนวตั้งบน Windows",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "examples:\n"
             "  python auto_editor.py --check-env\n"
+            "  python auto_editor.py --init-workspace C:\\STV_MEDIA\n"
             "  python auto_editor.py --smoke-test\n"
-            "  python auto_editor.py episodes\\001-SkyBrightDark\\config.json\n"
+            "  python auto_editor.py C:\\STV_MEDIA\\owen108\\projects\\001-SkyBrightDark\\config.json\n"
             "  python auto_editor.py episodes\\001-SkyBrightDark\\config.json --no-whisper --keep-temp\n"
         ),
     )
     parser.add_argument("config", nargs="?", help="path to episode config.json")
     parser.add_argument("--check-env", action="store_true", help="ตรวจ Python, FFmpeg, ฟิลเตอร์, Whisper และ GPU")
-    parser.add_argument("--smoke-test", action="store_true", help="เรนเดอร์คลิปจำลอง 9:16 ของ P'Owen Lab")
-    parser.add_argument("--no-whisper", action="store_true", help="จับเวลาซับจากสคริปต์ โดยไม่ถอดเสียง")
-    parser.add_argument("--keep-temp", action="store_true", help="เก็บโฟลเดอร์ _temp ของงานนี้ไว้ตรวจ")
+    parser.add_argument(
+        "--init-workspace",
+        nargs="?",
+        const=str(DEFAULT_MEDIA_ROOT),
+        default=None,
+        metavar="PATH",
+        help="สร้างคลังสื่อ 4 แบรนด์ (ค่าเริ่มต้น C:\\STV_MEDIA)",
+    )
+    parser.add_argument("--smoke-test", action="store_true", help="เรนเดอร์คลิปจำลอง 9:16 ของ Owen108")
+    parser.add_argument("--no-whisper", action="store_true", help="จับเวลาซับจากสคริปต์หรือ weight โดยไม่ถอดเสียง")
+    parser.add_argument("--keep-temp", action="store_true", help="เก็บโฟลเดอร์งานชั่วคราวไว้ตรวจ")
     return parser
 
 
@@ -2047,6 +2485,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.init_workspace is not None:
+            if args.check_env or args.smoke_test or args.config or args.no_whisper or args.keep_temp:
+                parser.error("ใช้ --init-workspace เดี่ยวๆ | Run --init-workspace on its own")
+            return init_workspace(Path(args.init_workspace))
         if args.check_env:
             if args.smoke_test or args.config or args.no_whisper or args.keep_temp:
                 parser.error("ใช้ --check-env เดี่ยวๆ | Run --check-env on its own")

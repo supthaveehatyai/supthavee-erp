@@ -1,13 +1,18 @@
 {
-  "_comment": "คัดลอกไฟล์นี้ไปที่ episodes/001-SkyBrightDark/config.json แล้ววางเสียง ภาพ และ BGM ไว้ในโฟลเดอร์เดียวกัน พาธสัมพัทธ์อิงจากโฟลเดอร์ของ config",
-  "brand_code": "POWEN_LAB",
+  "_comment": "แบรนด์ Owen108 (รหัส OWEN108, slug owen108). ค่าเก่า POWEN_LAB ยังใช้ได้และจะถูกแปลงเป็น OWEN108. แนะนำให้วางตอนนี้ที่ C:\\STV_MEDIA\\owen108\\projects\\001-SkyBrightDark\\config.json หลังรัน --init-workspace. พาธสัมพัทธ์อิงจากโฟลเดอร์ของ config และถ้าไม่เจอจะไปหาต่อใน _brand_kit",
+  "brand_code": "OWEN108",
   "episode_code": "001-SkyBrightDark",
   "title": "ทำไมตอนกลางคืนท้องฟ้าถึงมืด?",
   "hook_title": "ทำไมตอนกลางคืน\nท้องฟ้าถึงมืด?",
-  "outro_badge_text": "P'Owen Lab · ราตรีสวัสดิ์ คุนคุน วีวี่",
+  "hook_duration_sec": 3.8,
+  "outro_badge_text": "Owen108",
   "audio_mode": "VOICEOVER",
   "master_voiceover_path": "voiceover.wav",
   "trim_silence": false,
+  "trim_internal_silence": false,
+  "silence_min_duration": 0.55,
+  "silence_threshold_db": -38.0,
+  "keep_pause_sec": 0.25,
   "atempo": 1.0,
   "bgm_path": "bgm.mp3",
   "bgm_volume": 0.16,
@@ -22,7 +27,6 @@
   "margin_r": 76,
   "margin_v": 370,
   "hook_margin_v": 210,
-  "outro_margin_v": 560,
   "logo_path": null,
   "whisper_model": "small",
   "scenes": [
@@ -33,13 +37,18 @@
       "clip_audio_volume": 0.35,
       "short_clip_strategy": "freeze_tail",
       "duration_sec": null,
+      "weight": null,
       "script_text": "คุนคุนกับวีวี่จ๋า วันนี้พี่โอเว่นจะเล่าให้ฟังว่า ทำไมพอตกกลางคืน ท้องฟ้าถึงมืด"
     },
     {
       "visual_path": "scenes/02-sun.png",
       "motion": "zoom_in",
       "duration_sec": null,
-      "script_text": "เพราะโลกของเราหมุนรอบตัวเอง จนหันหลังให้ [ดวงอาทิตย์] แสงเลยส่องไม่ถึงฟ้าฝั่งที่เรายืนอยู่"
+      "captions": [
+        "เพราะโลกของเราหมุนรอบตัวเอง จนหันหลังให้ [ดวงอาทิตย์]",
+        "แสงเลยส่องไม่ถึงฟ้าฝั่งที่เรายืนอยู่"
+      ],
+      "script_text": "เพราะโลกของเราหมุนรอบตัวเอง จนหันหลังให้ [ดวงอาทิตย์]\nแสงเลยส่องไม่ถึงฟ้าฝั่งที่เรายืนอยู่"
     },
     {
       "visual_path": "scenes/03-day-sky.png",
