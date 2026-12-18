@@ -734,10 +734,11 @@ def render_voice_file(
             "silenceremove="
             "start_periods=1:start_duration=0.15:"
             f"start_threshold={silence_threshold_db:.1f}dB:"
+            "start_silence=0.10:"
             "stop_periods=-1:"
             f"stop_duration={silence_min_duration:.3f}:"
             f"stop_threshold={silence_threshold_db:.1f}dB:"
-            f"leave_silence={keep_pause_sec:.3f}"
+            f"stop_silence={keep_pause_sec:.3f}"
         )
         try:
             run_ffmpeg(["-i", str(src), "-af", internal + "," + tail, "-c:a", "pcm_s16le", str(dest)])
@@ -1331,9 +1332,43 @@ def build_prompt(lines: list[str]) -> str:
     return prompt[:500]
 
 
+def _decode_whisper_pcm16k(audio: Path) -> Any:
+    """Decode speech to mono float32 PCM so Whisper never opens the file through PyAV."""
+    try:
+        import numpy as np
+    except ImportError as exc:
+        raise PipelineError(
+            "ยังไม่มีแพ็กเกจ numpy สำหรับถอดเสียง | numpy is required to decode Whisper PCM"
+        ) from exc
+    pcm_path = audio.with_name(f"{audio.stem}_16k.f32")
+    try:
+        run_ffmpeg(
+            [
+                "-i",
+                str(audio),
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-f",
+                "f32le",
+                "-acodec",
+                "pcm_f32le",
+                str(pcm_path),
+            ]
+        )
+        audio_pcm = np.frombuffer(pcm_path.read_bytes(), dtype="<f4").astype(np.float32, copy=True)
+    finally:
+        pcm_path.unlink(missing_ok=True)
+    if int(audio_pcm.size) <= 0:
+        raise PipelineError(f"ไฟล์เสียงว่าง ถอด Whisper ไม่ได้ | empty audio: {audio}")
+    return audio_pcm
+
+
 def _whisper_words(
     model_cls: Any,
-    audio: Path,
+    audio_pcm: Any,
     model_name: str,
     device: str,
     compute: str,
@@ -1349,7 +1384,7 @@ def _whisper_words(
         cpu_threads=max(1, (os.cpu_count() or 4) // 2),
     )
     segments, _info = model.transcribe(
-        str(audio),
+        audio_pcm,
         language="th",
         word_timestamps=True,
         initial_prompt=prompt or None,
@@ -1365,6 +1400,7 @@ def _whisper_words(
 
 
 def transcribe(audio: Path, ep: Episode, lines: list[str]) -> list[tuple[float, float, str]]:
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     try:
         from faster_whisper import WhisperModel
     except ImportError as exc:
@@ -1376,13 +1412,14 @@ def transcribe(audio: Path, ep: Episode, lines: list[str]) -> list[tuple[float, 
     log(f"[WHISPER] {detail}")
     log(f"[WHISPER] ถอดจังหวะคำภาษาไทยด้วยโมเดล {ep.whisper_model} | aligning Thai words")
     prompt = ep.initial_prompt or build_prompt(lines)
+    audio_pcm = _decode_whisper_pcm16k(audio)
     try:
-        return _whisper_words(WhisperModel, audio, ep.whisper_model, device, compute, prompt)
+        return _whisper_words(WhisperModel, audio_pcm, ep.whisper_model, device, compute, prompt)
     except Exception as exc:
         if device != "cuda":
             raise PipelineError(f"ถอดเสียงไม่สำเร็จ | Whisper failed: {exc}") from exc
         log(f"[WARN] CUDA ถอดเสียงไม่ได้ จะลอง CPU int8 | CUDA whisper failed, retrying on CPU: {exc}")
-        return _whisper_words(WhisperModel, audio, ep.whisper_model, "cpu", "int8", prompt)
+        return _whisper_words(WhisperModel, audio_pcm, ep.whisper_model, "cpu", "int8", prompt)
 
 
 def ass_style(
