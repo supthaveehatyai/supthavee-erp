@@ -1,10 +1,26 @@
 import { replyLineMessages } from "@/lib/line/line-oa";
 import { schemaAdmin } from "@/lib/holding/schema-db";
+import {
+  evaluateRealtimeStoreStatus,
+  formatStorefrontScheduleLines,
+  normalizeStorefrontHours,
+  type HolidayOverrideConfig,
+  type StorefrontHoursJson,
+} from "@/lib/holding/storefront-hours";
 
 type ReplyStatus = "REPLIED_OK" | "REPLIED_FALLBACK" | "SKIPPED" | "FAILED";
-type Kind = "tax" | "address" | "map";
+type Kind = "tax" | "address" | "map" | "hours";
 
-type EntityInfo = {
+type Front = {
+  published: boolean;
+  hours: StorefrontHoursJson;
+  lastOrder: number | null;
+  holiday: HolidayOverrideConfig;
+  lineman: string;
+  grab: string;
+};
+
+type EntityInfo = Front & {
   id: string;
   code: string;
   name: string;
@@ -18,7 +34,7 @@ type EntityInfo = {
   aliases: string[];
 };
 
-type BranchInfo = {
+type BranchInfo = Front & {
   code: string;
   brand: string;
   name: string;
@@ -32,8 +48,8 @@ type BranchInfo = {
   maps: string;
   image: string;
   aliases: string[];
-  opens: string;
-  closes: string;
+  status: string;
+  targetOpen: string;
   groupId: string;
 };
 
@@ -42,10 +58,14 @@ type Target = { kind: "entity"; entity: EntityInfo } | { kind: "branch"; branch:
 const TAX_ALIASES = ["#ออกใบกำกับภาษี", "#ข้อมูลใบกำกับภาษี", "#ขอใบกำกับภาษี", "#ใบกำกับภาษี", "#tax"];
 const ADDRESS_ALIASES = ["#ที่อยู่จัดส่ง", "#ที่อยู่ร้าน", "#ที่อยู่", "#ส่งของ", "#address"];
 const MAP_ALIASES = ["#แผนที่ร้าน", "#แผนที่", "#โลเคชั่น", "#โลเคชัน", "#พิกัด", "#location", "#map"];
+const HOURS_ALIASES = ["#เวลาทำการ", "#เวลาเปิดปิด", "#เวลาเปิด-ปิด", "#เวลาเปิดร้าน", "#เวลาเปิด", "#เวลาปิด", "#เปิดกี่โมง", "#ปิดกี่โมง", "#hours", "#open"];
 const BRANDS = [
   { brand: "LUCKY_CUP", keys: ["luckycup", "lucky", "ลัคกี้คัพ", "ลัคกี้"] },
   { brand: "CHATORN", keys: ["chatorn", "ชาทรตะโหมด", "ชาทร"] },
 ];
+const ENTITY_BASE = "id,entity_code,entity_name_th,tax_id,vat_branch_code,head_office_address,phone,landmark_note,google_maps_url,map_image_url,line_aliases,is_active";
+const BRANCH_BASE = "branch_code,brand_code,branch_name_th,legal_entity_id,vat_branch_code,tax_billing_mode,tax_invoice_address_override,address,phone,landmark_note,google_maps_url,map_image_url,line_aliases,opening_time,closing_time,branch_line_group_id,branch_status,is_active";
+const FRONT_COLUMNS = "is_hours_published,storefront_hours_json,last_order_before_close_min,holiday_override_start,holiday_override_end,holiday_override_mode,holiday_override_open,holiday_override_close,holiday_override_note,lineman_url,grabfood_url";
 
 function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : value == null ? "" : String(value).trim();
@@ -70,18 +90,44 @@ function https(value: string): string {
   }
 }
 
-function clock(value: string): string {
-  return value.slice(0, 5);
-}
-
 function rows(data: unknown): Record<string, unknown>[] {
   return Array.isArray(data) ? data.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object") : [];
+}
+
+function columnMissing(error: { code?: string; message?: string } | null): boolean {
+  const code = String(error?.code ?? "");
+  const message = String(error?.message ?? "");
+  return Boolean(error) && (code === "42703" || code === "PGRST204" || /column|schema cache/i.test(message));
+}
+
+function holidayOf(row: Record<string, unknown>): HolidayOverrideConfig {
+  const mode = text(row.holiday_override_mode);
+  return {
+    start: text(row.holiday_override_start).slice(0, 10) || null,
+    end: text(row.holiday_override_end).slice(0, 10) || null,
+    mode: mode === "CLOSED" || mode === "CUSTOM_HOURS" ? mode : null,
+    open: text(row.holiday_override_open) || null,
+    close: text(row.holiday_override_close) || null,
+    note: text(row.holiday_override_note) || null,
+  };
+}
+
+function frontOf(row: Record<string, unknown>): Front {
+  const lastOrder = Number(row.last_order_before_close_min);
+  return {
+    published: row.is_hours_published === true,
+    hours: normalizeStorefrontHours(row.storefront_hours_json),
+    lastOrder: Number.isFinite(lastOrder) && lastOrder > 0 ? lastOrder : null,
+    holiday: holidayOf(row),
+    lineman: https(text(row.lineman_url)),
+    grab: https(text(row.grabfood_url)),
+  };
 }
 
 function parseCommand(raw: string): { kind: Kind; query: string } | null {
   const source = raw.trim();
   const lower = source.toLowerCase();
-  const groups: [Kind, string[]][] = [["tax", TAX_ALIASES], ["address", ADDRESS_ALIASES], ["map", MAP_ALIASES]];
+  const groups: [Kind, string[]][] = [["tax", TAX_ALIASES], ["address", ADDRESS_ALIASES], ["map", MAP_ALIASES], ["hours", HOURS_ALIASES]];
   for (const [kind, aliases] of groups) {
     const hit = [...aliases].sort((left, right) => right.length - left.length).find((alias) => {
       if (!lower.startsWith(alias.toLowerCase())) return false;
@@ -98,6 +144,31 @@ function named(name: string, suffix: string): string {
   return `${base} (${suffix})`;
 }
 
+function face(target: Target): Front & { name: string; address: string; phone: string; landmark: string; maps: string; image: string; status: string; targetOpen: string } {
+  if (target.kind === "entity") return { ...target.entity, status: "", targetOpen: "" };
+  return { ...target.branch, name: target.branch.name };
+}
+
+function liveOf(target: Target) {
+  const place = face(target);
+  return evaluateRealtimeStoreStatus({
+    isHoursPublished: place.published,
+    hours: place.hours,
+    lastOrderBeforeCloseMin: place.lastOrder,
+    branchStatus: place.status,
+    targetOpenDate: place.targetOpen || null,
+    holiday: place.holiday,
+  });
+}
+
+function publicHourLines(target: Target): string[] {
+  const place = face(target);
+  const live = liveOf(target);
+  if (live.code === "PRE_OPENING") return [live.badgeText];
+  if (!place.published) return [];
+  return [live.badgeText, ...formatStorefrontScheduleLines(place.hours, place.lastOrder), live.activeHolidayRangeText, live.upcomingHolidayText].filter(Boolean);
+}
+
 function taxText(target: Target): string {
   if (target.kind === "entity") {
     return [named(target.entity.name, "สำนักงานใหญ่"), target.entity.taxId ? `เลขประจำตัวผู้เสียภาษี ${target.entity.taxId}` : "", target.entity.address, target.entity.phone ? `โทร. ${target.entity.phone}` : ""].filter(Boolean).join("\n");
@@ -112,16 +183,26 @@ function taxText(target: Target): string {
 }
 
 function addressText(target: Target): string {
-  if (target.kind === "entity") {
-    return [target.entity.name, target.entity.address, target.entity.phone ? `โทร. ${target.entity.phone}` : "", target.entity.landmark ? `จุดสังเกต: ${target.entity.landmark}` : "", target.entity.maps ? `แผนที่: ${target.entity.maps}` : ""].filter(Boolean).join("\n");
-  }
-  const hours = target.branch.opens && target.branch.closes ? `เวลาทำการ ${clock(target.branch.opens)}–${clock(target.branch.closes)}` : "";
-  return [target.branch.name, target.branch.address, target.branch.phone ? `โทร. ${target.branch.phone}` : "", hours, target.branch.landmark ? `จุดสังเกต: ${target.branch.landmark}` : "", target.branch.maps ? `แผนที่: ${target.branch.maps}` : ""].filter(Boolean).join("\n");
+  const place = face(target);
+  return [place.name, place.address, place.phone ? `โทร. ${place.phone}` : "", ...publicHourLines(target), place.landmark ? `จุดสังเกต: ${place.landmark}` : "", place.maps ? `แผนที่: ${place.maps}` : ""].filter(Boolean).join("\n");
 }
 
-function placeOf(target: Target): { name: string; address: string; phone: string; landmark: string; maps: string; image: string; opens: string; closes: string } {
-  if (target.kind === "entity") return { name: target.entity.name, address: target.entity.address, phone: target.entity.phone, landmark: target.entity.landmark, maps: target.entity.maps, image: target.entity.image, opens: "", closes: "" };
-  return { name: target.branch.name, address: target.branch.address, phone: target.branch.phone, landmark: target.branch.landmark, maps: target.branch.maps, image: target.branch.image, opens: target.branch.opens, closes: target.branch.closes };
+function hoursPlain(target: Target): string {
+  const place = face(target);
+  const live = liveOf(target);
+  return [
+    place.name,
+    live.badgeText,
+    ...(place.published && live.code !== "PRE_OPENING" ? formatStorefrontScheduleLines(place.hours, place.lastOrder) : []),
+    live.activeHolidayRangeText,
+    live.upcomingHolidayText,
+    place.landmark ? `จุดสังเกต: ${place.landmark}` : "",
+    place.address,
+    place.phone ? `โทร. ${place.phone}` : "",
+    place.lineman ? `LINE MAN: ${place.lineman}` : "",
+    place.grab ? `GrabFood: ${place.grab}` : "",
+    place.maps ? `แผนที่: ${place.maps}` : "",
+  ].filter(Boolean).join("\n");
 }
 
 function telUri(phone: string): string {
@@ -129,31 +210,52 @@ function telUri(phone: string): string {
   return compactPhone.replace(/\D/g, "").length >= 9 ? `tel:${compactPhone}` : "";
 }
 
-function bubble(target: Target): Record<string, unknown> {
-  const place = placeOf(target);
-  const body = [
-    { type: "text", text: place.name || "แผนที่", weight: "bold", wrap: true },
-    place.landmark ? { type: "text", text: place.landmark, wrap: true, size: "sm", color: "#64748b" } : null,
-    place.address ? { type: "text", text: place.address, wrap: true, size: "sm" } : null,
-    place.opens && place.closes ? { type: "text", text: `เวลาทำการ ${clock(place.opens)}–${clock(place.closes)}`, wrap: true, size: "sm" } : null,
-    place.phone ? { type: "text", text: `โทร. ${place.phone}`, wrap: true, size: "sm" } : null,
-  ].filter(Boolean);
+function footer(place: ReturnType<typeof face>): Record<string, unknown> | null {
   const buttons = [
-    place.maps ? { type: "button", style: "primary", height: "sm", action: { type: "uri", label: "🗺️ เปิดนำทาง Google Maps", uri: place.maps } } : null,
+    place.lineman ? { type: "button", style: "primary", height: "sm", action: { type: "uri", label: "🛵 สั่งผ่าน LINE MAN", uri: place.lineman } } : null,
+    place.grab ? { type: "button", style: "primary", height: "sm", action: { type: "uri", label: "🟢 สั่งผ่าน GrabFood", uri: place.grab } } : null,
+    place.maps ? { type: "button", style: "link", height: "sm", action: { type: "uri", label: "🗺️ เปิดนำทาง Google Maps", uri: place.maps } } : null,
     telUri(place.phone) ? { type: "button", style: "link", height: "sm", action: { type: "uri", label: "📞 โทรติดต่อร้าน", uri: telUri(place.phone) } } : null,
   ].filter(Boolean);
-  return {
-    type: "bubble",
-    body: { type: "box", layout: "vertical", spacing: "sm", contents: body },
-    ...(buttons.length > 0 ? { footer: { type: "box", layout: "vertical", spacing: "sm", contents: buttons } } : {}),
-  };
+  return buttons.length > 0 ? { type: "box", layout: "vertical", spacing: "sm", contents: buttons } : null;
 }
 
-function flexMessage(targets: Target[]): Record<string, unknown> {
-  const bubbles = targets.slice(0, 10).map(bubble);
+function bubble(target: Target): Record<string, unknown> {
+  const place = face(target);
+  const footerBox = footer(place);
+  const body = [
+    { type: "text", text: place.name || "แผนที่", weight: "bold", wrap: true },
+    ...publicHourLines(target).map((line) => ({ type: "text", text: line, wrap: true, size: "sm" })),
+    place.landmark ? { type: "text", text: place.landmark, wrap: true, size: "sm", color: "#64748b" } : null,
+    place.address ? { type: "text", text: place.address, wrap: true, size: "sm" } : null,
+    place.phone ? { type: "text", text: `โทร. ${place.phone}`, wrap: true, size: "sm" } : null,
+  ].filter(Boolean);
+  return { type: "bubble", body: { type: "box", layout: "vertical", spacing: "sm", contents: body }, ...(footerBox ? { footer: footerBox } : {}) };
+}
+
+function hoursBubble(target: Target): Record<string, unknown> {
+  const place = face(target);
+  const live = liveOf(target);
+  const schedule = place.published && live.code !== "PRE_OPENING" ? formatStorefrontScheduleLines(place.hours, place.lastOrder) : [];
+  const notices = [live.activeHolidayRangeText, live.upcomingHolidayText].filter(Boolean);
+  const footerBox = footer(place);
+  const body = [
+    { type: "text", text: place.name || "เวลาทำการ", weight: "bold", wrap: true },
+    { type: "box", layout: "vertical", backgroundColor: live.badgeColor, cornerRadius: "md", paddingAll: "8px", contents: [{ type: "text", text: live.badgeText, color: "#ffffff", weight: "bold", wrap: true, size: "sm" }] },
+    ...schedule.map((line) => ({ type: "text", text: line, wrap: true, size: "sm" })),
+    ...notices.map((line) => ({ type: "box", layout: "vertical", backgroundColor: "#FEF3C7", cornerRadius: "md", paddingAll: "8px", contents: [{ type: "text", text: line, wrap: true, size: "sm", color: "#92400E" }] })),
+    place.landmark ? { type: "text", text: place.landmark, wrap: true, size: "xs", color: "#64748b" } : null,
+    place.address ? { type: "text", text: place.address, wrap: true, size: "xs", color: "#475569" } : null,
+  ].filter(Boolean);
+  return { type: "bubble", body: { type: "box", layout: "vertical", spacing: "sm", contents: body }, ...(footerBox ? { footer: footerBox } : {}) };
+}
+
+function flexOf(targets: Target[], kind: "map" | "hours"): Record<string, unknown> {
+  const bubbles = targets.slice(0, 10).map((target) => kind === "hours" ? hoursBubble(target) : bubble(target));
+  const name = face(targets[0]).name;
   return {
     type: "flex",
-    altText: targets.length > 1 ? "แผนที่สาขาในเครือ" : `แผนที่ ${placeOf(targets[0]).name}`,
+    altText: kind === "hours" ? (targets.length > 1 ? "เวลาทำการสาขาในเครือ" : `เวลาทำการ ${name}`) : (targets.length > 1 ? "แผนที่สาขาในเครือ" : `แผนที่ ${name}`),
     contents: bubbles.length === 1 ? bubbles[0] : { type: "carousel", contents: bubbles },
   };
 }
@@ -184,13 +286,23 @@ function isNamed(entity: EntityInfo, needle: string, taxId: string): boolean {
   return entity.name.includes(needle) || entity.taxId === taxId || compact(entity.code) === compact(needle);
 }
 
+async function selectTable(schema: "holding" | "fnb", table: string, full: string, base: string, activeOnly: boolean) {
+  const run = (columns: string) => {
+    const query = schemaAdmin().schema(schema).from(table).select(columns);
+    return (activeOnly ? query.eq("is_active", true) : query).limit(50);
+  };
+  const listed = await run(full);
+  if (!listed.error || !columnMissing(listed.error)) return listed;
+  return run(base);
+}
+
 async function loadDirectory(): Promise<{ entities: EntityInfo[]; branches: BranchInfo[] }> {
-  const db = schemaAdmin();
   const [entityRows, branchRows] = await Promise.all([
-    db.schema("holding").from("legal_entities").select("id,entity_code,entity_name_th,tax_id,vat_branch_code,head_office_address,phone,landmark_note,google_maps_url,map_image_url,line_aliases,is_active").eq("is_active", true).limit(50),
-    db.schema("fnb").from("branches").select("branch_code,brand_code,branch_name_th,legal_entity_id,vat_branch_code,tax_billing_mode,tax_invoice_address_override,address,phone,landmark_note,google_maps_url,map_image_url,line_aliases,opening_time,closing_time,branch_line_group_id,branch_status,is_active").limit(30),
+    selectTable("holding", "legal_entities", `${ENTITY_BASE},${FRONT_COLUMNS}`, ENTITY_BASE, true),
+    selectTable("fnb", "branches", `${BRANCH_BASE},${FRONT_COLUMNS},target_open_date`, BRANCH_BASE, false),
   ]);
   const entities = rows(entityRows.data).map((row) => ({
+    ...frontOf(row),
     id: text(row.id),
     code: text(row.entity_code),
     name: text(row.entity_name_th),
@@ -204,6 +316,7 @@ async function loadDirectory(): Promise<{ entities: EntityInfo[]; branches: Bran
     aliases: aliasesOf(row.line_aliases),
   }));
   const branches = rows(branchRows.data).filter((row) => row.is_active !== false && text(row.branch_status) !== "INACTIVE").map((row) => ({
+    ...frontOf(row),
     code: text(row.branch_code),
     brand: text(row.brand_code),
     name: text(row.branch_name_th),
@@ -217,8 +330,8 @@ async function loadDirectory(): Promise<{ entities: EntityInfo[]; branches: Bran
     maps: https(text(row.google_maps_url)),
     image: https(text(row.map_image_url)),
     aliases: aliasesOf(row.line_aliases),
-    opens: text(row.opening_time),
-    closes: text(row.closing_time),
+    status: text(row.branch_status),
+    targetOpen: text(row.target_open_date).slice(0, 10),
     groupId: text(row.branch_line_group_id),
   }));
   return { entities, branches };
@@ -272,9 +385,9 @@ function messagesFor(kind: Kind, targets: Target[], namedBranch: boolean): Recor
     return [...texts.map(textMessage), ...(note ? [textMessage(note)] : [])].slice(0, 5);
   }
   if (kind === "address") return targets.map((target) => textMessage(addressText(target))).slice(0, 5);
-  const images = targets.map((target) => placeOf(target).image).filter(Boolean).slice(0, 4).map(imageMessage);
-  const flex = flexMessage(targets);
-  return [...images, flex].slice(0, 5);
+  if (kind === "hours") return [flexOf(targets, "hours")];
+  const images = targets.map((target) => face(target).image).filter(Boolean).slice(0, 4).map(imageMessage);
+  return [...images, flexOf(targets, "map")].slice(0, 5);
 }
 
 export async function tryReplyCompanyInfoLineCommand(input: {
@@ -289,7 +402,8 @@ export async function tryReplyCompanyInfoLineCommand(input: {
   if (!command) return { status: "SKIPPED", error: null };
   try {
     const directory = await loadDirectory();
-    const grouped = !command.query && input.groupId ? await groupBranch(input.groupId, input.channelCode, directory.branches) : null;
+    const brandHours = command.kind === "hours" && (input.channelCode === "FNB_LUCKY_CUP" || input.channelCode === "FNB_CHATORN");
+    const grouped = !command.query && !brandHours && input.groupId ? await groupBranch(input.groupId, input.channelCode, directory.branches) : null;
     const targets = command.query
       ? searchTargets(command.query, directory.entities, directory.branches)
       : grouped
@@ -303,7 +417,7 @@ export async function tryReplyCompanyInfoLineCommand(input: {
     const sent = await replyLineMessages(input.token, input.replyToken, messages);
     if (sent.ok) return { status: "REPLIED_OK", error: null };
     const fallback = messages.filter((message) => message.type === "text");
-    const plain = fallback.length > 0 ? fallback : [textMessage(targets.map(addressText).join("\n\n"))];
+    const plain = fallback.length > 0 ? fallback : [textMessage(targets.map((target) => command.kind === "hours" ? hoursPlain(target) : addressText(target)).join("\n\n"))];
     const retried = await replyLineMessages(input.token, input.replyToken, plain.slice(0, 5));
     return retried.ok ? { status: "REPLIED_FALLBACK", error: null } : { status: "FAILED", error: retried.error || sent.error };
   } catch (error) {

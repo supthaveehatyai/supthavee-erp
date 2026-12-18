@@ -12,7 +12,7 @@ export default async function HoldingEntitiesPage() {
     <div className="space-y-4">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">ทะเบียนนิติบุคคลและสาขา</h1>
-        <p className="text-sm text-slate-500">ข้อมูลใบกำกับภาษี ที่อยู่จัดส่ง และแผนที่ร้าน ที่บอท LINE ทุกช่องใช้ตอบ #ออกใบกำกับภาษี #ที่อยู่ #แผนที่</p>
+        <p className="text-sm text-slate-500">ข้อมูลใบกำกับภาษี ที่อยู่ แผนที่ และเวลาทำการ ที่บอท LINE ทุกช่องใช้ตอบ #ออกใบกำกับภาษี #ที่อยู่ #แผนที่ #เวลาทำการ</p>
       </div>
       <EntitiesWorkspace entities={entities.data} branches={branches.data} schemaMessage={schemaMessage} />
     </div>

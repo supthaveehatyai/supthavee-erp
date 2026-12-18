@@ -30,6 +30,7 @@ const USAGE_GUIDE = [
   "#ออกใบกำกับภาษี LC-HDY",
   "#ที่อยู่ CT-BNP",
   "#แผนที่ มอ",
+  "#เวลาทำการ LC-HDY",
 ].join("\n");
 
 export function catalogUsageGuideText(): string {

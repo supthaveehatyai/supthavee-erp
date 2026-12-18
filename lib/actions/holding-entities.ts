@@ -2,7 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { requireSuperAdmin } from "@/lib/holding/workspace-access";
+import { convertMapUploadToLineSafeImage } from "@/lib/holding/map-image-jpeg";
 import { isSchemaUnavailable, schemaAdmin, schemaErrorMessage, SCHEMA_SETUP_MESSAGE } from "@/lib/holding/schema-db";
+import { normalizeStorefrontHours } from "@/lib/holding/storefront-hours";
 import type {
   FnbBranchRow,
   HoldingActionResult,
@@ -16,10 +18,14 @@ import type {
 } from "@/types/holding";
 
 const WORKSPACES = new Set<WorkspaceKey>(["supthavee", "fnb", "agri", "prop", "holding"]);
-const LEGAL_ENTITY_COLUMNS =
+const LEGAL_ENTITY_COLUMNS_BASE =
   "id, entity_code, entity_type, entity_name_th, entity_name_en, tax_id, vat_branch_code, vat_status, pp30_filing_mode, vat_effective_date, registered_capital, incorporation_date, head_office_address, phone, email, logo_url, google_maps_url, map_image_url, map_image_storage_path, landmark_note, line_aliases, signatory_condition, governance_notes, primary_workspace, is_active, sort_order, created_at, updated_at";
-const BRANCH_PROFILE_COLUMNS =
+const STOREFRONT_COLUMNS =
+  "is_hours_published, storefront_hours_json, last_order_before_close_min, holiday_override_start, holiday_override_end, holiday_override_mode, holiday_override_open, holiday_override_close, holiday_override_note, lineman_url, grabfood_url";
+const LEGAL_ENTITY_COLUMNS = `${LEGAL_ENTITY_COLUMNS_BASE}, ${STOREFRONT_COLUMNS}`;
+const BRANCH_PROFILE_COLUMNS_BASE =
   "branch_code, brand_code, branch_name_th, legal_entity_id, business_unit_code, vat_branch_code, tax_billing_mode, tax_invoice_address_override, branch_status, is_active, address, phone, landmark_note, google_maps_url, map_image_url, map_image_storage_path, line_aliases, opening_time, closing_time, sort_order";
+const BRANCH_PROFILE_COLUMNS = `${BRANCH_PROFILE_COLUMNS_BASE}, ${STOREFRONT_COLUMNS}, target_open_date`;
 const HOLDING_BANK_COLUMNS =
   "id, legal_entity_id, business_unit_code, workspace_key, branch_code, bank_code, bank_name, account_no, account_name, branch_name, qr_image_url, qr_storage_path, qr_label, is_qr_customer_visible, promptpay_id, payment_instruction, effective_from, effective_to, is_default_receiving, is_active, sort_order, created_at, updated_at";
 
@@ -73,6 +79,74 @@ function padVatBranch(value: unknown, fallback = "00000"): string {
   return (digits || fallback).padStart(5, "0").slice(-5);
 }
 
+function columnMissing(error: { code?: string; message?: string } | null): boolean {
+  const code = String(error?.code ?? "");
+  const message = String(error?.message ?? "");
+  return code === "42703" || code === "PGRST204" || /column|schema cache/i.test(message);
+}
+
+function dateOrNull(value: unknown): string | null {
+  const text = textOrNull(value);
+  return text ? text.slice(0, 10) : null;
+}
+
+function holidayModeOf(value: unknown): "CLOSED" | "CUSTOM_HOURS" | null {
+  const mode = String(value ?? "");
+  return mode === "CLOSED" || mode === "CUSTOM_HOURS" ? mode : null;
+}
+
+function httpsField(value: unknown, label: string): { url: string | null; error: string | null } {
+  const text = textOrNull(value);
+  if (!text) return { url: null, error: null };
+  return text.toLowerCase().startsWith("https://") ? { url: text, error: null } : { url: null, error: `${label}ต้องขึ้นต้นด้วย https://` };
+}
+
+function storefrontFields(row: Record<string, unknown>) {
+  const hours = row.storefront_hours_json;
+  return {
+    is_hours_published: row.is_hours_published === true,
+    storefront_hours_json: hours && typeof hours === "object" && !Array.isArray(hours) ? hours as Record<string, unknown> : {},
+    last_order_before_close_min: numberOrNull(row.last_order_before_close_min),
+    holiday_override_start: dateOrNull(row.holiday_override_start),
+    holiday_override_end: dateOrNull(row.holiday_override_end),
+    holiday_override_mode: holidayModeOf(row.holiday_override_mode),
+    holiday_override_open: textOrNull(row.holiday_override_open)?.slice(0, 5) ?? null,
+    holiday_override_close: textOrNull(row.holiday_override_close)?.slice(0, 5) ?? null,
+    holiday_override_note: textOrNull(row.holiday_override_note),
+    lineman_url: textOrNull(row.lineman_url),
+    grabfood_url: textOrNull(row.grabfood_url),
+  };
+}
+
+function storefrontPayload(formData: FormData): { payload: Record<string, unknown>; error: string | null } {
+  const lineman = httpsField(formData.get("lineman_url"), "ลิงก์ LINE MAN ");
+  const grab = httpsField(formData.get("grabfood_url"), "ลิงก์ GrabFood ");
+  if (lineman.error || grab.error) return { payload: {}, error: lineman.error || grab.error };
+  const raw = String(formData.get("storefront_hours_json") ?? "");
+  let parsed: unknown = null;
+  if (raw.trim()) {
+    try { parsed = JSON.parse(raw); } catch { parsed = null; }
+  }
+  const hours = normalizeStorefrontHours(parsed);
+  const lastOrder = numberOrNull(formData.get("last_order_before_close_min"));
+  return {
+    error: null,
+    payload: {
+      is_hours_published: String(formData.get("is_hours_published") ?? "") === "true",
+      storefront_hours_json: hours,
+      last_order_before_close_min: lastOrder != null && lastOrder > 0 ? Math.round(lastOrder) : null,
+      holiday_override_start: dateOrNull(formData.get("holiday_override_start")),
+      holiday_override_end: dateOrNull(formData.get("holiday_override_end")),
+      holiday_override_mode: holidayModeOf(formData.get("holiday_override_mode")),
+      holiday_override_open: textOrNull(formData.get("holiday_override_open")),
+      holiday_override_close: textOrNull(formData.get("holiday_override_close")),
+      holiday_override_note: textOrNull(formData.get("holiday_override_note")),
+      lineman_url: lineman.url,
+      grabfood_url: grab.url,
+    },
+  };
+}
+
 function thaiTaxIdValid(value: string): boolean {
   if (!/^\d{13}$/.test(value)) return false;
   let sum = 0;
@@ -103,6 +177,7 @@ function entityFromRow(row: Record<string, unknown>): LegalEntityRow {
     map_image_storage_path: textOrNull(row.map_image_storage_path),
     landmark_note: textOrNull(row.landmark_note),
     line_aliases: aliasesOf(row.line_aliases),
+    ...storefrontFields(row),
     signatory_condition: textOrNull(row.signatory_condition),
     governance_notes: textOrNull(row.governance_notes),
     primary_workspace: row.primary_workspace == null ? null : workspaceOf(row.primary_workspace),
@@ -116,17 +191,13 @@ function entityFromRow(row: Record<string, unknown>): LegalEntityRow {
 export async function listLegalEntitiesAction(): Promise<HoldingActionResult<LegalEntityRow[]>> {
   try {
     await requireSuperAdmin();
-    const listed = await schemaAdmin()
-      .schema("holding")
-      .from("legal_entities")
-      .select(LEGAL_ENTITY_COLUMNS)
-      .order("sort_order", { ascending: true })
-      .order("entity_code", { ascending: true })
-      .limit(100);
-    if (listed.error) {
-      return empty([], schemaErrorMessage(listed.error, "อ่านทะเบียนนิติบุคคลไม่สำเร็จ"), !isSchemaUnavailable(listed.error));
-    }
-    return empty(asRows(listed.data).map(entityFromRow));
+    const full = await schemaAdmin().schema("holding").from("legal_entities").select(LEGAL_ENTITY_COLUMNS).order("sort_order", { ascending: true }).order("entity_code", { ascending: true }).limit(100);
+    const listed = full.error && columnMissing(full.error)
+      ? await schemaAdmin().schema("holding").from("legal_entities").select(LEGAL_ENTITY_COLUMNS_BASE).order("sort_order", { ascending: true }).order("entity_code", { ascending: true }).limit(100)
+      : full;
+    if (listed.error) return empty([], schemaErrorMessage(listed.error, "อ่านทะเบียนนิติบุคคลไม่สำเร็จ"), !isSchemaUnavailable(listed.error));
+    const notice = full.error && !listed.error ? "ฐานข้อมูลยังไม่มีคอลัมน์เวลาทำการของนิติบุคคล — แสดงข้อมูลพื้นฐาน" : null;
+    return empty(asRows(listed.data).map(entityFromRow), notice);
   } catch (error) {
     rethrowNavigation(error);
     return empty([], error instanceof Error ? error.message : "อ่านทะเบียนนิติบุคคลไม่สำเร็จ", false);
@@ -140,9 +211,11 @@ export async function saveLegalEntityAction(
     await requireSuperAdmin();
     const id = String(formData.get("id") ?? "").trim();
     const taxId = textOrNull(formData.get("tax_id"));
-    const maps = textOrNull(formData.get("google_maps_url"));
+    const maps = httpsField(formData.get("google_maps_url"), "ลิงก์ Google Maps ");
+    const storefront = storefrontPayload(formData);
     if (taxId && !thaiTaxIdValid(taxId)) return empty({ ok: false }, "เลขประจำตัวผู้เสียภาษีต้องครบ 13 หลักและผ่านการตรวจ Modulo-11");
-    if (maps && !maps.toLowerCase().startsWith("https://")) return empty({ ok: false }, "ลิงก์ Google Maps ต้องขึ้นต้นด้วย https://");
+    if (maps.error) return empty({ ok: false }, maps.error);
+    if (storefront.error) return empty({ ok: false }, storefront.error);
     const payload = {
       entity_code: asciiToken(String(formData.get("entity_code") ?? ""), ""),
       entity_type: textOrNull(formData.get("entity_type")) || "COMPANY",
@@ -155,11 +228,12 @@ export async function saveLegalEntityAction(
       phone: textOrNull(formData.get("phone")),
       email: textOrNull(formData.get("email")),
       landmark_note: textOrNull(formData.get("landmark_note")),
-      google_maps_url: maps,
+      google_maps_url: maps.url,
       line_aliases: aliasesOf(formData.get("line_aliases")),
       primary_workspace: workspaceOf(formData.get("primary_workspace")),
       signatory_condition: textOrNull(formData.get("signatory_condition")),
       is_active: String(formData.get("is_active") ?? "true") !== "false",
+      ...storefront.payload,
     };
     if (!payload.entity_code || !payload.entity_name_th) {
       return empty({ ok: false }, "กรุณาระบุรหัส ASCII และชื่อนิติบุคคล");
@@ -203,15 +277,21 @@ function branchProfileFromRow(row: Record<string, unknown>): HoldingBranchProfil
     opening_time: textOrNull(row.opening_time),
     closing_time: textOrNull(row.closing_time),
     sort_order: Number(row.sort_order ?? 0) || 0,
+    ...storefrontFields(row),
+    target_open_date: dateOrNull(row.target_open_date),
   };
 }
 
 export async function listHoldingBranchesProfileAction(): Promise<HoldingActionResult<HoldingBranchProfileRow[]>> {
   try {
     await requireSuperAdmin();
-    const listed = await schemaAdmin().schema("fnb").from("branches").select(BRANCH_PROFILE_COLUMNS).order("sort_order", { ascending: true }).order("branch_code", { ascending: true }).limit(50);
+    const full = await schemaAdmin().schema("fnb").from("branches").select(BRANCH_PROFILE_COLUMNS).order("sort_order", { ascending: true }).order("branch_code", { ascending: true }).limit(50);
+    const listed = full.error && columnMissing(full.error)
+      ? await schemaAdmin().schema("fnb").from("branches").select(BRANCH_PROFILE_COLUMNS_BASE).order("sort_order", { ascending: true }).order("branch_code", { ascending: true }).limit(50)
+      : full;
     if (listed.error) return empty([], schemaErrorMessage(listed.error, "อ่านข้อมูลสาขาไม่สำเร็จ"), !isSchemaUnavailable(listed.error));
-    return empty(asRows(listed.data).map(branchProfileFromRow));
+    const notice = full.error && !listed.error ? "ฐานข้อมูลยังไม่มีคอลัมน์เวลาทำการของสาขา — แสดงข้อมูลพื้นฐาน" : null;
+    return empty(asRows(listed.data).map(branchProfileFromRow), notice);
   } catch (error) {
     rethrowNavigation(error);
     return empty([], error instanceof Error ? error.message : "อ่านข้อมูลสาขาไม่สำเร็จ", false);
@@ -222,22 +302,30 @@ export async function saveHoldingBranchProfileAction(formData: FormData): Promis
   try {
     await requireSuperAdmin();
     const branchCode = String(formData.get("branch_code") ?? "").trim();
-    const maps = textOrNull(formData.get("google_maps_url"));
+    const maps = httpsField(formData.get("google_maps_url"), "ลิงก์ Google Maps ");
+    const storefront = storefrontPayload(formData);
     if (!branchCode) return empty({ ok: false }, "ไม่พบรหัสสาขา");
-    if (maps && !maps.toLowerCase().startsWith("https://")) return empty({ ok: false }, "ลิงก์ Google Maps ต้องขึ้นต้นด้วย https://");
+    if (maps.error) return empty({ ok: false }, maps.error);
+    if (storefront.error) return empty({ ok: false }, storefront.error);
     const mode = String(formData.get("tax_billing_mode") ?? "BRANCH_OWN") === "HEAD_OFFICE" ? "HEAD_OFFICE" : "BRANCH_OWN";
+    const status = ["ACTIVE", "PRE_OPENING", "PIPELINE", "INACTIVE"].includes(String(formData.get("branch_status") ?? "")) ? String(formData.get("branch_status")) : "ACTIVE";
+    const hours = normalizeStorefrontHours(storefront.payload.storefront_hours_json);
+    const monday = hours.days["1"];
     const saved = await schemaAdmin().schema("fnb").from("branches").update({
       branch_name_th: String(formData.get("branch_name_th") ?? "").trim(),
       legal_entity_id: textOrNull(formData.get("legal_entity_id")),
       vat_branch_code: padVatBranch(formData.get("vat_branch_code")),
       tax_billing_mode: mode,
       tax_invoice_address_override: textOrNull(formData.get("tax_invoice_address_override")),
-      branch_status: textOrNull(formData.get("branch_status")) || "ACTIVE",
+      branch_status: status,
       address: textOrNull(formData.get("address")),
       phone: textOrNull(formData.get("phone")),
       landmark_note: textOrNull(formData.get("landmark_note")),
-      google_maps_url: maps,
+      google_maps_url: maps.url,
       line_aliases: aliasesOf(formData.get("line_aliases")),
+      target_open_date: dateOrNull(formData.get("target_open_date")),
+      ...storefront.payload,
+      ...(storefront.payload.is_hours_published === true ? { opening_time: `${monday.open}:00`, closing_time: `${monday.close}:00` } : {}),
       updated_at: new Date().toISOString(),
     }).eq("branch_code", branchCode);
     if (saved.error) return empty({ ok: false }, schemaErrorMessage(saved.error, "บันทึกสาขาไม่สำเร็จ"), !isSchemaUnavailable(saved.error));
@@ -257,9 +345,8 @@ export async function uploadHoldingMapImageAction(formData: FormData): Promise<H
     const file = formData.get("file");
     if (!(file instanceof File) || file.size <= 0 || !file.type.startsWith("image/")) return empty({ url: null }, "กรุณาเลือกไฟล์รูปแผนที่");
     if (file.size > 5 * 1024 * 1024) return empty({ url: null }, "รูปแผนที่ต้องไม่เกิน 5 MB");
-    const sharp = (await import("sharp")).default;
-    const jpeg = await sharp(Buffer.from(await file.arrayBuffer()), { failOn: "none" }).rotate().resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 88, mozjpeg: true }).toBuffer();
-    const path = `maps/${code}-${Date.now()}.jpg`;
+    const image = await convertMapUploadToLineSafeImage(Buffer.from(await file.arrayBuffer()), file.type);
+    const path = `maps/${code}-${Date.now()}.${image.ext}`;
     const admin = schemaAdmin();
     const tableName = targetKind === "BRANCH" ? "branches" : "legal_entities";
     const schemaName = targetKind === "BRANCH" ? "fnb" : "holding";
@@ -267,7 +354,7 @@ export async function uploadHoldingMapImageAction(formData: FormData): Promise<H
     const lookupCode = String(formData.get("code") ?? "").trim();
     const current = await admin.schema(schemaName).from(tableName).select("map_image_storage_path").eq(key, lookupCode).limit(1);
     const previous = textOrNull(asRows(current.data)[0]?.map_image_storage_path);
-    const uploaded = await admin.storage.from("company_assets").upload(path, jpeg, { contentType: "image/jpeg", upsert: true });
+    const uploaded = await admin.storage.from("company_assets").upload(path, image.bytes, { contentType: image.contentType, upsert: true });
     if (uploaded.error) return empty({ url: null }, uploaded.error.message ?? "อัปโหลดรูปแผนที่ไม่สำเร็จ");
     const publicUrl = admin.storage.from("company_assets").getPublicUrl(path).data.publicUrl;
     const updated = await admin.schema(schemaName).from(tableName).update({ map_image_url: publicUrl, map_image_storage_path: path }).eq(key, lookupCode);

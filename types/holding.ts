@@ -208,6 +208,17 @@ export type LegalEntityRow = {
   map_image_storage_path?: string | null;
   landmark_note?: string | null;
   line_aliases?: string[];
+  is_hours_published: boolean;
+  storefront_hours_json: Record<string, unknown>;
+  last_order_before_close_min: number | null;
+  holiday_override_start: string | null;
+  holiday_override_end: string | null;
+  holiday_override_mode: "CLOSED" | "CUSTOM_HOURS" | null;
+  holiday_override_open: string | null;
+  holiday_override_close: string | null;
+  holiday_override_note: string | null;
+  lineman_url: string | null;
+  grabfood_url: string | null;
   signatory_condition: string | null;
   governance_notes: string | null;
   primary_workspace: WorkspaceKey | null;
@@ -238,6 +249,18 @@ export type HoldingBranchProfileRow = {
   opening_time: string | null;
   closing_time: string | null;
   sort_order: number;
+  is_hours_published: boolean;
+  storefront_hours_json: Record<string, unknown>;
+  last_order_before_close_min: number | null;
+  holiday_override_start: string | null;
+  holiday_override_end: string | null;
+  holiday_override_mode: "CLOSED" | "CUSTOM_HOURS" | null;
+  holiday_override_open: string | null;
+  holiday_override_close: string | null;
+  holiday_override_note: string | null;
+  lineman_url: string | null;
+  grabfood_url: string | null;
+  target_open_date: string | null;
 };
 
 export type BusinessUnitRow = {

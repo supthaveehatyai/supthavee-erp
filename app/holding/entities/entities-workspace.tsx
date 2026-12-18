@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { removeHoldingMapImageAction, saveHoldingBranchProfileAction, saveLegalEntityAction, uploadHoldingMapImageAction } from "@/lib/actions/holding-entities";
+import { bangkokNowParts, buildStorefrontHoursFromPreset, evaluateRealtimeStoreStatus, formatStorefrontScheduleLines, normalizeStorefrontHours, type StorefrontDaySlot, type StorefrontScheduleMode } from "@/lib/holding/storefront-hours";
 import { WORKSPACE_THEMES, type HoldingBranchProfileRow, type LegalEntityRow, type WorkspaceKey } from "@/types/holding";
 import { Button } from "@/components/ui/button";
 
@@ -67,6 +68,87 @@ function MapPanel({ kind, code, url }: { kind: "ENTITY" | "BRANCH"; code: string
   );
 }
 
+const DAY_LABELS = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
+const HOUR_MODES: { value: StorefrontScheduleMode; label: string }[] = [
+  { value: "DAILY_SAME", label: "เปิดทุกวัน (อาทิตย์–เสาร์) เวลาเดียวกัน" },
+  { value: "MON_SAT_SUN_CLOSED", label: "เปิด จันทร์–เสาร์ (หยุดวันอาทิตย์)" },
+  { value: "WEEKDAY_WEEKEND", label: "แยกวันจันทร์–ศุกร์ และ เสาร์–อาทิตย์" },
+  { value: "CUSTOM_7DAY", label: "กำหนดแยกรายวันทั้ง 7 วัน (อาทิตย์–เสาร์)" },
+];
+
+function HoursPanel({ seed }: { seed: Pick<LegalEntityRow, "is_hours_published" | "storefront_hours_json" | "last_order_before_close_min" | "holiday_override_start" | "holiday_override_end" | "holiday_override_mode" | "holiday_override_open" | "holiday_override_close" | "holiday_override_note" | "lineman_url" | "grabfood_url"> & { command: string; branchStatus?: string | null; targetOpenDate?: string | null } }) {
+  const normalized = normalizeStorefrontHours(seed.storefront_hours_json);
+  const [published, setPublished] = useState(seed.is_hours_published);
+  const [mode, setMode] = useState<StorefrontScheduleMode>(normalized.mode);
+  const [dailyOpen, setDailyOpen] = useState(normalized.days["1"].open);
+  const [dailyClose, setDailyClose] = useState(normalized.days["1"].close);
+  const [weekendOpen, setWeekendOpen] = useState(normalized.days["6"].open);
+  const [weekendClose, setWeekendClose] = useState(normalized.days["6"].close);
+  const [custom, setCustom] = useState<Record<string, StorefrontDaySlot>>(normalized.days);
+  const [lastOrder, setLastOrder] = useState(seed.last_order_before_close_min ? String(seed.last_order_before_close_min) : "");
+  const [holidayStart, setHolidayStart] = useState(seed.holiday_override_start ?? "");
+  const [holidayEnd, setHolidayEnd] = useState(seed.holiday_override_end ?? "");
+  const [holidayMode, setHolidayMode] = useState(seed.holiday_override_mode ?? "");
+  const [holidayOpen, setHolidayOpen] = useState(seed.holiday_override_open ?? "");
+  const [holidayClose, setHolidayClose] = useState(seed.holiday_override_close ?? "");
+  const [holidayNote, setHolidayNote] = useState(seed.holiday_override_note ?? "");
+  const hours = buildStorefrontHoursFromPreset(mode, { dailyOpen, dailyClose, weekendOpen, weekendClose, sundayClosed: mode === "MON_SAT_SUN_CLOSED", customDays: custom, note: normalized.note });
+  const last = lastOrder.trim() ? Math.max(0, Number(lastOrder) || 0) : null;
+  const holiday = { start: holidayStart || null, end: holidayEnd || null, mode: holidayMode === "CLOSED" || holidayMode === "CUSTOM_HOURS" ? holidayMode as "CLOSED" | "CUSTOM_HOURS" : null, open: holidayOpen || null, close: holidayClose || null, note: holidayNote || null };
+  const live = evaluateRealtimeStoreStatus({ isHoursPublished: published, hours, lastOrderBeforeCloseMin: last, branchStatus: seed.branchStatus, targetOpenDate: seed.targetOpenDate, holiday });
+  const today = bangkokNowParts().date;
+  const holidayPhase = !holiday.start || !holiday.end || !holiday.mode ? "ไม่มีประกาศ" : today > holiday.end ? "หมดอายุแล้ว — กลับสู่เวลาปกติอัตโนมัติ" : today < holiday.start ? "รอมีผล" : "มีผลอยู่ในขณะนี้";
+  const preview = [live.badgeText, ...(published ? formatStorefrontScheduleLines(hours, last) : []), live.activeHolidayRangeText, live.upcomingHolidayText].filter(Boolean).join("\n");
+  return (
+    <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm font-semibold">🕒 เวลาเปิด–ปิดหน้าร้าน & ส่วนเสริม #เวลาทำการ</p>
+        <button type="button" className="rounded-full border bg-white px-3 py-1 text-xs" onClick={() => copy(seed.command, "คำสั่ง")}>🕒 คัดลอก #เวลาทำการ</button>
+      </div>
+      <input type="hidden" name="is_hours_published" value={published ? "true" : "false"} />
+      <input type="hidden" name="storefront_hours_json" value={JSON.stringify(hours)} />
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={published} onChange={(event) => setPublished(event.target.checked)} /> เปิดแสดงเวลาทำการให้ลูกค้าเห็นใน LINE (#เวลาทำการ / #แผนที่)</label>
+      <select value={mode} onChange={(event) => setMode(event.target.value as StorefrontScheduleMode)} className={FIELD}>{HOUR_MODES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select>
+      {mode === "CUSTOM_7DAY" ? (
+        <div className="grid gap-2">{[0, 1, 2, 3, 4, 5, 6].map((day) => (
+          <div key={day} className="grid grid-cols-[5rem_1fr_1fr_auto] items-center gap-2 text-sm">
+            <span>{DAY_LABELS[day]}</span>
+            <input type="time" value={custom[String(day)].open} onChange={(event) => setCustom({ ...custom, [String(day)]: { ...custom[String(day)], open: event.target.value } })} className={FIELD} />
+            <input type="time" value={custom[String(day)].close} onChange={(event) => setCustom({ ...custom, [String(day)]: { ...custom[String(day)], close: event.target.value } })} className={FIELD} />
+            <label className="text-xs"><input type="checkbox" checked={custom[String(day)].closed} onChange={(event) => setCustom({ ...custom, [String(day)]: { ...custom[String(day)], closed: event.target.checked } })} /> หยุด</label>
+          </div>
+        ))}</div>
+      ) : (
+        <div className="grid gap-2 md:grid-cols-2">
+          <input type="time" value={dailyOpen} onChange={(event) => setDailyOpen(event.target.value)} className={FIELD} />
+          <input type="time" value={dailyClose} onChange={(event) => setDailyClose(event.target.value)} className={FIELD} />
+          {mode === "WEEKDAY_WEEKEND" ? <>
+            <input type="time" value={weekendOpen} onChange={(event) => setWeekendOpen(event.target.value)} className={FIELD} />
+            <input type="time" value={weekendClose} onChange={(event) => setWeekendClose(event.target.value)} className={FIELD} />
+          </> : null}
+        </div>
+      )}
+      <input name="last_order_before_close_min" value={lastOrder} onChange={(event) => setLastOrder(event.target.value)} inputMode="numeric" className={FIELD} placeholder="ปิดรับออเดอร์สุดท้าย (Last Order) ก่อนร้านปิด (นาที — เว้นว่างได้)" />
+      <details className="rounded border border-slate-200 bg-white p-3">
+        <summary className="cursor-pointer text-sm font-semibold">🗓️ ประกาศวันหยุดพิเศษ / เวลาเปิด-ปิดชั่วคราว (หมดอายุกลับสู่ปกติอัตโนมัติ)</summary>
+        <div className="mt-3 grid gap-2 md:grid-cols-2">
+          <input type="date" name="holiday_override_start" value={holidayStart} onChange={(event) => setHolidayStart(event.target.value)} className={FIELD} />
+          <input type="date" name="holiday_override_end" value={holidayEnd} onChange={(event) => setHolidayEnd(event.target.value)} className={FIELD} />
+          <select name="holiday_override_mode" value={holidayMode} onChange={(event) => setHolidayMode(event.target.value)} className={FIELD}><option value="">ไม่มีประกาศ</option><option value="CLOSED">หยุดทำการชั่วคราว</option><option value="CUSTOM_HOURS">เปิดเวลาพิเศษ</option></select>
+          <p className="self-center text-xs text-slate-600">สถานะประกาศ: {holidayPhase}</p>
+          <input type="time" name="holiday_override_open" value={holidayOpen} onChange={(event) => setHolidayOpen(event.target.value)} className={FIELD} />
+          <input type="time" name="holiday_override_close" value={holidayClose} onChange={(event) => setHolidayClose(event.target.value)} className={FIELD} />
+          <input name="holiday_override_note" value={holidayNote} onChange={(event) => setHolidayNote(event.target.value)} className={`${FIELD} md:col-span-2`} placeholder="หมายเหตุแจ้งลูกค้า" />
+          <button type="button" className="rounded border px-3 py-2 text-xs" onClick={() => { setHolidayStart(""); setHolidayEnd(""); setHolidayMode(""); setHolidayOpen(""); setHolidayClose(""); setHolidayNote(""); }}>ล้างประกาศ</button>
+        </div>
+      </details>
+      <input name="lineman_url" defaultValue={seed.lineman_url ?? ""} className={FIELD} placeholder="🛵 ลิงก์ร้าน LINE MAN (https://... เว้นว่างได้)" />
+      <input name="grabfood_url" defaultValue={seed.grabfood_url ?? ""} className={FIELD} placeholder="🟢 ลิงก์ร้าน GrabFood (https://... เว้นว่างได้)" />
+      <pre className="whitespace-pre-wrap rounded bg-white p-3 text-xs"><span className="font-semibold">ตัวอย่าง #เวลาทำการ</span>{"\n"}{preview}</pre>
+    </div>
+  );
+}
+
 function EntityCard({ entity }: { entity: LegalEntityRow }) {
   const [pending, startTransition] = useTransition();
   const synced = entity.entity_name_th.includes("ทรัพย์ทวี");
@@ -106,6 +188,7 @@ function EntityCard({ entity }: { entity: LegalEntityRow }) {
         <input name="signatory_condition" defaultValue={entity.signatory_condition ?? ""} className={`${FIELD} md:col-span-2`} placeholder="เงื่อนไขผู้มีอำนาจลงนาม" />
         <select name="is_active" defaultValue={entity.is_active ? "true" : "false"} className={FIELD}><option value="true">ใช้งาน</option><option value="false">ปิด</option></select>
       </div>
+      <HoursPanel seed={{ ...entity, command: `#เวลาทำการ ${entity.line_aliases?.[0] || entity.entity_name_th}` }} />
       <MapPanel kind="ENTITY" code={entity.entity_code} url={entity.map_image_url || null} />
       <pre className="whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs">{taxPreview(entity)}</pre>
       <Button type="submit" disabled={pending}>บันทึกนิติบุคคล</Button>
@@ -115,6 +198,8 @@ function EntityCard({ entity }: { entity: LegalEntityRow }) {
 
 function BranchCard({ branch, entities }: { branch: HoldingBranchProfileRow; entities: LegalEntityRow[] }) {
   const [pending, startTransition] = useTransition();
+  const [branchStatus, setBranchStatus] = useState(branch.branch_status || "ACTIVE");
+  const [targetOpen, setTargetOpen] = useState(branch.target_open_date ?? "");
   const entity = entities.find((item) => item.id === branch.legal_entity_id);
   return (
     <form action={(formData) => startTransition(async () => {
@@ -139,7 +224,8 @@ function BranchCard({ branch, entities }: { branch: HoldingBranchProfileRow; ent
           <option value="BRANCH_OWN">🏪 ออกตามเลขสาขาและที่อยู่สาขานี้</option>
           <option value="HEAD_OFFICE">🏢 ออกในนาม สำนักงานใหญ่ 00000</option>
         </select>
-        <select name="branch_status" defaultValue={branch.branch_status || "ACTIVE"} className={FIELD}><option value="ACTIVE">เปิดทำการ</option><option value="INACTIVE">ปิด</option></select>
+        <select name="branch_status" value={branchStatus} onChange={(event) => setBranchStatus(event.target.value)} className={FIELD}><option value="ACTIVE">เปิดให้บริการปกติ</option><option value="PRE_OPENING">เตรียมเปิดสาขาเร็วๆ นี้</option><option value="PIPELINE">แผนขยายสาขา</option><option value="INACTIVE">ปิดสาขา</option></select>
+        <input type="date" name="target_open_date" value={targetOpen} onChange={(event) => setTargetOpen(event.target.value)} className={FIELD} />
         <input name="phone" defaultValue={branch.phone ?? ""} className={FIELD} placeholder="เบอร์โทรสาขา" />
         <textarea name="address" defaultValue={branch.address ?? ""} className="min-h-20 rounded border border-slate-200 px-3 py-2 text-sm md:col-span-2" placeholder="ที่อยู่หน้าร้าน / จัดส่งสินค้า" />
         <textarea name="tax_invoice_address_override" defaultValue={branch.tax_invoice_address_override ?? ""} className="min-h-16 rounded border border-slate-200 px-3 py-2 text-sm md:col-span-2" placeholder="ที่อยู่ในใบกำกับ ถ้าต่างจากที่อยู่หน้าร้าน" />
@@ -147,6 +233,7 @@ function BranchCard({ branch, entities }: { branch: HoldingBranchProfileRow; ent
         <input name="line_aliases" defaultValue={branch.line_aliases.join(", ")} className={FIELD} placeholder="คำเรียกย่อ LINE เช่น มอ" />
         <input name="google_maps_url" defaultValue={branch.google_maps_url ?? ""} className={`${FIELD} md:col-span-2`} placeholder="https://maps.google.com/..." />
       </div>
+      <HoursPanel seed={{ ...branch, command: `#เวลาทำการ ${branch.branch_code}`, branchStatus, targetOpenDate: targetOpen }} />
       <MapPanel kind="BRANCH" code={branch.branch_code} url={branch.map_image_url} />
       <div className="grid gap-2 md:grid-cols-2">
         <pre className="whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs"><span className="font-semibold">ตัวอย่าง #ออกใบกำกับภาษี</span>{"\n"}{branchTaxPreview(branch, entity)}</pre>
