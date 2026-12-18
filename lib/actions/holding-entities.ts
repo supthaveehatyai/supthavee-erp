@@ -8,6 +8,7 @@ import type {
   HoldingActionResult,
   HoldingBankAccountRow,
   HoldingBankQrSettingsInput,
+  HoldingBranchProfileRow,
   LegalEntityRow,
   LiffRegistrationRow,
   LineChannelRow,
@@ -16,7 +17,9 @@ import type {
 
 const WORKSPACES = new Set<WorkspaceKey>(["supthavee", "fnb", "agri", "prop", "holding"]);
 const LEGAL_ENTITY_COLUMNS =
-  "id, entity_code, entity_type, entity_name_th, entity_name_en, tax_id, vat_status, pp30_filing_mode, vat_effective_date, registered_capital, incorporation_date, head_office_address, signatory_condition, governance_notes, primary_workspace, is_active, sort_order, created_at, updated_at";
+  "id, entity_code, entity_type, entity_name_th, entity_name_en, tax_id, vat_branch_code, vat_status, pp30_filing_mode, vat_effective_date, registered_capital, incorporation_date, head_office_address, phone, email, logo_url, google_maps_url, map_image_url, map_image_storage_path, landmark_note, line_aliases, signatory_condition, governance_notes, primary_workspace, is_active, sort_order, created_at, updated_at";
+const BRANCH_PROFILE_COLUMNS =
+  "branch_code, brand_code, branch_name_th, legal_entity_id, business_unit_code, vat_branch_code, tax_billing_mode, tax_invoice_address_override, branch_status, is_active, address, phone, landmark_note, google_maps_url, map_image_url, map_image_storage_path, line_aliases, opening_time, closing_time, sort_order";
 const HOLDING_BANK_COLUMNS =
   "id, legal_entity_id, business_unit_code, workspace_key, branch_code, bank_code, bank_name, account_no, account_name, branch_name, qr_image_url, qr_storage_path, qr_label, is_qr_customer_visible, promptpay_id, payment_instruction, effective_from, effective_to, is_default_receiving, is_active, sort_order, created_at, updated_at";
 
@@ -59,6 +62,57 @@ function numberOrNull(value: unknown): number | null {
   return Number.isFinite(amount) ? amount : null;
 }
 
+function aliasesOf(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((item) => String(item).trim()).filter(Boolean);
+  const text = String(value ?? "").trim();
+  return text ? text.split(",").map((item) => item.trim()).filter(Boolean) : [];
+}
+
+function padVatBranch(value: unknown, fallback = "00000"): string {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  return (digits || fallback).padStart(5, "0").slice(-5);
+}
+
+function thaiTaxIdValid(value: string): boolean {
+  if (!/^\d{13}$/.test(value)) return false;
+  let sum = 0;
+  for (let index = 0; index < 12; index += 1) sum += Number(value[index]) * (13 - index);
+  return (11 - (sum % 11)) % 10 === Number(value[12]);
+}
+
+function entityFromRow(row: Record<string, unknown>): LegalEntityRow {
+  return {
+    id: String(row.id),
+    entity_code: String(row.entity_code ?? ""),
+    entity_type: textOrNull(row.entity_type),
+    entity_name_th: String(row.entity_name_th ?? ""),
+    entity_name_en: textOrNull(row.entity_name_en),
+    tax_id: textOrNull(row.tax_id),
+    vat_branch_code: textOrNull(row.vat_branch_code),
+    vat_status: textOrNull(row.vat_status),
+    pp30_filing_mode: textOrNull(row.pp30_filing_mode),
+    vat_effective_date: textOrNull(row.vat_effective_date),
+    registered_capital: numberOrNull(row.registered_capital),
+    incorporation_date: textOrNull(row.incorporation_date),
+    head_office_address: textOrNull(row.head_office_address),
+    phone: textOrNull(row.phone),
+    email: textOrNull(row.email),
+    logo_url: textOrNull(row.logo_url),
+    google_maps_url: textOrNull(row.google_maps_url),
+    map_image_url: textOrNull(row.map_image_url),
+    map_image_storage_path: textOrNull(row.map_image_storage_path),
+    landmark_note: textOrNull(row.landmark_note),
+    line_aliases: aliasesOf(row.line_aliases),
+    signatory_condition: textOrNull(row.signatory_condition),
+    governance_notes: textOrNull(row.governance_notes),
+    primary_workspace: row.primary_workspace == null ? null : workspaceOf(row.primary_workspace),
+    is_active: row.is_active !== false,
+    sort_order: Number(row.sort_order ?? 0) || 0,
+    created_at: String(row.created_at ?? ""),
+    updated_at: String(row.updated_at ?? ""),
+  };
+}
+
 export async function listLegalEntitiesAction(): Promise<HoldingActionResult<LegalEntityRow[]>> {
   try {
     await requireSuperAdmin();
@@ -67,32 +121,12 @@ export async function listLegalEntitiesAction(): Promise<HoldingActionResult<Leg
       .from("legal_entities")
       .select(LEGAL_ENTITY_COLUMNS)
       .order("sort_order", { ascending: true })
-      .order("entity_name_th", { ascending: true })
+      .order("entity_code", { ascending: true })
       .limit(100);
     if (listed.error) {
       return empty([], schemaErrorMessage(listed.error, "อ่านทะเบียนนิติบุคคลไม่สำเร็จ"), !isSchemaUnavailable(listed.error));
     }
-    return empty(asRows(listed.data).map((row) => ({
-      id: String(row.id),
-      entity_code: String(row.entity_code ?? ""),
-      entity_type: textOrNull(row.entity_type),
-      entity_name_th: String(row.entity_name_th ?? ""),
-      entity_name_en: textOrNull(row.entity_name_en),
-      tax_id: textOrNull(row.tax_id),
-      vat_status: textOrNull(row.vat_status),
-      pp30_filing_mode: textOrNull(row.pp30_filing_mode),
-      vat_effective_date: textOrNull(row.vat_effective_date),
-      registered_capital: numberOrNull(row.registered_capital),
-      incorporation_date: textOrNull(row.incorporation_date),
-      head_office_address: textOrNull(row.head_office_address),
-      signatory_condition: textOrNull(row.signatory_condition),
-      governance_notes: textOrNull(row.governance_notes),
-      primary_workspace: row.primary_workspace == null ? null : workspaceOf(row.primary_workspace),
-      is_active: row.is_active !== false,
-      sort_order: Number(row.sort_order ?? 0) || 0,
-      created_at: String(row.created_at ?? ""),
-      updated_at: String(row.updated_at ?? ""),
-    })));
+    return empty(asRows(listed.data).map(entityFromRow));
   } catch (error) {
     rethrowNavigation(error);
     return empty([], error instanceof Error ? error.message : "อ่านทะเบียนนิติบุคคลไม่สำเร็จ", false);
@@ -105,12 +139,26 @@ export async function saveLegalEntityAction(
   try {
     await requireSuperAdmin();
     const id = String(formData.get("id") ?? "").trim();
+    const taxId = textOrNull(formData.get("tax_id"));
+    const maps = textOrNull(formData.get("google_maps_url"));
+    if (taxId && !thaiTaxIdValid(taxId)) return empty({ ok: false }, "เลขประจำตัวผู้เสียภาษีต้องครบ 13 หลักและผ่านการตรวจ Modulo-11");
+    if (maps && !maps.toLowerCase().startsWith("https://")) return empty({ ok: false }, "ลิงก์ Google Maps ต้องขึ้นต้นด้วย https://");
     const payload = {
       entity_code: asciiToken(String(formData.get("entity_code") ?? ""), ""),
+      entity_type: textOrNull(formData.get("entity_type")) || "COMPANY",
       entity_name_th: String(formData.get("entity_name_th") ?? "").trim(),
       entity_name_en: textOrNull(formData.get("entity_name_en")),
-      tax_id: textOrNull(formData.get("tax_id")),
+      tax_id: taxId,
+      vat_branch_code: padVatBranch(formData.get("vat_branch_code")),
+      vat_status: textOrNull(formData.get("vat_status")),
+      head_office_address: textOrNull(formData.get("head_office_address")),
+      phone: textOrNull(formData.get("phone")),
+      email: textOrNull(formData.get("email")),
+      landmark_note: textOrNull(formData.get("landmark_note")),
+      google_maps_url: maps,
+      line_aliases: aliasesOf(formData.get("line_aliases")),
       primary_workspace: workspaceOf(formData.get("primary_workspace")),
+      signatory_condition: textOrNull(formData.get("signatory_condition")),
       is_active: String(formData.get("is_active") ?? "true") !== "false",
     };
     if (!payload.entity_code || !payload.entity_name_th) {
@@ -128,6 +176,130 @@ export async function saveLegalEntityAction(
   } catch (error) {
     rethrowNavigation(error);
     return empty({ ok: false }, error instanceof Error ? error.message : "บันทึกนิติบุคคลไม่สำเร็จ", false);
+  }
+}
+
+function branchProfileFromRow(row: Record<string, unknown>): HoldingBranchProfileRow {
+  const mode = String(row.tax_billing_mode ?? "BRANCH_OWN") === "HEAD_OFFICE" ? "HEAD_OFFICE" : "BRANCH_OWN";
+  const status = String(row.branch_status ?? "");
+  return {
+    branch_code: String(row.branch_code ?? ""),
+    brand_code: String(row.brand_code ?? ""),
+    branch_name_th: String(row.branch_name_th ?? ""),
+    legal_entity_id: String(row.legal_entity_id ?? ""),
+    business_unit_code: String(row.business_unit_code ?? ""),
+    vat_branch_code: padVatBranch(row.vat_branch_code, "00000"),
+    tax_billing_mode: mode,
+    tax_invoice_address_override: textOrNull(row.tax_invoice_address_override),
+    branch_status: status,
+    is_active: row.is_active === false || status === "INACTIVE" ? false : true,
+    address: textOrNull(row.address),
+    phone: textOrNull(row.phone),
+    landmark_note: textOrNull(row.landmark_note),
+    google_maps_url: textOrNull(row.google_maps_url),
+    map_image_url: textOrNull(row.map_image_url),
+    map_image_storage_path: textOrNull(row.map_image_storage_path),
+    line_aliases: aliasesOf(row.line_aliases),
+    opening_time: textOrNull(row.opening_time),
+    closing_time: textOrNull(row.closing_time),
+    sort_order: Number(row.sort_order ?? 0) || 0,
+  };
+}
+
+export async function listHoldingBranchesProfileAction(): Promise<HoldingActionResult<HoldingBranchProfileRow[]>> {
+  try {
+    await requireSuperAdmin();
+    const listed = await schemaAdmin().schema("fnb").from("branches").select(BRANCH_PROFILE_COLUMNS).order("sort_order", { ascending: true }).order("branch_code", { ascending: true }).limit(50);
+    if (listed.error) return empty([], schemaErrorMessage(listed.error, "อ่านข้อมูลสาขาไม่สำเร็จ"), !isSchemaUnavailable(listed.error));
+    return empty(asRows(listed.data).map(branchProfileFromRow));
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty([], error instanceof Error ? error.message : "อ่านข้อมูลสาขาไม่สำเร็จ", false);
+  }
+}
+
+export async function saveHoldingBranchProfileAction(formData: FormData): Promise<HoldingActionResult<{ ok: boolean }>> {
+  try {
+    await requireSuperAdmin();
+    const branchCode = String(formData.get("branch_code") ?? "").trim();
+    const maps = textOrNull(formData.get("google_maps_url"));
+    if (!branchCode) return empty({ ok: false }, "ไม่พบรหัสสาขา");
+    if (maps && !maps.toLowerCase().startsWith("https://")) return empty({ ok: false }, "ลิงก์ Google Maps ต้องขึ้นต้นด้วย https://");
+    const mode = String(formData.get("tax_billing_mode") ?? "BRANCH_OWN") === "HEAD_OFFICE" ? "HEAD_OFFICE" : "BRANCH_OWN";
+    const saved = await schemaAdmin().schema("fnb").from("branches").update({
+      branch_name_th: String(formData.get("branch_name_th") ?? "").trim(),
+      legal_entity_id: textOrNull(formData.get("legal_entity_id")),
+      vat_branch_code: padVatBranch(formData.get("vat_branch_code")),
+      tax_billing_mode: mode,
+      tax_invoice_address_override: textOrNull(formData.get("tax_invoice_address_override")),
+      branch_status: textOrNull(formData.get("branch_status")) || "ACTIVE",
+      address: textOrNull(formData.get("address")),
+      phone: textOrNull(formData.get("phone")),
+      landmark_note: textOrNull(formData.get("landmark_note")),
+      google_maps_url: maps,
+      line_aliases: aliasesOf(formData.get("line_aliases")),
+      updated_at: new Date().toISOString(),
+    }).eq("branch_code", branchCode);
+    if (saved.error) return empty({ ok: false }, schemaErrorMessage(saved.error, "บันทึกสาขาไม่สำเร็จ"), !isSchemaUnavailable(saved.error));
+    revalidatePath("/holding/entities");
+    return empty({ ok: true });
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty({ ok: false }, error instanceof Error ? error.message : "บันทึกสาขาไม่สำเร็จ", false);
+  }
+}
+
+export async function uploadHoldingMapImageAction(formData: FormData): Promise<HoldingActionResult<{ url: string | null }>> {
+  try {
+    await requireSuperAdmin();
+    const targetKind = String(formData.get("target_kind") ?? "") === "BRANCH" ? "BRANCH" : "ENTITY";
+    const code = asciiToken(String(formData.get("code") ?? ""), targetKind === "BRANCH" ? "branch" : "entity");
+    const file = formData.get("file");
+    if (!(file instanceof File) || file.size <= 0 || !file.type.startsWith("image/")) return empty({ url: null }, "กรุณาเลือกไฟล์รูปแผนที่");
+    if (file.size > 5 * 1024 * 1024) return empty({ url: null }, "รูปแผนที่ต้องไม่เกิน 5 MB");
+    const sharp = (await import("sharp")).default;
+    const jpeg = await sharp(Buffer.from(await file.arrayBuffer()), { failOn: "none" }).rotate().resize({ width: 1600, height: 1600, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 88, mozjpeg: true }).toBuffer();
+    const path = `maps/${code}-${Date.now()}.jpg`;
+    const admin = schemaAdmin();
+    const tableName = targetKind === "BRANCH" ? "branches" : "legal_entities";
+    const schemaName = targetKind === "BRANCH" ? "fnb" : "holding";
+    const key = targetKind === "BRANCH" ? "branch_code" : "entity_code";
+    const lookupCode = String(formData.get("code") ?? "").trim();
+    const current = await admin.schema(schemaName).from(tableName).select("map_image_storage_path").eq(key, lookupCode).limit(1);
+    const previous = textOrNull(asRows(current.data)[0]?.map_image_storage_path);
+    const uploaded = await admin.storage.from("company_assets").upload(path, jpeg, { contentType: "image/jpeg", upsert: true });
+    if (uploaded.error) return empty({ url: null }, uploaded.error.message ?? "อัปโหลดรูปแผนที่ไม่สำเร็จ");
+    const publicUrl = admin.storage.from("company_assets").getPublicUrl(path).data.publicUrl;
+    const updated = await admin.schema(schemaName).from(tableName).update({ map_image_url: publicUrl, map_image_storage_path: path }).eq(key, lookupCode);
+    if (updated.error) return empty({ url: null }, schemaErrorMessage(updated.error, "บันทึกรูปแผนที่ไม่สำเร็จ"), !isSchemaUnavailable(updated.error));
+    if (previous && previous !== path) await admin.storage.from("company_assets").remove([previous]);
+    revalidatePath("/holding/entities");
+    return empty({ url: publicUrl });
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty({ url: null }, error instanceof Error ? error.message : "อัปโหลดรูปแผนที่ไม่สำเร็จ", false);
+  }
+}
+
+export async function removeHoldingMapImageAction(input: { targetKind: "ENTITY" | "BRANCH"; code: string }): Promise<HoldingActionResult<{ ok: boolean }>> {
+  try {
+    await requireSuperAdmin();
+    const code = input.code.trim();
+    if (!code) return empty({ ok: false }, "ไม่พบรหัส");
+    const admin = schemaAdmin();
+    const tableName = input.targetKind === "BRANCH" ? "branches" : "legal_entities";
+    const schemaName = input.targetKind === "BRANCH" ? "fnb" : "holding";
+    const key = input.targetKind === "BRANCH" ? "branch_code" : "entity_code";
+    const current = await admin.schema(schemaName).from(tableName).select("map_image_storage_path").eq(key, code).limit(1);
+    const previous = textOrNull(asRows(current.data)[0]?.map_image_storage_path);
+    const updated = await admin.schema(schemaName).from(tableName).update({ map_image_url: null, map_image_storage_path: null }).eq(key, code);
+    if (updated.error) return empty({ ok: false }, schemaErrorMessage(updated.error, "ลบรูปแผนที่ไม่สำเร็จ"), !isSchemaUnavailable(updated.error));
+    if (previous) await admin.storage.from("company_assets").remove([previous]);
+    revalidatePath("/holding/entities");
+    return empty({ ok: true });
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty({ ok: false }, error instanceof Error ? error.message : "ลบรูปแผนที่ไม่สำเร็จ", false);
   }
 }
 

@@ -437,7 +437,7 @@ export async function submitBlindGoodsReceiptAction(formData: FormData): Promise
     const branch = text(formData.get("receiving_branch_code"));
     const brand = text(formData.get("brand_lock"));
     const brandLock = brand === "LUCKY_CUP" || brand === "CHATORN" ? brand : null;
-    const extendedBranch = await schemaAdmin().schema("fnb").from("branches").select("brand_code,vat_branch_code,vat_branch_status,default_bank_account_id").eq("branch_code", branch).maybeSingle();
+    const extendedBranch = await schemaAdmin().schema("fnb").from("branches").select("brand_code,vat_branch_code,vat_branch_status,tax_billing_mode,default_bank_account_id").eq("branch_code", branch).maybeSingle();
     const branchRow = extendedBranch.error
       ? await schemaAdmin().schema("fnb").from("branches").select("brand_code,vat_branch_code,default_bank_account_id").eq("branch_code", branch).maybeSingle()
       : extendedBranch;
@@ -474,7 +474,7 @@ export async function submitBlindGoodsReceiptAction(formData: FormData): Promise
     ];
     const saved = await callFnbRpc("save_fnb_goods_receipt_transaction", {
       p_receiving_branch_code: branch,
-      p_tax_invoice_branch_code: text(formData.get("tax_invoice_branch_code")) || ((text(branchData.vat_branch_status) === "PENDING_REGISTRATION" || text(branchData.vat_branch_code) === "00000") ? null : (text(branchData.vat_branch_code) || null)),
+      p_tax_invoice_branch_code: text(formData.get("tax_invoice_branch_code")) || ((text(branchData.vat_branch_status) === "PENDING_REGISTRATION" || (text(branchData.tax_billing_mode) === "HEAD_OFFICE" ? "00000" : text(branchData.vat_branch_code)) === "00000") ? null : ((text(branchData.tax_billing_mode) === "HEAD_OFFICE" ? "00000" : text(branchData.vat_branch_code)) || null)),
       p_received_date: text(formData.get("received_date")) || todayBangkok(),
       p_received_by_staff: text(formData.get("staff_name")) || "พนักงาน",
       p_vendor_name: text(formData.get("vendor_name")) || null,
@@ -702,10 +702,14 @@ export async function confirmHqGoodsReceiptAction(input: {
   try {
     await requireFnbTaxDesk();
     const db = schemaAdmin().schema("fnb");
-    const branch = await db.from("branches").select("vat_branch_code,legal_entity_id").eq("branch_code", input.receiving_branch_code).maybeSingle();
+    const extendedBranch = await db.from("branches").select("vat_branch_code,legal_entity_id,tax_billing_mode").eq("branch_code", input.receiving_branch_code).maybeSingle();
+    const branch = extendedBranch.error
+      ? await db.from("branches").select("vat_branch_code,legal_entity_id").eq("branch_code", input.receiving_branch_code).maybeSingle()
+      : extendedBranch;
     if (branch.error) return fail({ ok: false, mismatch: false }, branch.error, "อ่านสาขาไม่สำเร็จ");
     const branchData = branch.data && typeof branch.data === "object" ? branch.data as Record<string, unknown> : {};
-    const mismatch = Boolean(input.tax_invoice_branch_code) && input.tax_invoice_branch_code !== text(branchData.vat_branch_code);
+    const expectedVat = (text(branchData.tax_billing_mode) === "HEAD_OFFICE" ? "00000" : text(branchData.vat_branch_code)).replace(/\D/g, "").padStart(5, "0").slice(-5);
+    const mismatch = Boolean(input.tax_invoice_branch_code) && input.tax_invoice_branch_code.replace(/\D/g, "").padStart(5, "0").slice(-5) !== expectedVat;
     const priced = input.lines.map((line) => {
       const money = lineMoney(Number(line.received_qty) || 0, Number(line.unit_price) || 0, line.line_vat_mode);
       const per = Number(line.recipe_qty_per_unit) || 1;

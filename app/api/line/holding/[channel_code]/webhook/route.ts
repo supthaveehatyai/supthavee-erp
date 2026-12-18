@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { lineSignatureValid } from "@/lib/line/line-oa";
 import { replyHoldingBankQr } from "@/lib/line/bank-qr-reply";
+import { tryReplyCompanyInfoLineCommand } from "@/lib/line/company-info-reply";
 import { handleSystemLineCommand } from "@/lib/system/server/line-command-router";
 import { bufferIncomingLineMediaIfAuthorized } from "@/lib/system/server/line-slip-to-draft";
 import { captureFnbOaEvent, captureFnbOaGroup, fnbChannelBrand, loadFnbOaChannelMeta } from "@/lib/line/fnb-onboarding-oa";
@@ -129,6 +130,20 @@ export async function POST(
       });
       replyStatus = buffered.status;
       replyError = buffered.error;
+    }
+    if (replyStatus === "SKIPPED" && event.type === "message" && event.replyToken && accessToken && text.startsWith("#")) {
+      const company = await tryReplyCompanyInfoLineCommand({
+        channelCode: channel_code,
+        workspaceKey: workspace,
+        token: accessToken,
+        replyToken: event.replyToken,
+        text,
+        groupId: event.source?.groupId ?? null,
+      });
+      if (company.status !== "SKIPPED") {
+        replyStatus = company.status;
+        replyError = company.error;
+      }
     }
     if (replyStatus === "SKIPPED" && event.type === "message" && event.replyToken && accessToken && text.startsWith("#")) {
       const system = await handleSystemLineCommand({

@@ -13,6 +13,7 @@ import {
   parseLineCatalogCommand,
   type LineBotReplyResult,
 } from "@/lib/line/catalog-sales-bot";
+import { tryReplyCompanyInfoLineCommand } from "@/lib/line/company-info-reply";
 import { handleSystemLineCommand } from "@/lib/system/server/line-command-router";
 import { bufferIncomingLineMediaIfAuthorized } from "@/lib/system/server/line-slip-to-draft";
 
@@ -269,6 +270,15 @@ async function replyCatalogIfCommand(
     return { status: "SKIPPED", error: null };
   }
   if (token && event.replyToken && text.trim().startsWith("#")) {
+    const company = await tryReplyCompanyInfoLineCommand({
+      channelCode: "SUPTHAVEE_MAIN",
+      workspaceKey: "supthavee",
+      token,
+      replyToken: event.replyToken,
+      text,
+      groupId: event.source?.groupId ?? null,
+    });
+    if (company.status !== "SKIPPED") return company;
     const system = await handleSystemLineCommand({
       channelCode: "SUPTHAVEE_MAIN",
       token,

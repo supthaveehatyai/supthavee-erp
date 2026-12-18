@@ -116,6 +116,15 @@ export function SystemLineCommandGuide() {
         </div>
         {guideOpen ? (
         <>
+        <div className="rounded-lg border border-sky-100 bg-sky-50 p-3 text-sm">
+          <p className="font-semibold">ข้อมูลบริษัทและสาขา — ใช้ได้ทุกช่อง OA</p>
+          <p className="mt-1 text-slate-600">#ออกใบกำกับภาษี คัดลอกไปเปิดบิล · #ที่อยู่ ส่งซัพพลายเออร์ · #แผนที่ เปิดนำทางและรูปแผนที่ร้าน</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {["#ออกใบกำกับภาษี", "#ออกใบกำกับภาษี LC-HDY", "#ออกใบกำกับภาษี CT-KLN", "#ที่อยู่", "#ที่อยู่ CT-BNP", "#แผนที่", "#แผนที่ มอ"].map((chip) => (
+              <button key={chip} type="button" className="rounded-full border border-sky-200 bg-white px-3 py-1 text-xs" onClick={() => void navigator.clipboard.writeText(chip).then(() => toast.success(`คัดลอก ${chip}`))}>{chip}</button>
+            ))}
+          </div>
+        </div>
         <div className="flex flex-wrap gap-2">
           {CHANNELS.map((item) => (
             <button key={item.code} type="button" className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${channel === item.code ? "bg-slate-900 text-white" : "border border-slate-200"}`} onClick={() => setChannel(item.code)}>

@@ -199,6 +199,15 @@ export type LegalEntityRow = {
   registered_capital: number | null;
   incorporation_date: string | null;
   head_office_address: string | null;
+  vat_branch_code?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  logo_url?: string | null;
+  google_maps_url?: string | null;
+  map_image_url?: string | null;
+  map_image_storage_path?: string | null;
+  landmark_note?: string | null;
+  line_aliases?: string[];
   signatory_condition: string | null;
   governance_notes: string | null;
   primary_workspace: WorkspaceKey | null;
@@ -206,6 +215,29 @@ export type LegalEntityRow = {
   sort_order: number;
   created_at: string;
   updated_at: string;
+};
+
+export type HoldingBranchProfileRow = {
+  branch_code: string;
+  brand_code: "LUCKY_CUP" | "CHATORN" | string;
+  branch_name_th: string;
+  legal_entity_id: string;
+  business_unit_code: string;
+  vat_branch_code: string;
+  tax_billing_mode: "BRANCH_OWN" | "HEAD_OFFICE";
+  tax_invoice_address_override: string | null;
+  branch_status: string;
+  is_active: boolean;
+  address: string | null;
+  phone: string | null;
+  landmark_note: string | null;
+  google_maps_url: string | null;
+  map_image_url: string | null;
+  map_image_storage_path: string | null;
+  line_aliases: string[];
+  opening_time: string | null;
+  closing_time: string | null;
+  sort_order: number;
 };
 
 export type BusinessUnitRow = {
