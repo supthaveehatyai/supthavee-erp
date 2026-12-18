@@ -1,0 +1,48 @@
+{
+  "_comment": "คลิปเพลงอย่างเดียว 20.0 วินาที = ผลรวม duration_sec 18.8 + tail_hold_sec 1.2. สลับแบรนด์โดยเปลี่ยน brand_code เป็น CHATORN (ป้าย #6B0F1A ตัวอักษร #FDE047) หรือ SUPTHAVEE (ป้าย #1D4ED8 ไฮไลต์ #38BDF8) ไม่ต้องใส่รหัสสีเอง เว้นแต่ต้องการ override",
+  "brand_code": "LUCKY_CUP",
+  "episode_code": "LC-morning-20s",
+  "title": "แก้วประจำเช้า",
+  "hook_title": "แก้วประจำเช้า",
+  "outro_badge_text": "Lucky Cup หาดใหญ่ · เปิดทุกวัน 07:00–20:00 น.",
+  "audio_mode": "BGM_ONLY",
+  "bgm_path": "bgm.mp3",
+  "bgm_volume": 0.16,
+  "xfade_sec": 0.3,
+  "tail_hold_sec": 1.2,
+  "fps": 30,
+  "width": 1080,
+  "height": 1920,
+  "font_name": "Leelawadee UI",
+  "font_size": 64,
+  "margin_l": 76,
+  "margin_r": 76,
+  "margin_v": 370,
+  "logo_path": null,
+  "scenes": [
+    {
+      "visual_path": "stills/01-latte.png",
+      "motion": "zoom_in",
+      "duration_sec": 4.7,
+      "script_text": "เช้านี้เริ่มด้วย [ลาเต้] อุ่นๆ"
+    },
+    {
+      "visual_path": "stills/02-beans.png",
+      "motion": "pan_up",
+      "duration_sec": 4.7,
+      "script_text": "เมล็ดคั่ววันต่อวัน ที่สาขา [หาดใหญ่]"
+    },
+    {
+      "visual_path": "stills/03-campus.png",
+      "motion": "zoom_out",
+      "duration_sec": 4.7,
+      "script_text": "แก้วโปรดของทีม [มหาวิทยาลัย]"
+    },
+    {
+      "visual_path": "stills/04-cup.png",
+      "motion": "static",
+      "duration_sec": 4.7,
+      "script_text": "แวะรับความสดก่อนไปทำงาน"
+    }
+  ]
+}

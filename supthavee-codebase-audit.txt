@@ -1,36 +1,31 @@
 ====================================================================
 SUPTHAVEE ERP SUPERAPP - CODEBASE ARCHITECTURE AUDIT
-Generated At: 2026-12-08T09:14:55.259Z
+Generated At: 2026-12-18T17:02:12.264Z
 ====================================================================
 
-[1] GIT STATUS & RECENT COMMITS (Branch: main)
-M Supthavee_ERP_Document_Standards.md
- M Supthavee_ERP_Roadmap.md
- M Supthavee_ERP_Summary.md
- M blueprint.md
- M database-schema.md
- D fnb_cam_check.txt
- D fnb_inventory_check.txt
- D fnb_mobile_audit.txt
- D fnb_pre_verify_code.txt
- D fnb_targeted_check.txt
-?? fnb_sub_uom_zone_count_verify.txt
-18a41c1 202612081449 FnBSystem rev81
-ef61361 202612081134 FnBSystem rev80
-044a8d7 202612081116 FnBSystem rev79
-c82fd1c 202612081105 FnBSystem rev78
-73aa86e 202612080941 FnBSystem rev77
-71e0285 202612080900 FnBSystem rev76
-960effd 202612080844 FnBSystem rev75
-dc2bc0f 202612072001 FnBSystem rev74
-42195c5 202612071418 FnBSystem rev73
-eb746bc 202612071336 FnBSystem rev72
-653c107 202612071222 FnBSystem rev71
-816266e 202612071118 FnBSystem rev70
+[1] GIT STATUS & RECENT COMMITS
+## main...origin/main
+b8cdf38 202612182310 FnBSystem rev133
+f924528 202612182230 FnBSystem rev132
+4369dff 202612182100 FnBSystem rev131
+9de460a 202612182235 FnBSystem rev130
+2ad6664 202612181135 FnBSystem rev129
+0c214bc 202612181100 FnBSystem rev128
+68b49f9 202612182235 FnBSystem rev127
+81c0e92 202612171645 FnBSystem rev126
+cbaa2e2 202612171435 FnBSystem rev125
+31534db 202612171310 FnBSystem rev124
+d7f8f10 202612171230 FnBSystem rev123
+c1d6873 202612171105 FnBSystem rev122
+034d340 202612171035 FnBSystem rev121
+3b743e4 202612171005 FnBSystem rev120
+cd07a09 202612170550 FnBSystem rev119
 
-[2] PACKAGE.JSON (Scripts & Dependencies)
+[2] PACKAGE.JSON
 {
   "name": "supthavee-erp",
+  "version": "0.1.0",
+  "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -90,1190 +85,884 @@ eb746bc 202612071336 FnBSystem rev72
   }
 }
 
-[3] PROJECT FILE TREE (946 source files)
-  app/(auth)/change-pin/change-pin-form.tsx
-  app/(auth)/change-pin/page.tsx
-  app/(auth)/login/login-form.tsx
-  app/(auth)/login/page.tsx
-  app/(dashboard)/accounting-periods/accounting-periods-panel.tsx
-  app/(dashboard)/accounting-periods/page.tsx
-  app/(dashboard)/accounting-periods/run-depreciation-button.tsx
-  app/(dashboard)/approvals/approval-center-panel.tsx
-  app/(dashboard)/approvals/document-preview-content.tsx
-  app/(dashboard)/approvals/expense-approval-review-content.tsx
-  app/(dashboard)/approvals/expense-approval-review-sheet.tsx
-  app/(dashboard)/approvals/page.tsx
-  app/(dashboard)/settings/parameters/page.tsx
-  app/(dashboard)/settings/parameters/parameter-approval-table.tsx
-  app/(dashboard)/settings/parameters/parameter-settings-form.tsx
-  app/(dashboard)/settings/parameters/wht-rates-table.tsx
-  app/(erp)/dashboard/executive-dashboard.tsx
-  app/(erp)/dashboard/page.tsx
-  app/(erp)/expenses/[id]/edit/page.tsx
-  app/(erp)/expenses/[id]/expense-attachment-preview.tsx
-  app/(erp)/expenses/[id]/expense-detail-actions.tsx
-  app/(erp)/expenses/[id]/expense-edit-dialog.tsx
-  app/(erp)/expenses/[id]/expense-receipt-preview.tsx
-  app/(erp)/expenses/[id]/page.tsx
-  app/(erp)/expenses/[id]/pay-installment-dialog.tsx
-  app/(erp)/expenses/[id]/print-wht/auto-print.tsx
-  app/(erp)/expenses/[id]/print-wht/page.tsx
-  app/(erp)/expenses/[id]/print-wht/wht-50tawi-certificate.tsx
-  app/(erp)/expenses/actions.ts
-  app/(erp)/expenses/create/expense-category-combobox.tsx
-  app/(erp)/expenses/create/expense-create-workspace.tsx
-  app/(erp)/expenses/create/page.tsx
-  app/(erp)/expenses/page.tsx
-  app/(erp)/finance/ap-ar/ap-ar-dashboard.tsx
-  app/(erp)/finance/ap-ar/page.tsx
-  app/(erp)/finance/ap-payment/components/APPaymentClient.tsx
-  app/(erp)/finance/ap-payment/page.tsx
-  app/(erp)/finance/ap-writeoff/create/page.tsx
-  app/(erp)/finance/ap-writeoff/page.tsx
-  app/(erp)/finance/ar-writeoff/create/page.tsx
-  app/(erp)/finance/ar-writeoff/page.tsx
-  app/(erp)/finance/bank-accounts/bank-qr-uploader.tsx
-  app/(erp)/finance/bank-accounts/create-bank-account-form.tsx
-  app/(erp)/finance/bank-accounts/page.tsx
-  app/(erp)/finance/billing-notes/[id]/page.tsx
-  app/(erp)/finance/billing-notes/create/page.tsx
-  app/(erp)/finance/billing-notes/page.tsx
-  app/(erp)/finance/deposits/create/deposit-create-form.tsx
-  app/(erp)/finance/deposits/create/page.tsx
-  app/(erp)/finance/deposits/page.tsx
-  app/(erp)/finance/payments/components/ARPaymentClient.tsx
-  app/(erp)/finance/payments/page.tsx
-  app/(erp)/finance/refunds/create/page.tsx
-  app/(erp)/finance/refunds/create/refund-create-form.tsx
-  app/(erp)/finance/reports/page.tsx
-  app/(erp)/finance/tax-reports/page.tsx
-  app/(erp)/finance/tax-reports/tax-reports-panel.tsx
-  app/(erp)/fixed-assets/asset-detail-sheet.tsx
-  app/(erp)/fixed-assets/fixed-asset-attachment-uploader.tsx
-  app/(erp)/fixed-assets/fixed-asset-filter.tsx
-  app/(erp)/fixed-assets/fixed-asset-form-sheet.tsx
-  app/(erp)/fixed-assets/fixed-assets-workspace.tsx
-  app/(erp)/fixed-assets/page.tsx
-  app/(erp)/inventory/adjustments/adjustments-workspace.tsx
-  app/(erp)/inventory/adjustments/page.tsx
-  app/(erp)/inventory/ledger/page.tsx
-  app/(erp)/knowledge-base/document-standards/document-paper-size-select.tsx
-  app/(erp)/knowledge-base/document-standards/page.tsx
-  app/(erp)/production/kanban/page.tsx
-  app/(erp)/profit-analysis/loading.tsx
-  app/(erp)/profit-analysis/page.tsx
-  app/(erp)/profit-analysis/profit-analysis-dashboard.tsx
-  app/(erp)/profit-analysis/profit-analysis-month-picker.tsx
-  app/(erp)/purchases/[doc_no]/page.tsx
-  app/(erp)/purchases/[doc_no]/purchase-document-controls.tsx
-  app/(erp)/purchases/[doc_no]/purchase-tax-invoice-controls.tsx
-  app/(erp)/purchases/credit-note/page.tsx
-  app/(erp)/purchases/credit-note/purchase-credit-note-form.tsx
-  app/(erp)/purchases/manual-receipt/manual-receipt-preview-dialog.tsx
-  app/(erp)/purchases/manual-receipt/manual-receipt-workspace.tsx
-  app/(erp)/purchases/manual-receipt/page.tsx
-  app/(erp)/purchases/page.tsx
-  app/(erp)/reports/page.tsx
-  app/(erp)/sales/[doc_no]/convert-document-dropdown.tsx
-  app/(erp)/sales/[doc_no]/delete-draft-document-button.tsx
-  app/(erp)/sales/[doc_no]/duplicate-document-button.tsx
-  app/(erp)/sales/[doc_no]/issue-credit-note-button.tsx
-  app/(erp)/sales/[doc_no]/issue-document-button.tsx
-  app/(erp)/sales/[doc_no]/issue-sales-receipt-button.tsx
-  app/(erp)/sales/[doc_no]/page.tsx
-  app/(erp)/sales/[doc_no]/print-document-button.tsx
-  app/(erp)/sales/[doc_no]/sales-header-edit-dialog.tsx
-  app/(erp)/sales/[doc_no]/void-document-actions.tsx
-  app/(erp)/sales/[doc_no]/void-sales-document-button.tsx
-  app/(erp)/sales/catalog/page.tsx
-  app/(erp)/sales/catalog/sales-catalog-workspace.tsx
-  app/(erp)/sales/cn/create/credit-note-create-workspace.tsx
-  app/(erp)/sales/cn/create/page.tsx
-  app/(erp)/sales/create/contact-person-combobox.tsx
-  app/(erp)/sales/create/customer-combobox.tsx
-  app/(erp)/sales/create/page.tsx
-  app/(erp)/sales/create/sales-create-workspace.tsx
-  app/(erp)/sales/edit/[id]/page.tsx
-  app/(erp)/sales/edit/[id]/sales-edit-workspace.tsx
-  app/(erp)/sales/orders/create/page.tsx
-  app/(erp)/sales/orders/create/sales-order-workspace.tsx
-  app/(erp)/sales/orders/edit/[id]/page.tsx
-  app/(erp)/sales/orders/page.tsx
-  app/(erp)/sales/page.tsx
-  app/(erp)/sales/reconcile/page.tsx
-  app/(erp)/settings/company/page.tsx
-  app/(erp)/settings/master-data/category-management.tsx
-  app/(erp)/settings/master-data/master-data-hub.tsx
-  app/(erp)/settings/master-data/page.tsx
-  app/(erp)/settings/master-data/sizes/page.tsx
-  app/(erp)/settings/master-data/sizes/sizes-manager.tsx
-  app/(erp)/settings/page.tsx
-  app/(erp)/settings/users/create-user-dialog.tsx
-  app/(erp)/settings/users/fnb-staff-panel.tsx
-  app/(erp)/settings/users/page.tsx
-  app/(erp)/settings/users/role-permissions-panel.tsx
-  app/(erp)/settings/users/user-abac-fields.tsx
-  app/(erp)/settings/users/user-profile-form-sheet.tsx
-  app/(erp)/settings/users/user-row-actions.tsx
-  app/(erp)/tax/wht-report/error.tsx
-  app/(erp)/tax/wht-report/page.tsx
-  app/(erp)/tax/wht-report/print-50tawi/page.tsx
-  app/(erp)/tax/wht-report/wht-document-preview-content.tsx
-  app/(erp)/tax/wht-report/wht-document-preview-sheet.tsx
-  app/(erp)/tax/wht-report/wht-document-preview-utils.ts
-  app/(erp)/tax/wht-report/wht-period-picker.tsx
-  app/(erp)/tax/wht-report/wht-report-client.tsx
-  app/(erp)/tax/wht-report/wht-report-dashboard.tsx
-  app/(erp)/tax/wht-report/wht-tb-preview-content.tsx
-  app/actions/accounting-period.ts
-  app/actions/ap-writeoff.ts
-  app/actions/approval.ts
-  app/actions/billing.ts
-  app/actions/contacts.ts
-  app/actions/dashboard.ts
-  app/actions/depreciation.ts
-  app/actions/documents.ts
-  app/actions/expense/ocr-action.ts
-  app/actions/expenses.ts
-  app/actions/finance/ap-actions.ts
-  app/actions/finance/cash-receipts.ts
-  app/actions/finance/contact-bank-accounts.ts
-  app/actions/finance/deposit-actions.ts
-  app/actions/finance/line-oa.ts
-  app/actions/finance/payment-register.ts
-  app/actions/fixed-assets.ts
-  app/actions/fnb/employee-onboarding-actions.ts
-  app/actions/fnb/schedule-actions.ts
-  app/actions/inventory-actions.ts
-  app/actions/kanban-actions.ts
-  app/actions/payment-slips.ts
-  app/actions/payments.ts
-  app/actions/refunds.ts
-  app/actions/tax-actions.ts
-  app/actions/technician-billing.ts
-  app/api/backup/export/route.ts
-  app/api/backup/restore/route.ts
-  app/api/expenses/ocr/route.ts
-  app/api/finance/export-cash-receipts/route.ts
-  app/api/finance/export-payment-register/route.ts
-  app/api/finance/export-tax/route.ts
-  app/api/fnb/delete-draft-photo/route.ts
-  app/api/fnb/instant-save/route.ts
-  app/api/fnb/onboarding-file/route.ts
-  app/api/fnb/roster-card/route.ts
-  app/api/fnb/server-time/route.ts
-  app/api/fnb/upload-campaign-poster/route.ts
-  app/api/fnb/upload-photo/finalize/route.ts
-  app/api/fnb/upload-photo/presign/route.ts
-  app/api/fnb/upload-photo/process-photo.ts
-  app/api/fnb/upload-photo/route.ts
-  app/api/holding/backup/snapshot/route.ts
-  app/api/line/holding-webhook/route.ts
-  app/api/line/holding/[channel_code]/webhook/route.ts
-  app/api/line/slip-image/route.ts
-  app/api/line/webhook/route.ts
-  app/api/tax/export-wht/route.ts
-  app/app-shell.tsx
-  app/contacts/contacts-client.tsx
-  app/contacts/contacts.ts
-  app/contacts/page.tsx
-  app/contacts/VendorForm.tsx
-  app/dashboard/procurement/goods-receipt/components/InvoiceDropzone.tsx
-  app/dashboard/procurement/goods-receipt/components/SaveToLedgerDialog.tsx
-  app/dashboard/procurement/goods-receipt/GoodsReceiptUI.tsx
-  app/dashboard/procurement/goods-receipt/page.tsx
-  app/dashboard/procurement/vendor-mapping/page.tsx
-  app/error.tsx
-  app/favicon.ico
-  app/finance/payroll/actions.ts
-  app/finance/payroll/page.tsx
-  app/finance/payroll/payroll-center.tsx
-  app/fnb/analytics/analytics-workspace.tsx
-  app/fnb/analytics/page.tsx
-  app/fnb/approval-queue.tsx
-  app/fnb/approvals/fnb-approvals-workspace.tsx
-  app/fnb/approvals/page.tsx
-  app/fnb/audit/audit-workspace.tsx
-  app/fnb/audit/page.tsx
-  app/fnb/fnb-hub.tsx
-  app/fnb/inventory/inventory-workspace.tsx
-  app/fnb/inventory/page.tsx
-  app/fnb/items/items-workspace.tsx
-  app/fnb/items/page.tsx
-  app/fnb/menus/menus-workspace.tsx
-  app/fnb/menus/page.tsx
-  app/fnb/operations/operations-workspace.tsx
-  app/fnb/operations/page.tsx
-  app/fnb/page.tsx
-  app/fnb/people/page.tsx
-  app/fnb/people/people-workspace.tsx
-  app/fnb/people/role-matrix.tsx
-  app/fnb/procurement/page.tsx
-  app/fnb/procurement/procurement-workspace.tsx
-  app/fnb/schedule/page.tsx
-  app/fnb/schedule/schedule-workspace.tsx
-  app/fnb/sop-settings/page.tsx
-  app/fnb/sop-settings/sop-settings-workspace.tsx
-  app/forbidden/page.tsx
-  app/globals.css
-  app/holding/backup/backup-center.tsx
-  app/holding/backup/page.tsx
-  app/holding/bank-accounts/bank-workspace.tsx
-  app/holding/bank-accounts/page.tsx
-  app/holding/entities/entities-workspace.tsx
-  app/holding/entities/page.tsx
-  app/holding/line-access/line-access-workspace.tsx
-  app/holding/line-access/page.tsx
-  app/holding/page.tsx
-  app/holding/people/page.tsx
-  app/holding/people/people-hub.tsx
-  app/holding/vault/page.tsx
-  app/holding/vault/vault-workspace.tsx
-  app/layout.tsx
-  app/liff/branch-menu-sales.tsx
-  app/liff/brand-store.tsx
-  app/liff/chatorn/page.tsx
-  app/liff/fnb/page.tsx
-  app/liff/fnb/receive/page.tsx
-  app/liff/liff-login.tsx
-  app/liff/luckycup/page.tsx
-  app/liff/register/liff-register-form.tsx
-  app/liff/register/page.tsx
-  app/not-found.tsx
-  app/page.tsx
-  app/plantation/page.tsx
-  app/procurement/goods-receipt/page.tsx
-  app/procurement/vendor-mapping/page.tsx
-  app/products/actions/product-matrix.ts
-  app/products/brand-combobox.tsx
-  app/products/category-combobox.tsx
-  app/products/materials/materials-workspace.tsx
-  app/products/materials/page.tsx
-  app/products/model-load-combobox.tsx
-  app/products/page.tsx
-  app/products/product-sku.ts
-  app/products/ProductMatrixForm.tsx
-  app/products/products-client.tsx
-  app/products/vendor-combobox.tsx
-  app/products/zod-schemas.ts
-  app/property/page.tsx
-  components/auth/access-context.tsx
-  components/auth/forbidden-screen.tsx
-  components/auth/sign-out-button.tsx
-  components/contacts/contact-modal.tsx
-  components/contacts/ManageContactDialog.tsx
-  components/contacts/QuickEditContactButton.tsx
-  components/contacts/skill-rate-card.tsx
-  components/contacts/vendor-tax-tier-card.tsx
-  components/contacts/ViewContactDialog.tsx
-  components/dashboard/audit-trail-table.tsx
-  components/dashboard/manual-backup-button.tsx
-  components/dashboard/sales-by-channel-chart.tsx
-  components/documents/document-filter.tsx
-  components/expenses/expense-print-button.tsx
-  components/expenses/PrintExpenseTemplate.tsx
-  components/finance/accounting-tax-tier-controls.tsx
-  components/finance/AllocatedAmountCell.tsx
-  components/finance/AllocatedDocumentsTable.tsx
-  components/finance/ap-batch-billing-panel.tsx
-  components/finance/ApWriteoffForm.tsx
-  components/finance/ApWriteoffPreviewContent.tsx
-  components/finance/ApWriteoffQueryFilter.tsx
-  components/finance/ApWriteoffRowActions.tsx
-  components/finance/ArWriteoffForm.tsx
-  components/finance/batch-pdf-print-button.tsx
-  components/finance/billing-note-actions.tsx
-  components/finance/billing-sort-controls.tsx
-  components/finance/BillingNoteDetail.tsx
-  components/finance/BillingNoteList.tsx
-  components/finance/BillingNotePrintTemplate.tsx
-  components/finance/cash-receipt-center.tsx
-  components/finance/cash-receipt-print.tsx
-  components/finance/contact-bank-accounts-panel.tsx
-  components/finance/create-billing-note-screen.tsx
-  components/finance/CreateBillingNoteForm.tsx
-  components/finance/DepositAllocationHistoryTable.tsx
-  components/finance/DepositBalanceActions.tsx
-  components/finance/DocumentPreviewSheet.tsx
-  components/finance/line-payment-slip-dialog.tsx
-  components/finance/OriginalReceiptStatusToggle.tsx
-  components/finance/OutstandingPartyCombobox.tsx
-  components/finance/OutstandingSummaryTable.tsx
-  components/finance/paid-settlement-bar.tsx
-  components/finance/payment-channel-picker.tsx
-  components/finance/payment-receipt-register.tsx
-  components/finance/PaymentKnockoffForm.tsx
-  components/finance/PrintDocumentButton.tsx
-  components/finance/PrintPaymentReceiptTemplate.tsx
-  components/finance/PrintSettlementVoucherTemplate.tsx
-  components/finance/ReferenceDocumentsSection.tsx
-  components/finance/replace-payment-slip-dialog.tsx
-  components/finance/TechnicianBillingPanel.tsx
-  components/finance/unswept-receipts-card.tsx
-  components/fnb/branch-loan-desk.tsx
-  components/fnb/branch-pills.tsx
-  components/fnb/branch-place-manager.tsx
-  components/fnb/cash-float-confirm.tsx
-  components/fnb/cash-float-note.tsx
-  components/fnb/cleaning-spots.tsx
-  components/fnb/closing-showcase-desk.tsx
-  components/fnb/closing-wip-banner.tsx
-  components/fnb/coworker-banner.tsx
-  components/fnb/display-cabinet-grid.tsx
-  components/fnb/dual-shift-roster.tsx
-  components/fnb/eod-waste-breakdown.tsx
-  components/fnb/equipment-heads-form.tsx
-  components/fnb/executive-inspector.tsx
-  components/fnb/fnb-brand-bar.tsx
-  components/fnb/fnb-pin-input.tsx
-  components/fnb/fnb-qty-input.tsx
-  components/fnb/fnb-stock-card-sheet.tsx
-  components/fnb/fnb-tracing-audit-panel.tsx
-  components/fnb/item-slide-show.tsx
-  components/fnb/live-watermark-camera.tsx
-  components/fnb/menu-sales-panel.tsx
-  components/fnb/mfd-expiry-lot-editor.tsx
-  components/fnb/open-shelf-life-panel.tsx
-  components/fnb/opening-precision-settings.tsx
-  components/fnb/opening-sauce-cards.tsx
-  components/fnb/people/onboarding-desk.tsx
-  components/fnb/photo-attachment-slot.tsx
-  components/fnb/photo-lightbox.tsx
-  components/fnb/pinned-loan-banner.tsx
-  components/fnb/pos-shift-desk.tsx
-  components/fnb/produce-slice-form.tsx
-  components/fnb/produce-waste-form.tsx
-  components/fnb/quick-add-uom-button.tsx
-  components/fnb/roster-checkin-dialog.tsx
-  components/fnb/schedule/advance-board.tsx
-  components/fnb/schedule/campaign-board.tsx
-  components/fnb/schedule/deviation-approval-banner.tsx
-  components/fnb/schedule/holiday-board.tsx
-  components/fnb/schedule/my-schedule-panel.tsx
-  components/fnb/schedule/request-board.tsx
-  components/fnb/schedule/roster-dispatch.tsx
-  components/fnb/schedule/schedule-board.tsx
-  components/fnb/schedule/settings-board.tsx
-  components/fnb/schedule/staff-schedule-strip.tsx
-  components/fnb/section-author-picker.tsx
-  components/fnb/section-confirm-card.tsx
-  components/fnb/section-photo-drawer.tsx
-  components/fnb/shift-crew-bar.tsx
-  components/fnb/shift-handover-panels.tsx
-  components/fnb/shift-incident-block.tsx
-  components/fnb/shift-start-gate.tsx
-  components/fnb/shift-write-lock.tsx
-  components/fnb/shortage-ops-banner.tsx
-  components/fnb/shortage-picker.tsx
-  components/fnb/showcase-restock-list.tsx
-  components/fnb/showcase-restock-panel.tsx
-  components/fnb/sop-board.tsx
-  components/fnb/sop-photo-board.tsx
-  components/fnb/staff-branch-stock-view.tsx
-  components/fnb/store-day-board.tsx
-  components/fnb/store-item-proposal-modal.tsx
-  components/fnb/store-menu-proposal-modal.tsx
-  components/fnb/store-ops-line-settings.tsx
-  components/fnb/unified-count-row.tsx
-  components/fnb/uom-ladder-modal.tsx
-  components/fnb/uom-review-banner.tsx
-  components/fnb/void-bar-batch-modal.tsx
-  components/fnb/warehouse-to-backroom-modal.tsx
-  components/fnb/wip-panel.tsx
-  components/fnb/write-off-panel.tsx
-  components/fnb/zone-count-desk.tsx
-  components/inventory/adjustment-detail-sheet.tsx
-  components/inventory/adjustment-form-dialog.tsx
-  components/inventory/adjustment-matrix-picker.tsx
-  components/inventory/ledger-filter.tsx
-  components/inventory/ledger-sheet.tsx
-  components/inventory/stock-card-matrix.tsx
-  components/line/line-bot-command-guide-card.tsx
-  components/master/SizeFormDialog.tsx
-  components/procurement/bill-attachment-picker.tsx
-  components/procurement/bill-gallery-dialog.tsx
-  components/procurement/BulkMatrixMappingUI.tsx
-  components/procurement/CarrierFreightSummaryDialog.tsx
-  components/procurement/DualFreightFields.tsx
-  components/procurement/FullMatrixDialog.tsx
-  components/procurement/goods-receipt-print-template.tsx
-  components/procurement/InternalProductCombobox.tsx
-  components/procurement/inventory-landed-cost-card.tsx
-  components/procurement/material-picker.tsx
-  components/procurement/PatternGeneratorModal.tsx
-  components/procurement/purchase-tax-guardrails.tsx
-  components/procurement/purchase-tax-match-table.tsx
-  components/procurement/PurchaseUomCell.tsx
-  components/procurement/QuickCreateDialog.tsx
-  components/procurement/tax-invoice-status-picker.tsx
-  components/procurement/vendor-calc-mode-bar.tsx
-  components/procurement/VendorCombobox.tsx
-  components/production/create-job-modal.tsx
-  components/production/create-mto-job-dialog.tsx
-  components/production/job-detail-sheet.tsx
-  components/production/job-operations-section.tsx
-  components/production/kanban-board.tsx
-  components/production/production-job-detail-sheet.tsx
-  components/production/send-to-production-button.tsx
-  components/products/BOMSetupPanel.tsx
-  components/products/bundle-kits-manager.tsx
-  components/products/PosterColorwayCropperDialog.tsx
-  components/products/ProductModelImageUpload.tsx
-  components/products/ProductModelPreviewSheet.tsx
-  components/sales/bank-reconcile-workspace.tsx
-  components/sales/batch-production-modal.tsx
-  components/sales/bundle-line-details.tsx
-  components/sales/bundle-picker-dialog.tsx
-  components/sales/cash-receipt-payment-box.tsx
-  components/sales/ecommerce-order-importer.tsx
-  components/sales/goods-qty-badge.tsx
-  components/sales/handwritten-bill-dropzone.tsx
-  components/sales/line-sales-bot-dialog.tsx
-  components/sales/LineItemProductThumb.tsx
-  components/sales/model-matrix-picker.tsx
-  components/sales/print-document-template.tsx
-  components/sales/receive-deposit-dialog.tsx
-  components/sales/receive-payment-dialog.tsx
-  components/sales/sales-channel-fields.tsx
-  components/sales/sales-doc-type-pills.tsx
-  components/sales/sales-document-filter.tsx
-  components/sales/sales-mockup-card.tsx
-  components/sales/sales-print-controls.tsx
-  components/sales/sales-shipping-fields.tsx
-  components/sales/sales-wht-certificate-panel.tsx
-  components/sales/send-bill-to-kanban-button.tsx
-  components/sales/service-line-shortcuts.tsx
-  components/sales/smart-sku-picker.tsx
-  components/sales/so-line-item-production-actions.tsx
-  components/sales/upgrade-abb-tax-button.tsx
-  components/settings/CompanySettingsForm.tsx
-  components/shared/attachment-sheet-viewer.tsx
-  components/shared/document/issue-document-button.tsx
-  components/shared/document/void-document-button.tsx
-  components/shared/document/voided-document-alert.tsx
-  components/shared/page-mode-tabs.tsx
-  components/shared/print/DocumentPrintFooter.tsx
-  components/shared/print/DocumentPrintHeader.tsx
-  components/shared/print/DocumentPrintSummary.tsx
-  components/shared/print/GoodsReceiptSheetHeader.tsx
-  components/shared/print/PrintLayout.tsx
-  components/shared/SmartColorCombobox.tsx
-  components/shared/tiered-storage-image.tsx
-  components/tax/TaxValidationModal.tsx
-  components/tax/wht-50tawi-auto-print.tsx
-  components/tax/wht-50tawi-certificate.tsx
-  components/tax/wht-50tawi-print-layout.tsx
-  components/ui/accordion.tsx
-  components/ui/alert-dialog.tsx
-  components/ui/alert.tsx
-  components/ui/badge.tsx
-  components/ui/button.tsx
-  components/ui/card.tsx
-  components/ui/command.tsx
-  components/ui/dialog.tsx
-  components/ui/dropdown-menu.tsx
-  components/ui/input.tsx
-  components/ui/label.tsx
-  components/ui/popover.tsx
-  components/ui/select.tsx
-  components/ui/sheet.tsx
-  components/ui/switch.tsx
-  components/ui/table.tsx
-  components/ui/tabs.tsx
-  components/ui/textarea.tsx
-  components/ui/tooltip.tsx
-  lib/actions/account-receivables.ts
-  lib/actions/audit-actions.ts
-  lib/actions/auth.actions.ts
-  lib/actions/auth.ts
-  lib/actions/backup-actions.ts
-  lib/actions/bank-accounts.ts
-  lib/actions/bank-reconcile-actions.ts
-  lib/actions/bom-actions.ts
-  lib/actions/carrier-actions.ts
-  lib/actions/colorway-catalog-actions.ts
-  lib/actions/contacts.ts
-  lib/actions/credit-note-actions.ts
-  lib/actions/dashboard-actions.ts
-  lib/actions/document-actions.ts
-  lib/actions/document-preview.ts
-  lib/actions/finance/allocations.ts
-  lib/actions/finance/ar.ts
-  lib/actions/finance/attachments.ts
-  lib/actions/finance/available-deposits.ts
-  lib/actions/finance/billing-note-status.ts
-  lib/actions/finance/create-ap-writeoff.ts
-  lib/actions/finance/create-writeoff.ts
-  lib/actions/finance/expense-cash-settlement.ts
-  lib/actions/finance/payment.ts
-  lib/actions/finance/receipt-sweep-actions.ts
-  lib/actions/fnb-approvals.ts
-  lib/actions/fnb-audit.ts
-  lib/actions/fnb-branch-loans.ts
-  lib/actions/fnb-closing-showcase.ts
-  lib/actions/fnb-identity.ts
-  lib/actions/fnb-inventory.ts
-  lib/actions/fnb-item-proposals.ts
-  lib/actions/fnb-items.ts
-  lib/actions/fnb-live-sync.ts
-  lib/actions/fnb-menu-proposals.ts
-  lib/actions/fnb-menu-sales.ts
-  lib/actions/fnb-menus.ts
-  lib/actions/fnb-opening-precision.ts
-  lib/actions/fnb-operations.ts
-  lib/actions/fnb-people.ts
-  lib/actions/fnb-pos-ocr.ts
-  lib/actions/fnb-pos-shift.ts
-  lib/actions/fnb-procurement.ts
-  lib/actions/fnb-produce.ts
-  lib/actions/fnb-shift-handover.ts
-  lib/actions/fnb-shift-incidents.ts
-  lib/actions/fnb-shortage.ts
-  lib/actions/fnb-sop.ts
-  lib/actions/fnb-staff-access.ts
-  lib/actions/fnb-stage.ts
-  lib/actions/fnb-store-day.ts
-  lib/actions/fnb-tracing-audit.ts
-  lib/actions/fnb-wip.ts
-  lib/actions/fnb-zone-uom.ts
-  lib/actions/gemini-model-actions.ts
-  lib/actions/holding-backup.ts
-  lib/actions/holding-entities.ts
-  lib/actions/holding-people.ts
-  lib/actions/holding-vault.ts
-  lib/actions/inventory-adjustment.ts
-  lib/actions/inventory.ts
-  lib/actions/manual-receipt-context.ts
-  lib/actions/mapping.ts
-  lib/actions/master-data-actions.ts
-  lib/actions/master.ts
-  lib/actions/materials.ts
-  lib/actions/parameter-actions.ts
-  lib/actions/procurement-bills.ts
-  lib/actions/product-actions.ts
-  lib/actions/product.actions.ts
-  lib/actions/product.ts
-  lib/actions/production-actions.ts
-  lib/actions/production/batch-send-to-production.ts
-  lib/actions/production/job-operations-actions.ts
-  lib/actions/production/send-to-production-action.ts
-  lib/actions/profit-analysis.actions.ts
-  lib/actions/purchase-credit-note.ts
-  lib/actions/purchase-document-control.ts
-  lib/actions/receipt.ts
-  lib/actions/role-permissions.ts
-  lib/actions/sales-ocr-actions.ts
-  lib/actions/sales-order-actions.ts
-  lib/actions/sales-receipt-actions.ts
-  lib/actions/settings.ts
-  lib/actions/tax-reports.ts
-  lib/actions/technician-rates.ts
-  lib/actions/uom-actions.ts
-  lib/actions/user.actions.ts
-  lib/actions/vendor-rounding.ts
-  lib/actions/vendor-tax-invoice.ts
-  lib/actions/wht-rate-actions.ts
-  lib/ai/fnb-employee-ocr.ts
-  lib/ai/gemini-client.ts
-  lib/ai/goods-receipt-ocr.ts
-  lib/ai/ocr-quota.ts
-  lib/approval/approval-rules.ts
-  lib/approval/revalidate-approval.ts
-  lib/audit/parse-audit-change.ts
-  lib/auth/current-user.ts
-  lib/auth/module-access.ts
-  lib/auth/require-admin.ts
-  lib/backup/backup-file.ts
-  lib/backup/backup-modules.ts
-  lib/backup/manual-backup-auth.ts
-  lib/backup/restore-rows.ts
-  lib/backup/schema-cache.ts
-  lib/constants/accounting.ts
-  lib/constants/document-actions.ts
-  lib/constants/document-print-heading.ts
-  lib/constants/document.ts
-  lib/constants/expense-constants.ts
-  lib/constants/print-paper-size.ts
-  lib/contacts/duplicate-check.ts
-  lib/contacts/tax-id.ts
-  lib/finance/cash-receipt-csv.ts
-  lib/finance/cash-receipt-data.ts
-  lib/finance/cash-receipt-excel.ts
-  lib/finance/invoice-allocation-summary.ts
-  lib/finance/payment-channel.ts
-  lib/finance/payment-register-data.ts
-  lib/finance/payment-register-excel.ts
-  lib/finance/payment-register-label.ts
-  lib/finance/payroll-excel.ts
-  lib/finance/refund-print-vat.ts
-  lib/finance/refund-settlement.ts
-  lib/finance/vendor-banks.ts
-  lib/finance/wht-base.ts
-  lib/fnb/active-brand.ts
-  lib/fnb/actor.ts
-  lib/fnb/affected-menus.ts
-  lib/fnb/bom-picker.ts
-  lib/fnb/brand-branch.ts
-  lib/fnb/camera-guard.ts
-  lib/fnb/client-webp.ts
-  lib/fnb/date-format.ts
-  lib/fnb/display-order.ts
-  lib/fnb/due-resignations.ts
-  lib/fnb/employee-identity.ts
-  lib/fnb/eod-waste-server.ts
-  lib/fnb/eod-waste.ts
-  lib/fnb/equipment-heads.ts
-  lib/fnb/excel.ts
-  lib/fnb/exif-time.ts
-  lib/fnb/instant-client.ts
-  lib/fnb/item-search.ts
-  lib/fnb/parse-fnb-audit-change.ts
-  lib/fnb/payroll-math.ts
-  lib/fnb/period-lock.ts
-  lib/fnb/pos-sold.ts
-  lib/fnb/roster-card-canvas.ts
-  lib/fnb/rows.ts
-  lib/fnb/rpc.ts
-  lib/fnb/server-webp.ts
-  lib/fnb/shift-guard.ts
-  lib/fnb/shortage-labels.ts
-  lib/fnb/sign-operations-photo.ts
-  lib/fnb/stage-progress.ts
-  lib/fnb/thai-national-id.ts
-  lib/fnb/webp-upload.ts
-  lib/fnb/wfm-calculator.ts
-  lib/holding/access-routes.ts
-  lib/holding/pin-policy.ts
-  lib/holding/schema-db.ts
-  lib/holding/store-zip.ts
-  lib/holding/workspace-access.ts
-  lib/inventory/filter-stock-overview.ts
-  lib/inventory/landed-cost.ts
-  lib/inventory/ledger-balances.ts
-  lib/inventory/stock-availability.ts
-  lib/line/bank-qr-reply.ts
-  lib/line/catalog-sales-bot.ts
-  lib/line/fnb-onboarding-oa.ts
-  lib/line/fnb-shortage-line.ts
-  lib/line/fnb-wfm-line.ts
-  lib/line/line-oa.ts
-  lib/line/line-target.ts
-  lib/line/slip-jpeg.ts
-  lib/master/category-hierarchy.ts
-  lib/master/size-sort.ts
-  lib/materials/price-variance.ts
-  lib/print/company-profile.ts
-  lib/print/taxonomy-storage.ts
-  lib/procurement/bill-notes.ts
-  lib/procurement/compress-bill-image.ts
-  lib/procurement/upload-bill-files.ts
-  lib/products/invoice-price.ts
-  lib/sales/bundle-lines.ts
-  lib/sales/ecommerce-sheet.ts
-  lib/sales/goods-qty-summary.ts
-  lib/sales/ktb-statement-parse.ts
-  lib/sales/print-line-view.ts
-  lib/sales/resolve-one-time-contact.ts
-  lib/sales/sales-ocr-parse.ts
-  lib/sales/service-line-price.ts
-  lib/supabase-server.ts
-  lib/supabase.ts
-  lib/supabase/auditService.ts
-  lib/supabase/fetch-all-pages.ts
-  lib/supabase/server-admin.ts
-  lib/supabase/ssr-server.ts
-  lib/supabase/update-session.ts
-  lib/tax/document-register-data.ts
-  lib/tax/document-register-excel.ts
-  lib/tax/monthly-wht-report-data.ts
-  lib/tax/output-tax-series.ts
-  lib/tax/report-center-data.ts
-  lib/tax/vat-ledger-data.ts
-  lib/tax/vat-ledger-excel.ts
-  lib/tax/wht-50tawi-data.ts
-  lib/tax/wht-50tawi-format.ts
-  lib/tax/wht-export.ts
-  lib/utils.ts
-  lib/utils/accounting.ts
-  lib/utils/billing-list-sort.ts
-  lib/utils/billing-period.ts
-  lib/utils/cancel-replace-draft.ts
-  lib/utils/credit-note-line.ts
-  lib/utils/currency.ts
-  lib/utils/date-formatter.ts
-  lib/utils/deposit-apply.ts
-  lib/utils/deposit-note.ts
-  lib/utils/document-summary.ts
-  lib/utils/draft-document-no.ts
-  lib/utils/dual-freight.ts
-  lib/utils/expense-capitalize.ts
-  lib/utils/expense-knockoff.ts
-  lib/utils/expense-labels.ts
-  lib/utils/fnb-cash.ts
-  lib/utils/fnb-expiry.ts
-  lib/utils/fnb-format.ts
-  lib/utils/fnb-inventory-groups.ts
-  lib/utils/fnb-location-label.ts
-  lib/utils/fnb-stock-pack.ts
-  lib/utils/image-compression.ts
-  lib/utils/landed-cost.ts
-  lib/utils/ocr-sku.ts
-  lib/utils/outstanding-summary.ts
-  lib/utils/payment-fifo.ts
-  lib/utils/payment-timestamp.ts
-  lib/utils/pricing.ts
-  lib/utils/purchase-tax.ts
-  lib/utils/purchase-uom.ts
-  lib/utils/purchase-vat-revise.ts
-  lib/utils/rec-payment-summary.ts
-  lib/utils/receipt-qty-groups.ts
-  lib/utils/sales-shipping.ts
-  lib/utils/skuGenerator.ts
-  lib/utils/smart-sku-search.ts
-  lib/utils/storage-tier.ts
-  lib/utils/tax-invoice-status.ts
-  lib/utils/test-accounting.ts
-  lib/utils/thai-baht-text.ts
-  lib/utils/uom-conversion.ts
-  lib/utils/vendor-calc-mode.ts
-  lib/utils/void-remark.ts
-  lib/validations/ap-writeoff.ts
-  lib/validations/ar-writeoff.ts
-  lib/validations/contacts.ts
-  lib/validations/credit-note.ts
-  lib/validations/master-category.ts
-  lib/validations/master-size.ts
-  lib/validations/payment-knockoff.ts
-  lib/validations/refund.ts
-  lib/validations/sales-document.ts
-  lib/validations/system-settings.ts
-  supabase/.branches/_current_branch
-  supabase/.env.local
-  supabase/.temp/cli-latest
-  supabase/.temp/gotrue-version
-  supabase/.temp/linked-project.json
-  supabase/.temp/pgdelta/catalog-local-migrations-832d81bdc29e745a55191d608039b80d574d7957dd62d7af9d5b856f0d9d538a-1785729843296.json
-  supabase/.temp/pgdelta/catalog-local-migrations-a8de363a5e6e5448659192df41ce470ec5bb9df6767c5d7f7f251873b23348ac-1786339054787.json
-  supabase/.temp/pgdelta/pgdelta-target-ca.crt
-  supabase/.temp/pooler-url
-  supabase/.temp/postgres-version
-  supabase/.temp/project-ref
-  supabase/.temp/rest-version
-  supabase/.temp/storage-migration
-  supabase/.temp/storage-version
-  supabase/config.toml
-  supabase/functions/_shared/gemini-model.ts
-  supabase/functions/ocr-expense/config.toml
-  supabase/functions/ocr-expense/deno.json
-  supabase/functions/ocr-expense/index.ts
-  supabase/functions/process-receipt-ocr/config.toml
-  supabase/functions/process-receipt-ocr/deno.json
-  supabase/functions/process-receipt-ocr/index.ts
-  supabase/migrations/20260720013414_create_procurement_tables.sql
-  supabase/migrations/20260720083500_contacts_contact_persons_vendor_product_mapping.sql
-  supabase/migrations/20260720083600_master_data_public_read_rls.sql
-  supabase/migrations/20260722013000_grant_vendor_product_mapping_privileges.sql
-  supabase/migrations/20260722023000_grant_mapping_table_privileges.sql
-  supabase/migrations/20260722114442_add_indexes_and_grants.sql
-  supabase/migrations/20260726160000_doc_headers_composite_unique_doc_no.sql
-  supabase/migrations/20260727200000_documents_document_items.sql
-  supabase/migrations/20260727210000_documents_contact_person_id.sql
-  supabase/migrations/20260727220000_generate_document_no_function.sql
-  supabase/migrations/20260727230000_documents_vat_summary.sql
-  supabase/migrations/20260727240000_document_status_completed.sql
-  supabase/migrations/20260727250000_documents_ref_document_id.sql
-  supabase/migrations/20260728100000_documents_attachment_url_storage.sql
-  supabase/migrations/20260728155233_phase5_finance_init.sql
-  supabase/migrations/20260729150000_document_types_sales_purchases_v2.sql
-  supabase/migrations/20260729190000_documents_reference_no.sql
-  supabase/migrations/20260729200000_document_allocations_original_receipt.sql
-  supabase/migrations/20260729210000_documents_reference_attachments.sql
-  supabase/migrations/20260730115538_document_type_refund_writeoff_official.sql
-  supabase/migrations/20260730115809_generate_document_no_refund_writeoff_prefix.sql
-  supabase/migrations/20260730120758_add_refund_writeoff_enums.sql
-  supabase/migrations/20260730125526_add_ar_ap_refund_writeoff_enums.sql
-  supabase/migrations/20260730180000_document_type_refund_writeoff.sql
-  supabase/migrations/20260730210000_billing_note_items.sql
-  supabase/migrations/20260731180000_void_document_with_stock_reversal.sql
-  supabase/migrations/20260731201400_create_audit_logs_table.sql
-  supabase/migrations/20260801073544_create_expense_management_tables.sql
-  supabase/migrations/20260801081210_add_vendor_to_expenses.sql
-  supabase/migrations/20260801133000_create_generate_expense_no_rpc.sql
-  supabase/migrations/20260801234500_generate_expense_no_use_current_date.sql
-  supabase/migrations/20260801240000_expense_documents_storage_bucket.sql
-  supabase/migrations/20260801999999_add_bank_account_to_expenses.sql
-  supabase/migrations/20260802093000_expenses_vendor_doc_no_unique_index.sql
-  supabase/migrations/20260802143000_expenses_withholding_tax_columns.sql
-  supabase/migrations/20260802164028_add_wht_foundation_clean.sql
-  supabase/migrations/20260802184604_add_production_kanban.sql
-  supabase/migrations/20260802185827_add_production_kanban.sql
-  supabase/migrations/20260802223000_expenses_payment_slip_url.sql
-  supabase/migrations/20260803010000_phase7_production_kanban_workflow.sql
-  supabase/migrations/20260803031621_add_rounding_difference_to_documents.sql
-  supabase/migrations/20260803032045_add_system_settings_rounding_gl.sql
-  supabase/migrations/20260803124500_production_job_attachments.sql
-  supabase/migrations/20260803140000_production_job_cancelled_status.sql
-  supabase/migrations/20260803150000_kanban_auto_archive.sql
-  supabase/migrations/20260805032907_phase10_app_roles_user_profiles.sql
-  supabase/migrations/20260805034000_dynamic_rbac_and_settings.sql
-  supabase/migrations/20260805040000_system_settings_singleton.sql
-  supabase/migrations/20260805042000_company_assets_and_branch_name.sql
-  supabase/migrations/20260805043000_product_assets_and_model_image_url.sql
-  supabase/migrations/20260809141609_create_profit_analysis_views.sql
-  supabase/migrations/20260809163000_add_document_print_settings.sql
-  supabase/migrations/20260810003000_add_allow_negative_inventory.sql
-  supabase/migrations/20260811023000_add_user_profiles_pin_code.sql
-  supabase/migrations/20260811110000_add_service_and_technician_fields.sql
-  supabase/migrations/20260813140000_create_technician_rates.sql
-  supabase/migrations/20260816120000_contacts_contact_roles.sql
-  supabase/migrations/20260816140000_align_technician_rates_product_models_fk.sql
-  supabase/migrations/20260817090000_contacts_drop_contact_type.sql
-  supabase/migrations/20260817140000_ensure_technician_rates_product_models_fk.sql
-  supabase/migrations/20260818100000_actual_cost_engine_wage_cogs.sql
-  supabase/migrations/20260818120000_technician_billing_tb.sql
-  supabase/migrations/20260818140000_document_items_technician_wage.sql
-  supabase/migrations/20260819130000_stk_ob_stk_adj_inventory.sql
-  supabase/migrations/20260820052415_period_closing_and_approval.sql
-  supabase/migrations/20260820150000_approval_logs.sql
-  supabase/migrations/20260820170000_align_approval_logs_cloud_schema.sql
-  supabase/migrations/20260821000000_create_fixed_asset_management.sql
-  supabase/migrations/20260821120000_fixed_assets_expense_warranty_attachments.sql
-  supabase/migrations/20260822110000_expense_payout_allocations_and_paid_status.sql
-  supabase/migrations/20260824160000_abac_user_profiles_and_document_ownership.sql
-  supabase/migrations/20260825100000_app_roles_accessible_modules.sql
-  supabase/migrations/20260826100000_tiered_storage_storage_tier.sql
-  supabase/migrations/20260828120000_system_parameters_maker_checker.sql
-  supabase/migrations/20260828130000_seed_nas_backup_wht_params.sql
-  supabase/migrations/20260828140000_mst_wht_rates.sql
-  supabase/migrations/20260830100000_ap_freight_cost_landed_cost.sql
-  supabase/migrations/20260830110000_inventory_ledger_unit_cost.sql
-  supabase/migrations/20260830120000_phase15_mst_uom_category_parent.sql
-  supabase/migrations/20260901100000_product_boms.sql
-  supabase/migrations/20260903110000_product_models_is_manufactured.sql
-  supabase/migrations/20260903140000_production_jobs_mto_kanban.sql
-  supabase/migrations/20261021160000_audit_remediation_master.sql
-  supabase/migrations/20261021170000_issue_document_transaction_rpc.sql
-  supabase/migrations/20261021173000_process_ar_receipt_transaction_rpc.sql
-  supabase/migrations/20261021180000_save_manual_goods_receipt_transaction_rpc.sql
-  supabase/migrations/20261021183000_save_goods_receipt_to_ledger_transaction_rpc.sql
-  supabase/seed.sql
-  supabase/snippets/Untitled query 475.sql
-  supabase/snippets/Untitled query 596.sql
-  types/account-receivable.ts
-  types/accounting-period.ts
-  types/ap-payment.ts
-  types/ap-writeoff.ts
-  types/approval.ts
-  types/ar-writeoff.ts
-  types/audit.ts
-  types/auth.ts
-  types/available-deposit.ts
-  types/bank-account.ts
-  types/bank-reconcile.ts
-  types/batch-sales-pdf.ts
-  types/billing.ts
-  types/bom.ts
-  types/bundle-kit.ts
-  types/carrier.ts
-  types/cash-receipt.ts
-  types/colorway-catalog.ts
-  types/contact-bank-account.ts
-  types/contact.ts
-  types/credit-note.ts
-  types/dashboard.ts
-  types/database.types.ts
-  types/deposit.ts
-  types/depreciation.ts
-  types/document-allocation.ts
-  types/document-preview.ts
-  types/document.ts
-  types/expense.ts
-  types/finance-report.ts
-  types/fixed-asset.ts
-  types/fixed-assets.ts
-  types/fnb-onboarding.ts
-  types/fnb-wfm.ts
-  types/fnb.ts
-  types/gemini-model.ts
-  types/holding.ts
-  types/iam.ts
-  types/inventory-adjustment.ts
-  types/kanban.ts
-  types/line-sales-bot.ts
-  types/manual-receipt.ts
-  types/master-category.ts
-  types/master-size.ts
-  types/material.ts
-  types/ocr-line-match.ts
-  types/parameter.ts
-  types/payment-register.ts
-  types/payment-transaction-meta.ts
-  types/payment.ts
-  types/payroll.ts
-  types/print-document.ts
-  types/procurement-bills.ts
-  types/product-matrix.ts
-  types/product-preview.ts
-  types/product-sale.ts
-  types/production.ts
-  types/profit-analysis.ts
-  types/purchase-document-control.ts
-  types/rbac.ts
-  types/refund.ts
-  types/sales-ocr.ts
-  types/sales-order.ts
-  types/storage-tier.ts
-  types/supabase.ts
-  types/system-settings.ts
-  types/tax-ledger.ts
-  types/tax-wht-print.ts
-  types/tax.ts
-  types/technician-billing.ts
-  types/technician-rate.ts
-  types/user.ts
-  types/wht-rate.ts
-  utils/supabase/server.ts
 
-[4] ROUTES, API HANDLERS, SERVER ACTIONS & SUPABASE RPC CALLS
-- app/(auth)/change-pin/page.tsx
-- app/(auth)/login/page.tsx
-- app/(dashboard)/accounting-periods/page.tsx
-- app/(dashboard)/approvals/page.tsx
-- app/(dashboard)/settings/parameters/page.tsx
-- app/(erp)/dashboard/page.tsx
-- app/(erp)/expenses/[id]/edit/page.tsx
-    exported async fns: generateMetadata
-- app/(erp)/expenses/[id]/page.tsx
-    exported async fns: generateMetadata
-- app/(erp)/expenses/[id]/print-wht/page.tsx
-    exported async fns: generateMetadata
-- app/(erp)/expenses/actions.ts [USE SERVER]
-    exported async fns: updateExpenseDirectAction
-- app/(erp)/expenses/create/page.tsx
-- app/(erp)/expenses/page.tsx
-- app/(erp)/finance/ap-ar/page.tsx
-- app/(erp)/finance/ap-payment/page.tsx
-- app/(erp)/finance/ap-writeoff/create/page.tsx
-- app/(erp)/finance/ap-writeoff/page.tsx
-- app/(erp)/finance/ar-writeoff/create/page.tsx
-- app/(erp)/finance/ar-writeoff/page.tsx
-- app/(erp)/finance/bank-accounts/page.tsx
-- app/(erp)/finance/billing-notes/[id]/page.tsx
-    exported async fns: generateMetadata
-- app/(erp)/finance/billing-notes/create/page.tsx
-- app/(erp)/finance/billing-notes/page.tsx
-- app/(erp)/finance/deposits/create/page.tsx
-- app/(erp)/finance/deposits/page.tsx
-- app/(erp)/finance/payments/page.tsx
-- app/(erp)/finance/refunds/create/page.tsx
-- app/(erp)/finance/reports/page.tsx
-- app/(erp)/finance/tax-reports/page.tsx
-- app/(erp)/fixed-assets/page.tsx
-- app/(erp)/inventory/adjustments/page.tsx
-- app/(erp)/inventory/ledger/page.tsx
-- app/(erp)/knowledge-base/document-standards/page.tsx
-- app/(erp)/production/kanban/page.tsx
-- app/(erp)/profit-analysis/page.tsx
-- app/(erp)/purchases/[doc_no]/page.tsx
-    exported async fns: generateMetadata
-- app/(erp)/purchases/credit-note/page.tsx
-- app/(erp)/purchases/manual-receipt/page.tsx
-- app/(erp)/purchases/page.tsx
-- app/(erp)/reports/page.tsx
-- app/(erp)/sales/[doc_no]/page.tsx
-    exported async fns: generateMetadata
-- app/(erp)/sales/catalog/page.tsx
-- app/(erp)/sales/cn/create/page.tsx
-- app/(erp)/sales/create/page.tsx
-- app/(erp)/sales/edit/[id]/page.tsx
-    exported async fns: generateMetadata
-- app/(erp)/sales/orders/create/page.tsx
-- app/(erp)/sales/orders/edit/[id]/page.tsx
-- app/(erp)/sales/orders/page.tsx
-- app/(erp)/sales/page.tsx
-- app/(erp)/sales/reconcile/page.tsx
-- app/(erp)/settings/company/page.tsx
-- app/(erp)/settings/master-data/page.tsx
-- app/(erp)/settings/master-data/sizes/page.tsx
-- app/(erp)/settings/page.tsx
-- app/(erp)/settings/users/page.tsx
-- app/(erp)/tax/wht-report/page.tsx
-- app/(erp)/tax/wht-report/print-50tawi/page.tsx
-    exported async fns: generateMetadata
-- app/actions/accounting-period.ts [USE SERVER]
-    exported async fns: getAccountingPeriods, togglePeriodStatus, createAccountingPeriod
-- app/actions/ap-writeoff.ts [USE SERVER]
-    exported async fns: getOutstandingAP, createAPWriteOff, listApWriteoffs, getApWriteoffPreview, deleteApWriteoffDraft, voidApWriteoff
-    rpc: public.is_period_closed
-- app/actions/approval.ts [USE SERVER]
-    exported async fns: getPendingApprovals, processApproval
-    rpc: public.generate_expense_no
-- app/actions/billing.ts [USE SERVER]
-    exported async fns: getBillingNotes, getPendingBillReceipts, getBillingNoteSettlements, getBillingNoteById, getUnbilledInvoices, getOutstandingContactsSummary, getUnbilledApVendorQueue, createBillingNote, getOpenBillingNotesForContact, getInvoicesByBillingNote, loadUnbilledApSummaryByPeriod, createBatchBillingNotesAction, getIssuedTechnicianBills, deleteBillingNoteAction, updateBillingNoteAction
-    rpc: public.get_unbilled_ap_vendor_queue, public.get_unbilled_ap_summary_by_period, public.delete_billing_note_transaction, public.update_billing_note_transaction
-- app/actions/contacts.ts [USE SERVER]
-    exported async fns: getServiceModels, getTechnicianRates, upsertTechnicianRate, updateTechnicianRate, deleteTechnicianRate, getContactDetails, updateContact, addContactPerson, listContactPersons
-- app/actions/dashboard.ts [USE SERVER]
-    exported async fns: getErpFinancialKpis, getPendingAR, getPendingAP, getYTDSales, getYTDExpenses, getTrueNetProfit
-    rpc: public.get_erp_financial_kpis_and_profit
-- app/actions/depreciation.ts [USE SERVER]
-    exported async fns: calculateDepreciationAction, getAssetDepreciationLedger
-    rpc: public.calculate_monthly_depreciation
-- app/actions/documents.ts [USE SERVER]
-    exported async fns: deleteDraftDocument
-- app/actions/expense/ocr-action.ts [USE SERVER]
-    exported async fns: processExpenseOCR
-- app/actions/expenses.ts [USE SERVER]
-    exported async fns: getExpenses, getExpenseVendors, getExpenseCategories, getBankAccounts, createExpenseCategory, uploadExpenseReceipt, saveExpenseDirect, updateExpenseDirectAction, createDraftExpense, updateDraftExpense, getExpenseById, sendExpenseForApproval, issueExpense, deleteDraftExpense, voidExpense, payExpenseInstallment
-    rpc: public.save_expense_direct_no_draft, public.update_expense_direct, public.generate_expense_no
-- app/actions/finance/ap-actions.ts [USE SERVER]
-    exported async fns: getOutstandingSummary, getVendors, getOutstandingAP, submitAPPayment, uploadReplacementPaymentSlipAction, replacePaymentSlipAction
-    rpc: public.settle_ap_invoices_bulk_fast, public.replace_payment_slip_transaction
-- app/actions/finance/cash-receipts.ts [USE SERVER]
-    exported async fns: getCashReceiptPackAction, generateTier12CashReceiptNumbersAction, convertPurchaseBillTaxModeAction, setContactVendorTaxTierAction, getContactVendorTaxTierAction, uploadContactIdCardAction
-    rpc: public.generate_tier_1_2_cash_receipt_numbers, public.convert_purchase_bill_tax_mode
-- app/actions/finance/contact-bank-accounts.ts [USE SERVER]
-    exported async fns: getContactBankAccountsAction, upsertContactBankAccountAction, deleteOrToggleContactBankAccountAction
-    rpc: public.upsert_contact_bank_account
-- app/actions/finance/deposit-actions.ts [USE SERVER]
-    exported async fns: getDepositDocuments, createDepositDocument, manageDepositBalance
-    rpc: public.is_period_closed
-- app/actions/finance/line-oa.ts [USE SERVER]
-    exported async fns: listLineKnownGroupsAction, loadContactLineTargetAction, saveContactLineOaChatUrlAction, sendVendorPaymentSlipLineAction, diagnoseAndSyncLineWebhookAction, registerAndVerifyLineWebhookUrlAction
-    rpc: public.get_line_webhook_status_summary
-- app/actions/finance/payment-register.ts [USE SERVER]
-    exported async fns: getPaymentReceiptRegisterAction
-- app/actions/fixed-assets.ts [USE SERVER]
-    exported async fns: getAssetCategories, getLinkableExpenses, getLinkedExpenseDocumentNo, uploadFixedAssetAttachment, getFixedAssets, createFixedAsset, updateFixedAsset, hasFixedAssetForExpense, getFixedAssetById, disposeFixedAsset
-- app/actions/fnb/employee-onboarding-actions.ts [USE SERVER]
-    exported async fns: checkFnbIdentityAction, scanFnbIdCardAction, scanFnbBankBookAction, scanPublicOnboardingImageAction, sendOnboardingLinkViaLineOaAction, listFnbOaKnownUsersAction, listFnbOnboardingQueueAction, getPublicOnboardingLinkAction, submitPublicOnboardingAction, approveFnbOnboardingAction, rehireFnbEmployeeAction, openEmployeeVaultPreviewAction, previewStaffUsernameAction
-- app/actions/fnb/schedule-actions.ts [USE SERVER]
-    exported async fns: getFnbScheduleWorkspaceAction, upsertWfmRosterSlotAction, copyWfmWeekPatternAction, toggleExtraPromoDateAction, transitionWfmRosterStatusAction, submitWfmShiftRequestAction, reviewWfmShiftRequestAction, updateWfmEmployeeSettingAction, upsertWfmShiftTemplateAction, upsertWfmHolidayAction, deleteWfmHolidayAction, upsertWfmCampaignAction, getWfmLineQuotaAction, sendWfmCampaignTestLineAction, broadcastWfmCampaignLineAction, updateWfmBrandPolicyAction, sendWfmPolicyTestLineAction, getScheduleManageFlagAction, getActiveStaffPromoAlertsAction, getMyScheduleAndSwapWorkspaceAction, acknowledgeCheckinPartnerAction, listRosterDeviationCardsAction, submitWfmAdvanceRequestAction, reviewWfmAdvanceRequestAction, assignEmployeePastelAction, nudgeEmptyRosterAction, sendWfmRosterImagesAction
-    rpc: fnb.upsert_wfm_roster_slot, fnb.copy_wfm_week_pattern, fnb.transition_wfm_roster_status, fnb.submit_wfm_shift_request, fnb.review_wfm_shift_request_v2, fnb.submit_wfm_advance_request, fnb.review_wfm_advance_request, fnb.assign_or_recycle_employee_pastel
-- app/actions/inventory-actions.ts [USE SERVER]
-- app/actions/kanban-actions.ts [USE SERVER]
-    exported async fns: getProductionJobs, getKanbanBoardData, createProductionJob, updateJobStatus, getJobDetails, cancelProductionJob, lookupTechnicianWageForService, getTechnicianOptions, updateProductionJobAssignment
-- app/actions/payment-slips.ts [USE SERVER]
-    exported async fns: getPaymentSlipStorageMeta, getPaymentTransactionStorageMetaByDocumentId
-- app/actions/refunds.ts [USE SERVER]
-    exported async fns: getAvailableDeposits, getRefundParties, createRefundDocument
-    rpc: public.is_period_closed
-- app/actions/tax-actions.ts [USE SERVER]
-    exported async fns: getMonthlyWHTReport, updateVendorTaxInfo
-- app/actions/technician-billing.ts [USE SERVER]
-    exported async fns: getUnbilledTechnicianJobs, createTechnicianBill
-    rpc: public.generate_document_no
-- app/api/backup/export/route.ts [API ROUTE]
-    http: GET
-    exported async fns: GET
-- app/api/backup/restore/route.ts [API ROUTE]
-    http: POST
-    exported async fns: POST
-- app/api/expenses/ocr/route.ts [API ROUTE]
-    http: POST
-    exported async fns: POST
-- app/api/finance/export-cash-receipts/route.ts [API ROUTE]
-    http: GET
-    exported async fns: GET
-- app/api/finance/export-payment-register/route.ts [API ROUTE]
-    http: GET
-    exported async fns: GET
-- app/api/finance/export-tax/route.ts [API ROUTE]
-    http: GET
-    exported async fns: GET
-- app/api/fnb/delete-draft-photo/route.ts [API ROUTE]
-    http: POST
-    exported async fns: POST
-- app/api/fnb/instant-save/route.ts [API ROUTE]
-    http: POST
-    exported async fns: POST
-    rpc: fnb.upsert_cleaning_spot_log, fnb.save_single_display_count_instant, fnb.upsert_single_daily_waste_item, fnb.save_shift_closing_draft_instant
-- app/api/fnb/onboarding-file/route.ts [API ROUTE]
-    http: POST
-    exported async fns: POST
-- app/api/fnb/roster-card/route.ts [API ROUTE]
-    http: POST
-    exported async fns: POST
-- app/api/fnb/server-time/route.ts [API ROUTE]
-- app/api/fnb/upload-campaign-poster/route.ts [API ROUTE]
-    http: POST
-    exported async fns: POST
-- app/api/fnb/upload-photo/finalize/route.ts [API ROUTE]
-    http: POST
-    exported async fns: POST
-- app/api/fnb/upload-photo/presign/route.ts [API ROUTE]
-    http: POST
-    exported async fns: POST
-- app/api/fnb/upload-photo/route.ts [API ROUTE]
-    http: POST
-    exported async fns: POST
-- app/api/holding/backup/snapshot/route.ts [API ROUTE]
-    http: GET
-    exported async fns: GET
-- app/api/line/holding-webhook/route.ts [API ROUTE]
-    http: POST
-    exported async fns: POST
-- app/api/line/holding/[channel_code]/webhook/route.ts [API ROUTE]
-    http: POST
-    exported async fns: POST
-- app/api/line/slip-image/route.ts [API ROUTE]
-    http: GET
-    exported async fns: GET
-- app/api/line/webhook/route.ts [API ROUTE]
-    http: POST
-    exported async fns: POST
-- app/api/tax/export-wht/route.ts [API ROUTE]
-    http: GET
-    exported async fns: GET
-- app/contacts/page.tsx
-- app/dashboard/procurement/goods-receipt/page.tsx
-- app/dashboard/procurement/vendor-mapping/page.tsx
-- app/finance/payroll/actions.ts [USE SERVER]
-    exported async fns: getOrCreatePayrollPeriodAction, uploadEmployeeIdCardAction, updateEmployeeIdCardAction, setPayrollSsoRateAction, updatePayrollItemCalculationAction, confirmEmployeeSalaryPaymentAction, confirmSsoRemittancePaymentAction, upsertEmployeeMasterAction, exportPayrollWorkbookAction
-    rpc: public.generate_or_sync_payroll_period, public.recalculate_payroll_period_totals, public.update_employee_id_card_attachment, public.record_sso_remittance_and_expense
-- app/finance/payroll/page.tsx
-- app/fnb/analytics/page.tsx
-- app/fnb/approvals/page.tsx
-- app/fnb/audit/page.tsx
-- app/fnb/inventory/page.tsx
-- app/fnb/items/page.tsx
-- app/fnb/menus/page.tsx
-- app/fnb/operations/page.tsx
-- app/fnb/page.tsx
-- app/fnb/people/page.tsx
-- app/fnb/procurement/page.tsx
-- app/fnb/schedule/page.tsx
-- app/fnb/sop-settings/page.tsx
-- app/forbidden/page.tsx
-- app/holding/backup/page.tsx
-- app/holding/bank-accounts/page.tsx
-- app/holding/entities/page.tsx
-- app/holding/line-access/page.tsx
-- app/holding/page.tsx
-- app/holding/people/page.tsx
-- app/holding/vault/page.tsx
-- app/layout.tsx
-- app/liff/chatorn/page.tsx
-- app/liff/fnb/page.tsx
-- app/liff/fnb/receive/page.tsx
-- app/liff/luckycup/page.tsx
-- app/liff/register/page.tsx
-- app/page.tsx
-- app/plantation/page.tsx
-- app/procurement/goods-receipt/page.tsx
-- app/procurement/vendor-mapping/page.tsx
-- app/products/actions/product-matrix.ts [USE SERVER]
-    exported async fns: uploadProductModelImage, findProductModelByCode, getProductModelById, listLoadableProductModels, insertDraftProductModel, overwriteDraftProductModel, saveDraftProductModel, generateSkusFromModel, getProductModelPreview, updateProductModel
-- app/products/materials/page.tsx
-- app/products/page.tsx
-- app/property/page.tsx
+[3] SOURCE TREE (868 TS/TSX files)
+app/(auth)/change-pin/change-pin-form.tsx
+app/(auth)/change-pin/page.tsx
+app/(auth)/login/login-form.tsx
+app/(auth)/login/page.tsx
+app/(dashboard)/accounting-periods/accounting-periods-panel.tsx
+app/(dashboard)/accounting-periods/page.tsx
+app/(dashboard)/accounting-periods/run-depreciation-button.tsx
+app/(dashboard)/approvals/approval-center-panel.tsx
+app/(dashboard)/approvals/document-preview-content.tsx
+app/(dashboard)/approvals/expense-approval-review-content.tsx
+app/(dashboard)/approvals/expense-approval-review-sheet.tsx
+app/(dashboard)/approvals/page.tsx
+app/(dashboard)/settings/parameters/page.tsx
+app/(dashboard)/settings/parameters/parameter-approval-table.tsx
+app/(dashboard)/settings/parameters/parameter-settings-form.tsx
+app/(dashboard)/settings/parameters/wht-rates-table.tsx
+app/(erp)/dashboard/executive-dashboard.tsx
+app/(erp)/dashboard/page.tsx
+app/(erp)/expenses/[id]/edit/page.tsx
+app/(erp)/expenses/[id]/expense-attachment-preview.tsx
+app/(erp)/expenses/[id]/expense-detail-actions.tsx
+app/(erp)/expenses/[id]/expense-edit-dialog.tsx
+app/(erp)/expenses/[id]/expense-receipt-preview.tsx
+app/(erp)/expenses/[id]/page.tsx
+app/(erp)/expenses/[id]/pay-installment-dialog.tsx
+app/(erp)/expenses/[id]/print-wht/auto-print.tsx
+app/(erp)/expenses/[id]/print-wht/page.tsx
+app/(erp)/expenses/[id]/print-wht/wht-50tawi-certificate.tsx
+app/(erp)/expenses/actions.ts
+app/(erp)/expenses/create/expense-category-combobox.tsx
+app/(erp)/expenses/create/expense-create-workspace.tsx
+app/(erp)/expenses/create/page.tsx
+app/(erp)/expenses/page.tsx
+app/(erp)/finance/ap-ar/ap-ar-dashboard.tsx
+app/(erp)/finance/ap-ar/page.tsx
+app/(erp)/finance/ap-payment/components/APPaymentClient.tsx
+app/(erp)/finance/ap-payment/page.tsx
+app/(erp)/finance/ap-writeoff/create/page.tsx
+app/(erp)/finance/ap-writeoff/page.tsx
+app/(erp)/finance/ar-writeoff/create/page.tsx
+app/(erp)/finance/ar-writeoff/page.tsx
+app/(erp)/finance/bank-accounts/bank-qr-uploader.tsx
+app/(erp)/finance/bank-accounts/create-bank-account-form.tsx
+app/(erp)/finance/bank-accounts/page.tsx
+app/(erp)/finance/billing-notes/[id]/page.tsx
+app/(erp)/finance/billing-notes/create/page.tsx
+app/(erp)/finance/billing-notes/page.tsx
+app/(erp)/finance/deposits/create/deposit-create-form.tsx
+app/(erp)/finance/deposits/create/page.tsx
+app/(erp)/finance/deposits/page.tsx
+app/(erp)/finance/payments/components/ARPaymentClient.tsx
+app/(erp)/finance/payments/page.tsx
+app/(erp)/finance/refunds/create/page.tsx
+app/(erp)/finance/refunds/create/refund-create-form.tsx
+app/(erp)/finance/reports/page.tsx
+app/(erp)/finance/tax-reports/page.tsx
+app/(erp)/finance/tax-reports/tax-reports-panel.tsx
+app/(erp)/fixed-assets/asset-detail-sheet.tsx
+app/(erp)/fixed-assets/fixed-asset-attachment-uploader.tsx
+app/(erp)/fixed-assets/fixed-asset-filter.tsx
+app/(erp)/fixed-assets/fixed-asset-form-sheet.tsx
+app/(erp)/fixed-assets/fixed-assets-workspace.tsx
+app/(erp)/fixed-assets/page.tsx
+app/(erp)/inventory/adjustments/adjustments-workspace.tsx
+app/(erp)/inventory/adjustments/page.tsx
+app/(erp)/inventory/ledger/page.tsx
+app/(erp)/knowledge-base/document-standards/document-paper-size-select.tsx
+app/(erp)/knowledge-base/document-standards/page.tsx
+app/(erp)/production/kanban/page.tsx
+app/(erp)/profit-analysis/loading.tsx
+app/(erp)/profit-analysis/page.tsx
+app/(erp)/profit-analysis/profit-analysis-dashboard.tsx
+app/(erp)/profit-analysis/profit-analysis-month-picker.tsx
+app/(erp)/purchases/[doc_no]/page.tsx
+app/(erp)/purchases/[doc_no]/purchase-document-controls.tsx
+app/(erp)/purchases/[doc_no]/purchase-tax-invoice-controls.tsx
+app/(erp)/purchases/credit-note/page.tsx
+app/(erp)/purchases/credit-note/purchase-credit-note-form.tsx
+app/(erp)/purchases/manual-receipt/manual-receipt-preview-dialog.tsx
+app/(erp)/purchases/manual-receipt/manual-receipt-workspace.tsx
+app/(erp)/purchases/manual-receipt/page.tsx
+app/(erp)/purchases/page.tsx
+app/(erp)/reports/page.tsx
+app/(erp)/sales/[doc_no]/convert-document-dropdown.tsx
+app/(erp)/sales/[doc_no]/delete-draft-document-button.tsx
+app/(erp)/sales/[doc_no]/duplicate-document-button.tsx
+app/(erp)/sales/[doc_no]/issue-credit-note-button.tsx
+app/(erp)/sales/[doc_no]/issue-document-button.tsx
+app/(erp)/sales/[doc_no]/issue-sales-receipt-button.tsx
+app/(erp)/sales/[doc_no]/page.tsx
+app/(erp)/sales/[doc_no]/print-document-button.tsx
+app/(erp)/sales/[doc_no]/sales-header-edit-dialog.tsx
+app/(erp)/sales/[doc_no]/void-document-actions.tsx
+app/(erp)/sales/[doc_no]/void-sales-document-button.tsx
+app/(erp)/sales/catalog/page.tsx
+app/(erp)/sales/catalog/sales-catalog-workspace.tsx
+app/(erp)/sales/cn/create/credit-note-create-workspace.tsx
+app/(erp)/sales/cn/create/page.tsx
+app/(erp)/sales/create/contact-person-combobox.tsx
+app/(erp)/sales/create/customer-combobox.tsx
+app/(erp)/sales/create/page.tsx
+app/(erp)/sales/create/sales-create-workspace.tsx
+app/(erp)/sales/edit/[id]/page.tsx
+app/(erp)/sales/edit/[id]/sales-edit-workspace.tsx
+app/(erp)/sales/orders/create/page.tsx
+app/(erp)/sales/orders/create/sales-order-workspace.tsx
+app/(erp)/sales/orders/edit/[id]/page.tsx
+app/(erp)/sales/orders/page.tsx
+app/(erp)/sales/page.tsx
+app/(erp)/sales/reconcile/page.tsx
+app/(erp)/settings/company/page.tsx
+app/(erp)/settings/master-data/category-management.tsx
+app/(erp)/settings/master-data/master-data-hub.tsx
+app/(erp)/settings/master-data/page.tsx
+app/(erp)/settings/master-data/sizes/page.tsx
+app/(erp)/settings/master-data/sizes/sizes-manager.tsx
+app/(erp)/settings/page.tsx
+app/(erp)/settings/users/create-user-dialog.tsx
+app/(erp)/settings/users/fnb-staff-panel.tsx
+app/(erp)/settings/users/page.tsx
+app/(erp)/settings/users/role-permissions-panel.tsx
+app/(erp)/settings/users/user-abac-fields.tsx
+app/(erp)/settings/users/user-profile-form-sheet.tsx
+app/(erp)/settings/users/user-row-actions.tsx
+app/(erp)/tax/wht-report/error.tsx
+app/(erp)/tax/wht-report/page.tsx
+app/(erp)/tax/wht-report/print-50tawi/page.tsx
+app/(erp)/tax/wht-report/wht-document-preview-content.tsx
+app/(erp)/tax/wht-report/wht-document-preview-sheet.tsx
+app/(erp)/tax/wht-report/wht-document-preview-utils.ts
+app/(erp)/tax/wht-report/wht-period-picker.tsx
+app/(erp)/tax/wht-report/wht-report-client.tsx
+app/(erp)/tax/wht-report/wht-report-dashboard.tsx
+app/(erp)/tax/wht-report/wht-tb-preview-content.tsx
+app/actions/accounting-period.ts
+app/actions/ap-writeoff.ts
+app/actions/approval.ts
+app/actions/billing.ts
+app/actions/contacts.ts
+app/actions/dashboard.ts
+app/actions/depreciation.ts
+app/actions/documents.ts
+app/actions/expense/ocr-action.ts
+app/actions/expenses.ts
+app/actions/finance/ap-actions.ts
+app/actions/finance/cash-receipts.ts
+app/actions/finance/contact-bank-accounts.ts
+app/actions/finance/deposit-actions.ts
+app/actions/finance/line-oa.ts
+app/actions/finance/payment-register.ts
+app/actions/fixed-assets.ts
+app/actions/fnb/employee-onboarding-actions.ts
+app/actions/fnb/schedule-actions.ts
+app/actions/inventory-actions.ts
+app/actions/kanban-actions.ts
+app/actions/payment-slips.ts
+app/actions/payments.ts
+app/actions/refunds.ts
+app/actions/tax-actions.ts
+app/actions/technician-billing.ts
+app/api/backup/export/route.ts
+app/api/backup/restore/route.ts
+app/api/cron/fnb-daily-shift-digest/route.ts
+app/api/expenses/ocr/route.ts
+app/api/finance/export-cash-receipts/route.ts
+app/api/finance/export-payment-register/route.ts
+app/api/finance/export-tax/route.ts
+app/api/fnb/delete-draft-photo/route.ts
+app/api/fnb/instant-save/route.ts
+app/api/fnb/onboarding-file/route.ts
+app/api/fnb/roster-card/route.ts
+app/api/fnb/server-time/route.ts
+app/api/fnb/upload-campaign-poster/route.ts
+app/api/fnb/upload-photo/finalize/route.ts
+app/api/fnb/upload-photo/presign/route.ts
+app/api/fnb/upload-photo/process-photo.ts
+app/api/fnb/upload-photo/route.ts
+app/api/holding/backup/accountant-pack/route.ts
+app/api/holding/backup/snapshot/route.ts
+app/api/line/holding-webhook/route.ts
+app/api/line/holding/[channel_code]/webhook/route.ts
+app/api/line/slip-image/route.ts
+app/api/line/webhook/route.ts
+app/api/tax/export-wht/route.ts
+app/app-shell.tsx
+app/contacts/VendorForm.tsx
+app/contacts/contacts-client.tsx
+app/contacts/contacts.ts
+app/contacts/page.tsx
+app/dashboard/procurement/goods-receipt/GoodsReceiptUI.tsx
+app/dashboard/procurement/goods-receipt/components/InvoiceDropzone.tsx
+app/dashboard/procurement/goods-receipt/components/SaveToLedgerDialog.tsx
+app/dashboard/procurement/goods-receipt/page.tsx
+app/dashboard/procurement/vendor-mapping/page.tsx
+app/error.tsx
+app/finance/payroll/actions.ts
+app/finance/payroll/page.tsx
+app/finance/payroll/payroll-center.tsx
+app/fnb/analytics/analytics-workspace.tsx
+app/fnb/analytics/page.tsx
+app/fnb/approval-queue.tsx
+app/fnb/approvals/fnb-approvals-workspace.tsx
+app/fnb/approvals/page.tsx
+app/fnb/audit/audit-workspace.tsx
+app/fnb/audit/page.tsx
+app/fnb/fnb-hub.tsx
+app/fnb/inventory/inventory-workspace.tsx
+app/fnb/inventory/page.tsx
+app/fnb/items/items-workspace.tsx
+app/fnb/items/page.tsx
+app/fnb/menus/menus-workspace.tsx
+app/fnb/menus/page.tsx
+app/fnb/operations/operations-workspace.tsx
+app/fnb/operations/page.tsx
+app/fnb/page.tsx
+app/fnb/people/page.tsx
+app/fnb/people/people-workspace.tsx
+app/fnb/people/role-matrix.tsx
+app/fnb/procurement/page.tsx
+app/fnb/procurement/procurement-workspace.tsx
+app/fnb/schedule/page.tsx
+app/fnb/schedule/schedule-workspace.tsx
+app/fnb/sop-settings/page.tsx
+app/fnb/sop-settings/sop-settings-workspace.tsx
+app/forbidden/page.tsx
+app/holding/backup/backup-center.tsx
+app/holding/backup/page.tsx
+app/holding/bank-accounts/bank-workspace.tsx
+app/holding/bank-accounts/page.tsx
+app/holding/entities/entities-workspace.tsx
+app/holding/entities/page.tsx
+app/holding/line-access/line-access-workspace.tsx
+app/holding/line-access/page.tsx
+app/holding/page.tsx
+app/holding/partners/page.tsx
+app/holding/partners/partners-workspace.tsx
+app/holding/people/page.tsx
+app/holding/people/people-hub.tsx
+app/holding/vault/page.tsx
+app/holding/vault/vault-workspace.tsx
+app/layout.tsx
+app/liff/branch-menu-sales.tsx
+app/liff/brand-store.tsx
+app/liff/chatorn/page.tsx
+app/liff/fnb/page.tsx
+app/liff/fnb/receive/page.tsx
+app/liff/liff-login.tsx
+app/liff/luckycup/page.tsx
+app/liff/register/liff-register-form.tsx
+app/liff/register/page.tsx
+app/not-found.tsx
+app/onboard/fnb/[token]/onboard-form.tsx
+app/onboard/fnb/[token]/page.tsx
+app/page.tsx
+app/plantation/page.tsx
+app/procurement/goods-receipt/page.tsx
+app/procurement/vendor-mapping/page.tsx
+app/products/ProductMatrixForm.tsx
+app/products/actions/product-matrix.ts
+app/products/brand-combobox.tsx
+app/products/category-combobox.tsx
+app/products/materials/materials-workspace.tsx
+app/products/materials/page.tsx
+app/products/model-load-combobox.tsx
+app/products/page.tsx
+app/products/product-sku.ts
+app/products/products-client.tsx
+app/products/vendor-combobox.tsx
+app/products/zod-schemas.ts
+app/property/page.tsx
+components/auth/access-context.tsx
+components/auth/forbidden-screen.tsx
+components/auth/sign-out-button.tsx
+components/contacts/ManageContactDialog.tsx
+components/contacts/QuickEditContactButton.tsx
+components/contacts/ViewContactDialog.tsx
+components/contacts/contact-modal.tsx
+components/contacts/skill-rate-card.tsx
+components/contacts/vendor-tax-tier-card.tsx
+components/dashboard/audit-trail-table.tsx
+components/dashboard/manual-backup-button.tsx
+components/dashboard/sales-by-channel-chart.tsx
+components/documents/document-filter.tsx
+components/expenses/PrintExpenseTemplate.tsx
+components/expenses/expense-print-button.tsx
+components/finance/AllocatedAmountCell.tsx
+components/finance/AllocatedDocumentsTable.tsx
+components/finance/ApWriteoffForm.tsx
+components/finance/ApWriteoffPreviewContent.tsx
+components/finance/ApWriteoffQueryFilter.tsx
+components/finance/ApWriteoffRowActions.tsx
+components/finance/ArWriteoffForm.tsx
+components/finance/BillingNoteDetail.tsx
+components/finance/BillingNoteList.tsx
+components/finance/BillingNotePrintTemplate.tsx
+components/finance/CreateBillingNoteForm.tsx
+components/finance/DepositAllocationHistoryTable.tsx
+components/finance/DepositBalanceActions.tsx
+components/finance/DocumentPreviewSheet.tsx
+components/finance/OriginalReceiptStatusToggle.tsx
+components/finance/OutstandingPartyCombobox.tsx
+components/finance/OutstandingSummaryTable.tsx
+components/finance/PaymentKnockoffForm.tsx
+components/finance/PrintDocumentButton.tsx
+components/finance/PrintPaymentReceiptTemplate.tsx
+components/finance/PrintSettlementVoucherTemplate.tsx
+components/finance/ReferenceDocumentsSection.tsx
+components/finance/TechnicianBillingPanel.tsx
+components/finance/accounting-tax-tier-controls.tsx
+components/finance/ap-batch-billing-panel.tsx
+components/finance/batch-pdf-print-button.tsx
+components/finance/billing-note-actions.tsx
+components/finance/billing-sort-controls.tsx
+components/finance/cash-receipt-center.tsx
+components/finance/cash-receipt-print.tsx
+components/finance/contact-bank-accounts-panel.tsx
+components/finance/create-billing-note-screen.tsx
+components/finance/line-payment-slip-dialog.tsx
+components/finance/paid-settlement-bar.tsx
+components/finance/payment-channel-picker.tsx
+components/finance/payment-receipt-register.tsx
+components/finance/replace-payment-slip-dialog.tsx
+components/finance/unswept-receipts-card.tsx
+components/fnb/branch-loan-desk.tsx
+components/fnb/branch-pills.tsx
+components/fnb/branch-place-manager.tsx
+components/fnb/cash-float-confirm.tsx
+components/fnb/cash-float-note.tsx
+components/fnb/cleaning-spots.tsx
+components/fnb/closing-showcase-desk.tsx
+components/fnb/closing-wip-banner.tsx
+components/fnb/coworker-banner.tsx
+components/fnb/display-cabinet-grid.tsx
+components/fnb/dual-shift-roster.tsx
+components/fnb/eod-waste-breakdown.tsx
+components/fnb/equipment-heads-form.tsx
+components/fnb/executive-inspector.tsx
+components/fnb/fnb-brand-bar.tsx
+components/fnb/fnb-pin-input.tsx
+components/fnb/fnb-qty-input.tsx
+components/fnb/fnb-stock-card-sheet.tsx
+components/fnb/fnb-tracing-audit-panel.tsx
+components/fnb/item-slide-show.tsx
+components/fnb/live-watermark-camera.tsx
+components/fnb/menu-sales-panel.tsx
+components/fnb/mfd-expiry-lot-editor.tsx
+components/fnb/open-shelf-life-panel.tsx
+components/fnb/opening-precision-settings.tsx
+components/fnb/opening-sauce-cards.tsx
+components/fnb/people/onboarding-desk.tsx
+components/fnb/photo-attachment-slot.tsx
+components/fnb/photo-lightbox.tsx
+components/fnb/pinned-loan-banner.tsx
+components/fnb/pos-shift-desk.tsx
+components/fnb/produce-slice-form.tsx
+components/fnb/produce-waste-form.tsx
+components/fnb/quick-add-uom-button.tsx
+components/fnb/roster-checkin-dialog.tsx
+components/fnb/schedule/advance-board.tsx
+components/fnb/schedule/campaign-board.tsx
+components/fnb/schedule/deviation-approval-banner.tsx
+components/fnb/schedule/holiday-board.tsx
+components/fnb/schedule/my-schedule-panel.tsx
+components/fnb/schedule/off-duty-portal.tsx
+components/fnb/schedule/request-board.tsx
+components/fnb/schedule/roster-dispatch.tsx
+components/fnb/schedule/schedule-board.tsx
+components/fnb/schedule/settings-board.tsx
+components/fnb/schedule/staff-schedule-strip.tsx
+components/fnb/section-author-picker.tsx
+components/fnb/section-confirm-card.tsx
+components/fnb/section-photo-drawer.tsx
+components/fnb/shift-crew-bar.tsx
+components/fnb/shift-handover-panels.tsx
+components/fnb/shift-incident-block.tsx
+components/fnb/shift-start-gate.tsx
+components/fnb/shift-write-lock.tsx
+components/fnb/shortage-ops-banner.tsx
+components/fnb/shortage-picker.tsx
+components/fnb/showcase-restock-list.tsx
+components/fnb/showcase-restock-panel.tsx
+components/fnb/sop-board.tsx
+components/fnb/sop-photo-board.tsx
+components/fnb/staff-branch-stock-view.tsx
+components/fnb/staff-uom-inspector.tsx
+components/fnb/stock-void-request-modal.tsx
+components/fnb/store-day-board.tsx
+components/fnb/store-item-proposal-modal.tsx
+components/fnb/store-menu-proposal-modal.tsx
+components/fnb/store-ops-line-settings.tsx
+components/fnb/unified-count-row.tsx
+components/fnb/uom-ladder-modal.tsx
+components/fnb/uom-review-banner.tsx
+components/fnb/void-bar-batch-modal.tsx
+components/fnb/warehouse-to-backroom-modal.tsx
+components/fnb/wip-panel.tsx
+components/fnb/write-off-panel.tsx
+components/fnb/zone-count-desk.tsx
+components/inventory/adjustment-detail-sheet.tsx
+components/inventory/adjustment-form-dialog.tsx
+components/inventory/adjustment-matrix-picker.tsx
+components/inventory/ledger-filter.tsx
+components/inventory/ledger-sheet.tsx
+components/inventory/stock-card-matrix.tsx
+components/line/line-bot-command-guide-card.tsx
+components/line/system-line-command-guide.tsx
+components/master/SizeFormDialog.tsx
+components/procurement/BulkMatrixMappingUI.tsx
+components/procurement/CarrierFreightSummaryDialog.tsx
+components/procurement/DualFreightFields.tsx
+components/procurement/FullMatrixDialog.tsx
+components/procurement/InternalProductCombobox.tsx
+components/procurement/PatternGeneratorModal.tsx
+components/procurement/PurchaseUomCell.tsx
+components/procurement/QuickCreateDialog.tsx
+components/procurement/VendorCombobox.tsx
+components/procurement/bill-attachment-picker.tsx
+components/procurement/bill-gallery-dialog.tsx
+components/procurement/goods-receipt-print-template.tsx
+components/procurement/inventory-landed-cost-card.tsx
+components/procurement/line-slip-drafts-inbox.tsx
+components/procurement/material-picker.tsx
+components/procurement/purchase-tax-guardrails.tsx
+components/procurement/purchase-tax-match-table.tsx
+components/procurement/tax-invoice-status-picker.tsx
+components/procurement/vendor-calc-mode-bar.tsx
+components/production/create-job-modal.tsx
+components/production/create-mto-job-dialog.tsx
+components/production/job-detail-sheet.tsx
+components/production/job-operations-section.tsx
+components/production/kanban-board.tsx
+components/production/production-job-detail-sheet.tsx
+components/production/send-to-production-button.tsx
+components/products/BOMSetupPanel.tsx
+components/products/PosterColorwayCropperDialog.tsx
+components/products/ProductModelImageUpload.tsx
+components/products/ProductModelPreviewSheet.tsx
+components/products/bundle-kits-manager.tsx
+components/sales/LineItemProductThumb.tsx
+components/sales/bank-reconcile-workspace.tsx
+components/sales/batch-production-modal.tsx
+components/sales/bundle-line-details.tsx
+components/sales/bundle-picker-dialog.tsx
+components/sales/cash-receipt-payment-box.tsx
+components/sales/ecommerce-order-importer.tsx
+components/sales/goods-qty-badge.tsx
+components/sales/handwritten-bill-dropzone.tsx
+components/sales/line-sales-bot-dialog.tsx
+components/sales/model-matrix-picker.tsx
+components/sales/print-document-template.tsx
+components/sales/receive-deposit-dialog.tsx
+components/sales/receive-payment-dialog.tsx
+components/sales/sales-channel-fields.tsx
+components/sales/sales-doc-type-pills.tsx
+components/sales/sales-document-filter.tsx
+components/sales/sales-mockup-card.tsx
+components/sales/sales-print-controls.tsx
+components/sales/sales-shipping-fields.tsx
+components/sales/sales-wht-certificate-panel.tsx
+components/sales/send-bill-to-kanban-button.tsx
+components/sales/service-line-shortcuts.tsx
+components/sales/smart-sku-picker.tsx
+components/sales/so-line-item-production-actions.tsx
+components/sales/unlink-order-deposit-button.tsx
+components/sales/upgrade-abb-tax-button.tsx
+components/settings/CompanySettingsForm.tsx
+components/shared/SmartColorCombobox.tsx
+components/shared/attachment-sheet-viewer.tsx
+components/shared/document/issue-document-button.tsx
+components/shared/document/void-document-button.tsx
+components/shared/document/voided-document-alert.tsx
+components/shared/page-mode-tabs.tsx
+components/shared/print/DocumentPrintFooter.tsx
+components/shared/print/DocumentPrintHeader.tsx
+components/shared/print/DocumentPrintSummary.tsx
+components/shared/print/GoodsReceiptSheetHeader.tsx
+components/shared/print/PrintLayout.tsx
+components/shared/tiered-storage-image.tsx
+components/tax/TaxValidationModal.tsx
+components/tax/wht-50tawi-auto-print.tsx
+components/tax/wht-50tawi-certificate.tsx
+components/tax/wht-50tawi-print-layout.tsx
+components/ui/accordion.tsx
+components/ui/alert-dialog.tsx
+components/ui/alert.tsx
+components/ui/badge.tsx
+components/ui/button.tsx
+components/ui/card.tsx
+components/ui/command.tsx
+components/ui/dialog.tsx
+components/ui/dropdown-menu.tsx
+components/ui/input.tsx
+components/ui/label.tsx
+components/ui/popover.tsx
+components/ui/select.tsx
+components/ui/sheet.tsx
+components/ui/switch.tsx
+components/ui/table.tsx
+components/ui/tabs.tsx
+components/ui/textarea.tsx
+components/ui/tooltip.tsx
+lib/actions/account-receivables.ts
+lib/actions/audit-actions.ts
+lib/actions/auth.actions.ts
+lib/actions/auth.ts
+lib/actions/backup-actions.ts
+lib/actions/bank-accounts.ts
+lib/actions/bank-reconcile-actions.ts
+lib/actions/bom-actions.ts
+lib/actions/carrier-actions.ts
+lib/actions/colorway-catalog-actions.ts
+lib/actions/contacts.ts
+lib/actions/credit-note-actions.ts
+lib/actions/dashboard-actions.ts
+lib/actions/document-actions.ts
+lib/actions/document-preview.ts
+lib/actions/finance/allocations.ts
+lib/actions/finance/ar.ts
+lib/actions/finance/attachments.ts
+lib/actions/finance/available-deposits.ts
+lib/actions/finance/billing-note-status.ts
+lib/actions/finance/create-ap-writeoff.ts
+lib/actions/finance/create-writeoff.ts
+lib/actions/finance/expense-cash-settlement.ts
+lib/actions/finance/payment.ts
+lib/actions/finance/receipt-sweep-actions.ts
+lib/actions/fnb-approvals.ts
+lib/actions/fnb-audit.ts
+lib/actions/fnb-branch-loans.ts
+lib/actions/fnb-closing-showcase.ts
+lib/actions/fnb-identity.ts
+lib/actions/fnb-inventory.ts
+lib/actions/fnb-item-proposals.ts
+lib/actions/fnb-items.ts
+lib/actions/fnb-live-sync.ts
+lib/actions/fnb-menu-proposals.ts
+lib/actions/fnb-menu-sales.ts
+lib/actions/fnb-menus.ts
+lib/actions/fnb-opening-precision.ts
+lib/actions/fnb-operations.ts
+lib/actions/fnb-people.ts
+lib/actions/fnb-pos-ocr.ts
+lib/actions/fnb-pos-shift.ts
+lib/actions/fnb-procurement.ts
+lib/actions/fnb-produce.ts
+lib/actions/fnb-shift-handover.ts
+lib/actions/fnb-shift-incidents.ts
+lib/actions/fnb-shortage.ts
+lib/actions/fnb-sop.ts
+lib/actions/fnb-staff-access.ts
+lib/actions/fnb-stage.ts
+lib/actions/fnb-stock-voids.ts
+lib/actions/fnb-store-day.ts
+lib/actions/fnb-tracing-audit.ts
+lib/actions/fnb-wip.ts
+lib/actions/fnb-zone-uom.ts
+lib/actions/gemini-model-actions.ts
+lib/actions/holding-backup.ts
+lib/actions/holding-entities.ts
+lib/actions/holding-line-commands.ts
+lib/actions/holding-partners.ts
+lib/actions/holding-people.ts
+lib/actions/holding-vault.ts
+lib/actions/inventory-adjustment.ts
+lib/actions/inventory.ts
+lib/actions/manual-receipt-context.ts
+lib/actions/mapping.ts
+lib/actions/master-data-actions.ts
+lib/actions/master.ts
+lib/actions/materials.ts
+lib/actions/parameter-actions.ts
+lib/actions/procurement-bills.ts
+lib/actions/product-actions.ts
+lib/actions/product.actions.ts
+lib/actions/product.ts
+lib/actions/production-actions.ts
+lib/actions/production/batch-send-to-production.ts
+lib/actions/production/job-operations-actions.ts
+lib/actions/production/send-to-production-action.ts
+lib/actions/profit-analysis.actions.ts
+lib/actions/purchase-credit-note.ts
+lib/actions/purchase-document-control.ts
+lib/actions/receipt.ts
+lib/actions/role-permissions.ts
+lib/actions/sales-ocr-actions.ts
+lib/actions/sales-order-actions.ts
+lib/actions/sales-receipt-actions.ts
+lib/actions/settings.ts
+lib/actions/tax-reports.ts
+lib/actions/technician-rates.ts
+lib/actions/uom-actions.ts
+lib/actions/user.actions.ts
+lib/actions/vendor-rounding.ts
+lib/actions/vendor-tax-invoice.ts
+lib/actions/wht-rate-actions.ts
+lib/ai/fnb-employee-ocr.ts
+lib/ai/gemini-client.ts
+lib/ai/goods-receipt-ocr.ts
+lib/ai/ocr-gateway.ts
+lib/ai/ocr-quota.ts
+lib/approval/approval-rules.ts
+lib/approval/revalidate-approval.ts
+lib/audit/parse-audit-change.ts
+lib/auth/current-user.ts
+lib/auth/module-access.ts
+lib/auth/require-admin.ts
+lib/backup/backup-file.ts
+lib/backup/backup-modules.ts
+lib/backup/manual-backup-auth.ts
+lib/backup/restore-rows.ts
+lib/backup/schema-cache.ts
+lib/constants/accounting.ts
+lib/constants/document-actions.ts
+lib/constants/document-print-heading.ts
+lib/constants/document.ts
+lib/constants/expense-constants.ts
+lib/constants/print-paper-size.ts
+lib/contacts/duplicate-check.ts
+lib/contacts/tax-id.ts
+lib/finance/cash-receipt-csv.ts
+lib/finance/cash-receipt-data.ts
+lib/finance/cash-receipt-excel.ts
+lib/finance/invoice-allocation-summary.ts
+lib/finance/payment-channel.ts
+lib/finance/payment-register-data.ts
+lib/finance/payment-register-excel.ts
+lib/finance/payment-register-label.ts
+lib/finance/payroll-excel.ts
+lib/finance/refund-print-vat.ts
+lib/finance/refund-settlement.ts
+lib/finance/vendor-banks.ts
+lib/finance/wht-base.ts
+lib/fnb/active-brand.ts
+lib/fnb/actor.ts
+lib/fnb/affected-menus.ts
+lib/fnb/bom-picker.ts
+lib/fnb/brand-branch.ts
+lib/fnb/camera-guard.ts
+lib/fnb/client-webp.ts
+lib/fnb/date-format.ts
+lib/fnb/display-order.ts
+lib/fnb/due-resignations.ts
+lib/fnb/employee-identity.ts
+lib/fnb/eod-waste-server.ts
+lib/fnb/eod-waste.ts
+lib/fnb/equipment-heads.ts
+lib/fnb/excel.ts
+lib/fnb/exif-time.ts
+lib/fnb/instant-client.ts
+lib/fnb/item-search.ts
+lib/fnb/parse-fnb-audit-change.ts
+lib/fnb/payroll-math.ts
+lib/fnb/pdf-raster-extract.ts
+lib/fnb/period-lock.ts
+lib/fnb/pos-sold.ts
+lib/fnb/roster-card-canvas.ts
+lib/fnb/rows.ts
+lib/fnb/rpc.ts
+lib/fnb/server-webp.ts
+lib/fnb/shift-guard.ts
+lib/fnb/shortage-labels.ts
+lib/fnb/sign-operations-photo.ts
+lib/fnb/stage-progress.ts
+lib/fnb/thai-national-id.ts
+lib/fnb/webp-upload.ts
+lib/fnb/wfm-calculator.ts
+lib/holding/access-routes.ts
+lib/holding/map-image-jpeg.ts
+lib/holding/pin-policy.ts
+lib/holding/schema-db.ts
+lib/holding/store-zip.ts
+lib/holding/storefront-hours.ts
+lib/holding/workspace-access.ts
+lib/inventory/filter-stock-overview.ts
+lib/inventory/landed-cost.ts
+lib/inventory/ledger-balances.ts
+lib/inventory/stock-availability.ts
+lib/line/bank-qr-reply.ts
+lib/line/catalog-sales-bot.ts
+lib/line/company-info-reply.ts
+lib/line/fnb-onboarding-oa.ts
+lib/line/fnb-shortage-line.ts
+lib/line/fnb-wfm-line.ts
+lib/line/line-oa.ts
+lib/line/line-target.ts
+lib/line/slip-jpeg.ts
+lib/master/category-hierarchy.ts
+lib/master/size-sort.ts
+lib/materials/price-variance.ts
+lib/print/company-profile.ts
+lib/print/taxonomy-storage.ts
+lib/procurement/bill-notes.ts
+lib/procurement/compress-bill-image.ts
+lib/procurement/upload-bill-files.ts
+lib/products/invoice-price.ts
+lib/sales/bundle-lines.ts
+lib/sales/ecommerce-sheet.ts
+lib/sales/goods-qty-summary.ts
+lib/sales/ktb-statement-parse.ts
+lib/sales/print-line-view.ts
+lib/sales/resolve-one-time-contact.ts
+lib/sales/sales-ocr-parse.ts
+lib/sales/service-line-price.ts
+lib/supabase-server.ts
+lib/supabase.ts
+lib/supabase/auditService.ts
+lib/supabase/fetch-all-pages.ts
+lib/supabase/server-admin.ts
+lib/supabase/ssr-server.ts
+lib/supabase/update-session.ts
+lib/system/client/report-exporter.ts
+lib/system/client/webp-pipeline.ts
+lib/system/index.ts
+lib/system/pure/buddhist-date.ts
+lib/system/pure/depreciation-and-capex-math.ts
+lib/system/pure/fnb-branch-tax-profile.ts
+lib/system/pure/masked-account-match.ts
+lib/system/pure/payroll-sso-math.ts
+lib/system/pure/slip-reconcile-math.ts
+lib/system/pure/stock-valuation-math.ts
+lib/system/pure/tax-and-deposit-math.ts
+lib/system/pure/thai-identity.ts
+lib/system/pure/wht-and-tax-tier.ts
+lib/system/server/document-sequence.ts
+lib/system/server/google-drive-archiver.ts
+lib/system/server/governance-guard.ts
+lib/system/server/line-command-router.ts
+lib/system/server/line-slip-to-draft.ts
+lib/system/server/ocr-presets.ts
+lib/system/server/signed-storage-cache.ts
+lib/system/server/vault-and-media.ts
+lib/tax/document-register-data.ts
+lib/tax/document-register-excel.ts
+lib/tax/monthly-wht-report-data.ts
+lib/tax/output-tax-series.ts
+lib/tax/report-center-data.ts
+lib/tax/vat-ledger-data.ts
+lib/tax/vat-ledger-excel.ts
+lib/tax/wht-50tawi-data.ts
+lib/tax/wht-50tawi-format.ts
+lib/tax/wht-export.ts
+lib/utils.ts
+lib/utils/accounting.ts
+lib/utils/billing-list-sort.ts
+lib/utils/billing-period.ts
+lib/utils/cancel-replace-draft.ts
+lib/utils/credit-note-line.ts
+lib/utils/currency.ts
+lib/utils/date-formatter.ts
+lib/utils/deposit-apply.ts
+lib/utils/deposit-note.ts
+lib/utils/document-summary.ts
+lib/utils/draft-document-no.ts
+lib/utils/dual-freight.ts
+lib/utils/expense-capitalize.ts
+lib/utils/expense-knockoff.ts
+lib/utils/expense-labels.ts
+lib/utils/fnb-cash.ts
+lib/utils/fnb-expiry.ts
+lib/utils/fnb-format.ts
+lib/utils/fnb-inventory-groups.ts
+lib/utils/fnb-location-label.ts
+lib/utils/fnb-stock-pack.ts
+lib/utils/image-compression.ts
+lib/utils/landed-cost.ts
+lib/utils/ocr-sku.ts
+lib/utils/outstanding-summary.ts
+lib/utils/payment-fifo.ts
+lib/utils/payment-timestamp.ts
+lib/utils/pricing.ts
+lib/utils/purchase-tax.ts
+lib/utils/purchase-uom.ts
+lib/utils/purchase-vat-revise.ts
+lib/utils/rec-payment-summary.ts
+lib/utils/receipt-qty-groups.ts
+lib/utils/sales-shipping.ts
+lib/utils/skuGenerator.ts
+lib/utils/smart-sku-search.ts
+lib/utils/storage-tier.ts
+lib/utils/tax-invoice-status.ts
+lib/utils/test-accounting.ts
+lib/utils/thai-baht-text.ts
+lib/utils/uom-conversion.ts
+lib/utils/vendor-calc-mode.ts
+lib/utils/void-remark.ts
+lib/validations/ap-writeoff.ts
+lib/validations/ar-writeoff.ts
+lib/validations/contacts.ts
+lib/validations/credit-note.ts
+lib/validations/master-category.ts
+lib/validations/master-size.ts
+lib/validations/payment-knockoff.ts
+lib/validations/refund.ts
+lib/validations/sales-document.ts
+lib/validations/system-settings.ts
+types/account-receivable.ts
+types/accounting-period.ts
+types/ap-payment.ts
+types/ap-writeoff.ts
+types/approval.ts
+types/ar-writeoff.ts
+types/audit.ts
+types/auth.ts
+types/available-deposit.ts
+types/bank-account.ts
+types/bank-reconcile.ts
+types/batch-sales-pdf.ts
+types/billing.ts
+types/bom.ts
+types/bundle-kit.ts
+types/carrier.ts
+types/cash-receipt.ts
+types/colorway-catalog.ts
+types/contact-bank-account.ts
+types/contact.ts
+types/credit-note.ts
+types/dashboard.ts
+types/database.types.ts
+types/deposit.ts
+types/depreciation.ts
+types/document-allocation.ts
+types/document-preview.ts
+types/document.ts
+types/expense.ts
+types/finance-report.ts
+types/fixed-asset.ts
+types/fixed-assets.ts
+types/fnb-onboarding.ts
+types/fnb-wfm.ts
+types/fnb.ts
+types/gemini-model.ts
+types/holding.ts
+types/iam.ts
+types/inventory-adjustment.ts
+types/kanban.ts
+types/line-sales-bot.ts
+types/manual-receipt.ts
+types/master-category.ts
+types/master-size.ts
+types/material.ts
+types/ocr-line-match.ts
+types/parameter.ts
+types/payment-register.ts
+types/payment-transaction-meta.ts
+types/payment.ts
+types/payroll.ts
+types/print-document.ts
+types/procurement-bills.ts
+types/product-matrix.ts
+types/product-preview.ts
+types/product-sale.ts
+types/production.ts
+types/profit-analysis.ts
+types/purchase-document-control.ts
+types/rbac.ts
+types/refund.ts
+types/sales-ocr.ts
+types/sales-order.ts
+types/storage-tier.ts
+types/supabase.ts
+types/system-settings.ts
+types/tax-ledger.ts
+types/tax-wht-print.ts
+types/tax.ts
+types/technician-billing.ts
+types/technician-rate.ts
+types/user.ts
+types/wht-rate.ts
+
+[4] SERVER ACTIONS SUMMARY
 - lib/actions/account-receivables.ts [USE SERVER]
     exported async fns: getAccountReceivables
 - lib/actions/audit-actions.ts [USE SERVER]
     exported async fns: getRecentAuditLogs
 - lib/actions/auth.actions.ts [USE SERVER]
     exported async fns: signInWithPin, signOut, changeOwnPin
-    rpc: holding.resolve_login_identifier, holding.record_login_attempt
 - lib/actions/auth.ts [USE SERVER]
     exported async fns: getAllRoles
 - lib/actions/backup-actions.ts [USE SERVER]
@@ -1282,24 +971,20 @@ eb746bc 202612071336 FnBSystem rev72
     exported async fns: getBankAccounts, createBankAccount, createBankAccountFormAction, toggleBankAccountStatus, uploadSupthaveeBankQrAction, updateSupthaveeBankQrSettingsAction, clearSupthaveeBankQrAction, toggleBankAccountStatusFormAction
 - lib/actions/bank-reconcile-actions.ts [USE SERVER]
     exported async fns: importKtbStatement, listBankStatementLines, suggestBillMatches, searchOpenSalesBills, autoMatchUniqueDeposits, reclassifyDocumentPaymentChannel, unmatchBankStatementLine, unmatchStatementLineAllocation, confirmBankMatch, searchOpenPurchaseBills, confirmWithdrawalRecord
-    rpc: public.get_statement_lines_with_matches, public.get_reconcile_candidate_documents, public.reclassify_document_payment_channel, public.unmatch_statement_line_allocation
 - lib/actions/bom-actions.ts [USE SERVER]
     exported async fns: searchRawMaterialModels, getBOMByModelId, addBOMItem, removeBOMItem, searchBomMaterials, getModelMaterialBom, saveModelMaterialBom
 - lib/actions/carrier-actions.ts [USE SERVER]
     exported async fns: getActiveCarriers, createCarrier, listDestFreightSummary, confirmCarrierReceipt
 - lib/actions/colorway-catalog-actions.ts [USE SERVER]
     exported async fns: searchColorwayCatalogAction, getCatalogFilterMetadataAction, getModelCropperStateAction, uploadColorwayCroppedImageAction, deleteColorwayImageAction, updateModelCatalogMetaAction, uploadModelVisualSlotAction, clearModelVisualSlotAction, copyMainImageToCatalogSlotAction, uploadModelMasterPosterAction, getLineSalesBotDiagnosticsAction
-    rpc: public.set_product_model_visual_slot, public.search_colorway_sales_catalog, public.get_model_colorway_cropper_state, public.upsert_product_model_color_image, public.delete_product_model_color_image, public.update_product_model_catalog_meta
 - lib/actions/contacts.ts [USE SERVER]
     exported async fns: getContacts, createContact, toggleContactStatus, importContacts
 - lib/actions/credit-note-actions.ts [USE SERVER]
     exported async fns: getCreditNoteSourceAction, createCreditNoteAction
-    rpc: public.is_period_closed
 - lib/actions/dashboard-actions.ts [USE SERVER]
     exported async fns: getSalesByChannel
 - lib/actions/document-actions.ts [USE SERVER]
     exported async fns: generateDocumentNumber, createDraftDocument, createDocument, listActiveBankAccounts, listActiveCustomers, updateCustomerNickname, getContactPersons, searchProductsForSales, searchProductsForPurchases, completeDocument, getDocumentByNo, getDocumentById, updateSalesDocumentMockup, updateDraftDocument, issueDocument, issueCreditNoteAction, updateSalesDocumentDirect, getSalesDocuments, getPurchaseDocuments, convertDocument, upgradeAbbToFullTaxInvoice, voidSalesDocumentAction, voidDocumentAction, voidDocument, cloneDocumentToNewDraft, duplicateDocument, attachSalesDocumentWhtCertificate, uploadDocumentImage, getBatchDocumentsForPrint
-    rpc: public.generate_document_no, public.issue_document_transaction, public.generate_abb_channel_doc_no, public.sync_document_stock_ledger, public.issue_credit_note_transaction, public.update_sales_document_direct, public.get_sales_order_deposit_summary, public.get_recommended_conversion_date, public.void_sales_document, public.void_document_transaction, public.void_document_with_stock_reversal, public.attach_sales_document_wht_certificate
 - lib/actions/document-preview.ts [USE SERVER]
     exported async fns: getDocumentPreview
 - lib/actions/finance/allocations.ts [USE SERVER]
@@ -1310,99 +995,88 @@ eb746bc 202612071336 FnBSystem rev72
     exported async fns: uploadDocumentAttachment
 - lib/actions/finance/available-deposits.ts [USE SERVER]
     exported async fns: getAvailableDepositsForContact
+- lib/actions/finance/billing-note-status.ts 
+    exported async fns: syncBillingNotesAfterInvoicePayment
 - lib/actions/finance/create-ap-writeoff.ts [USE SERVER]
     exported async fns: getApWriteoffVendors, getUnpaidApInvoicesByVendor, createApWriteOff
 - lib/actions/finance/create-writeoff.ts [USE SERVER]
     exported async fns: createWriteOff
-    rpc: public.is_period_closed
+- lib/actions/finance/expense-cash-settlement.ts [USE SERVER]
+    exported async fns: settleExpenseCashPurchase
 - lib/actions/finance/payment.ts [USE SERVER]
     exported async fns: getOutstandingSummary, getDebtorsList, getUnpaidInvoicesByCustomer, processPaymentKnockoff, receiveSalesDocumentPayment
-    rpc: public.process_ar_receipt_transaction, public.settle_sales_document_payment
 - lib/actions/finance/receipt-sweep-actions.ts [USE SERVER]
     exported async fns: resolveCompanyBankAccountId, getUnsweptReceipts, markReceiptsSweptToCompany, getAccountantReceiptFiles, paymentChannelFields
 - lib/actions/fnb-approvals.ts [USE SERVER]
     exported async fns: getFnbApprovalBannerAction, listFnbApprovalCenterAction, resolvePosUnmappedQueueAction, decideFnbApprovalAction
 - lib/actions/fnb-audit.ts [USE SERVER]
     exported async fns: getMonthLockAction, getExecutiveInspectorAction, getEodWasteBreakdownAction, voidBarWipBatchAction, flagInspectionRetakeAction, getAuditSummaryAction, getForensicDossierAction, getAuditProfileAction, saveAuditProfileAction, getFranchiseQaPackAction, listAuditPeriodsAction, setAuditPeriodLockAction, listMonthBackupAction, markMonthBackupAction
-    rpc: fnb.void_bar_wip_batch_with_reversal, fnb.set_fnb_monthly_period_lock
 - lib/actions/fnb-branch-loans.ts [USE SERVER]
-    exported async fns: describeBranchItemStockAction, listBranchLoanDeskAction, createBranchStockRequestAction, cancelBranchStockRequestAction, approveOrAgreeBranchRequestAction, lenderDecideBranchRequestAction, acknowledgeBranchLoanAction, dispatchBranchRequestAction, receiveBranchRequestAction, sendLoanReturnAction, confirmLoanReturnReceiptAction, convertLoanToPermanentTransferAction
+    exported async fns: describeBranchItemStockAction, listBranchLoanDeskAction, createBranchStockRequestAction, cancelBranchStockRequestAction, approveOrAgreeBranchRequestAction, lenderDecideBranchRequestAction, acknowledgeBranchLoanAction, dispatchBranchRequestAction, receiveBranchRequestAction, sendLoanReturnAction, confirmLoanReturnReceiptAction, convertLoanToPermanentTransferAction, nudgePendingBranchTransfersLineAction
 - lib/actions/fnb-closing-showcase.ts [USE SERVER]
-    exported async fns: listClosingShowcaseAction, saveClosingShowcaseItemAction, syncClosingPosSoldQtyAction, listOvernightCarryAction
+    exported async fns: listClosingShowcaseAction, saveClosingShowcaseItemAction, saveClosingCabinetBatchAction, syncClosingPosSoldQtyAction, listOvernightCarryAction
 - lib/actions/fnb-identity.ts [USE SERVER]
     exported async fns: bindLiffSessionAction, clearLiffSessionAction
 - lib/actions/fnb-inventory.ts [USE SERVER]
-    exported async fns: listFnbStockAction, transferFnbStockAction, submitBlindCountAction, listBrandCountItemsAction, listStoreCountItemsAction, saveSingleInventoryItemCountAction, getFnbItemStockCardAction, getExecutiveInventoryOverviewAction, listZoneCountBoardAction, submitManagerZoneAuditAction, getStaffBranchStockOverviewAction, saveItemCartonPackAction
-    rpc: fnb.save_single_inventory_item_count_atomic, fnb.get_fnb_item_stock_card, fnb.get_executive_inventory_overview, fnb.record_manager_zone_spot_audit
+    exported async fns: listFnbStockAction, transferFnbStockAction, submitBlindCountAction, listBrandCountItemsAction, listStoreCountItemsAction, saveSingleInventoryItemCountAction, getFnbItemStockCardAction, getExecutiveInventoryOverviewAction, listZoneCountBoardAction, submitManagerZoneAuditAction, getStaffBranchStockOverviewAction, saveWarehouseExpiryLotsOnlyAction, saveItemCartonPackAction
 - lib/actions/fnb-item-proposals.ts [USE SERVER]
-    exported async fns: listStoreItemProposalContextAction, submitStoreItemProposalAction, reviewStoreItemProposalAction
+    exported async fns: listPendingItemUomProposalsAction, listStoreItemProposalContextAction, submitStoreItemProposalAction, reviewStoreItemProposalAction
 - lib/actions/fnb-items.ts [USE SERVER]
-    exported async fns: listFnbMasterUomsAction, createFnbMasterUomAction, listFnbItemsAction, saveFnbItemAction, saveFnbVendorPackAction, uploadFnbItemPhotoAction, previewFnbPriceExcelAction, commitFnbPriceExcelAction, inspectFnbItemLifecycleImpactAction, setFnbItemActiveStatusAction, deleteFnbItemPermanentlyAction, toggleDirectFrontReceiveAction
+    exported async fns: listFnbMasterUomsAction, createFnbMasterUomAction, listFnbItemsAction, saveFnbItemAction, saveFnbVendorPackAction, uploadFnbItemPhotoAction, previewFnbPriceExcelAction, commitFnbPriceExcelAction, listCopyableStarterItemsAction, copySelectedItemsToBrandAction, inspectFnbItemLifecycleImpactAction, setFnbItemActiveStatusAction, deleteFnbItemPermanentlyAction, toggleDirectFrontReceiveAction
 - lib/actions/fnb-live-sync.ts [USE SERVER]
     exported async fns: getLiveBranchShiftSnapshotAction, getEmployeeDailyCheckinContextAction, checkInShiftCrewAction, swapShiftCrewSeatAction, leaveUnusedShiftCrewSeatAction
-    rpc: fnb.get_employee_daily_checkin_context, fnb.check_in_shift_crew_with_roster_sync, fnb.swap_shift_crew_seat, fnb.leave_unused_shift_crew_seat
 - lib/actions/fnb-menu-proposals.ts [USE SERVER]
     exported async fns: listStoreMenuProposalContextAction, listPendingMenuProposalsAction, submitStoreMenuProposalAction, reviewStoreMenuProposalAction, approveMenuProposalAction, packagingPresetAction, listAssignableBrandStaffAction, assignOrReturnMenuProposalAction
-    rpc: fnb.execute_approved_menu_removal
 - lib/actions/fnb-menu-sales.ts [USE SERVER]
     exported async fns: parseMenuSlipAction, saveMenuSalesAction, listBrandMenusAction, getMenuAnalyticsAction, getScopedBranchMenuSalesAction
-    rpc: fnb.consume_display_chiller_lots_fefo
 - lib/actions/fnb-menus.ts [USE SERVER]
-    exported async fns: listFnbMenusAction, savePrepBaseAction, archivePrepBaseAction, restorePrepBaseAction, saveMenuAction, updateMenuChannelPricesAction, copyMenuToChatornAction, copyBrandStarterAction, saveMenuBomAction, getBomUsageForecastAction
-    rpc: fnb.get_bom_usage_variance_and_forecast
+    exported async fns: listFnbMenusAction, savePrepBaseAction, archivePrepBaseAction, restorePrepBaseAction, saveMenuAction, updateMenuChannelPricesAction, copyMenuToChatornAction, copyBrandStarterAction, saveMenuBomAction, getBomUsageForecastAction, updateMenuCoreAttributesAction, setFnbMenuActiveStatusAction, deleteFnbMenuPermanentlyAction
 - lib/actions/fnb-opening-precision.ts [USE SERVER]
     exported async fns: listEquipmentHeadsAction, saveEquipmentHeadAction, archiveEquipmentHeadAction, syncEquipmentHeadsToBrandBranchesAction, savePrecisionCalibrationAction, saveSingleEquipmentHeadAction, listBarSauceConfigsAction, saveBarSauceConfigAction, archiveBarSauceConfigAction, confirmSauceLotAction, syncBarSauceLotFromIssue, sauceLotsForBoard
-    rpc: fnb.record_item_write_off, fnb.issue_bar_wip_batch
 - lib/actions/fnb-operations.ts [USE SERVER]
-    exported async fns: listFnbBranchOptionsAction, getFnbDashboardAction, recordMorningOpeningAction, recordShiftClosingAction, recordNightWasteAction, listFrontBackItemsAction, saveShelfChecksAction, prefillPosSlipAction, previewPosExcelAction, commitPosExcelAction, getFnbDayStateAction, listPendingShiftApprovalsAction, reviewShiftChangeAction, settlePlatformPayoutAction
-    rpc: fnb.record_morning_opening_and_calibration, fnb.record_shift_closing_transaction, fnb.record_night_waste_and_reverse_bom, fnb.review_shift_change_request
+    exported async fns: listFnbBranchOptionsAction, getChatornReadinessSnapshotAction, getFnbDashboardAction, recordMorningOpeningAction, recordShiftClosingAction, recordNightWasteAction, listFrontBackItemsAction, saveShelfChecksAction, prefillPosSlipAction, previewPosExcelAction, commitPosExcelAction, getFnbDayStateAction, listPendingShiftApprovalsAction, reviewShiftChangeAction, settlePlatformPayoutAction
 - lib/actions/fnb-people.ts [USE SERVER]
     exported async fns: listFnbRolePermissionsAction, upsertFnbRolePermissionAction, getFnbPeoplePayloadAction, previewFnbUsernameAction, saveFnbEmployeeAction, resetFnbEmployeePinAction, scheduleOrExecuteResignationAction, resignFnbEmployeeAction, openPrivateDocAction, loadFnbPayrollAction, submitFnbPayrollAction, approveFnbPayrollAction
-    rpc: fnb.upsert_fnb_role_permission, holding.generate_unique_username, fnb.schedule_or_execute_employee_resignation
 - lib/actions/fnb-pos-ocr.ts [USE SERVER]
     exported async fns: uploadFnbPosSlipAction, extractFnbPosSlipOcrAction, listBranchMenusForSalesAction, rememberPosSlipAliasAction, quickCreateMenuFromSlipLineAction, runFullDaySlipAuditSpotCheckAction
 - lib/actions/fnb-pos-shift.ts [USE SERVER]
-    exported async fns: listPosSlipCatalogAction, loadMorningShiftFiguresAction, submitPosShiftAction, loadCurrentShiftDeskAction, withdrawShiftToDraftAction, appendVerifiedShiftPhotoAction, listShiftCheckersAction, verifyShiftBySessionAction, verifyShiftByPinAction, returnShiftForEditAction, listPosAliasDeskAction, savePosMenuAliasAction, queueUnmappedMenuAction
-    rpc: fnb.record_shift_closing_transaction
+    exported async fns: listPosSlipCatalogAction, loadMorningShiftFiguresAction, savePosShiftDraftAction, submitPosShiftAction, loadCurrentShiftDeskAction, withdrawShiftToDraftAction, appendVerifiedShiftPhotoAction, listShiftCheckersAction, verifyShiftBySessionAction, verifyShiftByPinAction, returnShiftForEditAction, listPosAliasDeskAction, savePosMenuAliasAction, queueUnmappedMenuAction
 - lib/actions/fnb-procurement.ts [USE SERVER]
     exported async fns: listProcurementQueueAction, listReceiptLinesAction, listReceiveItemsAction, submitBlindGoodsReceiptAction, previewVendorSheetAction, listExpiryWorkspaceAction, saveExpiryLotsAction, parseFnbBillImageAction, depleteExpiryLotAction, confirmHqGoodsReceiptAction, submitStaffReimbursementAction, markReimbursementsPaidAction
-    rpc: fnb.save_fnb_goods_receipt_transaction, fnb.save_gr_line_expiry_lots
 - lib/actions/fnb-produce.ts [USE SERVER]
     exported async fns: issueCatchWeightProduceSliceAction, previewProduceWasteAction, saveProduceWasteSummaryAction
-    rpc: fnb.issue_catch_weight_produce_slice, fnb.preview_or_calc_produce_waste
 - lib/actions/fnb-shift-handover.ts [USE SERVER]
     exported async fns: submitShiftClosingAndMenuSalesAction, acknowledgeMorningCashHandoverAction, returnMorningCashForFixAction, resubmitMorningDrawerAction, getShiftConsumerBehaviorAction
-    rpc: fnb.submit_shift_closing_and_menu_sales_atomic, fnb.acknowledge_morning_cash_handover
 - lib/actions/fnb-shift-incidents.ts [USE SERVER]
-    exported async fns: listShiftIncidentsAction, recordShiftDrinkRemakeAction
-    rpc: fnb.record_shift_drink_remake
+    exported async fns: listShiftIncidentsAction, recordShiftDrinkRemakeAction, voidShiftDrinkRemakeAction
 - lib/actions/fnb-shortage.ts [USE SERVER]
-    exported async fns: reportBranchShortageAction, resolveShortageAfterRestock, listBranchShortagesAction, setPrepBaseAvailabilityAction, setBarSauceAvailabilityAction, listKnownLineGroupsAction, saveStoreOpsPolicyAction, saveBranchLineGroupAction, testLineGroupAction, getStoreOpsPolicyAction
+    exported async fns: reportBranchShortageAction, resolveShortageAfterRestock, getShortageConfirmContextAction, cancelBranchShortageAction, listBranchShortagesAction, setPrepBaseAvailabilityAction, setBarSauceAvailabilityAction, listKnownLineGroupsAction, saveStoreOpsPolicyAction, saveBranchLineGroupAction, testLineGroupAction, getStoreOpsPolicyAction
 - lib/actions/fnb-sop.ts [USE SERVER]
-    exported async fns: listSopTemplatesAction, saveSopTemplateAction, toggleSopAssignmentAction, saveBranchShiftSettingsAction, listParLevelsAction, saveParLevelAction, saveDisplayShelfDaysAction, getSopBoardAction, uploadFnbEvidenceAction, submitSopTaskAction, lockSopStageAction, requestSopRetakeAction, listSopPhotoBoardAction, getCashFloatContextAction, saveShift3HandoverAction, listEarlyWarningsAction
-    rpc: fnb.submit_sop_task_atomic
+    exported async fns: listSopTemplatesAction, saveSopTemplateAction, toggleSopAssignmentAction, saveBranchShiftSettingsAction, listParLevelsAction, saveParLevelAction, saveDisplayShelfDaysAction, getSopBoardAction, uploadFnbEvidenceAction, submitSopTaskAction, lockSopStageAction, requestSopRetakeAction, listSopPhotoBoardAction, getCashFloatContextAction, saveShift3HandoverAction, listEarlyWarningsAction, saveBranchTaxAndLaunchSettingsAction
 - lib/actions/fnb-staff-access.ts [USE SERVER]
     exported async fns: listUserWorkspaceBadges, listFnbStaffAccounts, createFnbStaffAccount, updateFnbStaffAccount, resetFnbStaffPin, suspendFnbStaffAccount
 - lib/actions/fnb-stage.ts [USE SERVER]
-    exported async fns: confirmStageSectionAction, listStageConfirmationsAction, listBrandStagePhotosAction, recordItemWriteOffAction, listVendorClaimsAction, settleVendorClaimAction
-    rpc: fnb.check_in_shift_crew_seat, fnb.confirm_stage_section_atomic, fnb.record_item_write_off
+    exported async fns: confirmStageSectionAction, listStageConfirmationsAction, listBrandStagePhotosAction, recordItemWriteOffAction, listVendorClaimsAction, listBranchWriteOffBreakdownAction, reviseOrVoidItemWriteOffAction, stampDailyWasteEditReasonAction, settleVendorClaimAction
+- lib/actions/fnb-stock-voids.ts [USE SERVER]
+    exported async fns: listBranchVoidApproversAction, listBranchStockVoidStatusesAction, requestOrApproveStockVoidAction, reviewStockVoidRequestAction
 - lib/actions/fnb-store-day.ts [USE SERVER]
     exported async fns: listBranchZonesAction, saveStorageZoneAction, listCleaningSpotsAction, saveCleaningSpotAction, copyCleaningSpotsAction, saveCleaningSpotLogAction, getStoreDayBoardAction, saveZoneCountsAction, saveDisplaySectionCountsAction, saveEquipmentCalibrationAction, replenishZoneAction, saveShowcaseRestockBatchAction, listShowcaseMovesAction, cancelShowcaseRestockAction, saveCleaningPhotoAction
-    rpc: fnb.upsert_cleaning_spot_log, fnb.save_display_section_counts_atomic, fnb.record_internal_zone_replenishment, fnb.submit_sop_task_atomic
 - lib/actions/fnb-tracing-audit.ts [USE SERVER]
     exported async fns: listFnbTracingAuditLogsAction
 - lib/actions/fnb-wip.ts [USE SERVER]
-    exported async fns: listOpenShelfRulesAction, saveOpenShelfRuleAction, listWipBoardAction, issueWipBatchAction, registerExistingOpenBarItemAction, closeWipBatchAction, getClosingWipContextAction, getWipCostAnalyticsAction, issueOpeningPrepFromSopAction
-    rpc: fnb.issue_bar_wip_batch, fnb.register_existing_open_bar_item, fnb.close_open_container_batch
+    exported async fns: listOpenShelfRulesAction, saveOpenShelfRuleAction, listWipBoardAction, issueWipBatchAction, registerExistingOpenBarItemAction, closeWipBatchAction, getClosingWipContextAction, getWipCostAnalyticsAction, voidStoreWipBatchAction, voidMorningOpeningBatchesForReviseAction, issueOpeningPrepFromSopAction
 - lib/actions/fnb-zone-uom.ts [USE SERVER]
     exported async fns: listZoneCountDeskAction, saveZoneItemCountAction, setItemCoverFromUploadAction, saveItemUomLadderAction, listUomReviewQueueAction, lockItemUomAction
-    rpc: fnb.sync_zone_count_to_stock_ledger
 - lib/actions/gemini-model-actions.ts [USE SERVER]
     exported async fns: listAvailableGeminiModels
 - lib/actions/holding-backup.ts [USE SERVER]
     exported async fns: listHoldingBackupLogsAction
 - lib/actions/holding-entities.ts [USE SERVER]
-    exported async fns: listLegalEntitiesAction, saveLegalEntityAction, listHoldingBankAccountsAction, saveHoldingBankAccountAction, uploadHoldingBankQrAction, updateHoldingBankQrSettingsAction, listLineChannelsAction, saveLineChannelAction, listLiffRegistrationsAction, approveLiffRegistrationAction, submitLiffRegistrationAction, listFnbBranchesAction
+    exported async fns: listLegalEntitiesAction, saveLegalEntityAction, listHoldingBranchesProfileAction, saveHoldingBranchProfileAction, uploadHoldingMapImageAction, removeHoldingMapImageAction, listHoldingBankAccountsAction, saveHoldingBankAccountAction, uploadHoldingBankQrAction, updateHoldingBankQrSettingsAction, listLineChannelsAction, saveLineChannelAction, listLiffRegistrationsAction, approveLiffRegistrationAction, submitLiffRegistrationAction, listFnbBranchesAction
+- lib/actions/holding-line-commands.ts [USE SERVER]
+    exported async fns: listLineOaCommandsAction, saveLineOaCommandAction, deleteLineOaCommandAction, listKnownGroupsForRoutingAction, saveLineGroupRoutingAction, getGoogleDriveSlipConfigAction, saveGoogleDriveSlipConfigAction, testGoogleDriveSlipUploadAction, syncPendingSlipsToGoogleDriveAction, listLinePaymentSlipDraftsAction, getLinePaymentSlipDraftByIdAction, markLineSlipDraftCompletedAction, attachSlipDraftToExistingDocumentAction, cancelLineSlipDraftAction
+- lib/actions/holding-partners.ts [USE SERVER]
+    exported async fns: listHoldingBusinessPartnersAction, saveHoldingBusinessPartnerAction, upsertHoldingPartnerBankAccountAction, deleteHoldingPartnerBankAccountAction, listHoldingPartnerBankAccountsAction, scanPartnerIdCardOcrAction, scanPartnerBankBookOcrAction
 - lib/actions/holding-people.ts [USE SERVER]
     exported async fns: getHoldingPeopleHubAction, provisionCholtiratAction, updateHrDelegationAction
 - lib/actions/holding-vault.ts [USE SERVER]
@@ -1411,10 +1085,8 @@ eb746bc 202612071336 FnBSystem rev72
     exported async fns: getInventoryAdjustments, adjustInventory, getAdjustmentDetail
 - lib/actions/inventory.ts [USE SERVER]
     exported async fns: searchModelsForStockCard, searchBrandsForStockCard, getInventoryOverview, getInventoryOverviewByBrand, getStockCardByModel, getProductStockCard
-    rpc: public.get_on_hand_qty_by_product_ids
 - lib/actions/manual-receipt-context.ts [USE SERVER]
     exported async fns: getManualReceiptVendorContext, getSmartSkuPickerAllProducts
-    rpc: public.get_smart_sku_picker_vendor_products
 - lib/actions/mapping.ts [USE SERVER]
     exported async fns: getActiveVendors, getVendorMappingData, getModelsByVendor, bulkUpsertVendorMapping
 - lib/actions/master-data-actions.ts [USE SERVER]
@@ -1423,21 +1095,18 @@ eb746bc 202612071336 FnBSystem rev72
     exported async fns: getBrands, getCategories, getUoms, getGenders, getVendors, getColors, getSizesByBrand, getGlobalSizes, getSizeSortCatalog, getAllSizesByBrand, createSize, updateSize, createSizesBulk, getVendorMappingsByProductIds, getMasterDataForMatrix, createBrand, createVendor, createColor, createCategory
 - lib/actions/materials.ts [USE SERVER]
     exported async fns: listMaterialCatalogAction, saveMaterialAction, issueMaterialToShopFloorAction, findMaterialMatchesForVendorCodes, upsertMaterialVendorMappingAction, confirmMaterialVendorMappingAction, postMaterialPurchaseLines
-    rpc: public.upsert_material_vendor_mapping, public.record_material_purchase_inbound
 - lib/actions/parameter-actions.ts [USE SERVER]
     exported async fns: getSystemParameter, getSystemParameter, getSystemParameter, getParameterSettingsPageData, requestParameterChange, approveParameterChange, rejectParameterChange
 - lib/actions/procurement-bills.ts [USE SERVER]
     exported async fns: uploadProcurementBillFile, saveDocumentProcurementBills
 - lib/actions/product-actions.ts [USE SERVER]
     exported async fns: deleteProductModel, getProductsForCatalog, deactivateProductsByIds, deleteSkusSafelyAction, getProductOnHandQty, listBundleKits, searchBundleKits, getBundleKitById, saveBundleKit
-    rpc: public.delete_skus_safely
 - lib/actions/product.actions.ts [USE SERVER]
     exported async fns: searchProductModels, getModelMatrixForSale
 - lib/actions/product.ts [USE SERVER]
     exported async fns: getModelsByVendorForQuickCreate, getSizesByBrand, quickCreateSKU
 - lib/actions/production-actions.ts [USE SERVER]
     exported async fns: getProductionJobs, backflushBomForCompletedJob, updateJobStatus, createProductionJob, createProductionJobFromSO, searchManufacturedModels, getProductionJobDetails, executeMaterialBackflush
-    rpc: public.backflush_bom_for_production
 - lib/actions/production/batch-send-to-production.ts [USE SERVER]
     exported async fns: uploadBatchModelMockup, batchSendToProduction
 - lib/actions/production/job-operations-actions.ts [USE SERVER]
@@ -1450,10 +1119,8 @@ eb746bc 202612071336 FnBSystem rev72
     exported async fns: searchPurchaseVendors, getPurchaseVendor, listVendorApTaxBills, savePurchaseCreditNote, uploadPurchaseCreditNoteFile
 - lib/actions/purchase-document-control.ts [USE SERVER]
     exported async fns: revisePurchaseVatMode, voidAndClonePurchaseDocument, requestPurchaseDocumentControl, loadVoidedPurchaseClone
-    rpc: public.admin_revise_purchase_vat_mode
 - lib/actions/receipt.ts [USE SERVER]
     exported async fns: parseReceiptOcr, getOcrQuotaStatusAction, matchReceiptItemsToProducts, rematchSingleOcrLineAction, getInternalProductsForMatching, createOnTheFlyReceiptMapping, checkDuplicateInvoice, saveGoodsReceiptToLedger, saveManualGoodsReceipt
-    rpc: public.match_vendor_ocr_line_item, public.upsert_ocr_vendor_mapping, public.generate_document_no, public.save_manual_goods_receipt_transaction
 - lib/actions/role-permissions.ts [USE SERVER]
     exported async fns: getRolePermissions, updateRoleAccessibleModules
 - lib/actions/sales-ocr-actions.ts [USE SERVER]
@@ -1462,203 +1129,19 @@ eb746bc 202612071336 FnBSystem rev72
     exported async fns: saveSalesOrderDraft, uploadSalesOrderMockup, sendSalesOrderToProduction, getSalesOrders
 - lib/actions/sales-receipt-actions.ts [USE SERVER]
     exported async fns: issueReceiptForTaxInvoice
-    rpc: public.issue_receipt_for_tax_invoice
 - lib/actions/settings.ts [USE SERVER]
     exported async fns: getDocumentPrintPaperSize, updateSystemSettings, updateDocumentPrintSetting, uploadCompanyLogo
 - lib/actions/tax-reports.ts [USE SERVER]
     exported async fns: getBatchSalesDocumentsForPdf
-    rpc: public.get_batch_sales_documents_for_pdf
 - lib/actions/technician-rates.ts [USE SERVER]
     exported async fns: getServiceModels, getTechnicianRates, upsertTechnicianRate, updateTechnicianRate, deleteTechnicianRate
 - lib/actions/uom-actions.ts [USE SERVER]
     exported async fns: getPurchaseUoms
 - lib/actions/user.actions.ts [USE SERVER]
     exported async fns: getUsers, getAppRoles, createUserWithPin, previewSupthaveeUsername, listSupthaveeGrantMeta, resetSupthaveePin, deactivateUser, reactivateUser, updateUserProfile, updateUserAbacSettings
-    rpc: holding.generate_unique_username
 - lib/actions/vendor-rounding.ts [USE SERVER]
     exported async fns: loadVendorRoundingCalcMode, saveVendorRoundingCalcMode
-    rpc: public.save_vendor_rounding_calc_mode
 - lib/actions/vendor-tax-invoice.ts [USE SERVER]
     exported async fns: loadVendorUsesTemporaryBill, rememberVendorTaxInvoiceStatus, togglePurchaseTaxInvoiceStatusAction, matchVendorTaxInvoiceAction
-    rpc: public.set_purchase_tax_invoice_status, public.match_vendor_tax_invoice_transaction
 - lib/actions/wht-rate-actions.ts [USE SERVER]
     exported async fns: getActiveWhtRates, getAllWhtRates, createWhtRate, setWhtRateActive
-- lib/ai/ocr-quota.ts
-    exported async fns: recordOcrQuota
-    rpc: public.record_and_get_ocr_quota
-- lib/finance/cash-receipt-data.ts
-    exported async fns: loadAccountingTaxTiers, loadCashReceiptPack
-    rpc: public.get_ap_doc_settlement_modes
-- lib/finance/payment-register-data.ts
-    exported async fns: queryPaymentReceiptRegister
-    rpc: public.get_ar_inbound_payment_register, public.get_accounting_payment_receipt_register
-- lib/fnb/due-resignations.ts
-    exported async fns: enforceDueResignations
-    rpc: fnb.enforce_due_scheduled_resignations
-- lib/fnb/eod-waste-server.ts
-    exported async fns: loadEodWasteBreakdown
-    rpc: fnb.get_eod_waste_detailed_breakdown, fnb.get_branch_live_snapshot_fast
-- lib/holding/workspace-access.ts
-    exported async fns: getUserAccessContext, requireWorkspacePageAccess, requireFnbModuleAccess, requireAnyFnbModule, requireFnbExecutiveAccess, requireFnbDeskAccess, requireFnbProcurementOffice, requireFnbTaxDesk, requireFnbPeopleAccess, readFnbFinancialApprover, requireFnbStoreOperationAccess, getSuperAdminStatus, requireSuperAdmin
-    rpc: holding.get_user_access_context
-- lib/inventory/ledger-balances.ts
-    exported async fns: fetchOnHandQtyByProductIds
-    rpc: public.get_on_hand_qty_by_product_ids
-- lib/line/catalog-sales-bot.ts
-    exported async fns: handleLineCatalogBotEvent
-    rpc: public.search_colorway_sales_catalog, public.lookup_model_catalog_for_bot
-- lib/supabase/update-session.ts
-    exported async fns: updateSession
-    rpc: holding.get_user_access_context
-- supabase/functions/process-receipt-ocr/index.ts
-    rpc: public.record_and_get_ocr_quota
-
-[4b] API ROUTE HANDLERS (21)
-- app/api/backup/export/route.ts [GET]
-- app/api/backup/restore/route.ts [POST]
-- app/api/expenses/ocr/route.ts [POST]
-- app/api/finance/export-cash-receipts/route.ts [GET]
-- app/api/finance/export-payment-register/route.ts [GET]
-- app/api/finance/export-tax/route.ts [GET]
-- app/api/fnb/delete-draft-photo/route.ts [POST]
-- app/api/fnb/instant-save/route.ts [POST]
-    rpc: fnb.upsert_cleaning_spot_log, fnb.save_single_display_count_instant, fnb.upsert_single_daily_waste_item, fnb.save_shift_closing_draft_instant
-- app/api/fnb/onboarding-file/route.ts [POST]
-- app/api/fnb/roster-card/route.ts [POST]
-- app/api/fnb/server-time/route.ts
-- app/api/fnb/upload-campaign-poster/route.ts [POST]
-- app/api/fnb/upload-photo/finalize/route.ts [POST]
-- app/api/fnb/upload-photo/presign/route.ts [POST]
-- app/api/fnb/upload-photo/route.ts [POST]
-- app/api/holding/backup/snapshot/route.ts [GET]
-- app/api/line/holding-webhook/route.ts [POST]
-- app/api/line/holding/[channel_code]/webhook/route.ts [POST]
-- app/api/line/slip-image/route.ts [GET]
-- app/api/line/webhook/route.ts [POST]
-- app/api/tax/export-wht/route.ts [GET]
-
-[5] UNIQUE SUPABASE RPCs BY SCHEMA (119)
-  public (64)
-    - public.admin_revise_purchase_vat_mode
-    - public.attach_sales_document_wht_certificate
-    - public.backflush_bom_for_production
-    - public.calculate_monthly_depreciation
-    - public.convert_purchase_bill_tax_mode
-    - public.delete_billing_note_transaction
-    - public.delete_product_model_color_image
-    - public.delete_skus_safely
-    - public.generate_abb_channel_doc_no
-    - public.generate_document_no
-    - public.generate_expense_no
-    - public.generate_or_sync_payroll_period
-    - public.generate_tier_1_2_cash_receipt_numbers
-    - public.get_accounting_payment_receipt_register
-    - public.get_ap_doc_settlement_modes
-    - public.get_ar_inbound_payment_register
-    - public.get_batch_sales_documents_for_pdf
-    - public.get_erp_financial_kpis_and_profit
-    - public.get_line_webhook_status_summary
-    - public.get_model_colorway_cropper_state
-    - public.get_on_hand_qty_by_product_ids
-    - public.get_recommended_conversion_date
-    - public.get_reconcile_candidate_documents
-    - public.get_sales_order_deposit_summary
-    - public.get_smart_sku_picker_vendor_products
-    - public.get_statement_lines_with_matches
-    - public.get_unbilled_ap_summary_by_period
-    - public.get_unbilled_ap_vendor_queue
-    - public.is_period_closed
-    - public.issue_credit_note_transaction
-    - public.issue_document_transaction
-    - public.issue_receipt_for_tax_invoice
-    - public.lookup_model_catalog_for_bot
-    - public.match_vendor_ocr_line_item
-    - public.match_vendor_tax_invoice_transaction
-    - public.process_ar_receipt_transaction
-    - public.recalculate_payroll_period_totals
-    - public.reclassify_document_payment_channel
-    - public.record_and_get_ocr_quota
-    - public.record_material_purchase_inbound
-    - public.record_sso_remittance_and_expense
-    - public.replace_payment_slip_transaction
-    - public.save_expense_direct_no_draft
-    - public.save_manual_goods_receipt_transaction
-    - public.save_vendor_rounding_calc_mode
-    - public.search_colorway_sales_catalog
-    - public.set_product_model_visual_slot
-    - public.set_purchase_tax_invoice_status
-    - public.settle_ap_invoices_bulk_fast
-    - public.settle_sales_document_payment
-    - public.sync_document_stock_ledger
-    - public.unmatch_statement_line_allocation
-    - public.update_billing_note_transaction
-    - public.update_employee_id_card_attachment
-    - public.update_expense_direct
-    - public.update_product_model_catalog_meta
-    - public.update_sales_document_direct
-    - public.upsert_contact_bank_account
-    - public.upsert_material_vendor_mapping
-    - public.upsert_ocr_vendor_mapping
-    - public.upsert_product_model_color_image
-    - public.void_document_transaction
-    - public.void_document_with_stock_reversal
-    - public.void_sales_document
-  holding (4)
-    - holding.generate_unique_username
-    - holding.get_user_access_context
-    - holding.record_login_attempt
-    - holding.resolve_login_identifier
-  fnb (51)
-    - fnb.acknowledge_morning_cash_handover
-    - fnb.assign_or_recycle_employee_pastel
-    - fnb.check_in_shift_crew_seat
-    - fnb.check_in_shift_crew_with_roster_sync
-    - fnb.close_open_container_batch
-    - fnb.confirm_stage_section_atomic
-    - fnb.consume_display_chiller_lots_fefo
-    - fnb.copy_wfm_week_pattern
-    - fnb.enforce_due_scheduled_resignations
-    - fnb.execute_approved_menu_removal
-    - fnb.get_bom_usage_variance_and_forecast
-    - fnb.get_branch_live_snapshot_fast
-    - fnb.get_employee_daily_checkin_context
-    - fnb.get_eod_waste_detailed_breakdown
-    - fnb.get_executive_inventory_overview
-    - fnb.get_fnb_item_stock_card
-    - fnb.issue_bar_wip_batch
-    - fnb.issue_catch_weight_produce_slice
-    - fnb.leave_unused_shift_crew_seat
-    - fnb.preview_or_calc_produce_waste
-    - fnb.record_internal_zone_replenishment
-    - fnb.record_item_write_off
-    - fnb.record_manager_zone_spot_audit
-    - fnb.record_morning_opening_and_calibration
-    - fnb.record_night_waste_and_reverse_bom
-    - fnb.record_shift_closing_transaction
-    - fnb.record_shift_drink_remake
-    - fnb.register_existing_open_bar_item
-    - fnb.review_shift_change_request
-    - fnb.review_wfm_advance_request
-    - fnb.review_wfm_shift_request_v2
-    - fnb.save_display_section_counts_atomic
-    - fnb.save_fnb_goods_receipt_transaction
-    - fnb.save_gr_line_expiry_lots
-    - fnb.save_shift_closing_draft_instant
-    - fnb.save_single_display_count_instant
-    - fnb.save_single_inventory_item_count_atomic
-    - fnb.schedule_or_execute_employee_resignation
-    - fnb.set_fnb_monthly_period_lock
-    - fnb.submit_shift_closing_and_menu_sales_atomic
-    - fnb.submit_sop_task_atomic
-    - fnb.submit_wfm_advance_request
-    - fnb.submit_wfm_shift_request
-    - fnb.swap_shift_crew_seat
-    - fnb.sync_zone_count_to_stock_ledger
-    - fnb.transition_wfm_roster_status
-    - fnb.upsert_cleaning_spot_log
-    - fnb.upsert_fnb_role_permission
-    - fnb.upsert_single_daily_waste_item
-    - fnb.upsert_wfm_roster_slot
-    - fnb.void_bar_wip_batch_with_reversal
-  prop (0)
-  agri (0)

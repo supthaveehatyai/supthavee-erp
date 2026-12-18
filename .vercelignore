@@ -1,0 +1,2 @@
+# Phase 37.1 local Python media plane — do not upload or scan on Vercel
+tools/media-worker/**

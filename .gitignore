@@ -55,3 +55,30 @@ next-env.d.ts
 # supabase local artifacts
 supabase/.temp/
 supabase/.branches/
+
+# Phase 37.1 local media plane — commit Python source only
+tools/media-worker/.venv/
+tools/media-worker/__pycache__/
+tools/media-worker/**/__pycache__/
+tools/media-worker/_temp/
+tools/media-worker/output/
+tools/media-worker/episodes/
+tools/media-worker/models/
+tools/media-worker/assets/bgm/*
+!tools/media-worker/assets/bgm/.gitkeep
+tools/media-worker/assets/fonts/*.ttf
+tools/media-worker/assets/fonts/*.otf
+tools/media-worker/**/*.mp4
+tools/media-worker/**/*.mov
+tools/media-worker/**/*.mkv
+tools/media-worker/**/*.wav
+tools/media-worker/**/*.mp3
+tools/media-worker/**/*.m4a
+tools/media-worker/**/*.ass
+tools/media-worker/*.mp4
+tools/media-worker/*.mov
+tools/media-worker/*.mkv
+tools/media-worker/*.wav
+tools/media-worker/*.mp3
+tools/media-worker/*.m4a
+tools/media-worker/*.ass

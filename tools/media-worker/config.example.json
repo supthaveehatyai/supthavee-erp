@@ -1,0 +1,57 @@
+{
+  "_comment": "คัดลอกไฟล์นี้ไปที่ episodes/001-SkyBrightDark/config.json แล้ววางเสียง ภาพ และ BGM ไว้ในโฟลเดอร์เดียวกัน พาธสัมพัทธ์อิงจากโฟลเดอร์ของ config",
+  "brand_code": "POWEN_LAB",
+  "episode_code": "001-SkyBrightDark",
+  "title": "ทำไมตอนกลางคืนท้องฟ้าถึงมืด?",
+  "hook_title": "ทำไมตอนกลางคืน\nท้องฟ้าถึงมืด?",
+  "outro_badge_text": "P'Owen Lab · ราตรีสวัสดิ์ คุนคุน วีวี่",
+  "audio_mode": "VOICEOVER",
+  "master_voiceover_path": "voiceover.wav",
+  "trim_silence": false,
+  "atempo": 1.0,
+  "bgm_path": "bgm.mp3",
+  "bgm_volume": 0.16,
+  "xfade_sec": 0.3,
+  "tail_hold_sec": 1.2,
+  "fps": 30,
+  "width": 1080,
+  "height": 1920,
+  "font_name": "Leelawadee UI",
+  "font_size": 64,
+  "margin_l": 76,
+  "margin_r": 76,
+  "margin_v": 370,
+  "hook_margin_v": 210,
+  "outro_margin_v": 560,
+  "logo_path": null,
+  "whisper_model": "small",
+  "scenes": [
+    {
+      "visual_path": "scenes/01-earth-turn.mp4",
+      "fit_mode": "cover",
+      "keep_clip_audio": false,
+      "clip_audio_volume": 0.35,
+      "short_clip_strategy": "freeze_tail",
+      "duration_sec": null,
+      "script_text": "คุนคุนกับวีวี่จ๋า วันนี้พี่โอเว่นจะเล่าให้ฟังว่า ทำไมพอตกกลางคืน ท้องฟ้าถึงมืด"
+    },
+    {
+      "visual_path": "scenes/02-sun.png",
+      "motion": "zoom_in",
+      "duration_sec": null,
+      "script_text": "เพราะโลกของเราหมุนรอบตัวเอง จนหันหลังให้ [ดวงอาทิตย์] แสงเลยส่องไม่ถึงฟ้าฝั่งที่เรายืนอยู่"
+    },
+    {
+      "visual_path": "scenes/03-day-sky.png",
+      "motion": "pan_up",
+      "duration_sec": null,
+      "script_text": "ตอนกลางวัน แสงสีฟ้ากระจายใน [ชั้นบรรยากาศ] เราเลยมองเห็นท้องฟ้าสว่าง เรียกว่า [การกระเจิงของแสง]"
+    },
+    {
+      "visual_path": "scenes/04-stars.png",
+      "motion": "zoom_out",
+      "duration_sec": null,
+      "script_text": "พอแสงนั้นลาลับไป เราจึงมองทะลุออกไปเห็น [อวกาศ] และ [ดวงดาว] ที่ส่องระยิบระยับ"
+    }
+  ]
+}
