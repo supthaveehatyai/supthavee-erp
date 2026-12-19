@@ -117,10 +117,10 @@ export function estimateVoiceSeconds(chars: number, calibratedCharsPerSec: numbe
 export function buildSceneImagePrompt(
   brandKit: MediaBrandKit,
   scene: Pick<MediaEpisodeScene, "imagePromptEn" | "sceneNo">,
-  masterAsset: Pick<MediaMasterAsset, "promptTokenSnippet" | "fileName"> | null,
+  masterAsset: Pick<MediaMasterAsset, "promptTokenSnippet" | "localFilename"> | null,
 ): string {
   const reference = masterAsset?.promptTokenSnippet
-    || (masterAsset?.fileName ? `Attach the reference file ${masterAsset.fileName}.` : "");
+    || (masterAsset?.localFilename ? `Attach the reference file ${masterAsset.localFilename}.` : "");
   return [
     brandKit.visualStylePrompt,
     "",
@@ -138,10 +138,10 @@ export function buildSceneImagePrompt(
 export function buildSceneVeoPrompt(
   brandKit: MediaBrandKit,
   scene: Pick<MediaEpisodeScene, "veoMotionPromptEn" | "imagePromptEn" | "sceneNo">,
-  masterAsset: Pick<MediaMasterAsset, "promptTokenSnippet" | "fileName"> | null,
+  masterAsset: Pick<MediaMasterAsset, "promptTokenSnippet" | "localFilename"> | null,
 ): string {
-  const reference = masterAsset?.fileName
-    ? `Attach the still frame of scene ${scene.sceneNo}, or ${masterAsset.fileName}, and lock the face, product, and colors so they stay identical for the whole clip.`
+  const reference = masterAsset?.localFilename
+    ? `Attach the still frame of scene ${scene.sceneNo}, or ${masterAsset.localFilename}, and lock the face, product, and colors so they stay identical for the whole clip.`
     : `Attach the still frame of scene ${scene.sceneNo} and lock the subject so it stays identical for the whole clip.`;
   return [
     "Generate one vertical 9:16 video, about 8 seconds, 1080x1920.",
@@ -161,7 +161,6 @@ export function buildAutoEditorConfigJson(
   episode: MediaEpisodeDetail,
   scenes: MediaEpisodeScene[],
 ): MediaAutoEditorConfig {
-  const profile = creativeProfile(episode.brandCode);
   const voiceName = episode.audioMode === "VOICEOVER"
     ? (episode.voiceoverLocalName || `${episode.episodeCode}_voice.webm`)
     : "";
@@ -170,12 +169,12 @@ export function buildAutoEditorConfigJson(
     episode_code: episode.episodeCode,
     title: episode.title,
     hook_title: episode.hookTitle,
-    hook_duration_sec: profile.hookDurationSec,
+    hook_duration_sec: episode.hookDurationSec,
     outro_badge_text: episode.outroBadgeText,
     audio_mode: episode.audioMode,
     master_voiceover_path: voiceName,
-    trim_silence: true,
-    trim_internal_silence: true,
+    trim_silence: episode.trimSilence,
+    trim_internal_silence: episode.trimInternalSilence,
     silence_min_duration: 0.55,
     silence_threshold_db: -38,
     keep_pause_sec: 0.25,

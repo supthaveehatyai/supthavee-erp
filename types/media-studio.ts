@@ -17,55 +17,76 @@ export type MediaEpisodeStatus =
   | "PUBLISHED"
   | "ARCHIVED";
 
-export type MediaAssetRole = "CHARACTER_STILL" | "BGM" | "LOGO" | "FONT" | "OTHER";
+export type MediaAssetType =
+  | "CHARACTER_SHEET"
+  | "PRODUCT_REF"
+  | "MENU_REF"
+  | "STOREFRONT_REF"
+  | "BGM_TRACK"
+  | "LOGO_OVERLAY";
+
+export type MediaJobStatus = "QUEUED" | "CLAIMED" | "RENDERING" | "COMPLETED" | "FAILED" | "CANCELLED";
 
 export type MediaBrandKit = {
-  id: string;
   brandCode: MediaBrandCode;
   slug: string;
   displayName: string;
-  legacyAlias: string | null;
+  legalEntityCode: string | null;
+  targetDurationMinSec: number;
+  targetDurationMaxSec: number;
+  defaultSceneCount: number;
+  defaultVeoSceneCount: number;
+  defaultAudioMode: MediaAudioMode;
+  calibratedCharsPerSec: number;
+  defaultAtempo: number;
+  defaultBgmVolume: number;
+  defaultBgmStoragePath: string | null;
+  defaultBgmLocalName: string | null;
+  defaultBgmSignedUrl: string | null;
+  logoStoragePath: string | null;
+  logoSignedUrl: string | null;
   highlightHex: string;
+  outlineHex: string;
   bannerBgHex: string;
   bannerBorderHex: string;
   bannerTextHex: string;
-  outlineHex: string;
-  defaultAtempo: number;
-  tailHoldSec: number;
-  isActive: boolean;
-  calibratedCharsPerSec: number;
-  targetDurationMinSec: number;
-  targetDurationMaxSec: number;
-  targetCharsMin: number;
-  targetCharsMax: number;
-  defaultSceneCount: number;
+  fontName: string;
+  fontSize: number;
+  outroBadgeDefault: string;
   visualStylePrompt: string;
   characterTokensPrompt: string;
   negativePrompt: string;
-  defaultBgmLocalName: string | null;
-  fontName: string;
-  fontSize: number;
+  scriptFormulaPrompt: string;
+  localWorkspaceSubdir: string;
+  isActive: boolean;
+  sortOrder: number;
+  targetCharsMin: number;
+  targetCharsMax: number;
   bgmVolume: number;
 };
 
 export type MediaMasterAsset = {
   id: string;
-  brandKitId: string;
+  brandCode: MediaBrandCode;
   assetCode: string;
-  assetRole: MediaAssetRole;
-  displayName: string;
-  fileName: string;
-  mimeType: string | null;
-  storagePath: string | null;
-  localPath: string | null;
+  assetType: MediaAssetType;
+  title: string;
+  description: string | null;
   promptTokenSnippet: string | null;
+  storagePath: string | null;
+  localFilename: string | null;
+  erpSourceSchema: "public" | "fnb" | null;
+  erpSourceTable: string | null;
+  erpSourceId: string | null;
+  isDefaultForBrand: boolean;
   signedUrl: string | null;
   isActive: boolean;
 };
 
 export type MediaEpisodeSummary = {
   id: string;
-  brandKitId: string;
+  brandCode: MediaBrandCode;
+  branchCode: string | null;
   episodeCode: string;
   title: string;
   hookTitle: string;
@@ -73,7 +94,7 @@ export type MediaEpisodeSummary = {
   audioMode: MediaAudioMode;
   episodeStatus: MediaEpisodeStatus;
   outputDurationSec: number | null;
-  calibratedCharsPerSec: number;
+  estimatedSpokenChars: number;
   atempo: number;
   updatedAt: string;
 };
@@ -82,64 +103,65 @@ export type MediaEpisodeScene = {
   id: string;
   episodeId: string;
   sceneNo: number;
-  visualFileName: string;
   visualKind: MediaVisualKind;
   motionPreset: MediaMotionPreset | null;
   fitMode: "cover" | "contain";
   shortClipStrategy: "freeze_tail" | "slow_stretch";
   keepClipAudio: boolean;
   clipAudioVolume: number;
+  durationLockSec: number | null;
   weight: number;
   captions: string[];
   scriptNotes: string;
   imagePromptEn: string;
   veoMotionPromptEn: string;
-  durationLockSec: number | null;
-  durationSec: number;
-  alignStartSec: number;
-  alignEndSec: number;
+  masterAssetId: string | null;
   visualStoragePath: string | null;
+  visualFileName: string;
   visualMime: string | null;
   visualSignedUrl: string | null;
+  alignStartSec: number;
+  alignEndSec: number;
+  durationSec: number;
   estimatedSpokenChars: number;
 };
 
 export type MediaEpisodeDetail = MediaEpisodeSummary & {
-  brandCode: MediaBrandCode;
   slug: string;
-  fps: number;
-  width: number;
-  height: number;
-  xfadeSec: number;
-  tailHoldSec: number;
-  pipelineRevision: string;
-  exportStoragePath: string | null;
-  exportLocalPath: string | null;
-  exportSignedUrl: string | null;
+  topicPrompt: string;
+  hookDurationSec: number;
+  targetDurationSec: number | null;
   voiceoverStoragePath: string | null;
   voiceoverLocalName: string | null;
   voiceoverSignedUrl: string | null;
   voiceoverDurationSec: number | null;
+  bgmOverrideStoragePath: string | null;
   bgmVolume: number;
+  trimSilence: boolean;
+  trimInternalSilence: boolean;
+  outputVideoStoragePath: string | null;
+  outputVideoLocalPath: string | null;
+  exportSignedUrl: string | null;
   socialCaptionDraft: string;
   socialHashtags: string[];
-  estimatedSpokenChars: number;
   scenes: MediaEpisodeScene[];
 };
 
 export type MediaRenderJob = {
   id: string;
   episodeId: string;
+  brandCode: string;
   jobCode: string;
-  jobStatus: "QUEUED" | "RUNNING" | "PREVIEW_READY" | "APPROVED" | "FAILED" | "CANCELLED";
-  pipelineRevision: string;
+  jobStatus: MediaJobStatus;
+  workerHost: string | null;
+  useWhisper: boolean;
   outputStoragePath: string | null;
   outputLocalPath: string | null;
   outputDurationSec: number | null;
   errorMessage: string | null;
   queuedAt: string;
   startedAt: string | null;
-  finishedAt: string | null;
+  completedAt: string | null;
 };
 
 export type ErpCatalogReferenceItem = {

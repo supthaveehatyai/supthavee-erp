@@ -86,6 +86,7 @@ export async function generateMediaStoryboard(input: {
     `แบรนด์: ${input.brandKit.displayName} (${input.brandKit.brandCode})`,
     `โหมดเสียง: ${input.audioMode}`,
     `จำนวนฉาก: ${input.sceneCount}`,
+    `จำนวนฉาก VEO_VIDEO: ${input.brandKit.defaultVeoSceneCount} ฉาก โดยฉากที่ 1 เป็นฮุกเปิดเสมอ`,
     `ตัวอักษรพูดทั้งตอนต้องอยู่ระหว่าง ${input.brandKit.targetCharsMin} ถึง ${input.brandKit.targetCharsMax} ตัว (นับเฉพาะตัวอักษรที่เปล่งเสียง ไม่นับช่องว่าง วรรคตอน และไม้ยมก)`,
     `ป้ายสาขา: ${input.branchLabel || "ไม่ระบุ"}`,
     `โจทย์: ${input.topicPrompt}`,

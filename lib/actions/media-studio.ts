@@ -6,7 +6,7 @@ import { buildAutoEditorConfigJson, countSpokenChars, creativeProfile, estimateV
 import { generateMediaStoryboard } from "@/lib/media/storyboard-ai";
 import type {
   ErpCatalogReferenceItem,
-  MediaAssetRole,
+  MediaAssetType,
   MediaAudioMode,
   MediaBranchOption,
   MediaBrandCode,
@@ -15,6 +15,7 @@ import type {
   MediaEpisodeScene,
   MediaEpisodeStatus,
   MediaEpisodeSummary,
+  MediaJobStatus,
   MediaMasterAsset,
   MediaMotionPreset,
   MediaRenderJob,
@@ -23,24 +24,23 @@ import type {
 } from "@/types/media-studio";
 
 const BUCKET = "media_studio";
-const PREFS_CODE = "BRAND_STUDIO_PREFS";
 const BRANDS: MediaBrandCode[] = ["OWEN108", "SUPTHAVEE", "LUCKY_CUP", "CHATORN"];
+const STATUSES = new Set<MediaEpisodeStatus>([
+  "DRAFT_SCRIPT", "VOICE_RECORDED", "ASSETS_READY", "QUEUED_RENDER", "RENDERING",
+  "PREVIEW_READY", "APPROVED", "PUBLISHED", "ARCHIVED",
+]);
+const JOBS = new Set<MediaJobStatus>(["QUEUED", "CLAIMED", "RENDERING", "COMPLETED", "FAILED", "CANCELLED"]);
+const ASSET_TYPES = new Set<MediaAssetType>(["CHARACTER_SHEET", "PRODUCT_REF", "MENU_REF", "STOREFRONT_REF", "BGM_TRACK", "LOGO_OVERLAY"]);
 const MOTIONS = new Set<MediaMotionPreset>(["zoom_in", "zoom_out", "pan_up", "pan_down", "static"]);
+const FLEXIBLE = new Set(["DRAFT_SCRIPT", "VOICE_RECORDED", "ASSETS_READY"]);
+
+const BRAND_COLUMNS = "brand_code,slug,display_name,legal_entity_code,target_duration_min_sec,target_duration_max_sec,default_scene_count,default_veo_scene_count,default_audio_mode,calibrated_chars_per_sec,default_atempo,default_bgm_volume,default_bgm_storage_path,default_bgm_local_name,logo_storage_path,highlight_hex,outline_hex,banner_bg_hex,banner_border_hex,banner_text_hex,font_name,font_size,outro_badge_default,visual_style_prompt,character_tokens_prompt,negative_prompt,script_formula_prompt,local_workspace_subdir,is_active,sort_order,updated_at";
+const ASSET_COLUMNS = "id,brand_code,asset_code,asset_type,title,description,prompt_token_snippet,storage_path,local_filename,erp_source_schema,erp_source_table,erp_source_id,is_default_for_brand,is_active";
+const EPISODE_COLUMNS = "id,brand_code,branch_code,episode_code,topic_prompt,title,hook_title,hook_duration_sec,outro_badge_text,audio_mode,status,target_duration_sec,estimated_spoken_chars,master_voiceover_storage_path,master_voiceover_local_name,voiceover_duration_sec,bgm_override_storage_path,bgm_volume,atempo,trim_silence,trim_internal_silence,output_video_storage_path,output_video_local_path,output_duration_sec,social_caption_draft,social_hashtags,created_by_user_id,updated_at";
+const SCENE_COLUMNS = "id,episode_id,scene_no,visual_kind,motion_preset,fit_mode,short_clip_strategy,keep_clip_audio,clip_audio_volume,duration_lock_sec,weight,captions_json,script_notes,image_prompt_en,veo_motion_prompt_en,master_asset_id,visual_storage_path,visual_local_filename,visual_mime_type,aligned_start_sec,aligned_end_sec";
+const JOB_COLUMNS = "id,job_no,episode_id,brand_code,job_status,worker_host,use_whisper,output_storage_path,output_local_path,output_duration_sec,error_message,queued_at,started_at,completed_at";
 
 type Row = Record<string, unknown>;
-type SceneDoc = {
-  cards: string[];
-  visualKind: MediaVisualKind;
-  imagePromptEn: string;
-  veoMotionPromptEn: string;
-  scriptNotes: string;
-  durationLockSec: number | null;
-  clipAudioVolume: number;
-  visualStoragePath: string | null;
-  visualMime: string | null;
-};
-type SocialDraft = { draft: string; hashtags: string[]; bgmVolume: number | null };
-type BrandPrefs = { calibratedCharsPerSec?: number; bgmVolume?: number; defaultBgmLocalName?: string | null };
 
 function media() {
   return schemaAdmin().schema("media");
@@ -76,153 +76,19 @@ function audioOf(value: unknown): MediaAudioMode {
   return text(value) === "BGM_ONLY" ? "BGM_ONLY" : "VOICEOVER";
 }
 
-function roleOf(value: unknown): MediaAssetRole {
-  const role = text(value);
-  if (role === "CHARACTER_STILL" || role === "BGM" || role === "LOGO" || role === "FONT" || role === "OTHER") return role;
-  return "OTHER";
+function statusOf(value: unknown): MediaEpisodeStatus {
+  const status = text(value) as MediaEpisodeStatus;
+  return STATUSES.has(status) ? status : "DRAFT_SCRIPT";
 }
 
-function presentStatus(dbStatus: string, latestJob: string | null): MediaEpisodeStatus {
-  if (latestJob === "QUEUED") return "QUEUED_RENDER";
-  if (latestJob === "RUNNING") return "RENDERING";
-  if (dbStatus === "VOICE_READY") return "VOICE_RECORDED";
-  if (dbStatus === "ALIGNED") return "ASSETS_READY";
-  if (dbStatus === "APPROVED") return "APPROVED";
-  if (dbStatus === "PUBLISHED") return "PUBLISHED";
-  if (dbStatus === "RENDERED") return "PREVIEW_READY";
-  return "DRAFT_SCRIPT";
+function jobStatusOf(value: unknown): MediaJobStatus {
+  const status = text(value) as MediaJobStatus;
+  return JOBS.has(status) ? status : "QUEUED";
 }
 
-function jobStatusOf(value: unknown): MediaRenderJob["jobStatus"] {
-  const status = text(value);
-  if (status === "RUNNING" || status === "PREVIEW_READY" || status === "APPROVED" || status === "FAILED" || status === "CANCELLED" || status === "QUEUED") {
-    return status;
-  }
-  return "QUEUED";
-}
-
-function prefsOf(asset: Row | null): BrandPrefs {
-  if (!asset) return {};
-  try {
-    const parsed = JSON.parse(text(asset.local_path)) as BrandPrefs;
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function toBrand(row: Row, prefs: BrandPrefs, bgmName: string | null): MediaBrandKit {
-  const code = brandCodeOf(row.brand_code);
-  const profile = creativeProfile(code);
-  const calibrated = num(prefs.calibratedCharsPerSec, profile.calibratedCharsPerSec);
-  return {
-    id: text(row.id),
-    brandCode: code,
-    slug: text(row.slug),
-    displayName: text(row.display_name),
-    legacyAlias: text(row.legacy_alias) || null,
-    highlightHex: text(row.highlight_hex) || "#E6B655",
-    bannerBgHex: text(row.banner_bg_hex) || "#1E293B",
-    bannerBorderHex: text(row.banner_border_hex) || "#E6B655",
-    bannerTextHex: text(row.banner_text_hex) || "#F8FAFC",
-    outlineHex: text(row.outline_hex) || "#000000",
-    defaultAtempo: num(row.default_atempo, 1),
-    tailHoldSec: num(row.tail_hold_sec, 1.2),
-    isActive: row.is_active !== false,
-    calibratedCharsPerSec: calibrated,
-    targetDurationMinSec: profile.targetDurationMinSec,
-    targetDurationMaxSec: profile.targetDurationMaxSec,
-    targetCharsMin: code === "OWEN108" ? profile.targetCharsMin : Math.round(profile.targetDurationMinSec * calibrated),
-    targetCharsMax: code === "OWEN108" ? profile.targetCharsMax : Math.round(profile.targetDurationMaxSec * calibrated),
-    defaultSceneCount: profile.defaultSceneCount,
-    visualStylePrompt: profile.visualStylePrompt,
-    characterTokensPrompt: profile.characterTokensPrompt,
-    negativePrompt: profile.negativePrompt,
-    defaultBgmLocalName: prefs.defaultBgmLocalName ?? bgmName ?? profile.defaultBgmLocalName,
-    fontName: profile.fontName,
-    fontSize: profile.fontSize,
-    bgmVolume: num(prefs.bgmVolume, profile.bgmVolume),
-  };
-}
-
-function snippetFor(row: Row): string | null {
-  if (roleOf(row.asset_role) === "CHARACTER_STILL") {
-    return `Attach the reference file ${text(row.file_name) || "Owen-D.jpeg"} and keep the subject identical.`;
-  }
-  if (roleOf(row.asset_role) === "LOGO") return `Use ${text(row.file_name)} only as an attached reference, never paint text into the frame.`;
-  return null;
-}
-
-function toAsset(row: Row, signedUrl: string | null): MediaMasterAsset {
-  return {
-    id: text(row.id),
-    brandKitId: text(row.brand_kit_id),
-    assetCode: text(row.asset_code),
-    assetRole: roleOf(row.asset_role),
-    displayName: text(row.display_name),
-    fileName: text(row.file_name),
-    mimeType: text(row.mime_type) || null,
-    storagePath: text(row.storage_path) || null,
-    localPath: text(row.local_path) || null,
-    promptTokenSnippet: snippetFor(row),
-    signedUrl,
-    isActive: row.is_active !== false,
-  };
-}
-
-function inferKind(fileName: string, keepClipAudio: boolean): MediaVisualKind {
-  const lower = fileName.toLowerCase();
-  const video = lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".webm");
-  if (!video) return "IMAGE";
-  return keepClipAudio ? "REAL_FOOTAGE" : "VEO_VIDEO";
-}
-
-function sceneDoc(value: unknown, fileName: string, keepClipAudio: boolean): SceneDoc {
-  if (Array.isArray(value)) {
-    return {
-      cards: value.map((item) => text(item)).filter(Boolean),
-      visualKind: inferKind(fileName, keepClipAudio),
-      imagePromptEn: "",
-      veoMotionPromptEn: "",
-      scriptNotes: "",
-      durationLockSec: null,
-      clipAudioVolume: keepClipAudio ? 1 : 0,
-      visualStoragePath: null,
-      visualMime: null,
-    };
-  }
-  const row = one(value);
-  const cards = Array.isArray(row?.cards) ? row.cards.map((item) => text(item)).filter(Boolean) : [];
-  const kindText = text(row?.visual_kind);
-  const visualKind: MediaVisualKind = kindText === "VEO_VIDEO" || kindText === "REAL_FOOTAGE" || kindText === "IMAGE"
-    ? kindText
-    : inferKind(fileName, keepClipAudio);
-  const lock = num(row?.duration_lock_sec, 0);
-  return {
-    cards,
-    visualKind,
-    imagePromptEn: text(row?.image_prompt_en),
-    veoMotionPromptEn: text(row?.veo_motion_prompt_en),
-    scriptNotes: text(row?.script_notes),
-    durationLockSec: lock > 0 ? lock : null,
-    clipAudioVolume: num(row?.clip_audio_volume, keepClipAudio ? 1 : 0),
-    visualStoragePath: text(row?.visual_storage_path) || null,
-    visualMime: text(row?.visual_mime) || null,
-  };
-}
-
-function packScene(doc: SceneDoc): Row {
-  return {
-    cards: doc.cards,
-    visual_kind: doc.visualKind,
-    image_prompt_en: doc.imagePromptEn,
-    veo_motion_prompt_en: doc.veoMotionPromptEn,
-    script_notes: doc.scriptNotes,
-    duration_lock_sec: doc.durationLockSec,
-    clip_audio_volume: doc.clipAudioVolume,
-    visual_storage_path: doc.visualStoragePath,
-    visual_mime: doc.visualMime,
-  };
+function assetTypeOf(value: unknown): MediaAssetType {
+  const kind = text(value) as MediaAssetType;
+  return ASSET_TYPES.has(kind) ? kind : "PRODUCT_REF";
 }
 
 function motionOf(value: unknown): MediaMotionPreset | null {
@@ -230,90 +96,169 @@ function motionOf(value: unknown): MediaMotionPreset | null {
   return MOTIONS.has(motion) ? motion : null;
 }
 
+function visualKindOf(value: unknown, fileName: string): MediaVisualKind {
+  const kind = text(value);
+  if (kind === "IMAGE" || kind === "VEO_VIDEO" || kind === "REAL_FOOTAGE") return kind;
+  const lower = fileName.toLowerCase();
+  return lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".webm") ? "VEO_VIDEO" : "IMAGE";
+}
+
+function captionsOf(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((item) => (typeof item === "string" ? item : text(item)));
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value) as unknown;
+      if (Array.isArray(parsed)) return parsed.map((item) => text(item));
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function tagsOf(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map((item) => text(item)).filter(Boolean);
+  return [];
+}
+
+function toBrand(row: Row, signed: Map<string, string>): MediaBrandKit {
+  const code = brandCodeOf(row.brand_code);
+  const profile = creativeProfile(code);
+  const calibrated = num(row.calibrated_chars_per_sec, profile.calibratedCharsPerSec) || profile.calibratedCharsPerSec;
+  const minSec = num(row.target_duration_min_sec, profile.targetDurationMinSec) || profile.targetDurationMinSec;
+  const maxSec = num(row.target_duration_max_sec, profile.targetDurationMaxSec) || profile.targetDurationMaxSec;
+  const bgmPath = text(row.default_bgm_storage_path) || null;
+  const logoPath = text(row.logo_storage_path) || null;
+  return {
+    brandCode: code,
+    slug: text(row.slug) || code.toLowerCase(),
+    displayName: text(row.display_name) || code,
+    legalEntityCode: text(row.legal_entity_code) || null,
+    targetDurationMinSec: minSec,
+    targetDurationMaxSec: maxSec,
+    defaultSceneCount: Math.max(1, Math.trunc(num(row.default_scene_count, profile.defaultSceneCount))),
+    defaultVeoSceneCount: Math.max(0, Math.trunc(num(row.default_veo_scene_count, code === "OWEN108" ? 2 : 1))),
+    defaultAudioMode: audioOf(row.default_audio_mode),
+    calibratedCharsPerSec: calibrated,
+    defaultAtempo: num(row.default_atempo, profile.bgmVolume ? 1 : 1) || 1,
+    defaultBgmVolume: num(row.default_bgm_volume, profile.bgmVolume),
+    defaultBgmStoragePath: bgmPath,
+    defaultBgmLocalName: text(row.default_bgm_local_name) || profile.defaultBgmLocalName,
+    defaultBgmSignedUrl: bgmPath ? signed.get(bgmPath) ?? null : null,
+    logoStoragePath: logoPath,
+    logoSignedUrl: logoPath ? signed.get(logoPath) ?? null : null,
+    highlightHex: text(row.highlight_hex) || "#E6B655",
+    outlineHex: text(row.outline_hex) || "#000000",
+    bannerBgHex: text(row.banner_bg_hex) || "#1E293B",
+    bannerBorderHex: text(row.banner_border_hex) || "#E6B655",
+    bannerTextHex: text(row.banner_text_hex) || "#F8FAFC",
+    fontName: text(row.font_name) || profile.fontName,
+    fontSize: Math.trunc(num(row.font_size, profile.fontSize)) || profile.fontSize,
+    outroBadgeDefault: text(row.outro_badge_default),
+    visualStylePrompt: text(row.visual_style_prompt) || profile.visualStylePrompt,
+    characterTokensPrompt: text(row.character_tokens_prompt) || profile.characterTokensPrompt,
+    negativePrompt: text(row.negative_prompt) || profile.negativePrompt,
+    scriptFormulaPrompt: text(row.script_formula_prompt),
+    localWorkspaceSubdir: text(row.local_workspace_subdir) || text(row.slug),
+    isActive: row.is_active !== false,
+    sortOrder: Math.trunc(num(row.sort_order)),
+    targetCharsMin: Math.round(minSec * calibrated),
+    targetCharsMax: Math.round(maxSec * calibrated),
+    bgmVolume: num(row.default_bgm_volume, profile.bgmVolume),
+  };
+}
+
+function toAsset(row: Row, signedUrl: string | null): MediaMasterAsset {
+  const schema = text(row.erp_source_schema);
+  return {
+    id: text(row.id),
+    brandCode: brandCodeOf(row.brand_code),
+    assetCode: text(row.asset_code),
+    assetType: assetTypeOf(row.asset_type),
+    title: text(row.title),
+    description: text(row.description) || null,
+    promptTokenSnippet: text(row.prompt_token_snippet) || null,
+    storagePath: text(row.storage_path) || null,
+    localFilename: text(row.local_filename) || null,
+    erpSourceSchema: schema === "public" || schema === "fnb" ? schema : null,
+    erpSourceTable: text(row.erp_source_table) || null,
+    erpSourceId: text(row.erp_source_id) || null,
+    isDefaultForBrand: row.is_default_for_brand === true,
+    signedUrl,
+    isActive: row.is_active !== false,
+  };
+}
+
 function toScene(row: Row, signedUrl: string | null): MediaEpisodeScene {
-  const fileName = text(row.visual_file_name);
-  const keep = row.keep_clip_audio === true;
-  const doc = sceneDoc(row.captions, fileName, keep);
-  const spoken = countSpokenChars(doc.cards);
+  const fileName = text(row.visual_local_filename);
+  const captions = captionsOf(row.captions_json);
+  const start = num(row.aligned_start_sec);
+  const end = num(row.aligned_end_sec);
+  const lock = num(row.duration_lock_sec);
+  const duration = end > start ? end - start : lock > 0 ? lock : 0;
   return {
     id: text(row.id),
     episodeId: text(row.episode_id),
     sceneNo: Math.trunc(num(row.scene_no)),
-    visualFileName: fileName,
-    visualKind: doc.visualKind,
-    motionPreset: motionOf(row.motion),
+    visualKind: visualKindOf(row.visual_kind, fileName),
+    motionPreset: motionOf(row.motion_preset),
     fitMode: text(row.fit_mode) === "contain" ? "contain" : "cover",
     shortClipStrategy: text(row.short_clip_strategy) === "slow_stretch" ? "slow_stretch" : "freeze_tail",
-    keepClipAudio: keep,
-    clipAudioVolume: doc.clipAudioVolume,
+    keepClipAudio: row.keep_clip_audio === true,
+    clipAudioVolume: num(row.clip_audio_volume),
+    durationLockSec: lock > 0 ? lock : null,
     weight: num(row.weight, 1),
-    captions: doc.cards,
-    scriptNotes: doc.scriptNotes,
-    imagePromptEn: doc.imagePromptEn,
-    veoMotionPromptEn: doc.veoMotionPromptEn,
-    durationLockSec: doc.durationLockSec,
-    durationSec: num(row.duration_sec),
-    alignStartSec: num(row.align_start_sec),
-    alignEndSec: num(row.align_end_sec),
-    visualStoragePath: doc.visualStoragePath,
-    visualMime: doc.visualMime,
+    captions,
+    scriptNotes: text(row.script_notes),
+    imagePromptEn: text(row.image_prompt_en),
+    veoMotionPromptEn: text(row.veo_motion_prompt_en),
+    masterAssetId: text(row.master_asset_id) || null,
+    visualStoragePath: text(row.visual_storage_path) || null,
+    visualFileName: fileName,
+    visualMime: text(row.visual_mime_type) || null,
     visualSignedUrl: signedUrl,
-    estimatedSpokenChars: spoken,
+    alignStartSec: start,
+    alignEndSec: end,
+    durationSec: duration,
+    estimatedSpokenChars: countSpokenChars(captions),
   };
 }
 
-function toSummary(row: Row, latestJob: string | null): MediaEpisodeSummary {
+function toSummary(row: Row): MediaEpisodeSummary {
   return {
     id: text(row.id),
-    brandKitId: text(row.brand_kit_id),
+    brandCode: brandCodeOf(row.brand_code),
+    branchCode: text(row.branch_code) || null,
     episodeCode: text(row.episode_code),
     title: text(row.title),
     hookTitle: text(row.hook_title),
     outroBadgeText: text(row.outro_badge_text),
     audioMode: audioOf(row.audio_mode),
-    episodeStatus: presentStatus(text(row.episode_status), latestJob),
+    episodeStatus: statusOf(row.status),
     outputDurationSec: row.output_duration_sec == null ? null : num(row.output_duration_sec),
-    calibratedCharsPerSec: num(row.calibrated_chars_per_sec, 11.68),
+    estimatedSpokenChars: Math.trunc(num(row.estimated_spoken_chars)),
     atempo: num(row.atempo, 1),
     updatedAt: text(row.updated_at),
   };
 }
 
 function toJob(row: Row): MediaRenderJob {
-  const revision = text(row.pipeline_revision);
   return {
     id: text(row.id),
     episodeId: text(row.episode_id),
-    jobCode: revision.startsWith("MRJ-") ? revision : text(row.id).slice(0, 8),
+    brandCode: text(row.brand_code),
+    jobCode: text(row.job_no),
     jobStatus: jobStatusOf(row.job_status),
-    pipelineRevision: revision,
+    workerHost: text(row.worker_host) || null,
+    useWhisper: row.use_whisper !== false,
     outputStoragePath: text(row.output_storage_path) || null,
     outputLocalPath: text(row.output_local_path) || null,
     outputDurationSec: row.output_duration_sec == null ? null : num(row.output_duration_sec),
     errorMessage: text(row.error_message) || null,
     queuedAt: text(row.queued_at),
     startedAt: text(row.started_at) || null,
-    finishedAt: text(row.finished_at) || null,
+    completedAt: text(row.completed_at) || null,
   };
-}
-
-function socialOf(row: Row | null, fallbackVolume: number): SocialDraft {
-  if (!row) return { draft: "", hashtags: [], bgmVolume: null };
-  const raw = text(row.caption);
-  try {
-    const parsed = JSON.parse(raw) as { draft?: string; hashtags?: string[]; bgmVolume?: number };
-    if (parsed && typeof parsed === "object" && ("draft" in parsed || "hashtags" in parsed)) {
-      return {
-        draft: text(parsed.draft),
-        hashtags: Array.isArray(parsed.hashtags) ? parsed.hashtags.map((tag) => text(tag)).filter(Boolean) : [],
-        bgmVolume: parsed.bgmVolume == null ? null : num(parsed.bgmVolume, fallbackVolume),
-      };
-    }
-  } catch {
-    // caption เดิมที่เป็นข้อความธรรมดา
-  }
-  const tags = raw.split(/\s+/).filter((part) => part.startsWith("#"));
-  return { draft: raw, hashtags: tags, bgmVolume: null };
 }
 
 async function signedMap(paths: string[]): Promise<Map<string, string>> {
@@ -328,47 +273,33 @@ async function signedMap(paths: string[]): Promise<Map<string, string>> {
   return map;
 }
 
-async function loadBrandRows(): Promise<{ brands: MediaBrandKit[]; assets: Row[]; prefs: Map<string, BrandPrefs> }> {
-  const listed = await media().from("brand_kits").select("*").order("display_name").limit(10);
-  if (listed.error) throw new Error(fail(listed.error, "อ่านโปรไฟล์แบรนด์ไม่สำเร็จ"));
-  const assets = await media().from("master_assets").select("*").eq("is_active", true).limit(200);
-  if (assets.error) throw new Error(fail(assets.error, "อ่านไฟล์แม่ไม่สำเร็จ"));
-  const assetRows = rows(assets.data);
-  const prefs = new Map<string, BrandPrefs>();
-  for (const row of assetRows) {
-    if (text(row.asset_code) === PREFS_CODE) prefs.set(text(row.brand_kit_id), prefsOf(row));
-  }
-  const brands = rows(listed.data).map((row) => {
-    const bgm = assetRows.find((asset) => text(asset.brand_kit_id) === text(row.id) && roleOf(asset.asset_role) === "BGM");
-    return toBrand(row, prefs.get(text(row.id)) ?? {}, bgm ? text(bgm.file_name) : null);
-  });
-  return { brands, assets: assetRows, prefs };
-}
-
-function latestJobByEpisode(jobs: MediaRenderJob[]): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const job of jobs) {
-    if (!map.has(job.episodeId)) map.set(job.episodeId, job.jobStatus);
-  }
-  return map;
+function hex(value: string): string {
+  const color = value.trim();
+  if (!/^#[0-9A-Fa-f]{6}$/.test(color)) throw new Error("รหัสสีต้องเป็น #RRGGBB");
+  return color.toUpperCase();
 }
 
 export async function getMediaStudioWorkspaceAction(brandCode?: string): Promise<MediaStudioWorkspace> {
   await requireSuperAdmin();
-  const { brands, assets } = await loadBrandRows();
+  const listed = await media().from("brand_kits").select(BRAND_COLUMNS).order("sort_order").limit(10);
+  if (listed.error) throw new Error(fail(listed.error, "อ่านโปรไฟล์แบรนด์ไม่สำเร็จ"));
+  const brandRows = rows(listed.data);
+  const brandPaths = brandRows.flatMap((row) => [text(row.default_bgm_storage_path), text(row.logo_storage_path)]).filter(Boolean);
+  const brandSigned = await signedMap(brandPaths);
+  const brands = brandRows.map((row) => toBrand(row, brandSigned)).filter((brand) => brand.isActive);
   const active = brands.find((brand) => brand.brandCode === brandCode) ?? brands.find((brand) => brand.brandCode === "OWEN108") ?? brands[0];
   if (!active) throw new Error("ยังไม่มีโปรไฟล์แบรนด์ใน media.brand_kits");
-  const [episodes, jobs, branches] = await Promise.all([
-    media().from("episodes").select("*").eq("brand_kit_id", active.id).order("updated_at", { ascending: false }).limit(50),
-    media().from("render_jobs").select("*").order("queued_at", { ascending: false }).limit(10),
+  const [episodes, jobs, assets, branches] = await Promise.all([
+    media().from("episodes").select(EPISODE_COLUMNS).eq("brand_code", active.brandCode).order("updated_at", { ascending: false }).limit(50),
+    media().from("render_jobs").select(JOB_COLUMNS).order("queued_at", { ascending: false }).limit(10),
+    media().from("master_assets").select(ASSET_COLUMNS).eq("brand_code", active.brandCode).eq("is_active", true).limit(80),
     schemaAdmin().schema("fnb").from("branches").select("branch_code,brand_code,branch_name_th,branch_status,target_open_date").limit(30),
   ]);
   if (episodes.error) throw new Error(fail(episodes.error, "อ่านรายการตอนไม่สำเร็จ"));
   if (jobs.error) throw new Error(fail(jobs.error, "อ่านคิวเรนเดอร์ไม่สำเร็จ"));
-  const jobRows = rows(jobs.data).map(toJob);
-  const latest = latestJobByEpisode(jobRows);
-  const visibleAssets = assets.filter((row) => text(row.brand_kit_id) === active.id && text(row.asset_code) !== PREFS_CODE && !text(row.asset_code).startsWith("VOICE_"));
-  const urls = await signedMap(visibleAssets.map((row) => text(row.storage_path)));
+  if (assets.error) throw new Error(fail(assets.error, "อ่านไฟล์แม่ไม่สำเร็จ"));
+  const assetRows = rows(assets.data);
+  const urls = await signedMap(assetRows.map((row) => text(row.storage_path)));
   const branchRows: MediaBranchOption[] = branches.error ? [] : rows(branches.data).map((row) => ({
     branchCode: text(row.branch_code),
     brandCode: text(row.brand_code),
@@ -379,21 +310,15 @@ export async function getMediaStudioWorkspaceAction(brandCode?: string): Promise
   return {
     brands,
     activeBrandCode: active.brandCode,
-    assets: visibleAssets.map((row) => toAsset(row, urls.get(text(row.storage_path)) ?? null)),
-    episodes: rows(episodes.data).map((row) => toSummary(row, latest.get(text(row.id)) ?? null)),
-    jobs: jobRows,
+    assets: assetRows.map((row) => toAsset(row, urls.get(text(row.storage_path)) ?? null)),
+    episodes: rows(episodes.data).map(toSummary),
+    jobs: rows(jobs.data).map(toJob),
     branches: branchRows,
   };
 }
 
-function hex(value: string): string {
-  const color = value.trim();
-  if (!/^#[0-9A-Fa-f]{6}$/.test(color)) throw new Error("รหัสสีต้องเป็น #RRGGBB");
-  return color.toUpperCase();
-}
-
 export async function updateMediaBrandKitAction(input: {
-  id: string;
+  brandCode: MediaBrandCode;
   displayName: string;
   highlightHex: string;
   bannerBgHex: string;
@@ -401,10 +326,21 @@ export async function updateMediaBrandKitAction(input: {
   bannerTextHex: string;
   outlineHex: string;
   defaultAtempo: number;
-  tailHoldSec: number;
   calibratedCharsPerSec: number;
-  bgmVolume: number;
+  defaultBgmVolume: number;
   defaultBgmLocalName: string | null;
+  targetDurationMinSec: number;
+  targetDurationMaxSec: number;
+  defaultSceneCount: number;
+  defaultVeoSceneCount: number;
+  defaultAudioMode: MediaAudioMode;
+  fontName: string;
+  fontSize: number;
+  outroBadgeDefault: string;
+  visualStylePrompt: string;
+  characterTokensPrompt: string;
+  negativePrompt: string;
+  scriptFormulaPrompt: string;
 }) {
   await requireSuperAdmin();
   let colors: { highlight: string; banner: string; border: string; text: string; outline: string };
@@ -427,63 +363,65 @@ export async function updateMediaBrandKitAction(input: {
     banner_text_hex: colors.text,
     outline_hex: colors.outline,
     default_atempo: input.defaultAtempo,
-    tail_hold_sec: input.tailHoldSec,
-  }).eq("id", input.id);
+    calibrated_chars_per_sec: input.calibratedCharsPerSec,
+    default_bgm_volume: input.defaultBgmVolume,
+    default_bgm_local_name: input.defaultBgmLocalName,
+    target_duration_min_sec: input.targetDurationMinSec,
+    target_duration_max_sec: input.targetDurationMaxSec,
+    default_scene_count: input.defaultSceneCount,
+    default_veo_scene_count: input.defaultVeoSceneCount,
+    default_audio_mode: input.defaultAudioMode,
+    font_name: input.fontName.trim() || "Leelawadee UI",
+    font_size: input.fontSize,
+    outro_badge_default: input.outroBadgeDefault,
+    visual_style_prompt: input.visualStylePrompt,
+    character_tokens_prompt: input.characterTokensPrompt,
+    negative_prompt: input.negativePrompt,
+    script_formula_prompt: input.scriptFormulaPrompt,
+  }).eq("brand_code", input.brandCode);
   if (updated.error) return { ok: false as const, error: fail(updated.error, "บันทึกโปรไฟล์แบรนด์ไม่สำเร็จ") };
-  const prefs: BrandPrefs = {
-    calibratedCharsPerSec: input.calibratedCharsPerSec,
-    bgmVolume: input.bgmVolume,
-    defaultBgmLocalName: input.defaultBgmLocalName,
-  };
-  const existing = await media().from("master_assets").select("id").eq("brand_kit_id", input.id).eq("asset_code", PREFS_CODE).maybeSingle();
-  if (existing.error) return { ok: false as const, error: fail(existing.error, "อ่านค่าปรับแบรนด์ไม่สำเร็จ") };
-  const payload = {
-    display_name: "ค่าปรับแบรนด์",
-    file_name: "brand-prefs.json",
-    mime_type: "application/json",
-    local_path: JSON.stringify(prefs),
-    is_active: true,
-  };
-  const saved = one(existing.data)
-    ? await media().from("master_assets").update(payload).eq("id", text(one(existing.data)?.id))
-    : await media().from("master_assets").insert({
-      brand_kit_id: input.id,
-      asset_code: PREFS_CODE,
-      asset_role: "OTHER",
-      storage_path: "internal/brand-prefs.json",
-      ...payload,
-    });
-  if (saved.error) return { ok: false as const, error: fail(saved.error, "บันทึกค่าปรับแบรนด์ไม่สำเร็จ") };
   return { ok: true as const };
 }
 
 export async function registerMasterAssetUploadAction(input: {
-  brandKitId: string;
+  brandCode: MediaBrandCode;
   assetCode: string;
-  assetRole: MediaAssetRole;
-  displayName: string;
-  fileName: string;
-  mimeType: string;
+  assetType: MediaAssetType;
+  title: string;
+  description: string | null;
+  promptTokenSnippet: string | null;
   storagePath: string;
-  localPath: string | null;
+  localFilename: string;
+  isDefaultForBrand: boolean;
 }) {
   await requireSuperAdmin();
   const assetCode = input.assetCode.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 60) || `ASSET_${Date.now()}`;
-  const existing = await media().from("master_assets").select("id").eq("brand_kit_id", input.brandKitId).eq("asset_code", assetCode).maybeSingle();
+  const existing = await media().from("master_assets").select("id").eq("asset_code", assetCode).maybeSingle();
   if (existing.error) return { ok: false as const, error: fail(existing.error, "ตรวจไฟล์แม่ไม่สำเร็จ") };
   const payload = {
-    asset_role: input.assetRole,
-    display_name: input.displayName.trim() || input.fileName,
-    file_name: input.fileName,
-    mime_type: input.mimeType || null,
+    brand_code: input.brandCode,
+    asset_type: input.assetType,
+    title: input.title.trim() || input.localFilename,
+    description: input.description,
+    prompt_token_snippet: input.promptTokenSnippet,
     storage_path: input.storagePath,
-    local_path: input.localPath,
+    local_filename: input.localFilename,
+    is_default_for_brand: input.isDefaultForBrand,
     is_active: true,
   };
   const saved = one(existing.data)
     ? await media().from("master_assets").update(payload).eq("id", text(one(existing.data)?.id))
-    : await media().from("master_assets").insert({ brand_kit_id: input.brandKitId, asset_code: assetCode, ...payload });
+    : await media().from("master_assets").insert({ asset_code: assetCode, ...payload });
   if (saved.error) return { ok: false as const, error: fail(saved.error, "บันทึกไฟล์แม่ไม่สำเร็จ") };
+  if (input.assetType === "BGM_TRACK" && input.isDefaultForBrand) {
+    await media().from("brand_kits").update({
+      default_bgm_storage_path: input.storagePath,
+      default_bgm_local_name: input.localFilename,
+    }).eq("brand_code", input.brandCode);
+  }
+  if (input.assetType === "LOGO_OVERLAY" && input.isDefaultForBrand) {
+    await media().from("brand_kits").update({ logo_storage_path: input.storagePath }).eq("brand_code", input.brandCode);
+  }
   return { ok: true as const, assetCode };
 }
 
@@ -561,10 +499,7 @@ function nextEpisodeCode(brand: MediaBrandCode, slug: string, existing: string[]
   const prefix = brand === "LUCKY_CUP" ? "LC" : brand === "CHATORN" ? "CT" : "STV";
   const stamp = bangkokStamp();
   const head = `${prefix}-${stamp}-`;
-  const max = existing.reduce((highest, code) => {
-    if (!code.startsWith(head)) return highest;
-    return Math.max(highest, Number(code.slice(head.length)) || 0);
-  }, 0);
+  const max = existing.reduce((highest, code) => (code.startsWith(head) ? Math.max(highest, Number(code.slice(head.length)) || 0) : highest), 0);
   return `${head}${String(max + 1).padStart(2, "0")}`;
 }
 
@@ -575,82 +510,53 @@ function sceneFileName(sceneNo: number, kind: MediaVisualKind): string {
 
 function timeline(scenes: Array<{ spoken: number; lock: number | null; weight: number }>, rate: number, mode: MediaAudioMode) {
   return scenes.map((scene) => {
-    if (mode === "BGM_ONLY" || (scene.lock != null && scene.lock > 0)) {
-      return Math.max(0.6, scene.lock ?? 2);
-    }
-    const seconds = estimateVoiceSeconds(scene.spoken, rate);
-    return Math.max(0.8, seconds || scene.weight);
+    if (mode === "BGM_ONLY" || (scene.lock != null && scene.lock > 0)) return Math.max(0.6, scene.lock ?? 2);
+    return Math.max(0.8, estimateVoiceSeconds(scene.spoken, rate) || scene.weight);
   });
 }
 
-async function saveSocial(episodeId: string, draft: string, hashtags: string[], bgmVolume: number) {
-  const existing = await media().from("social_posts").select("id").eq("episode_id", episodeId).eq("platform", "YOUTUBE_SHORTS").order("created_at", { ascending: false }).limit(1);
-  if (existing.error) return existing.error;
-  const caption = JSON.stringify({ draft, hashtags, bgmVolume });
-  const row = rows(existing.data)[0];
-  if (row) return (await media().from("social_posts").update({ caption, post_status: "DRAFT" }).eq("id", text(row.id))).error;
-  return (await media().from("social_posts").insert({
-    episode_id: episodeId,
-    platform: "YOUTUBE_SHORTS",
-    publish_mode: "PUSH",
-    post_status: "DRAFT",
-    caption,
-  })).error;
+async function loadBrand(brandCode: string): Promise<MediaBrandKit> {
+  const brand = await media().from("brand_kits").select(BRAND_COLUMNS).eq("brand_code", brandCode).maybeSingle();
+  if (brand.error || !one(brand.data)) throw new Error(fail(brand.error, "ไม่พบแบรนด์"));
+  const row = one(brand.data)!;
+  const signed = await signedMap([text(row.default_bgm_storage_path), text(row.logo_storage_path)].filter(Boolean));
+  return toBrand(row, signed);
 }
 
 async function loadDetail(episodeId: string): Promise<MediaEpisodeDetail> {
-  const episode = await media().from("episodes").select("*").eq("id", episodeId).maybeSingle();
+  const episode = await media().from("episodes").select(EPISODE_COLUMNS).eq("id", episodeId).maybeSingle();
   if (episode.error) throw new Error(fail(episode.error, "อ่านตอนไม่สำเร็จ"));
   const row = one(episode.data);
   if (!row) throw new Error("ไม่พบตอนนี้");
-  const brand = await media().from("brand_kits").select("*").eq("id", text(row.brand_kit_id)).maybeSingle();
-  if (brand.error || !one(brand.data)) throw new Error(fail(brand.error, "ไม่พบแบรนด์ของตอนนี้"));
-  const [scenes, social, voice, jobs] = await Promise.all([
-    media().from("episode_scenes").select("*").eq("episode_id", episodeId).order("scene_no").limit(40),
-    media().from("social_posts").select("*").eq("episode_id", episodeId).eq("platform", "YOUTUBE_SHORTS").order("created_at", { ascending: false }).limit(1),
-    media().from("master_assets").select("*").eq("brand_kit_id", text(row.brand_kit_id)).eq("asset_code", `VOICE_${text(row.episode_code)}`).maybeSingle(),
-    media().from("render_jobs").select("*").eq("episode_id", episodeId).order("queued_at", { ascending: false }).limit(1),
-  ]);
+  const kit = await loadBrand(text(row.brand_code));
+  const scenes = await media().from("episode_scenes").select(SCENE_COLUMNS).eq("episode_id", episodeId).order("scene_no").limit(40);
   if (scenes.error) throw new Error(fail(scenes.error, "อ่านฉากไม่สำเร็จ"));
-  const prefsRow = await media().from("master_assets").select("*").eq("brand_kit_id", text(row.brand_kit_id)).eq("asset_code", PREFS_CODE).maybeSingle();
-  const bgm = await media().from("master_assets").select("file_name,asset_role").eq("brand_kit_id", text(row.brand_kit_id)).eq("asset_role", "BGM").limit(1);
-  const kit = toBrand(one(brand.data)!, prefsOf(one(prefsRow.data)), text(rows(bgm.data)[0]?.file_name) || null);
-  const voiceRow = one(voice.data);
   const sceneRows = rows(scenes.data);
-  const paths = [
-    text(voiceRow?.storage_path),
-    text(row.export_storage_path),
-    ...sceneRows.map((scene) => text(sceneDoc(scene.captions, text(scene.visual_file_name), scene.keep_clip_audio === true).visualStoragePath)),
-  ].filter(Boolean);
-  const urls = await signedMap(paths);
-  const socialDraft = socialOf(rows(social.data)[0] ?? null, kit.bgmVolume);
-  const mapped = sceneRows.map((scene) => {
-    const doc = sceneDoc(scene.captions, text(scene.visual_file_name), scene.keep_clip_audio === true);
-    return toScene(scene, doc.visualStoragePath ? urls.get(doc.visualStoragePath) ?? null : null);
-  });
-  const summary = toSummary(row, text(rows(jobs.data)[0]?.job_status) || null);
+  const voicePath = text(row.master_voiceover_storage_path);
+  const videoPath = text(row.output_video_storage_path);
+  const urls = await signedMap([voicePath, videoPath, ...sceneRows.map((scene) => text(scene.visual_storage_path))].filter(Boolean));
+  const mapped = sceneRows.map((scene) => toScene(scene, text(scene.visual_storage_path) ? urls.get(text(scene.visual_storage_path)) ?? null : null));
+  const spoken = countSpokenChars(mapped.flatMap((scene) => scene.captions));
   return {
-    ...summary,
-    calibratedCharsPerSec: num(row.calibrated_chars_per_sec, kit.calibratedCharsPerSec),
-    brandCode: kit.brandCode,
+    ...toSummary(row),
+    estimatedSpokenChars: Math.trunc(num(row.estimated_spoken_chars, spoken)) || spoken,
     slug: kit.slug,
-    fps: Math.trunc(num(row.fps, 30)),
-    width: Math.trunc(num(row.width, 1080)),
-    height: Math.trunc(num(row.height, 1920)),
-    xfadeSec: num(row.xfade_sec, 0.3),
-    tailHoldSec: num(row.tail_hold_sec, 1.8),
-    pipelineRevision: text(row.pipeline_revision),
-    exportStoragePath: text(row.export_storage_path) || null,
-    exportLocalPath: text(row.export_local_path) || null,
-    exportSignedUrl: text(row.export_storage_path) ? urls.get(text(row.export_storage_path)) ?? null : null,
-    voiceoverStoragePath: text(voiceRow?.storage_path) || null,
-    voiceoverLocalName: text(voiceRow?.file_name) || null,
-    voiceoverSignedUrl: text(voiceRow?.storage_path) ? urls.get(text(voiceRow?.storage_path)) ?? null : null,
-    voiceoverDurationSec: summary.episodeStatus === "DRAFT_SCRIPT" ? null : num(row.voice_align_end_sec) - num(row.voice_align_start_sec),
-    bgmVolume: socialDraft.bgmVolume ?? kit.bgmVolume,
-    socialCaptionDraft: socialDraft.draft,
-    socialHashtags: socialDraft.hashtags,
-    estimatedSpokenChars: countSpokenChars(mapped.flatMap((scene) => scene.captions)),
+    topicPrompt: text(row.topic_prompt),
+    hookDurationSec: num(row.hook_duration_sec, creativeProfile(kit.brandCode).hookDurationSec) || creativeProfile(kit.brandCode).hookDurationSec,
+    targetDurationSec: row.target_duration_sec == null ? null : num(row.target_duration_sec),
+    voiceoverStoragePath: voicePath || null,
+    voiceoverLocalName: text(row.master_voiceover_local_name) || null,
+    voiceoverSignedUrl: voicePath ? urls.get(voicePath) ?? null : null,
+    voiceoverDurationSec: row.voiceover_duration_sec == null ? null : num(row.voiceover_duration_sec),
+    bgmOverrideStoragePath: text(row.bgm_override_storage_path) || null,
+    bgmVolume: num(row.bgm_volume, kit.defaultBgmVolume),
+    trimSilence: row.trim_silence !== false,
+    trimInternalSilence: row.trim_internal_silence !== false,
+    outputVideoStoragePath: videoPath || null,
+    outputVideoLocalPath: text(row.output_video_local_path) || null,
+    exportSignedUrl: videoPath ? urls.get(videoPath) ?? null : null,
+    socialCaptionDraft: text(row.social_caption_draft),
+    socialHashtags: tagsOf(row.social_hashtags),
     scenes: mapped,
   };
 }
@@ -660,16 +566,20 @@ export async function generateNewEpisodeWithAiAction(input: {
   topicPrompt: string;
   audioMode: MediaAudioMode;
   catalogItems: ErpCatalogReferenceItem[];
+  branchCode: string | null;
   branchLabel: string | null;
   outroBadgeText: string | null;
 }) {
-  await requireSuperAdmin();
+  const admin = await requireSuperAdmin();
   const topic = input.topicPrompt.trim();
   if (topic.length < 4) return { ok: false as const, error: "ใส่โจทย์อย่างน้อย 4 ตัวอักษร" };
-  const { brands } = await loadBrandRows();
-  const brand = brands.find((item) => item.brandCode === input.brandCode);
-  if (!brand) return { ok: false as const, error: "ไม่พบแบรนด์นี้" };
-  const existing = await media().from("episodes").select("episode_code").eq("brand_kit_id", brand.id).limit(200);
+  let brand: MediaBrandKit;
+  try {
+    brand = await loadBrand(input.brandCode);
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "ไม่พบแบรนด์นี้" };
+  }
+  const existing = await media().from("episodes").select("episode_code").eq("brand_code", brand.brandCode).limit(200);
   if (existing.error) return { ok: false as const, error: fail(existing.error, "อ่านรหัสตอนเดิมไม่สำเร็จ") };
   let draft;
   try {
@@ -690,29 +600,31 @@ export async function generateNewEpisodeWithAiAction(input: {
     lock: scene.durationLockSec,
     weight: scene.weight,
   })), brand.calibratedCharsPerSec, input.audioMode);
+  const spoken = countSpokenChars(draft.scenes.flatMap((scene) => scene.captions));
   const total = durations.reduce((sum, item) => sum + item, 0);
-  const outro = input.outroBadgeText?.trim() || `${brand.displayName}`;
   const inserted = await media().from("episodes").insert({
-    brand_kit_id: brand.id,
+    brand_code: brand.brandCode,
+    branch_code: input.branchCode,
     episode_code: episodeCode,
+    topic_prompt: topic,
     title: draft.title,
     hook_title: draft.hookTitle,
-    outro_badge_text: outro,
+    hook_duration_sec: creativeProfile(brand.brandCode).hookDurationSec,
+    outro_badge_text: input.outroBadgeText?.trim() || brand.outroBadgeDefault || brand.displayName,
     audio_mode: input.audioMode,
-    episode_status: "DRAFT",
-    voice_align_start_sec: 0,
-    voice_align_end_sec: Number(total.toFixed(2)),
-    calibrated_chars_per_sec: brand.calibratedCharsPerSec,
-    fps: 30,
-    width: 1080,
-    height: 1920,
-    xfade_sec: 0.3,
-    tail_hold_sec: 1.8,
+    status: "DRAFT_SCRIPT",
+    target_duration_sec: Number(total.toFixed(2)),
+    estimated_spoken_chars: spoken,
+    bgm_volume: brand.defaultBgmVolume,
     atempo: brand.defaultAtempo,
-    pipeline_revision: "MediaWorker rev04",
+    trim_silence: true,
+    trim_internal_silence: true,
+    social_caption_draft: draft.socialCaptionDraft,
+    social_hashtags: draft.socialHashtags,
+    created_by_user_id: admin.userId,
   });
   if (inserted.error) return { ok: false as const, error: fail(inserted.error, "สร้างตอนไม่สำเร็จ") };
-  const created = await media().from("episodes").select("id").eq("brand_kit_id", brand.id).eq("episode_code", episodeCode).maybeSingle();
+  const created = await media().from("episodes").select("id").eq("episode_code", episodeCode).maybeSingle();
   const episodeId = text(one(created.data)?.id);
   if (!episodeId) return { ok: false as const, error: "สร้างตอนแล้วแต่ค้นไม่พบ" };
   let cursor = 0;
@@ -721,36 +633,30 @@ export async function generateNewEpisodeWithAiAction(input: {
     const start = Number(cursor.toFixed(2));
     const end = Number((cursor + duration).toFixed(2));
     cursor = end;
-    const kind = scene.visualKind;
     const saved = await media().from("episode_scenes").insert({
       episode_id: episodeId,
       scene_no: scene.sceneNo,
-      visual_file_name: sceneFileName(scene.sceneNo, kind),
-      motion: scene.motionPreset,
+      visual_kind: scene.visualKind,
+      motion_preset: scene.motionPreset,
       fit_mode: "cover",
-      short_clip_strategy: kind === "IMAGE" ? "freeze_tail" : "slow_stretch",
+      short_clip_strategy: scene.visualKind === "IMAGE" ? "freeze_tail" : "slow_stretch",
       keep_clip_audio: false,
+      clip_audio_volume: 0,
+      duration_lock_sec: input.audioMode === "BGM_ONLY" ? scene.durationLockSec : null,
       weight: scene.weight,
-      captions: packScene({
-        cards: scene.captions.length > 0 ? scene.captions : ["", ""],
-        visualKind: kind,
-        imagePromptEn: scene.imagePromptEn,
-        veoMotionPromptEn: scene.veoMotionPromptEn,
-        scriptNotes: scene.scriptNotes,
-        durationLockSec: scene.durationLockSec,
-        clipAudioVolume: 0,
-        visualStoragePath: null,
-        visualMime: null,
-      }),
-      align_start_sec: start,
-      align_end_sec: Math.max(end, start + 0.2),
-      duration_sec: Math.max(duration, 0.2),
+      captions_json: scene.captions.length > 0 ? scene.captions : ["", ""],
+      script_notes: scene.scriptNotes,
+      image_prompt_en: scene.imagePromptEn,
+      veo_motion_prompt_en: scene.veoMotionPromptEn,
+      visual_local_filename: sceneFileName(scene.sceneNo, scene.visualKind),
+      aligned_start_sec: start,
+      aligned_end_sec: Math.max(end, start + 0.2),
     });
     if (saved.error) return { ok: false as const, error: fail(saved.error, `บันทึกฉาก ${scene.sceneNo} ไม่สำเร็จ`) };
   }
-  const socialError = await saveSocial(episodeId, draft.socialCaptionDraft, draft.socialHashtags, brand.bgmVolume);
-  if (socialError) return { ok: false as const, error: fail(socialError, "บันทึกแคปชันไม่สำเร็จ") };
   const detail = await loadDetail(episodeId);
+  const config = buildAutoEditorConfigJson(brand, detail, detail.scenes);
+  await media().from("episodes").update({ config_snapshot_json: config }).eq("id", episodeId);
   return { ok: true as const, detail };
 }
 
@@ -767,11 +673,13 @@ export async function saveMediaEpisodeDraftAction(input: {
   episodeId: string;
   title: string;
   hookTitle: string;
+  hookDurationSec: number;
   outroBadgeText: string;
   audioMode: MediaAudioMode;
   atempo: number;
-  calibratedCharsPerSec: number;
   bgmVolume: number;
+  trimSilence: boolean;
+  trimInternalSilence: boolean;
   socialCaptionDraft: string;
   socialHashtags: string[];
   scenes: Array<{
@@ -791,112 +699,81 @@ export async function saveMediaEpisodeDraftAction(input: {
   }>;
 }) {
   await requireSuperAdmin();
-  const current = await media().from("episodes").select("id,episode_status,brand_kit_id").eq("id", input.episodeId).maybeSingle();
+  const current = await media().from("episodes").select("id,status,brand_code").eq("id", input.episodeId).maybeSingle();
   if (current.error || !one(current.data)) return { ok: false as const, error: fail(current.error, "ไม่พบตอน") };
-  const status = text(one(current.data)?.episode_status);
-  const flexible = status === "DRAFT" || status === "VOICE_READY" || status === "ALIGNED";
+  const status = text(one(current.data)?.status);
+  const brand = await loadBrand(text(one(current.data)?.brand_code));
+  const flexible = FLEXIBLE.has(status);
+  const spoken = countSpokenChars(input.scenes.flatMap((scene) => scene.captions));
   const updated = await media().from("episodes").update({
     title: input.title.trim(),
     hook_title: input.hookTitle.trim(),
+    hook_duration_sec: input.hookDurationSec,
     outro_badge_text: input.outroBadgeText.trim(),
     audio_mode: input.audioMode,
     atempo: input.atempo,
-    calibrated_chars_per_sec: input.calibratedCharsPerSec,
+    bgm_volume: input.bgmVolume,
+    trim_silence: input.trimSilence,
+    trim_internal_silence: input.trimInternalSilence,
+    social_caption_draft: input.socialCaptionDraft,
+    social_hashtags: input.socialHashtags,
+    estimated_spoken_chars: spoken,
   }).eq("id", input.episodeId);
   if (updated.error) return { ok: false as const, error: fail(updated.error, "บันทึกตอนไม่สำเร็จ") };
-  const existingScenes = await media().from("episode_scenes").select("*").eq("episode_id", input.episodeId).order("scene_no").limit(40);
-  if (existingScenes.error) return { ok: false as const, error: fail(existingScenes.error, "อ่านฉากเดิมไม่สำเร็จ") };
-  const byId = new Map(rows(existingScenes.data).map((row) => [text(row.id), row]));
   const durations = timeline(input.scenes.map((scene) => ({
     spoken: countSpokenChars(scene.captions),
     lock: scene.durationLockSec,
     weight: scene.weight,
-  })), input.calibratedCharsPerSec, input.audioMode);
+  })), brand.calibratedCharsPerSec, input.audioMode);
   let cursor = 0;
   for (const [index, scene] of input.scenes.entries()) {
-    const previous = byId.get(scene.id);
-    const previousDoc = sceneDoc(previous?.captions, text(previous?.visual_file_name), previous?.keep_clip_audio === true);
     const duration = Number((durations[index] ?? 1).toFixed(2));
     const start = Number(cursor.toFixed(2));
     const end = Number((cursor + duration).toFixed(2));
     cursor = end;
     const patch: Row = {
-      visual_file_name: scene.visualFileName || text(previous?.visual_file_name) || sceneFileName(index + 1, scene.visualKind),
-      motion: scene.motionPreset,
+      visual_kind: scene.visualKind,
+      motion_preset: scene.motionPreset ?? "static",
       short_clip_strategy: scene.shortClipStrategy,
       keep_clip_audio: scene.keepClipAudio,
+      clip_audio_volume: scene.clipAudioVolume,
+      duration_lock_sec: input.audioMode === "BGM_ONLY" ? scene.durationLockSec : null,
       weight: scene.weight,
-      captions: packScene({
-        cards: scene.captions,
-        visualKind: scene.visualKind,
-        imagePromptEn: scene.imagePromptEn,
-        veoMotionPromptEn: scene.veoMotionPromptEn,
-        scriptNotes: scene.scriptNotes,
-        durationLockSec: input.audioMode === "BGM_ONLY" ? scene.durationLockSec : null,
-        clipAudioVolume: scene.clipAudioVolume,
-        visualStoragePath: previousDoc.visualStoragePath,
-        visualMime: previousDoc.visualMime,
-      }),
+      captions_json: scene.captions,
+      script_notes: scene.scriptNotes,
+      image_prompt_en: scene.imagePromptEn,
+      veo_motion_prompt_en: scene.veoMotionPromptEn,
+      visual_local_filename: scene.visualFileName || sceneFileName(index + 1, scene.visualKind),
     };
     if (flexible) {
-      patch.align_start_sec = start;
-      patch.align_end_sec = Math.max(end, start + 0.2);
-      patch.duration_sec = Math.max(duration, 0.2);
+      patch.aligned_start_sec = start;
+      patch.aligned_end_sec = Math.max(end, start + 0.2);
     }
     const saved = await media().from("episode_scenes").update(patch).eq("id", scene.id);
     if (saved.error) return { ok: false as const, error: fail(saved.error, `บันทึกฉาก ${index + 1} ไม่สำเร็จ`) };
   }
   if (flexible) {
-    await media().from("episodes").update({ voice_align_start_sec: 0, voice_align_end_sec: Number(cursor.toFixed(2)) }).eq("id", input.episodeId);
+    await media().from("episodes").update({ target_duration_sec: Number(cursor.toFixed(2)) }).eq("id", input.episodeId);
   }
-  const socialError = await saveSocial(input.episodeId, input.socialCaptionDraft, input.socialHashtags, input.bgmVolume);
-  if (socialError) return { ok: false as const, error: fail(socialError, "บันทึกแคปชันไม่สำเร็จ") };
-  return { ok: true as const, detail: await loadDetail(input.episodeId) };
-}
-
-function mimeFromName(name: string): string {
-  const ext = name.split(".").pop()?.toLowerCase() ?? "";
-  if (ext === "mp3") return "audio/mpeg";
-  if (ext === "wav") return "audio/wav";
-  if (ext === "m4a" || ext === "aac") return "audio/aac";
-  if (ext === "mp4") return "video/mp4";
-  if (ext === "png") return "image/png";
-  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
-  if (ext === "webp") return "image/webp";
-  return "audio/webm";
+  const detail = await loadDetail(input.episodeId);
+  const config = buildAutoEditorConfigJson(brand, detail, detail.scenes);
+  await media().from("episodes").update({ config_snapshot_json: config }).eq("id", input.episodeId);
+  return { ok: true as const, detail };
 }
 
 export async function attachEpisodeVoiceoverAction(input: { episodeId: string; storagePath: string; localFilename: string; durationSec?: number }) {
   await requireSuperAdmin();
-  const episode = await media().from("episodes").select("id,brand_kit_id,episode_code,episode_status").eq("id", input.episodeId).maybeSingle();
+  const episode = await media().from("episodes").select("id,status").eq("id", input.episodeId).maybeSingle();
   if (episode.error || !one(episode.data)) return { ok: false as const, error: fail(episode.error, "ไม่พบตอน") };
-  const row = one(episode.data)!;
-  const assetCode = `VOICE_${text(row.episode_code)}`;
-  const existing = await media().from("master_assets").select("id").eq("brand_kit_id", text(row.brand_kit_id)).eq("asset_code", assetCode).maybeSingle();
-  if (existing.error) return { ok: false as const, error: fail(existing.error, "ตรวจไฟล์เสียงไม่สำเร็จ") };
-  const payload = {
-    asset_role: "OTHER",
-    display_name: `เสียงพากย์ ${text(row.episode_code)}`,
-    file_name: input.localFilename,
-    mime_type: mimeFromName(input.localFilename),
-    storage_path: input.storagePath,
-    local_path: input.localFilename,
-    is_active: true,
+  const status = text(one(episode.data)?.status);
+  const patch: Row = {
+    master_voiceover_storage_path: input.storagePath,
+    master_voiceover_local_name: input.localFilename,
   };
-  const saved = one(existing.data)
-    ? await media().from("master_assets").update(payload).eq("id", text(one(existing.data)?.id))
-    : await media().from("master_assets").insert({ brand_kit_id: text(row.brand_kit_id), asset_code: assetCode, ...payload });
+  if (input.durationSec && input.durationSec > 0) patch.voiceover_duration_sec = Number(input.durationSec.toFixed(2));
+  if (status === "DRAFT_SCRIPT") patch.status = "VOICE_RECORDED";
+  const saved = await media().from("episodes").update(patch).eq("id", input.episodeId);
   if (saved.error) return { ok: false as const, error: fail(saved.error, "ผูกไฟล์เสียงไม่สำเร็จ") };
-  const patch: Row = {};
-  if (text(row.episode_status) === "DRAFT") patch.episode_status = "VOICE_READY";
-  if (input.durationSec && input.durationSec > 0 && (text(row.episode_status) === "DRAFT" || text(row.episode_status) === "VOICE_READY")) {
-    patch.voice_align_start_sec = 0;
-    patch.voice_align_end_sec = Number(input.durationSec.toFixed(2));
-  }
-  if (Object.keys(patch).length > 0) {
-    const status = await media().from("episodes").update(patch).eq("id", input.episodeId);
-    if (status.error) return { ok: false as const, error: fail(status.error, "อัปเดตสถานะเสียงไม่สำเร็จ") };
-  }
   return { ok: true as const, detail: await loadDetail(input.episodeId) };
 }
 
@@ -909,62 +786,67 @@ export async function attachSceneVisualAssetAction(input: {
   visualKind?: MediaVisualKind;
 }) {
   await requireSuperAdmin();
-  const scene = await media().from("episode_scenes").select("*").eq("id", input.sceneId).eq("episode_id", input.episodeId).maybeSingle();
+  const scene = await media().from("episode_scenes").select("id,visual_kind,keep_clip_audio").eq("id", input.sceneId).eq("episode_id", input.episodeId).maybeSingle();
   if (scene.error || !one(scene.data)) return { ok: false as const, error: fail(scene.error, "ไม่พบฉาก") };
-  const row = one(scene.data)!;
-  const doc = sceneDoc(row.captions, text(row.visual_file_name), row.keep_clip_audio === true);
-  const kind = input.visualKind ?? (input.mimeType.startsWith("video/") ? (doc.visualKind === "REAL_FOOTAGE" ? "REAL_FOOTAGE" : "VEO_VIDEO") : "IMAGE");
+  const currentKind = visualKindOf(one(scene.data)?.visual_kind, input.localFilename);
+  const kind = input.visualKind ?? (input.mimeType.startsWith("video/") ? (currentKind === "REAL_FOOTAGE" ? "REAL_FOOTAGE" : "VEO_VIDEO") : "IMAGE");
   const saved = await media().from("episode_scenes").update({
-    visual_file_name: input.localFilename,
-    captions: packScene({ ...doc, visualKind: kind, visualStoragePath: input.storagePath, visualMime: input.mimeType }),
+    visual_kind: kind,
+    visual_storage_path: input.storagePath,
+    visual_local_filename: input.localFilename,
+    visual_mime_type: input.mimeType,
   }).eq("id", input.sceneId);
   if (saved.error) return { ok: false as const, error: fail(saved.error, "ผูกไฟล์ฉากไม่สำเร็จ") };
-  const episode = await media().from("episodes").select("episode_status").eq("id", input.episodeId).maybeSingle();
-  const status = text(one(episode.data)?.episode_status);
-  if (status === "DRAFT" || status === "VOICE_READY") {
-    const all = await media().from("episode_scenes").select("id,visual_file_name,captions,keep_clip_audio").eq("episode_id", input.episodeId).limit(40);
-    const ready = rows(all.data).every((item) => {
-      const packed = sceneDoc(item.captions, text(item.visual_file_name), item.keep_clip_audio === true);
-      return Boolean(packed.visualStoragePath);
-    });
-    if (ready) await media().from("episodes").update({ episode_status: "ALIGNED" }).eq("id", input.episodeId);
+  const episode = await media().from("episodes").select("status").eq("id", input.episodeId).maybeSingle();
+  const status = text(one(episode.data)?.status);
+  if (status === "DRAFT_SCRIPT" || status === "VOICE_RECORDED") {
+    const all = await media().from("episode_scenes").select("visual_storage_path,visual_local_filename").eq("episode_id", input.episodeId).limit(40);
+    const ready = rows(all.data).length > 0 && rows(all.data).every((item) => Boolean(text(item.visual_storage_path)));
+    if (ready) await media().from("episodes").update({ status: "ASSETS_READY" }).eq("id", input.episodeId);
   }
   return { ok: true as const, detail: await loadDetail(input.episodeId) };
-}
-
-function jobCode(): string {
-  const stamp = bangkokStamp();
-  const salt = String(Date.now()).slice(-4);
-  return `MRJ-${stamp}-${salt}`;
 }
 
 export async function queueEpisodeRenderJobAction(input: { episodeId: string; useWhisper?: boolean }) {
   await requireSuperAdmin();
   const detail = await loadDetail(input.episodeId);
-  const brandRow = await media().from("brand_kits").select("*").eq("brand_code", detail.brandCode).maybeSingle();
-  if (!one(brandRow.data)) return { ok: false as const, error: "ไม่พบแบรนด์" };
-  const prefsRow = await media().from("master_assets").select("*").eq("brand_kit_id", text(one(brandRow.data)?.id)).eq("asset_code", PREFS_CODE).maybeSingle();
-  const kit = toBrand(one(brandRow.data)!, prefsOf(one(prefsRow.data)), null);
-  const config = buildAutoEditorConfigJson(kit, detail, detail.scenes);
-  const code = jobCode();
+  const brand = await loadBrand(detail.brandCode);
+  const config = buildAutoEditorConfigJson(brand, detail, detail.scenes);
+  const listed = await media().from("render_jobs").select("job_no").order("queued_at", { ascending: false }).limit(40);
+  if (listed.error) return { ok: false as const, error: fail(listed.error, "อ่านเลขงานไม่สำเร็จ") };
+  const stamp = bangkokStamp();
+  const head = `MRJ-${stamp}-`;
+  const max = rows(listed.data).reduce((highest, row) => {
+    const code = text(row.job_no);
+    return code.startsWith(head) ? Math.max(highest, Number(code.slice(head.length)) || 0) : highest;
+  }, 0);
+  const jobNo = `${head}${String(max + 1).padStart(4, "0")}`;
+  const useWhisper = input.useWhisper !== false;
   const inserted = await media().from("render_jobs").insert({
+    job_no: jobNo,
     episode_id: input.episodeId,
+    brand_code: detail.brandCode,
     job_status: "QUEUED",
-    pipeline_revision: code,
+    use_whisper: useWhisper,
+    config_payload_json: config,
     queued_at: new Date().toISOString(),
   });
   if (inserted.error) return { ok: false as const, error: fail(inserted.error, "สร้างคิวเรนเดอร์ไม่สำเร็จ") };
-  const loaded = await media().from("render_jobs").select("*").eq("episode_id", input.episodeId).eq("pipeline_revision", code).maybeSingle();
-  const configText = JSON.stringify(config, null, 2);
+  const marked = await media().from("episodes").update({
+    status: "QUEUED_RENDER",
+    config_snapshot_json: config,
+  }).eq("id", input.episodeId);
+  if (marked.error) return { ok: false as const, error: fail(marked.error, "อัปเดตสถานะคิวไม่สำเร็จ") };
+  const loaded = await media().from("render_jobs").select(JOB_COLUMNS).eq("job_no", jobNo).maybeSingle();
   const configPath = `C:\\STV_MEDIA\\${detail.slug}\\projects\\${detail.episodeCode}\\config.json`;
   const powershell = `& "C:\\STV_ERP\\supthavee-erp\\tools\\media-worker\\.venv\\Scripts\\python.exe" "C:\\STV_ERP\\supthavee-erp\\tools\\media-worker\\auto_editor.py" "${configPath}"`;
   return {
     ok: true as const,
     job: loaded.error || !one(loaded.data) ? null : toJob(one(loaded.data)!),
     config,
-    configText,
+    configText: JSON.stringify(config, null, 2),
     powershell,
-    useWhisper: input.useWhisper !== false,
+    useWhisper,
     detail: await loadDetail(input.episodeId),
   };
 }

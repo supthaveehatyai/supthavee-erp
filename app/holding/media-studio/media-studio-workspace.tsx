@@ -148,8 +148,11 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
   }, [workspace.activeBrandCode]);
 
   const spoken = countSpokenChars(detail?.scenes.flatMap((scene) => scene.captions) ?? []);
-  const seconds = estimateVoiceSeconds(spoken, detail?.calibratedCharsPerSec ?? brand?.calibratedCharsPerSec ?? 11.68);
-  const characterAsset = workspace.assets.find((asset) => asset.assetRole === "CHARACTER_STILL") ?? workspace.assets[0] ?? null;
+  const seconds = estimateVoiceSeconds(spoken, brand?.calibratedCharsPerSec ?? 11.68);
+  const characterAsset = workspace.assets.find((asset) => asset.assetType === "CHARACTER_SHEET" && asset.isDefaultForBrand)
+    ?? workspace.assets.find((asset) => asset.assetType === "CHARACTER_SHEET")
+    ?? workspace.assets[0]
+    ?? null;
   const branches = workspace.branches.filter((item) => brand && (brand.brandCode === "LUCKY_CUP" || brand.brandCode === "CHATORN") ? item.brandCode === brand.brandCode : false);
   const selectedBranch = branches.find((item) => item.branchCode === branchCode) ?? null;
 
@@ -202,6 +205,7 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
       topicPrompt: topic,
       audioMode,
       catalogItems: pickedCatalog,
+      branchCode: branchCode || null,
       branchLabel,
       outroBadgeText: branchLabel,
     });
@@ -215,7 +219,8 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
       ...current,
       episodes: [{
         id: created.detail.id,
-        brandKitId: created.detail.brandKitId,
+        brandCode: created.detail.brandCode,
+        branchCode: created.detail.branchCode,
         episodeCode: created.detail.episodeCode,
         title: created.detail.title,
         hookTitle: created.detail.hookTitle,
@@ -223,7 +228,7 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
         audioMode: created.detail.audioMode,
         episodeStatus: created.detail.episodeStatus,
         outputDurationSec: created.detail.outputDurationSec,
-        calibratedCharsPerSec: created.detail.calibratedCharsPerSec,
+        estimatedSpokenChars: created.detail.estimatedSpokenChars,
         atempo: created.detail.atempo,
         updatedAt: created.detail.updatedAt,
       }, ...current.episodes.filter((item) => item.id !== created.detail.id)],
@@ -240,11 +245,13 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
       episodeId: detail.id,
       title: detail.title,
       hookTitle: detail.hookTitle,
+      hookDurationSec: detail.hookDurationSec,
       outroBadgeText: detail.outroBadgeText,
       audioMode: detail.audioMode,
       atempo: detail.atempo,
-      calibratedCharsPerSec: detail.calibratedCharsPerSec,
       bgmVolume: detail.bgmVolume,
+      trimSilence: detail.trimSilence,
+      trimInternalSilence: detail.trimInternalSilence,
       socialCaptionDraft: detail.socialCaptionDraft,
       socialHashtags: detail.socialHashtags,
       scenes: detail.scenes.map((scene) => ({
@@ -296,7 +303,7 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
             const active = item.brandCode === brand.brandCode;
             return (
               <button
-                key={item.id}
+                key={item.brandCode}
                 type="button"
                 onClick={() => void switchBrand(item.brandCode)}
                 className="rounded-full px-4 py-2 text-sm font-semibold"
@@ -479,14 +486,14 @@ function StoryTab(props: {
       {props.detail && (
         <div className="space-y-3">
           <div className={`rounded-2xl border px-4 py-3 text-sm ${inBand ? "border-emerald-700 bg-emerald-950" : "border-amber-700 bg-amber-950"}`}>
-            {props.spoken} ตัวอักษรพูด ≈ {props.seconds.toFixed(1)} วินาที @ {props.detail.calibratedCharsPerSec} ตัว/วิ · เป้าหมาย {props.brand.targetCharsMin}-{props.brand.targetCharsMax}
+            {props.spoken} ตัวอักษรพูด ≈ {props.seconds.toFixed(1)} วินาที @ {props.brand.calibratedCharsPerSec} ตัว/วิ · เป้าหมาย {props.brand.targetCharsMin}-{props.brand.targetCharsMax}
           </div>
           <div className="grid gap-3 md:grid-cols-2">
             <label className="text-sm">ชื่อตอน
               <input value={props.detail.title} onChange={(event) => props.onDetail({ title: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" />
             </label>
-            <label className="text-sm">ความเร็วพูด (ตัว/วิ)
-              <input type="number" step="0.01" value={props.detail.calibratedCharsPerSec} onChange={(event) => props.onDetail({ calibratedCharsPerSec: Number(event.target.value) })} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" />
+            <label className="text-sm">ความยาวฮุก (วินาที)
+              <input type="number" step="0.1" value={props.detail.hookDurationSec} onChange={(event) => props.onDetail({ hookDurationSec: Number(event.target.value) })} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" />
             </label>
             <label className="text-sm md:col-span-2">Hook title
               <textarea value={props.detail.hookTitle} onChange={(event) => props.onDetail({ hookTitle: event.target.value })} rows={2} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" />
@@ -745,11 +752,11 @@ function VisualTab(props: {
     <div className="space-y-3">
       {props.master && (
         <article className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
-          {props.master.signedUrl && props.master.mimeType?.startsWith("image/") && <img src={props.master.signedUrl} alt={props.master.fileName} className="h-24 w-16 rounded-lg object-cover" />}
+          {props.master.signedUrl && /\.(jpe?g|png|webp)$/i.test(props.master.localFilename ?? "") && <img src={props.master.signedUrl} alt={props.master.title} className="h-24 w-16 rounded-lg object-cover" />}
           <div>
-            <p className="font-semibold">{props.master.displayName}</p>
-            <p className="text-sm text-slate-400">{props.master.fileName}</p>
-            {props.master.signedUrl && <a href={props.master.signedUrl} download={props.master.fileName} className="text-sm text-amber-300">ดาวน์โหลดไว้แนบใน Gemini</a>}
+            <p className="font-semibold">{props.master.title}</p>
+            <p className="text-sm text-slate-400">{props.master.localFilename}</p>
+            {props.master.signedUrl && <a href={props.master.signedUrl} download={props.master.localFilename ?? props.master.assetCode} className="text-sm text-amber-300">ดาวน์โหลดไว้แนบใน Gemini</a>}
           </div>
           <button type="button" onClick={() => void copyText(allPrompts)} className="rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900">คัดลอก Prompt ทั้งตอน</button>
         </article>
@@ -782,8 +789,8 @@ function VisualTab(props: {
           >
             ลากรูปหรือคลิป .mp4 มาวางที่ฉากนี้
             <input type="file" accept="image/*,video/mp4,video/webm,video/quicktime" className="mt-2 block text-xs" onChange={(event) => { const file = event.target.files?.[0]; if (file) void dropFile(scene, file); }} />
-            {scene.visualSignedUrl && scene.visualMime?.startsWith("video/") && <video src={scene.visualSignedUrl} controls className="mt-3 max-h-80 rounded-lg" />}
-            {scene.visualSignedUrl && !scene.visualMime?.startsWith("video/") && <img src={scene.visualSignedUrl} alt="" className="mt-3 max-h-80 rounded-lg" />}
+            {scene.visualSignedUrl && (scene.visualMime?.startsWith("video/") || /\.(mp4|mov|webm)$/i.test(scene.visualFileName)) && <video src={scene.visualSignedUrl} controls className="mt-3 max-h-80 rounded-lg" />}
+            {scene.visualSignedUrl && !(scene.visualMime?.startsWith("video/") || /\.(mp4|mov|webm)$/i.test(scene.visualFileName)) && <img src={scene.visualSignedUrl} alt="" className="mt-3 max-h-80 rounded-lg" />}
             {!scene.visualSignedUrl && <p className="mt-2 text-xs text-slate-500">ไฟล์ในเครื่อง: {scene.visualFileName}</p>}
           </div>
         </article>
@@ -822,11 +829,13 @@ function ExportTab(props: {
       episodeId: props.detail.id,
       title: props.detail.title,
       hookTitle: props.detail.hookTitle,
+      hookDurationSec: props.detail.hookDurationSec,
       outroBadgeText: props.detail.outroBadgeText,
       audioMode: props.detail.audioMode,
       atempo: props.detail.atempo,
-      calibratedCharsPerSec: props.detail.calibratedCharsPerSec,
       bgmVolume: props.detail.bgmVolume,
+      trimSilence: props.detail.trimSilence,
+      trimInternalSilence: props.detail.trimInternalSilence,
       socialCaptionDraft: props.detail.socialCaptionDraft,
       socialHashtags: props.detail.socialHashtags,
       scenes: props.detail.scenes.map((scene) => ({
@@ -904,12 +913,12 @@ function BrandKitDrawer(props: {
   onError: (message: string) => void;
 }) {
   const [form, setForm] = useState(props.brand);
-  const [assetCode, setAssetCode] = useState("OWEN_CHARACTER_STILL");
-  const [role, setRole] = useState<MediaMasterAsset["assetRole"]>("CHARACTER_STILL");
+  const [assetCode, setAssetCode] = useState("OWEN_CHARACTER_SHEET");
+  const [role, setRole] = useState<MediaMasterAsset["assetType"]>("CHARACTER_SHEET");
 
   async function save() {
     const saved = await updateMediaBrandKitAction({
-      id: form.id,
+      brandCode: form.brandCode,
       displayName: form.displayName,
       highlightHex: form.highlightHex,
       bannerBgHex: form.bannerBgHex,
@@ -917,10 +926,21 @@ function BrandKitDrawer(props: {
       bannerTextHex: form.bannerTextHex,
       outlineHex: form.outlineHex,
       defaultAtempo: form.defaultAtempo,
-      tailHoldSec: form.tailHoldSec,
       calibratedCharsPerSec: form.calibratedCharsPerSec,
-      bgmVolume: form.bgmVolume,
+      defaultBgmVolume: form.defaultBgmVolume,
       defaultBgmLocalName: form.defaultBgmLocalName,
+      targetDurationMinSec: form.targetDurationMinSec,
+      targetDurationMaxSec: form.targetDurationMaxSec,
+      defaultSceneCount: form.defaultSceneCount,
+      defaultVeoSceneCount: form.defaultVeoSceneCount,
+      defaultAudioMode: form.defaultAudioMode,
+      fontName: form.fontName,
+      fontSize: form.fontSize,
+      outroBadgeDefault: form.outroBadgeDefault,
+      visualStylePrompt: form.visualStylePrompt,
+      characterTokensPrompt: form.characterTokensPrompt,
+      negativePrompt: form.negativePrompt,
+      scriptFormulaPrompt: form.scriptFormulaPrompt,
     });
     if (!saved.ok) {
       props.onError(saved.error);
@@ -933,14 +953,15 @@ function BrandKitDrawer(props: {
     try {
       const uploaded = await uploadDirect(file, { brandSlug: form.slug, episodeCode: "master", kind: "master_asset" });
       const saved = await registerMasterAssetUploadAction({
-        brandKitId: form.id,
+        brandCode: form.brandCode,
         assetCode,
-        assetRole: role,
-        displayName: file.name,
-        fileName: uploaded.suggestedLocalName,
-        mimeType: file.type || "application/octet-stream",
+        assetType: role,
+        title: file.name,
+        description: null,
+        promptTokenSnippet: role === "CHARACTER_SHEET" ? `Attach the reference file ${uploaded.suggestedLocalName} and keep the subject identical.` : null,
         storagePath: uploaded.storagePath,
-        localPath: uploaded.suggestedLocalName,
+        localFilename: uploaded.suggestedLocalName,
+        isDefaultForBrand: true,
       });
       if (!saved.ok) {
         props.onError(saved.error);
@@ -965,23 +986,24 @@ function BrandKitDrawer(props: {
           <label className="block">สีเส้นขอบ<input value={form.outlineHex} onChange={(event) => setForm({ ...form, outlineHex: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" /></label>
           <label className="block">atempo<input type="number" step="0.01" value={form.defaultAtempo} onChange={(event) => setForm({ ...form, defaultAtempo: Number(event.target.value) })} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" /></label>
           <label className="block">ความเร็วพูดเริ่มต้น (ตัว/วิ)<input type="number" step="0.01" value={form.calibratedCharsPerSec} onChange={(event) => setForm({ ...form, calibratedCharsPerSec: Number(event.target.value) })} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" /></label>
-          <label className="block">ความดังเพลงประกอบ<input type="number" step="0.01" value={form.bgmVolume} onChange={(event) => setForm({ ...form, bgmVolume: Number(event.target.value) })} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" /></label>
+          <label className="block">ความดังเพลงประกอบ<input type="number" step="0.01" value={form.defaultBgmVolume} onChange={(event) => setForm({ ...form, defaultBgmVolume: Number(event.target.value), bgmVolume: Number(event.target.value) })} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" /></label>
           <label className="block">ชื่อไฟล์เพลงในเครื่อง<input value={form.defaultBgmLocalName ?? ""} onChange={(event) => setForm({ ...form, defaultBgmLocalName: event.target.value || null })} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" /></label>
         </div>
         <button type="button" onClick={() => void save()} className="mt-4 rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900">บันทึกโปรไฟล์</button>
         <div className="mt-6 border-t border-slate-800 pt-4 text-sm">
           <p className="font-semibold">อัปโหลด Owen-D.jpeg / โลโก้ / เพลง</p>
           <input value={assetCode} onChange={(event) => setAssetCode(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" />
-          <select value={role} onChange={(event) => setRole(event.target.value as MediaMasterAsset["assetRole"])} className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2">
-            <option value="CHARACTER_STILL">CHARACTER_STILL</option>
-            <option value="BGM">BGM</option>
-            <option value="LOGO">LOGO</option>
-            <option value="FONT">FONT</option>
-            <option value="OTHER">OTHER</option>
+          <select value={role} onChange={(event) => setRole(event.target.value as MediaMasterAsset["assetType"])} className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2">
+            <option value="CHARACTER_SHEET">CHARACTER_SHEET</option>
+            <option value="PRODUCT_REF">PRODUCT_REF</option>
+            <option value="MENU_REF">MENU_REF</option>
+            <option value="STOREFRONT_REF">STOREFRONT_REF</option>
+            <option value="BGM_TRACK">BGM_TRACK</option>
+            <option value="LOGO_OVERLAY">LOGO_OVERLAY</option>
           </select>
           <input type="file" className="mt-2 block" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadAsset(file); }} />
           <ul className="mt-3 space-y-1 text-slate-300">
-            {props.assets.map((asset) => <li key={asset.id}>{asset.assetRole} · {asset.fileName}</li>)}
+            {props.assets.map((asset) => <li key={asset.id}>{asset.assetType} · {asset.localFilename || asset.title}</li>)}
           </ul>
         </div>
       </div>

@@ -1,12 +1,10 @@
 -- =============================================================================
--- Phase 37.2A — Schema media (room 6) + private bucket media_studio
+-- Phase 37.2 — schema media, matching Supabase Cloud production
 -- =============================================================================
--- Draft for Supabase Cloud SQL Editor. Do not apply during store hours.
--- Does not ALTER, DROP, or INSERT into schema public, fnb, holding, prop, or agri.
--- Brand code OWEN108 replaces the retired POWEN_LAB label. The worker still
--- accepts POWEN_LAB as a legacy alias and maps it to OWEN108.
--- Reference cut: 001-SkyBrightDark, MediaWorker rev03, speech 0.00–77.46s,
--- output 79.27s, calibrated_chars_per_sec 11.68.
+-- Service-role only. Does not ALTER public, fnb, holding, prop, or agri.
+-- CREATE TABLE IF NOT EXISTS leaves a database that already matches this
+-- contract untouched. Seeds use ON CONFLICT DO NOTHING so episode
+-- 001-SkyBrightDark and its captions_json are not overwritten.
 -- =============================================================================
 
 CREATE SCHEMA IF NOT EXISTS media;
@@ -28,35 +26,46 @@ END;
 $$;
 
 -- -----------------------------------------------------------------------------
--- brand_kits
+-- brand_kits  PK: brand_code
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS media.brand_kits (
-  id uuid PRIMARY KEY,
-  brand_code text NOT NULL,
-  slug text NOT NULL,
+  brand_code text PRIMARY KEY,
+  slug text NOT NULL UNIQUE,
   display_name text NOT NULL,
-  legacy_alias text,
-  highlight_hex text NOT NULL,
-  banner_bg_hex text NOT NULL,
-  banner_border_hex text NOT NULL,
-  banner_text_hex text NOT NULL,
-  outline_hex text NOT NULL DEFAULT '#000000',
-  default_atempo numeric(4, 2) NOT NULL DEFAULT 1.00,
-  tail_hold_sec numeric(4, 2) NOT NULL DEFAULT 1.20,
+  legal_entity_code text,
+  target_duration_min_sec numeric(8, 2),
+  target_duration_max_sec numeric(8, 2),
+  default_scene_count integer,
+  default_veo_scene_count integer,
+  default_audio_mode text NOT NULL DEFAULT 'VOICEOVER',
+  calibrated_chars_per_sec numeric(8, 2),
+  default_atempo numeric(6, 2) NOT NULL DEFAULT 1.00,
+  default_bgm_volume numeric(6, 3),
+  default_bgm_storage_path text,
+  default_bgm_local_name text,
+  logo_storage_path text,
+  highlight_hex text,
+  outline_hex text,
+  banner_bg_hex text,
+  banner_border_hex text,
+  banner_text_hex text,
+  font_name text,
+  font_size integer,
+  outro_badge_default text,
+  visual_style_prompt text,
+  character_tokens_prompt text,
+  negative_prompt text,
+  script_formula_prompt text,
+  local_workspace_subdir text,
   is_active boolean NOT NULL DEFAULT true,
+  sort_order integer NOT NULL DEFAULT 0,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT brand_kits_brand_code_key UNIQUE (brand_code),
-  CONSTRAINT brand_kits_slug_key UNIQUE (slug),
   CONSTRAINT brand_kits_brand_code_check CHECK (
     brand_code IN ('OWEN108', 'SUPTHAVEE', 'LUCKY_CUP', 'CHATORN')
   ),
-  CONSTRAINT brand_kits_hex_check CHECK (
-    highlight_hex ~ '^#[0-9A-Fa-f]{6}$'
-    AND banner_bg_hex ~ '^#[0-9A-Fa-f]{6}$'
-    AND banner_border_hex ~ '^#[0-9A-Fa-f]{6}$'
-    AND banner_text_hex ~ '^#[0-9A-Fa-f]{6}$'
-    AND outline_hex ~ '^#[0-9A-Fa-f]{6}$'
+  CONSTRAINT brand_kits_audio_mode_check CHECK (
+    default_audio_mode IN ('VOICEOVER', 'BGM_ONLY')
   )
 );
 
@@ -69,21 +78,29 @@ CREATE TRIGGER trg_media_brand_kits_touch
 -- master_assets
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS media.master_assets (
-  id uuid PRIMARY KEY,
-  brand_kit_id uuid NOT NULL REFERENCES media.brand_kits (id) ON DELETE CASCADE,
-  asset_code text NOT NULL,
-  asset_role text NOT NULL,
-  display_name text NOT NULL,
-  file_name text NOT NULL,
-  mime_type text NOT NULL,
-  storage_path text NOT NULL,
-  local_path text,
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  brand_code text NOT NULL REFERENCES media.brand_kits (brand_code),
+  asset_code text NOT NULL UNIQUE,
+  asset_type text NOT NULL,
+  title text,
+  description text,
+  prompt_token_snippet text,
+  storage_path text,
+  local_filename text,
+  erp_source_schema text,
+  erp_source_table text,
+  erp_source_id text,
+  is_default_for_brand boolean NOT NULL DEFAULT false,
   is_active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT master_assets_brand_code_key UNIQUE (brand_kit_id, asset_code),
-  CONSTRAINT master_assets_role_check CHECK (
-    asset_role IN ('CHARACTER_STILL', 'BGM', 'LOGO', 'FONT', 'OTHER')
+  CONSTRAINT master_assets_type_check CHECK (
+    asset_type IN (
+      'CHARACTER_SHEET', 'PRODUCT_REF', 'MENU_REF', 'STOREFRONT_REF', 'BGM_TRACK', 'LOGO_OVERLAY'
+    )
+  ),
+  CONSTRAINT master_assets_erp_schema_check CHECK (
+    erp_source_schema IS NULL OR erp_source_schema IN ('public', 'fnb')
   )
 );
 
@@ -96,33 +113,42 @@ CREATE TRIGGER trg_media_master_assets_touch
 -- episodes
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS media.episodes (
-  id uuid PRIMARY KEY,
-  brand_kit_id uuid NOT NULL REFERENCES media.brand_kits (id) ON DELETE RESTRICT,
-  episode_code text NOT NULL,
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  brand_code text NOT NULL REFERENCES media.brand_kits (brand_code),
+  branch_code text,
+  episode_code text NOT NULL UNIQUE,
+  topic_prompt text,
   title text NOT NULL,
   hook_title text,
+  hook_duration_sec numeric(8, 2),
   outro_badge_text text,
   audio_mode text NOT NULL DEFAULT 'VOICEOVER',
-  episode_status text NOT NULL DEFAULT 'ALIGNED',
-  voice_align_start_sec numeric(8, 2) NOT NULL DEFAULT 0.00,
-  voice_align_end_sec numeric(8, 2),
+  status text NOT NULL DEFAULT 'DRAFT_SCRIPT',
+  target_duration_sec numeric(8, 2),
+  estimated_spoken_chars integer,
+  master_voiceover_storage_path text,
+  master_voiceover_local_name text,
+  voiceover_duration_sec numeric(8, 2),
+  bgm_override_storage_path text,
+  bgm_volume numeric(6, 3),
+  atempo numeric(6, 2) NOT NULL DEFAULT 1.00,
+  trim_silence boolean NOT NULL DEFAULT true,
+  trim_internal_silence boolean NOT NULL DEFAULT true,
+  output_video_storage_path text,
+  output_video_local_path text,
   output_duration_sec numeric(8, 2),
-  calibrated_chars_per_sec numeric(6, 2),
-  fps integer NOT NULL DEFAULT 30,
-  width integer NOT NULL DEFAULT 1080,
-  height integer NOT NULL DEFAULT 1920,
-  xfade_sec numeric(4, 2) NOT NULL DEFAULT 0.30,
-  tail_hold_sec numeric(4, 2) NOT NULL DEFAULT 1.20,
-  atempo numeric(4, 2) NOT NULL DEFAULT 1.00,
-  pipeline_revision text,
-  export_storage_path text,
-  export_local_path text,
+  social_caption_draft text,
+  social_hashtags text[],
+  config_snapshot_json jsonb,
+  created_by_user_id uuid,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT episodes_brand_code_key UNIQUE (brand_kit_id, episode_code),
   CONSTRAINT episodes_audio_mode_check CHECK (audio_mode IN ('VOICEOVER', 'BGM_ONLY')),
   CONSTRAINT episodes_status_check CHECK (
-    episode_status IN ('DRAFT', 'VOICE_READY', 'ALIGNED', 'RENDERED', 'APPROVED', 'PUBLISHED')
+    status IN (
+      'DRAFT_SCRIPT', 'VOICE_RECORDED', 'ASSETS_READY', 'QUEUED_RENDER', 'RENDERING',
+      'PREVIEW_READY', 'APPROVED', 'PUBLISHED', 'ARCHIVED'
+    )
   )
 );
 
@@ -131,34 +157,47 @@ CREATE TRIGGER trg_media_episodes_touch
   BEFORE UPDATE ON media.episodes
   FOR EACH ROW EXECUTE FUNCTION media.touch_updated_at();
 
+CREATE INDEX IF NOT EXISTS episodes_brand_updated_idx
+  ON media.episodes (brand_code, updated_at DESC);
+
 -- -----------------------------------------------------------------------------
--- episode_scenes
+-- episode_scenes  captions_json is a JSON array of caption cards
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS media.episode_scenes (
-  id uuid PRIMARY KEY,
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   episode_id uuid NOT NULL REFERENCES media.episodes (id) ON DELETE CASCADE,
   scene_no integer NOT NULL,
-  visual_file_name text NOT NULL,
-  motion text,
+  visual_kind text NOT NULL,
+  motion_preset text,
   fit_mode text NOT NULL DEFAULT 'cover',
   short_clip_strategy text NOT NULL DEFAULT 'freeze_tail',
   keep_clip_audio boolean NOT NULL DEFAULT false,
-  weight numeric(6, 2),
-  captions jsonb NOT NULL DEFAULT '[]'::jsonb,
-  align_start_sec numeric(8, 2) NOT NULL,
-  align_end_sec numeric(8, 2) NOT NULL,
-  duration_sec numeric(8, 2) NOT NULL,
+  clip_audio_volume numeric(6, 3) NOT NULL DEFAULT 0,
+  duration_lock_sec numeric(8, 2),
+  weight numeric(8, 2) NOT NULL DEFAULT 1,
+  captions_json jsonb NOT NULL DEFAULT '[]'::jsonb,
+  script_notes text,
+  image_prompt_en text,
+  veo_motion_prompt_en text,
+  master_asset_id uuid REFERENCES media.master_assets (id) ON DELETE SET NULL,
+  visual_storage_path text,
+  visual_local_filename text,
+  visual_mime_type text,
+  aligned_start_sec numeric(8, 2),
+  aligned_end_sec numeric(8, 2),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT episode_scenes_episode_no_key UNIQUE (episode_id, scene_no),
   CONSTRAINT episode_scenes_no_check CHECK (scene_no > 0),
-  CONSTRAINT episode_scenes_span_check CHECK (align_end_sec > align_start_sec),
+  CONSTRAINT episode_scenes_visual_kind_check CHECK (
+    visual_kind IN ('IMAGE', 'VEO_VIDEO', 'REAL_FOOTAGE')
+  ),
+  CONSTRAINT episode_scenes_motion_check CHECK (
+    motion_preset IS NULL OR motion_preset IN ('zoom_in', 'zoom_out', 'pan_up', 'pan_down', 'static')
+  ),
   CONSTRAINT episode_scenes_fit_check CHECK (fit_mode IN ('cover', 'contain')),
   CONSTRAINT episode_scenes_strategy_check CHECK (
     short_clip_strategy IN ('freeze_tail', 'slow_stretch')
-  ),
-  CONSTRAINT episode_scenes_motion_check CHECK (
-    motion IS NULL OR motion IN ('zoom_in', 'zoom_out', 'pan_up', 'pan_down', 'static')
   )
 );
 
@@ -171,28 +210,26 @@ CREATE TRIGGER trg_media_episode_scenes_touch
 -- render_jobs
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS media.render_jobs (
-  id uuid PRIMARY KEY,
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_no text NOT NULL UNIQUE,
   episode_id uuid NOT NULL REFERENCES media.episodes (id) ON DELETE CASCADE,
+  brand_code text NOT NULL REFERENCES media.brand_kits (brand_code),
   job_status text NOT NULL DEFAULT 'QUEUED',
-  pipeline_revision text,
+  worker_host text,
+  use_whisper boolean NOT NULL DEFAULT true,
+  config_payload_json jsonb,
+  scene_timing_log_json jsonb,
   output_storage_path text,
   output_local_path text,
   output_duration_sec numeric(8, 2),
   error_message text,
   queued_at timestamptz NOT NULL DEFAULT now(),
   started_at timestamptz,
-  finished_at timestamptz,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
+  completed_at timestamptz,
   CONSTRAINT render_jobs_status_check CHECK (
-    job_status IN ('QUEUED', 'RUNNING', 'PREVIEW_READY', 'APPROVED', 'FAILED', 'CANCELLED')
+    job_status IN ('QUEUED', 'CLAIMED', 'RENDERING', 'COMPLETED', 'FAILED', 'CANCELLED')
   )
 );
-
-DROP TRIGGER IF EXISTS trg_media_render_jobs_touch ON media.render_jobs;
-CREATE TRIGGER trg_media_render_jobs_touch
-  BEFORE UPDATE ON media.render_jobs
-  FOR EACH ROW EXECUTE FUNCTION media.touch_updated_at();
 
 CREATE INDEX IF NOT EXISTS render_jobs_episode_queued_idx
   ON media.render_jobs (episode_id, queued_at DESC);
@@ -201,29 +238,32 @@ CREATE INDEX IF NOT EXISTS render_jobs_episode_queued_idx
 -- social_posts
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS media.social_posts (
-  id uuid PRIMARY KEY,
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   episode_id uuid NOT NULL REFERENCES media.episodes (id) ON DELETE CASCADE,
-  render_job_id uuid REFERENCES media.render_jobs (id) ON DELETE SET NULL,
+  brand_code text NOT NULL REFERENCES media.brand_kits (brand_code),
   platform text NOT NULL,
   publish_mode text NOT NULL,
   post_status text NOT NULL DEFAULT 'DRAFT',
-  caption text,
-  external_url text,
+  caption_text text,
   scheduled_at timestamptz,
   published_at timestamptz,
+  external_post_id text,
+  external_post_url text,
+  api_cost_usd_est numeric(12, 4),
+  error_message text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT social_posts_episode_platform_key UNIQUE (episode_id, platform),
   CONSTRAINT social_posts_platform_check CHECK (
-    platform IN ('YOUTUBE_SHORTS', 'FACEBOOK_REELS', 'TIKTOK', 'X')
+    platform IN ('YOUTUBE_SHORTS', 'FACEBOOK_REELS', 'TIKTOK', 'X_VIDEO')
   ),
   CONSTRAINT social_posts_mode_check CHECK (
-    publish_mode IN ('PUSH', 'PULL_FROM_URL')
+    publish_mode IN ('MANUAL_APPROVAL', 'SCHEDULED', 'DRAFT_INBOX')
   ),
   CONSTRAINT social_posts_status_check CHECK (
-    post_status IN ('DRAFT', 'READY', 'SCHEDULED', 'PUBLISHED', 'FAILED')
-  ),
-  CONSTRAINT social_posts_tiktok_pull_check CHECK (
-    platform <> 'TIKTOK' OR publish_mode = 'PULL_FROM_URL'
+    post_status IN (
+      'DRAFT', 'READY_TO_POST', 'PUBLISHING', 'PUBLISHED_PUBLIC', 'SENT_TO_DRAFT_INBOX', 'FAILED'
+    )
   )
 );
 
@@ -232,11 +272,8 @@ CREATE TRIGGER trg_media_social_posts_touch
   BEFORE UPDATE ON media.social_posts
   FOR EACH ROW EXECUTE FUNCTION media.touch_updated_at();
 
-CREATE INDEX IF NOT EXISTS social_posts_episode_platform_idx
-  ON media.social_posts (episode_id, platform);
-
 -- -----------------------------------------------------------------------------
--- RLS: service_role only. No policy for anon or authenticated.
+-- RLS: service_role only
 -- -----------------------------------------------------------------------------
 ALTER TABLE media.brand_kits ENABLE ROW LEVEL SECURITY;
 ALTER TABLE media.master_assets ENABLE ROW LEVEL SECURITY;
@@ -287,7 +324,7 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA media TO service_role;
 REVOKE ALL ON ALL TABLES IN SCHEMA media FROM anon, authenticated;
 
 -- -----------------------------------------------------------------------------
--- Private bucket media_studio, 100 MB. ASCII object keys only.
+-- Private bucket media_studio, 100 MB
 -- -----------------------------------------------------------------------------
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES (
@@ -296,21 +333,10 @@ VALUES (
   false,
   104857600,
   ARRAY[
-    'image/jpeg',
-    'image/png',
-    'image/webp',
-    'audio/mpeg',
-    'audio/mp4',
-    'audio/aac',
-    'audio/wav',
-    'audio/x-wav',
-    'audio/wave',
-    'video/mp4',
-    'video/quicktime',
-    'video/webm',
-    'text/plain',
-    'font/ttf',
-    'font/otf'
+    'image/jpeg', 'image/png', 'image/webp',
+    'audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/wav', 'audio/x-wav', 'audio/wave',
+    'video/mp4', 'video/quicktime', 'video/webm',
+    'text/plain', 'font/ttf', 'font/otf'
   ]::text[]
 )
 ON CONFLICT (id) DO UPDATE
@@ -342,248 +368,83 @@ CREATE POLICY media_studio_service_role_delete
   USING (bucket_id = 'media_studio');
 
 -- -----------------------------------------------------------------------------
--- Seed: 4 brands, Owen108 master assets, episode 001-SkyBrightDark, 9 scenes
--- Scene edges are contiguous and sum to 77.46s. Frame-rounded log lines can
--- differ by 0.01–0.02s; these boundaries are the stored alignment.
+-- Seed brands and, only when missing, episode 001-SkyBrightDark
 -- -----------------------------------------------------------------------------
 INSERT INTO media.brand_kits (
-  id, brand_code, slug, display_name, legacy_alias,
-  highlight_hex, banner_bg_hex, banner_border_hex, banner_text_hex, outline_hex,
-  default_atempo, tail_hold_sec
+  brand_code, slug, display_name, target_duration_min_sec, target_duration_max_sec,
+  default_scene_count, default_veo_scene_count, default_audio_mode, calibrated_chars_per_sec,
+  default_atempo, default_bgm_volume, default_bgm_local_name,
+  highlight_hex, outline_hex, banner_bg_hex, banner_border_hex, banner_text_hex,
+  font_name, font_size, outro_badge_default, local_workspace_subdir, sort_order
 ) VALUES
-  (
-    '37a20000-0000-4000-8000-000000000108',
-    'OWEN108', 'owen108', 'Owen108', 'POWEN_LAB',
-    '#E6B655', '#1E293B', '#E6B655', '#F8FAFC', '#2B1E16',
-    1.00, 1.20
-  ),
-  (
-    '37a20000-0000-4000-8000-000000000520',
-    'SUPTHAVEE', 'supthavee', 'ทรัพย์ทวี หาดใหญ่', NULL,
-    '#38BDF8', '#1D4ED8', '#BFDBFE', '#F8FAFC', '#000000',
-    1.00, 1.00
-  ),
-  (
-    '37a20000-0000-4000-8000-000000000002',
-    'LUCKY_CUP', 'lucky_cup', 'Lucky Cup', NULL,
-    '#FF4D4D', '#DC2626', '#FFFFFF', '#FFFFFF', '#000000',
-    1.00, 1.00
-  ),
-  (
-    '37a20000-0000-4000-8000-000000000003',
-    'CHATORN', 'chatorn', 'ชาทรตะโหมด', NULL,
-    '#FDE047', '#6B0F1A', '#FDE047', '#FDE047', '#000000',
-    1.00, 1.00
-  )
-ON CONFLICT (brand_code) DO UPDATE
-SET
-  slug = EXCLUDED.slug,
-  display_name = EXCLUDED.display_name,
-  legacy_alias = EXCLUDED.legacy_alias,
-  highlight_hex = EXCLUDED.highlight_hex,
-  banner_bg_hex = EXCLUDED.banner_bg_hex,
-  banner_border_hex = EXCLUDED.banner_border_hex,
-  banner_text_hex = EXCLUDED.banner_text_hex,
-  outline_hex = EXCLUDED.outline_hex,
-  default_atempo = EXCLUDED.default_atempo,
-  tail_hold_sec = EXCLUDED.tail_hold_sec;
+  ('OWEN108', 'owen108', 'Owen108', 60, 65, 7, 2, 'VOICEOVER', 11.68, 1.00, 0.10, 'Under_the_Softened_Sky.mp3', '#E6B655', '#2B1E16', '#1E293B', '#E6B655', '#F8FAFC', 'Leelawadee UI', 58, 'Owen108 · วิทย์รอบตัวกับพี่โอเว่น', 'owen108', 1),
+  ('SUPTHAVEE', 'supthavee', 'ทรัพย์ทวี หาดใหญ่', 45, 55, 6, 1, 'VOICEOVER', 12.00, 1.00, 0.12, NULL, '#38BDF8', '#000000', '#1D4ED8', '#BFDBFE', '#F8FAFC', 'Leelawadee UI', 56, 'ทรัพย์ทวี หาดใหญ่', 'supthavee', 2),
+  ('LUCKY_CUP', 'lucky_cup', 'Lucky Cup', 20, 30, 5, 1, 'VOICEOVER', 12.00, 1.00, 0.14, NULL, '#FF4D4D', '#000000', '#DC2626', '#FFFFFF', '#FFFFFF', 'Leelawadee UI', 56, 'Lucky Cup', 'lucky_cup', 3),
+  ('CHATORN', 'chatorn', 'ชาทรตะโหมด', 25, 35, 6, 1, 'VOICEOVER', 12.00, 1.00, 0.12, NULL, '#FDE047', '#000000', '#6B0F1A', '#FDE047', '#FDE047', 'Leelawadee UI', 56, 'ชาทรตะโหมด', 'chatorn', 4)
+ON CONFLICT (brand_code) DO NOTHING;
 
 INSERT INTO media.master_assets (
-  id, brand_kit_id, asset_code, asset_role, display_name,
-  file_name, mime_type, storage_path, local_path
+  brand_code, asset_code, asset_type, title, prompt_token_snippet, storage_path, local_filename, is_default_for_brand
 ) VALUES
   (
-    '37a20000-0000-4000-8000-000000000101',
-    '37a20000-0000-4000-8000-000000000108',
-    'OWEN_CHARACTER_STILL',
-    'CHARACTER_STILL',
-    'พี่โอเว่น',
-    'Owen-D.jpeg',
-    'image/jpeg',
-    'owen108/_brand_kit/Owen-D.jpeg',
-    $local$C:\STV_MEDIA\owen108\_brand_kit\Owen-D.jpeg$local$
+    'OWEN108', 'OWEN_CHARACTER_SHEET', 'CHARACTER_SHEET', 'พี่โอเว่น',
+    'Attach the reference file Owen-D.jpeg and keep the subject identical.',
+    'owen108/_brand_kit/Owen-D.jpeg', 'Owen-D.jpeg', true
   ),
   (
-    '37a20000-0000-4000-8000-000000000102',
-    '37a20000-0000-4000-8000-000000000108',
-    'OWEN_BGM_SOFTENED_SKY',
-    'BGM',
-    'Under the Softened Sky',
-    'Under_the_Softened_Sky.mp3',
-    'audio/mpeg',
-    'owen108/_brand_kit/Under_the_Softened_Sky.mp3',
-    $local$C:\STV_MEDIA\owen108\_brand_kit\Under_the_Softened_Sky.mp3$local$
+    'OWEN108', 'OWEN_BGM_SOFTENED_SKY', 'BGM_TRACK', 'Under the Softened Sky',
+    NULL, 'owen108/_brand_kit/Under_the_Softened_Sky.mp3', 'Under_the_Softened_Sky.mp3', true
   )
-ON CONFLICT (brand_kit_id, asset_code) DO UPDATE
-SET
-  asset_role = EXCLUDED.asset_role,
-  display_name = EXCLUDED.display_name,
-  file_name = EXCLUDED.file_name,
-  mime_type = EXCLUDED.mime_type,
-  storage_path = EXCLUDED.storage_path,
-  local_path = EXCLUDED.local_path;
+ON CONFLICT (asset_code) DO NOTHING;
 
 INSERT INTO media.episodes (
-  id, brand_kit_id, episode_code, title, hook_title, outro_badge_text,
-  audio_mode, episode_status,
-  voice_align_start_sec, voice_align_end_sec, output_duration_sec, calibrated_chars_per_sec,
-  fps, width, height, xfade_sec, tail_hold_sec, atempo,
-  pipeline_revision, export_storage_path, export_local_path
+  brand_code, episode_code, title, hook_title, hook_duration_sec, outro_badge_text,
+  audio_mode, status, target_duration_sec, voiceover_duration_sec, master_voiceover_local_name,
+  bgm_volume, atempo, trim_silence, trim_internal_silence,
+  output_video_storage_path, output_video_local_path, output_duration_sec
 ) VALUES (
-  '37a20000-0000-4000-8000-000000000011',
-  '37a20000-0000-4000-8000-000000000108',
+  'OWEN108',
   '001-SkyBrightDark',
   'ทำไมตอนกลางคืนท้องฟ้าไม่เป็นสีฟ้า?',
   E'ทำไมตอนกลางคืน\nท้องฟ้าไม่เป็นสีฟ้า?',
+  4.5,
   'Owen108 · วิทย์รอบตัวกับพี่โอเว่น',
   'VOICEOVER',
-  'RENDERED',
-  0.00,
-  77.46,
-  79.27,
-  11.68,
-  30,
-  1080,
-  1920,
-  0.30,
-  1.81,
-  1.08,
-  'MediaWorker rev03',
-  'owen108/exports/001-SkyBrightDark_owen108_9x16.mp4',
-  $local$C:\STV_MEDIA\owen108\exports\001-SkyBrightDark_owen108_9x16.mp4$local$
-)
-ON CONFLICT (brand_kit_id, episode_code) DO UPDATE
-SET
-  title = EXCLUDED.title,
-  hook_title = EXCLUDED.hook_title,
-  outro_badge_text = EXCLUDED.outro_badge_text,
-  episode_status = EXCLUDED.episode_status,
-  voice_align_start_sec = EXCLUDED.voice_align_start_sec,
-  voice_align_end_sec = EXCLUDED.voice_align_end_sec,
-  output_duration_sec = EXCLUDED.output_duration_sec,
-  calibrated_chars_per_sec = EXCLUDED.calibrated_chars_per_sec,
-  pipeline_revision = EXCLUDED.pipeline_revision,
-  export_storage_path = EXCLUDED.export_storage_path,
-  export_local_path = EXCLUDED.export_local_path,
-  tail_hold_sec = EXCLUDED.tail_hold_sec,
-  atempo = EXCLUDED.atempo;
-
-INSERT INTO media.episode_scenes (
-  id, episode_id, scene_no, visual_file_name, motion, fit_mode,
-  short_clip_strategy, keep_clip_audio, weight, captions,
-  align_start_sec, align_end_sec, duration_sec
-) VALUES
-  (
-    '37a20000-0000-4000-8000-000000001001',
-    '37a20000-0000-4000-8000-000000000011',
-    1, 'VDO-Scene 01.mp4', NULL, 'cover', 'slow_stretch', false, 5.50,
-    '["ลูกเคยถามไหมครับ...","ทำไมตอนกลางคืน [ท้องฟ้าไม่เป็นสีฟ้า]\nเหมือนตอนกลางวัน?"]'::jsonb,
-    0.00, 5.60, 5.60
-  ),
-  (
-    '37a20000-0000-4000-8000-000000001002',
-    '37a20000-0000-4000-8000-000000000011',
-    2, 'Scene-02.jpeg', 'zoom_in', 'cover', 'freeze_tail', false, 8.00,
-    '["ความลับไม่ได้อยู่ที่ท้องฟ้าเปลี่ยนสีครับ","เพราะความจริงแล้ว อากาศบนฟ้า [ไม่มีสี]\nเหมือนกระจกใสๆ ตลอดเวลาเลย!"]'::jsonb,
-    5.60, 13.47, 7.87
-  ),
-  (
-    '37a20000-0000-4000-8000-000000001003',
-    '37a20000-0000-4000-8000-000000000011',
-    3, 'Scene-03.jpeg', 'zoom_out', 'cover', 'freeze_tail', false, 7.50,
-    '["แต่ที่ตอนกลางวันเราเห็นสีฟ้า\nเป็นเพราะแสงแดดที่ดูเหมือนสีขาว","ความจริงข้างในมี [สีรุ้ง]\nซ่อนอยู่ครบทุกสีครับ"]'::jsonb,
-    13.47, 21.97, 8.50
-  ),
-  (
-    '37a20000-0000-4000-8000-000000001004',
-    '37a20000-0000-4000-8000-000000000011',
-    4, 'Scene-04.jpeg', 'zoom_in', 'cover', 'freeze_tail', false, 8.00,
-    '["พอแสงแดดพุ่งชนชั้นบรรยากาศ\nแสง [สีฟ้า] จะกระเด็นกระจายไปทั่วฟ้า","เรียกว่า [การกระเจิงของแสง]\nเราเลยเห็นฟ้าสีฟ้าสดใส"]'::jsonb,
-    21.97, 30.70, 8.73
-  ),
-  (
-    '37a20000-0000-4000-8000-000000001005',
-    '37a20000-0000-4000-8000-000000000011',
-    5, 'VDO-Scene 05.mp4', NULL, 'cover', 'slow_stretch', false, 9.00,
-    '["ทีนี้พอโลกของเราหมุนไปเรื่อยๆ\nจนฝั่งที่เราอยู่หันหลังให้ดวงอาทิตย์","เหมือนเราเอา [ลูกบอลหันหนีไฟฉาย]"]'::jsonb,
-    30.70, 38.70, 8.00
-  ),
-  (
-    '37a20000-0000-4000-8000-000000001006',
-    '37a20000-0000-4000-8000-000000000011',
-    6, 'Scene-06.jpeg', 'zoom_in', 'cover', 'freeze_tail', false, 6.50,
-    '["แสงแดดก็ส่องมาไม่ถึง\nอากาศด้านบนของเราแล้วครับ","พอไม่มีแสงมากระเด็น\nอากาศก็กลับมา [ใสแจ๋ว] เหมือนเดิม"]'::jsonb,
-    38.70, 46.80, 8.10
-  ),
-  (
-    '37a20000-0000-4000-8000-000000001007',
-    '37a20000-0000-4000-8000-000000000011',
-    7, 'Scene-07.jpeg', 'zoom_out', 'cover', 'freeze_tail', false, 8.50,
-    '["สีดำที่เรามองเห็นตอนกลางคืน\nจึงไม่ใช่สีของท้องฟ้า","แต่เรากำลังมองทะลุอากาศออกไปเห็น\n[อวกาศที่มืดมิด] กับดวงดาวไกลๆ ต่างหากครับ"]'::jsonb,
-    46.80, 56.87, 10.07
-  ),
-  (
-    '37a20000-0000-4000-8000-000000001008',
-    '37a20000-0000-4000-8000-000000000011',
-    8, 'Scene-08.jpeg', 'zoom_in', 'cover', 'freeze_tail', false, 7.50,
-    '["สรุปง่ายๆ คือ ท้องฟ้าไม่ได้เปลี่ยนสี","แค่โลกหมุนหลบแสงแดด\nจนเรามองทะลุออกไปเห็นอวกาศครับ"]'::jsonb,
-    56.87, 64.30, 7.43
-  ),
-  (
-    '37a20000-0000-4000-8000-000000001009',
-    '37a20000-0000-4000-8000-000000000011',
-    9, 'Scene-09.jpeg', 'zoom_in', 'cover', 'freeze_tail', false, 9.50,
-    '["คืนนี้ลองเอา [ไฟฉายส่องลูกบอล]\nในห้องมืดดูนะครับ จะเห็นกลางวันกับกลางคืนทันที","แล้วที่บ้านลูกเคยถามเรื่องท้องฟ้าแบบไหนอีก\nคอมเมนต์มาบอก [พี่โอเว่น] ได้เลยนะครับ!"]'::jsonb,
-    64.30, 77.46, 13.16
-  )
-ON CONFLICT (episode_id, scene_no) DO UPDATE
-SET
-  visual_file_name = EXCLUDED.visual_file_name,
-  motion = EXCLUDED.motion,
-  short_clip_strategy = EXCLUDED.short_clip_strategy,
-  weight = EXCLUDED.weight,
-  captions = EXCLUDED.captions,
-  align_start_sec = EXCLUDED.align_start_sec,
-  align_end_sec = EXCLUDED.align_end_sec,
-  duration_sec = EXCLUDED.duration_sec;
-
-INSERT INTO media.render_jobs (
-  id, episode_id, job_status, pipeline_revision,
-  output_storage_path, output_local_path, output_duration_sec,
-  started_at, finished_at
-) VALUES (
-  '37a20000-0000-4000-8000-000000000201',
-  '37a20000-0000-4000-8000-000000000011',
   'PREVIEW_READY',
-  'MediaWorker rev03',
+  77.46,
+  77.46,
+  '001-SkyBrightDark.aac',
+  0.10,
+  1.08,
+  true,
+  true,
   'owen108/exports/001-SkyBrightDark_owen108_9x16.mp4',
   $local$C:\STV_MEDIA\owen108\exports\001-SkyBrightDark_owen108_9x16.mp4$local$,
-  79.27,
-  '2026-12-19 03:07:52+07',
-  '2026-12-19 03:11:29+07'
+  79.27
 )
-ON CONFLICT (id) DO UPDATE
-SET
-  job_status = EXCLUDED.job_status,
-  pipeline_revision = EXCLUDED.pipeline_revision,
-  output_duration_sec = EXCLUDED.output_duration_sec,
-  output_local_path = EXCLUDED.output_local_path,
-  finished_at = EXCLUDED.finished_at;
+ON CONFLICT (episode_code) DO NOTHING;
 
-DO $$
-DECLARE
-  scene_span numeric;
-  scene_count integer;
-BEGIN
-  SELECT COUNT(*), COALESCE(SUM(duration_sec), 0)
-    INTO scene_count, scene_span
-  FROM media.episode_scenes
-  WHERE episode_id = '37a20000-0000-4000-8000-000000000011';
-
-  IF scene_count <> 9 OR scene_span <> 77.46 THEN
-    RAISE EXCEPTION
-      '001-SkyBrightDark seed mismatch: scenes=%, span=% (expected 9 scenes, 77.46s)',
-      scene_count, scene_span;
-  END IF;
-END;
-$$;
+INSERT INTO media.episode_scenes (
+  episode_id, scene_no, visual_kind, motion_preset, fit_mode, short_clip_strategy,
+  keep_clip_audio, clip_audio_volume, weight, captions_json, visual_local_filename,
+  aligned_start_sec, aligned_end_sec
+)
+SELECT e.id, v.scene_no, v.visual_kind, v.motion_preset, 'cover', v.short_clip_strategy,
+       false, 0, v.weight, v.captions_json::jsonb, v.visual_local_filename,
+       v.aligned_start_sec, v.aligned_end_sec
+FROM media.episodes e
+JOIN (
+  VALUES
+    (1, 'VEO_VIDEO', NULL::text, 'slow_stretch', 5.50, '["ลูกเคยถามไหมครับ...","ทำไมตอนกลางคืน [ท้องฟ้าไม่เป็นสีฟ้า]\nเหมือนตอนกลางวัน?"]', 'VDO-Scene 01.mp4', 0.00, 5.60),
+    (2, 'IMAGE', 'zoom_in', 'freeze_tail', 8.00, '["ความลับไม่ได้อยู่ที่ท้องฟ้าเปลี่ยนสีครับ","เพราะความจริงแล้ว อากาศบนฟ้า [ไม่มีสี]\nเหมือนกระจกใสๆ ตลอดเวลาเลย!"]', 'Scene-02.jpeg', 5.60, 13.47),
+    (3, 'IMAGE', 'zoom_out', 'freeze_tail', 7.50, '["แต่ที่ตอนกลางวันเราเห็นสีฟ้า\nเป็นเพราะแสงแดดที่ดูเหมือนสีขาว","ความจริงข้างในมี [สีรุ้ง]\nซ่อนอยู่ครบทุกสีครับ"]', 'Scene-03.jpeg', 13.47, 21.97),
+    (4, 'IMAGE', 'zoom_in', 'freeze_tail', 8.00, '["พอแสงแดดพุ่งชนชั้นบรรยากาศ\nแสง [สีฟ้า] จะกระเด็นกระจายไปทั่วฟ้า","เรียกว่า [การกระเจิงของแสง]\nเราเลยเห็นฟ้าสีฟ้าสดใส"]', 'Scene-04.jpeg', 21.97, 30.70),
+    (5, 'VEO_VIDEO', NULL::text, 'slow_stretch', 9.00, '["ทีนี้พอโลกของเราหมุนไปเรื่อยๆ\nจนฝั่งที่เราอยู่หันหลังให้ดวงอาทิตย์","เหมือนเราเอา [ลูกบอลหันหนีไฟฉาย]"]', 'VDO-Scene 05.mp4', 30.70, 38.70),
+    (6, 'IMAGE', 'zoom_in', 'freeze_tail', 6.50, '["แสงแดดก็ส่องมาไม่ถึง\nอากาศด้านบนของเราแล้วครับ","พอไม่มีแสงมากระเด็น\nอากาศก็กลับมา [ใสแจ๋ว] เหมือนเดิม"]', 'Scene-06.jpeg', 38.70, 46.80),
+    (7, 'IMAGE', 'zoom_out', 'freeze_tail', 8.50, '["สีดำที่เรามองเห็นตอนกลางคืน\nจึงไม่ใช่สีของท้องฟ้า","แต่เรากำลังมองทะลุอากาศออกไปเห็น\n[อวกาศที่มืดมิด] กับดวงดาวไกลๆ ต่างหากครับ"]', 'Scene-07.jpeg', 46.80, 56.87),
+    (8, 'IMAGE', 'zoom_in', 'freeze_tail', 7.50, '["สรุปง่ายๆ คือ ท้องฟ้าไม่ได้เปลี่ยนสี","แค่โลกหมุนหลบแสงแดด\nจนเรามองทะลุออกไปเห็นอวกาศครับ"]', 'Scene-08.jpeg', 56.87, 64.30),
+    (9, 'IMAGE', 'zoom_in', 'freeze_tail', 9.50, '["คืนนี้ลองเอา [ไฟฉายส่องลูกบอล]\nในห้องมืดดูนะครับ จะเห็นกลางวันกับกลางคืนทันที","แล้วที่บ้านลูกเคยถามเรื่องท้องฟ้าแบบไหนอีก\nคอมเมนต์มาบอก [พี่โอเว่น] ได้เลยนะครับ!"]', 'Scene-09.jpeg', 64.30, 77.46)
+) AS v(scene_no, visual_kind, motion_preset, short_clip_strategy, weight, captions_json, visual_local_filename, aligned_start_sec, aligned_end_sec)
+  ON true
+WHERE e.episode_code = '001-SkyBrightDark'
+ON CONFLICT (episode_id, scene_no) DO NOTHING;
