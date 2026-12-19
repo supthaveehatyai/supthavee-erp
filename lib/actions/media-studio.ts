@@ -3,7 +3,7 @@
 import { schemaAdmin, schemaErrorMessage } from "@/lib/holding/schema-db";
 import { requireSuperAdmin } from "@/lib/holding/workspace-access";
 import { buildAutoEditorConfigJson, countSpokenChars, creativeProfile, estimateVoiceSeconds } from "@/lib/media/prompt-builder";
-import { generateMediaStoryboard } from "@/lib/media/storyboard-ai";
+import { adjustMediaStoryboardLength, generateMediaStoryboard } from "@/lib/media/storyboard-ai";
 import type {
   ErpCatalogReferenceItem,
   MediaAssetType,
@@ -669,8 +669,209 @@ export async function getMediaEpisodeDetailAction(episodeId: string) {
   }
 }
 
+async function writeStoryboardScenes(
+  episodeId: string,
+  scenes: Array<{
+    sceneNo: number;
+    visualKind: MediaVisualKind;
+    motionPreset: MediaMotionPreset;
+    durationLockSec: number | null;
+    weight: number;
+    captions: string[];
+    scriptNotes: string;
+    imagePromptEn: string;
+    veoMotionPromptEn: string;
+  }>,
+  audioMode: MediaAudioMode,
+  rate: number,
+): Promise<{ ok: true; total: number } | { ok: false; error: string }> {
+  const durations = timeline(scenes.map((scene) => ({
+    spoken: countSpokenChars(scene.captions),
+    lock: scene.durationLockSec,
+    weight: scene.weight,
+  })), rate, audioMode);
+  let cursor = 0;
+  for (const [index, scene] of scenes.entries()) {
+    const duration = Number((durations[index] ?? 1).toFixed(2));
+    const start = Number(cursor.toFixed(2));
+    const end = Number((cursor + duration).toFixed(2));
+    cursor = end;
+    const saved = await media().from("episode_scenes").insert({
+      episode_id: episodeId,
+      scene_no: scene.sceneNo,
+      visual_kind: scene.visualKind,
+      motion_preset: scene.motionPreset,
+      fit_mode: "cover",
+      short_clip_strategy: scene.visualKind === "IMAGE" ? "freeze_tail" : "slow_stretch",
+      keep_clip_audio: false,
+      clip_audio_volume: 0,
+      duration_lock_sec: audioMode === "BGM_ONLY" ? scene.durationLockSec : null,
+      weight: scene.weight,
+      captions_json: scene.captions.length > 0 ? scene.captions : ["", ""],
+      script_notes: scene.scriptNotes,
+      image_prompt_en: scene.imagePromptEn,
+      veo_motion_prompt_en: scene.veoMotionPromptEn,
+      visual_local_filename: sceneFileName(scene.sceneNo, scene.visualKind),
+      aligned_start_sec: start,
+      aligned_end_sec: Math.max(end, start + 0.2),
+    });
+    if (saved.error) return { ok: false, error: fail(saved.error, `บันทึกฉาก ${scene.sceneNo} ไม่สำเร็จ`) };
+  }
+  return { ok: true, total: Number(cursor.toFixed(2)) };
+}
+
+export async function regenerateEpisodeStoryboardAction(input: {
+  episodeId: string;
+  topicPrompt: string;
+  audioMode: MediaAudioMode;
+  catalogItems: ErpCatalogReferenceItem[];
+  branchCode: string | null;
+  branchLabel: string | null;
+  outroBadgeText: string | null;
+}) {
+  await requireSuperAdmin();
+  const topic = input.topicPrompt.trim();
+  if (topic.length < 4) return { ok: false as const, error: "ใส่โจทย์อย่างน้อย 4 ตัวอักษร" };
+  const current = await media().from("episodes").select("id,status,brand_code,episode_code").eq("id", input.episodeId).maybeSingle();
+  if (current.error || !one(current.data)) return { ok: false as const, error: fail(current.error, "ไม่พบตอน") };
+  const status = text(one(current.data)?.status);
+  if (!FLEXIBLE.has(status)) return { ok: false as const, error: "ร่างบททับได้เฉพาะตอนที่ยังไม่เข้าคิวหรืออนุมัติ" };
+  let brand: MediaBrandKit;
+  try {
+    brand = await loadBrand(text(one(current.data)?.brand_code));
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "ไม่พบแบรนด์นี้" };
+  }
+  let draft;
+  try {
+    draft = await generateMediaStoryboard({
+      brandKit: brand,
+      topicPrompt: topic,
+      catalogItems: input.catalogItems,
+      audioMode: input.audioMode,
+      sceneCount: brand.defaultSceneCount,
+      branchLabel: input.branchLabel,
+    });
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "สร้างบทไม่สำเร็จ" };
+  }
+  const spoken = countSpokenChars(draft.scenes.flatMap((scene) => scene.captions));
+  const updated = await media().from("episodes").update({
+    topic_prompt: topic,
+    branch_code: input.branchCode,
+    title: draft.title,
+    hook_title: draft.hookTitle,
+    outro_badge_text: input.outroBadgeText?.trim() || brand.outroBadgeDefault || brand.displayName,
+    audio_mode: input.audioMode,
+    estimated_spoken_chars: spoken,
+    social_caption_draft: draft.socialCaptionDraft,
+    social_hashtags: draft.socialHashtags,
+  }).eq("id", input.episodeId);
+  if (updated.error) return { ok: false as const, error: fail(updated.error, "อัปเดตตอนไม่สำเร็จ") };
+  const removed = await media().from("episode_scenes").delete().eq("episode_id", input.episodeId);
+  if (removed.error) return { ok: false as const, error: fail(removed.error, "ลบฉากเดิมไม่สำเร็จ") };
+  const written = await writeStoryboardScenes(input.episodeId, draft.scenes, input.audioMode, brand.calibratedCharsPerSec);
+  if (!written.ok) return { ok: false as const, error: written.error };
+  await media().from("episodes").update({ target_duration_sec: written.total }).eq("id", input.episodeId);
+  const detail = await loadDetail(input.episodeId);
+  const config = buildAutoEditorConfigJson(brand, detail, detail.scenes);
+  await media().from("episodes").update({ config_snapshot_json: config }).eq("id", input.episodeId);
+  return { ok: true as const, detail: await loadDetail(input.episodeId) };
+}
+
+export async function adjustEpisodeScriptLengthAction(input: { episodeId: string }) {
+  await requireSuperAdmin();
+  let detail: MediaEpisodeDetail;
+  try {
+    detail = await loadDetail(input.episodeId);
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "อ่านตอนไม่สำเร็จ" };
+  }
+  if (!FLEXIBLE.has(detail.episodeStatus)) return { ok: false as const, error: "ปรับความยาวบทได้เฉพาะตอนที่ยังแก้ไขได้" };
+  const brand = await loadBrand(detail.brandCode);
+  let adjusted;
+  try {
+    adjusted = await adjustMediaStoryboardLength({
+      brandKit: brand,
+      title: detail.title,
+      hookTitle: detail.hookTitle,
+      scenes: detail.scenes.map((scene) => ({
+        sceneNo: scene.sceneNo,
+        visualKind: scene.visualKind,
+        captions: scene.captions,
+        scriptNotes: scene.scriptNotes,
+      })),
+    });
+  } catch (error) {
+    return { ok: false as const, error: error instanceof Error ? error.message : "ปรับความยาวบทไม่สำเร็จ" };
+  }
+  const byNo = new Map(adjusted.map((scene) => [scene.sceneNo, scene.captions]));
+  const nextScenes = detail.scenes.map((scene) => ({
+    ...scene,
+    captions: byNo.get(scene.sceneNo) ?? scene.captions,
+  }));
+  const durations = timeline(nextScenes.map((scene) => ({
+    spoken: countSpokenChars(scene.captions),
+    lock: scene.durationLockSec,
+    weight: scene.weight,
+  })), brand.calibratedCharsPerSec, detail.audioMode);
+  let cursor = 0;
+  for (const [index, scene] of nextScenes.entries()) {
+    const duration = Number((durations[index] ?? 1).toFixed(2));
+    const start = Number(cursor.toFixed(2));
+    const end = Number((cursor + duration).toFixed(2));
+    cursor = end;
+    const saved = await media().from("episode_scenes").update({
+      captions_json: scene.captions,
+      aligned_start_sec: start,
+      aligned_end_sec: Math.max(end, start + 0.2),
+    }).eq("id", scene.id);
+    if (saved.error) return { ok: false as const, error: fail(saved.error, `บันทึกฉาก ${scene.sceneNo} ไม่สำเร็จ`) };
+  }
+  const spoken = countSpokenChars(nextScenes.flatMap((scene) => scene.captions));
+  await media().from("episodes").update({
+    estimated_spoken_chars: spoken,
+    target_duration_sec: Number(cursor.toFixed(2)),
+  }).eq("id", input.episodeId);
+  const fresh = await loadDetail(input.episodeId);
+  const config = buildAutoEditorConfigJson(brand, fresh, fresh.scenes);
+  await media().from("episodes").update({ config_snapshot_json: config }).eq("id", input.episodeId);
+  return { ok: true as const, detail: await loadDetail(input.episodeId) };
+}
+
+export async function deleteDraftEpisodeAction(input: { episodeId: string }) {
+  await requireSuperAdmin();
+  const episode = await media().from("episodes").select("id,status,master_voiceover_storage_path,output_video_storage_path,bgm_override_storage_path").eq("id", input.episodeId).maybeSingle();
+  if (episode.error || !one(episode.data)) return { ok: false as const, error: fail(episode.error, "ไม่พบตอน") };
+  const status = text(one(episode.data)?.status);
+  if (status === "APPROVED" || status === "PUBLISHED") {
+    return { ok: false as const, error: "ไม่อนุญาตให้ลบตอนที่อนุมัติหรือเผยแพร่แล้ว" };
+  }
+  const [scenes, jobs] = await Promise.all([
+    media().from("episode_scenes").select("visual_storage_path").eq("episode_id", input.episodeId).limit(40),
+    media().from("render_jobs").select("output_storage_path").eq("episode_id", input.episodeId).limit(20),
+  ]);
+  const paths = [
+    text(one(episode.data)?.master_voiceover_storage_path),
+    text(one(episode.data)?.output_video_storage_path),
+    text(one(episode.data)?.bgm_override_storage_path),
+    ...rows(scenes.data).map((row) => text(row.visual_storage_path)),
+    ...rows(jobs.data).map((row) => text(row.output_storage_path)),
+  ].filter(Boolean);
+  if (paths.length > 0) {
+    await schemaAdmin().storage.from(BUCKET).remove(paths);
+  }
+  await media().from("episode_scenes").delete().eq("episode_id", input.episodeId);
+  await media().from("render_jobs").delete().eq("episode_id", input.episodeId);
+  await media().from("social_posts").delete().eq("episode_id", input.episodeId);
+  const removed = await media().from("episodes").delete().eq("id", input.episodeId);
+  if (removed.error) return { ok: false as const, error: fail(removed.error, "ลบตอนไม่สำเร็จ") };
+  return { ok: true as const };
+}
+
 export async function saveMediaEpisodeDraftAction(input: {
   episodeId: string;
+  episodeCode?: string;
   title: string;
   hookTitle: string;
   hookDurationSec: number;
@@ -699,13 +900,26 @@ export async function saveMediaEpisodeDraftAction(input: {
   }>;
 }) {
   await requireSuperAdmin();
-  const current = await media().from("episodes").select("id,status,brand_code").eq("id", input.episodeId).maybeSingle();
+  const current = await media().from("episodes").select("id,status,brand_code,episode_code").eq("id", input.episodeId).maybeSingle();
   if (current.error || !one(current.data)) return { ok: false as const, error: fail(current.error, "ไม่พบตอน") };
   const status = text(one(current.data)?.status);
   const brand = await loadBrand(text(one(current.data)?.brand_code));
   const flexible = FLEXIBLE.has(status);
   const spoken = countSpokenChars(input.scenes.flatMap((scene) => scene.captions));
+  const nextCode = input.episodeCode?.trim() ?? "";
+  const currentCode = text(one(current.data)?.episode_code);
+  if (nextCode && nextCode !== currentCode) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/.test(nextCode)) {
+      return { ok: false as const, error: "รหัสตอนต้องเป็นภาษาอังกฤษ ตัวเลข จุด ขีด หรือขีดล่าง และยาว 2-64 ตัว" };
+    }
+    const clash = await media().from("episodes").select("id").eq("episode_code", nextCode).maybeSingle();
+    if (clash.error) return { ok: false as const, error: fail(clash.error, "ตรวจรหัสตอนไม่สำเร็จ") };
+    if (text(one(clash.data)?.id) && text(one(clash.data)?.id) !== input.episodeId) {
+      return { ok: false as const, error: "รหัสตอนนี้ถูกใช้แล้ว" };
+    }
+  }
   const updated = await media().from("episodes").update({
+    ...(nextCode && nextCode !== currentCode ? { episode_code: nextCode } : {}),
     title: input.title.trim(),
     hook_title: input.hookTitle.trim(),
     hook_duration_sec: input.hookDurationSec,

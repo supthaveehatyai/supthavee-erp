@@ -1,6 +1,7 @@
 import "server-only";
 
 import { generateWithGeminiFallback, resolveGeminiApiKey } from "@/lib/ai/gemini-client";
+import { splitCaptionCardsTwoLines } from "@/lib/media/prompt-builder";
 import type {
   ErpCatalogReferenceItem,
   MediaAudioMode,
@@ -61,7 +62,8 @@ function motionOf(value: unknown, fallback: MediaMotionPreset): MediaMotionPrese
 
 function captionsOf(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
-  return value.map((item) => text(item)).filter(Boolean).slice(0, 2);
+  const cards = value.map((item) => text(item)).filter(Boolean);
+  return splitCaptionCardsTwoLines(cards).slice(0, 4);
 }
 
 export async function generateMediaStoryboard(input: {
@@ -80,6 +82,8 @@ export async function generateMediaStoryboard(input: {
   const lockNote = input.audioMode === "BGM_ONLY"
     ? "duration_lock_sec ต้องเป็นตัวเลขมากกว่า 0 ทุกฉาก และผลรวมอยู่ในกรอบเวลาเป้าหมาย"
     : "duration_lock_sec เป็น null ทุกฉาก เพราะเวลาจะมาจากเสียงพากย์";
+  const perSceneMin = Math.max(30, Math.round(input.brandKit.targetCharsMin / Math.max(1, input.sceneCount)));
+  const perSceneMax = Math.max(perSceneMin + 8, Math.round(input.brandKit.targetCharsMax / Math.max(1, input.sceneCount)));
   const prompt = [
     "คุณเป็นผู้กำกับคลิปสั้นแนวตั้ง 9:16 ของแบรนด์ในเครือทรัพย์ทวี",
     "ตอบเป็น JSON วัตถุเดียวเท่านั้น ห้ามมีคำอธิบายนอก JSON และห้ามห่อ markdown ถ้าไม่จำเป็น",
@@ -88,6 +92,10 @@ export async function generateMediaStoryboard(input: {
     `จำนวนฉาก: ${input.sceneCount}`,
     `จำนวนฉาก VEO_VIDEO: ${input.brandKit.defaultVeoSceneCount} ฉาก โดยฉากที่ 1 เป็นฮุกเปิดเสมอ`,
     `ตัวอักษรพูดทั้งตอนต้องอยู่ระหว่าง ${input.brandKit.targetCharsMin} ถึง ${input.brandKit.targetCharsMax} ตัว (นับเฉพาะตัวอักษรที่เปล่งเสียง ไม่นับช่องว่าง วรรคตอน และไม้ยมก)`,
+    input.brandKit.scriptFormulaPrompt ? `สูตรบท: ${input.brandKit.scriptFormulaPrompt}` : "",
+    input.audioMode === "VOICEOVER"
+      ? `ในโหมด VOICEOVER แต่ละฉากต้องมีตัวอักษรพูดประมาณ ${perSceneMin}-${perSceneMax} ตัวอักษร รวมทุกฉาก ${input.brandKit.targetCharsMin}-${input.brandKit.targetCharsMax} ตัวอักษรพูด ห้ามเขียนสั้นต่ำกว่าเกณฑ์`
+      : "",
     `ป้ายสาขา: ${input.branchLabel || "ไม่ระบุ"}`,
     `โจทย์: ${input.topicPrompt}`,
     "สินค้าหรือเมนูอ้างอิง:",
@@ -98,7 +106,8 @@ export async function generateMediaStoryboard(input: {
     veoNote,
     lockNote,
     "hook_title เป็นภาษาไทย 1-2 บรรทัด คั่นด้วย \\n บรรทัดละไม่เกิน 18 ตัวอักษรฐาน และห้ามตัดกลางพยางค์",
-    "captions ของแต่ละฉากเป็นอาเรย์ 2 สตริงภาษาไทย แต่ละสตริงเป็นการ์ดซับหนึ่งใบ ใส่ [คีย์เวิร์ด] ครอบคำสำคัญรวม 1-2 จุดต่อฉาก และใส่ \\n ในจุดเว้นวรรคที่อ่านเป็นคนละบรรทัดของการ์ดเดียวกัน",
+    "captions ของแต่ละฉากเป็นอาเรย์การ์ดซับภาษาไทย ใส่ [คีย์เวิร์ด] ครอบคำสำคัญรวม 1-2 จุดต่อฉาก",
+    "การ์ดซับแต่ละใบใน captions ห้ามเกิน 2 บรรทัด ใส่ \\n ได้ไม่เกิน 1 ครั้งต่อการ์ด บรรทัดละไม่เกิน 26 ตัวอักษรฐาน หากบทพูดในฉากยาวประมาณ 100 ตัวอักษร ให้แบ่งเป็น 2 ถึง 3 การ์ด การ์ดละ 2 บรรทัด",
     "image_prompt_en เป็นภาษาอังกฤษ บรรยายฉาก แสง มุมกล้อง และท่าทางแบบละเอียด",
     "veo_motion_prompt_en มีเฉพาะฉาก VEO_VIDEO เป็นภาษาอังกฤษ บรรยายการเคลื่อนไหวกล้องและตัวแบบอย่างนุ่มนวลประมาณ 8 วินาที ฉาก IMAGE ให้เป็นสตริงว่าง",
     "social_hashtags เป็นอาเรย์ 4-6 แท็ก ขึ้นต้นด้วย #",
@@ -147,4 +156,43 @@ export async function generateMediaStoryboard(input: {
     socialHashtags: hashtags,
     scenes: scenes.map((scene, index) => ({ ...scene, sceneNo: index + 1 })),
   };
+}
+
+export async function adjustMediaStoryboardLength(input: {
+  brandKit: MediaBrandKit;
+  title: string;
+  hookTitle: string;
+  scenes: Array<{ sceneNo: number; visualKind: MediaVisualKind; captions: string[]; scriptNotes: string }>;
+}): Promise<Array<{ sceneNo: number; captions: string[] }>> {
+  const apiKey = resolveGeminiApiKey();
+  const spoken = input.scenes.map((scene) => `ฉาก ${scene.sceneNo} (${scene.visualKind})\n${scene.captions.join("\n")}\nหมายเหตุ: ${scene.scriptNotes}`).join("\n\n");
+  const prompt = [
+    "ปรับความยาวบทพากย์ของคลิปสั้น โดยรักษาโครงฉาก ความหมายของภาพ และคำใน [คีย์เวิร์ด] เดิมไว้",
+    "ตอบเป็น JSON วัตถุเดียวเท่านั้น มีคีย์ scenes เป็นอาเรย์ของ { scene_no, captions }",
+    `ชื่อตอน: ${input.title}`,
+    `Hook: ${input.hookTitle}`,
+    `ผลรวมตัวอักษรพูดทั้งตอนต้องอยู่ระหว่าง ${input.brandKit.targetCharsMin} ถึง ${input.brandKit.targetCharsMax}`,
+    "ถ้าตอนนี้สั้นกว่าเกณฑ์ ให้ขยายรายละเอียดการเปรียบเทียบ ถ้ายาวเกิน ให้กระชับคำพูด",
+    "แต่ละการ์ดใน captions ห้ามเกิน 2 บรรทัด ใส่ \\n ได้ไม่เกิน 1 ครั้งต่อการ์ด และแต่ละฉากมีได้ไม่เกิน 4 การ์ด",
+    input.brandKit.scriptFormulaPrompt ? `สูตรบท: ${input.brandKit.scriptFormulaPrompt}` : "",
+    "บทปัจจุบัน:",
+    spoken,
+  ].filter(Boolean).join("\n");
+  const result = await generateWithGeminiFallback({
+    apiKey,
+    parts: [{ text: prompt }],
+    fastOcr: false,
+    timeoutMs: 45_000,
+  });
+  const parsed = asRecord(extractJson(result.text));
+  const scenesRaw = Array.isArray(parsed?.scenes) ? parsed.scenes : [];
+  const adjusted = scenesRaw.map((item) => {
+    const row = asRecord(item) ?? {};
+    return {
+      sceneNo: Math.trunc(Number(row.scene_no) || 0),
+      captions: captionsOf(row.captions),
+    };
+  }).filter((scene) => scene.sceneNo > 0 && scene.captions.length > 0);
+  if (adjusted.length === 0) throw new Error("AI ไม่ได้ส่งบทที่ปรับความยาวกลับมา");
+  return adjusted;
 }

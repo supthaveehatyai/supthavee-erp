@@ -2,12 +2,15 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  adjustEpisodeScriptLengthAction,
   attachEpisodeVoiceoverAction,
   attachSceneVisualAssetAction,
+  deleteDraftEpisodeAction,
   generateNewEpisodeWithAiAction,
   getMediaEpisodeDetailAction,
   getMediaStudioWorkspaceAction,
   queueEpisodeRenderJobAction,
+  regenerateEpisodeStoryboardAction,
   registerMasterAssetUploadAction,
   saveMediaEpisodeDraftAction,
   searchErpCatalogForMediaAction,
@@ -19,6 +22,7 @@ import {
   buildSceneVeoPrompt,
   countSpokenChars,
   estimateVoiceSeconds,
+  splitCaptionCardsTwoLines,
 } from "@/lib/media/prompt-builder";
 import type {
   ErpCatalogReferenceItem,
@@ -74,6 +78,49 @@ async function copyText(value: string) {
   await navigator.clipboard.writeText(value);
 }
 
+function AutoGrowTextarea(props: {
+  value: string;
+  onChange: (value: string) => void;
+  minHeightPx?: number;
+  className?: string;
+  placeholder?: string;
+}) {
+  const field = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    const el = field.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(props.minHeightPx ?? 72, el.scrollHeight)}px`;
+  }, [props.value, props.minHeightPx]);
+  return (
+    <textarea
+      ref={field}
+      value={props.value}
+      placeholder={props.placeholder}
+      onChange={(event) => props.onChange(event.target.value)}
+      className={`overflow-hidden resize-none leading-relaxed ${props.className ?? ""}`}
+    />
+  );
+}
+
+function episodeSummary(detail: MediaEpisodeDetail): MediaStudioWorkspace["episodes"][number] {
+  return {
+    id: detail.id,
+    brandCode: detail.brandCode,
+    branchCode: detail.branchCode,
+    episodeCode: detail.episodeCode,
+    title: detail.title,
+    hookTitle: detail.hookTitle,
+    outroBadgeText: detail.outroBadgeText,
+    audioMode: detail.audioMode,
+    episodeStatus: detail.episodeStatus,
+    outputDurationSec: detail.outputDurationSec,
+    estimatedSpokenChars: detail.estimatedSpokenChars,
+    atempo: detail.atempo,
+    updatedAt: detail.updatedAt,
+  };
+}
+
 async function uploadDirect(file: File, meta: {
   brandSlug: string;
   episodeCode: string;
@@ -124,6 +171,9 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
   const [pickedCatalog, setPickedCatalog] = useState<ErpCatalogReferenceItem[]>([]);
   const [branchCode, setBranchCode] = useState("");
   const [powershell, setPowershell] = useState("");
+  const [aiRunning, setAiRunning] = useState(false);
+  const [aiElapsedSec, setAiElapsedSec] = useState(0);
+  const aiLockRef = useRef(false);
   const brand = workspace.brands.find((item) => item.brandCode === workspace.activeBrandCode) ?? workspace.brands[0];
 
   useEffect(() => {
@@ -166,8 +216,34 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
       return;
     }
     setDetail(loaded.detail);
+    setTopic(loaded.detail.topicPrompt);
     setAudioMode(loaded.detail.audioMode);
+    if (loaded.detail.branchCode) setBranchCode(loaded.detail.branchCode);
     setPowershell("");
+  }
+
+  async function withAiLock(work: () => Promise<void>) {
+    if (aiLockRef.current) return;
+    aiLockRef.current = true;
+    setAiRunning(true);
+    setAiElapsedSec(0);
+    const started = Date.now();
+    const timer = window.setInterval(() => setAiElapsedSec(Math.max(0, Math.floor((Date.now() - started) / 1000))), 250);
+    try {
+      await work();
+    } finally {
+      window.clearInterval(timer);
+      aiLockRef.current = false;
+      setAiRunning(false);
+    }
+  }
+
+  function rememberEpisode(next: MediaEpisodeDetail) {
+    setDetail(next);
+    setWorkspace((current) => ({
+      ...current,
+      episodes: [episodeSummary(next), ...current.episodes.filter((item) => item.id !== next.id)],
+    }));
   }
 
   async function switchBrand(code: MediaBrandCode) {
@@ -193,48 +269,86 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
     });
   }
 
+  function branchLabelOf() {
+    if (!brand || !selectedBranch) return null;
+    return `${CHIPS[brand.brandCode].label} สาขา${selectedBranch.branchNameTh}${selectedBranch.targetOpenDate ? ` เปิด ${thaiOpenDate(selectedBranch.targetOpenDate)}` : ""}`;
+  }
+
   async function createEpisode() {
     if (!brand) return;
-    setBusy("กำลังให้ AI ร่างบท");
-    setError("");
-    const branchLabel = selectedBranch
-      ? `${CHIPS[brand.brandCode].label} สาขา${selectedBranch.branchNameTh}${selectedBranch.targetOpenDate ? ` เปิด ${thaiOpenDate(selectedBranch.targetOpenDate)}` : ""}`
-      : null;
-    const created = await generateNewEpisodeWithAiAction({
-      brandCode: brand.brandCode,
-      topicPrompt: topic,
-      audioMode,
-      catalogItems: pickedCatalog,
-      branchCode: branchCode || null,
-      branchLabel,
-      outroBadgeText: branchLabel,
+    await withAiLock(async () => {
+      setError("");
+      const branchLabel = branchLabelOf();
+      const created = await generateNewEpisodeWithAiAction({
+        brandCode: brand.brandCode,
+        topicPrompt: topic,
+        audioMode,
+        catalogItems: pickedCatalog,
+        branchCode: branchCode || null,
+        branchLabel,
+        outroBadgeText: branchLabel,
+      });
+      if (!created.ok) {
+        setError(created.error);
+        return;
+      }
+      rememberEpisode(created.detail);
+      setTopic(created.detail.topicPrompt);
+      setNotice(`สร้างตอน ${created.detail.episodeCode} แล้ว`);
+      setTab("story");
     });
-    setBusy("");
-    if (!created.ok) {
-      setError(created.error);
+  }
+
+  async function rewriteEpisode() {
+    if (!brand || !detail) return;
+    await withAiLock(async () => {
+      setError("");
+      const branchLabel = branchLabelOf();
+      const rewritten = await regenerateEpisodeStoryboardAction({
+        episodeId: detail.id,
+        topicPrompt: topic,
+        audioMode,
+        catalogItems: pickedCatalog,
+        branchCode: branchCode || null,
+        branchLabel,
+        outroBadgeText: branchLabel,
+      });
+      if (!rewritten.ok) {
+        setError(rewritten.error);
+        return;
+      }
+      rememberEpisode(rewritten.detail);
+      setNotice(`เขียนบททับตอน ${rewritten.detail.episodeCode} แล้ว`);
+    });
+  }
+
+  async function adjustLength() {
+    if (!detail) return;
+    await withAiLock(async () => {
+      setError("");
+      const adjusted = await adjustEpisodeScriptLengthAction({ episodeId: detail.id });
+      if (!adjusted.ok) {
+        setError(adjusted.error);
+        return;
+      }
+      rememberEpisode(adjusted.detail);
+      setNotice("ปรับความยาวบทให้เข้าเป้าแล้ว");
+    });
+  }
+
+  async function removeEpisode() {
+    if (!detail) return;
+    if (!window.confirm(`ลบตอน ${detail.episodeCode} ออกจากสตูดิโอ?`)) return;
+    setError("");
+    const removed = await deleteDraftEpisodeAction({ episodeId: detail.id });
+    if (!removed.ok) {
+      setError(removed.error);
       return;
     }
-    setDetail(created.detail);
-    setWorkspace((current) => ({
-      ...current,
-      episodes: [{
-        id: created.detail.id,
-        brandCode: created.detail.brandCode,
-        branchCode: created.detail.branchCode,
-        episodeCode: created.detail.episodeCode,
-        title: created.detail.title,
-        hookTitle: created.detail.hookTitle,
-        outroBadgeText: created.detail.outroBadgeText,
-        audioMode: created.detail.audioMode,
-        episodeStatus: created.detail.episodeStatus,
-        outputDurationSec: created.detail.outputDurationSec,
-        estimatedSpokenChars: created.detail.estimatedSpokenChars,
-        atempo: created.detail.atempo,
-        updatedAt: created.detail.updatedAt,
-      }, ...current.episodes.filter((item) => item.id !== created.detail.id)],
-    }));
-    setNotice(`สร้างตอน ${created.detail.episodeCode} แล้ว`);
-    setTab("story");
+    setWorkspace((current) => ({ ...current, episodes: current.episodes.filter((item) => item.id !== detail.id) }));
+    setDetail(null);
+    setTopic("");
+    setNotice("ลบตอนร่างแล้ว");
   }
 
   async function saveDraft() {
@@ -243,6 +357,7 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
     setError("");
     const saved = await saveMediaEpisodeDraftAction({
       episodeId: detail.id,
+      episodeCode: detail.episodeCode,
       title: detail.title,
       hookTitle: detail.hookTitle,
       hookDurationSec: detail.hookDurationSec,
@@ -275,7 +390,7 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
       setError(saved.error);
       return;
     }
-    setDetail(saved.detail);
+    rememberEpisode(saved.detail);
     setNotice("บันทึกฉบับร่างแล้ว");
   }
 
@@ -326,7 +441,7 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
         {listOpen && (
           <aside className="rounded-2xl border border-slate-800 bg-slate-900 p-3">
             <div className="flex gap-2">
-              <button type="button" onClick={() => { setDetail(null); setTab("story"); }} className="flex-1 rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900">+ สร้างตอนใหม่ด้วย AI</button>
+              <button type="button" onClick={() => { setDetail(null); setTopic(""); setTab("story"); }} className="flex-1 rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900">+ สร้างตอนใหม่ด้วย AI</button>
             </div>
             <button type="button" onClick={() => setKitOpen(true)} className="mt-2 w-full rounded-lg border border-slate-700 px-3 py-2 text-sm text-slate-200">Brand Kit & Master Assets</button>
             <div className="mt-3 space-y-2">
@@ -372,7 +487,12 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
               onSearch={() => void searchCatalog()}
               onPick={(item) => setPickedCatalog((current) => current.some((picked) => picked.id === item.id) ? current : [...current, item].slice(0, 6))}
               onBranch={setBranchCode}
+              aiRunning={aiRunning}
+              aiElapsedSec={aiElapsedSec}
               onCreate={() => void createEpisode()}
+              onRewrite={() => void rewriteEpisode()}
+              onAdjust={() => void adjustLength()}
+              onDelete={() => void removeEpisode()}
               onSave={() => void saveDraft()}
               onDetail={patchDetail}
               onScene={patchScene}
@@ -437,17 +557,25 @@ function StoryTab(props: {
   onSearch: () => void;
   onPick: (item: ErpCatalogReferenceItem) => void;
   onBranch: (value: string) => void;
+  aiRunning: boolean;
+  aiElapsedSec: number;
   onCreate: () => void;
+  onRewrite: () => void;
+  onAdjust: () => void;
+  onDelete: () => void;
   onSave: () => void;
   onDetail: (patch: Partial<MediaEpisodeDetail>) => void;
   onScene: (sceneId: string, patch: Partial<MediaEpisodeScene>) => void;
 }) {
   const inBand = props.spoken >= props.brand.targetCharsMin && props.spoken <= props.brand.targetCharsMax;
+  const aiText = props.aiRunning ? `กำลังให้ AI ร่างบท... (${props.aiElapsedSec} วิ)` : "";
+  const rewriting = props.detail?.episodeStatus === "DRAFT_SCRIPT";
   return (
     <div className="space-y-4">
       <div className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
+        {!props.detail && <p className="mb-2 text-sm font-semibold text-amber-200">โหมดสร้างตอนใหม่ลำดับถัดไป</p>}
         <label className="text-sm text-slate-300">โจทย์สั้นๆ</label>
-        <textarea value={props.topic} onChange={(event) => props.onTopic(event.target.value)} rows={3} className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm" placeholder="เช่น ทำไมท้องฟ้ากลางคืนไม่เป็นสีฟ้า หรือโปรโมชันชาผลไม้สาขาบ้านพรุ" />
+        <AutoGrowTextarea value={props.topic} onChange={props.onTopic} minHeightPx={84} className="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm" placeholder="เช่น ทำไมท้องฟ้ากลางคืนไม่เป็นสีฟ้า หรือโปรโมชันชาผลไม้สาขาบ้านพรุ" />
         <div className="mt-3 flex flex-wrap gap-2">
           <select value={props.audioMode} onChange={(event) => props.onMode(event.target.value as MediaAudioMode)} className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm">
             <option value="VOICEOVER">VOICEOVER</option>
@@ -461,7 +589,12 @@ function StoryTab(props: {
               ))}
             </select>
           )}
-          <button type="button" onClick={props.onCreate} className="rounded-lg bg-amber-300 px-3 py-2 text-sm font-semibold text-slate-900">ให้ AI ร่างบท & แตก Storyboard</button>
+          <button type="button" disabled={props.aiRunning} onClick={rewriting ? props.onRewrite : props.onCreate} className="rounded-lg bg-amber-300 px-3 py-2 text-sm font-semibold text-slate-900 disabled:cursor-wait disabled:opacity-70">
+            {aiText || (rewriting ? "ร่างบทใหม่ทับตอนนี้ (ไม่สร้างตอนซ้ำ)" : "ให้ AI ร่างบท & แตก Storyboard")}
+          </button>
+          {rewriting && (
+            <button type="button" disabled={props.aiRunning} onClick={props.onCreate} className="rounded-lg border border-slate-500 px-3 py-2 text-sm disabled:opacity-70">+ แยกเป็นตอนใหม่</button>
+          )}
         </div>
         {props.brand.brandCode !== "OWEN108" && (
           <div className="mt-3 flex gap-2">
@@ -486,9 +619,17 @@ function StoryTab(props: {
       {props.detail && (
         <div className="space-y-3">
           <div className={`rounded-2xl border px-4 py-3 text-sm ${inBand ? "border-emerald-700 bg-emerald-950" : "border-amber-700 bg-amber-950"}`}>
-            {props.spoken} ตัวอักษรพูด ≈ {props.seconds.toFixed(1)} วินาที @ {props.brand.calibratedCharsPerSec} ตัว/วิ · เป้าหมาย {props.brand.targetCharsMin}-{props.brand.targetCharsMax}
+            <p>{props.spoken} ตัวอักษรพูด ≈ {props.seconds.toFixed(1)} วินาที @ {props.brand.calibratedCharsPerSec} ตัว/วิ · เป้าหมาย {props.brand.targetCharsMin}-{props.brand.targetCharsMax}</p>
+            {!inBand && props.audioMode === "VOICEOVER" && (
+              <button type="button" disabled={props.aiRunning} onClick={props.onAdjust} className="mt-2 rounded-lg border border-amber-300 px-3 py-2 text-sm disabled:opacity-70">
+                {aiText || `ปรับความยาวบทให้เข้าเป้า (${props.brand.targetCharsMin}-${props.brand.targetCharsMax} ตัว)`}
+              </button>
+            )}
           </div>
           <div className="grid gap-3 md:grid-cols-2">
+            <label className="text-sm">รหัสตอน (episode_code)
+              <input value={props.detail.episodeCode} onChange={(event) => props.onDetail({ episodeCode: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" />
+            </label>
             <label className="text-sm">ชื่อตอน
               <input value={props.detail.title} onChange={(event) => props.onDetail({ title: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" />
             </label>
@@ -496,7 +637,7 @@ function StoryTab(props: {
               <input type="number" step="0.1" value={props.detail.hookDurationSec} onChange={(event) => props.onDetail({ hookDurationSec: Number(event.target.value) })} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" />
             </label>
             <label className="text-sm md:col-span-2">Hook title
-              <textarea value={props.detail.hookTitle} onChange={(event) => props.onDetail({ hookTitle: event.target.value })} rows={2} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" />
+              <AutoGrowTextarea value={props.detail.hookTitle} onChange={(value) => props.onDetail({ hookTitle: value })} minHeightPx={64} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" />
             </label>
             <label className="text-sm md:col-span-2">ป้ายปิดท้าย
               <input value={props.detail.outroBadgeText} onChange={(event) => props.onDetail({ outroBadgeText: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2" />
@@ -504,20 +645,34 @@ function StoryTab(props: {
           </div>
           {props.detail.scenes.map((scene) => (
             <article key={scene.id} className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
-              <p className="text-sm font-semibold">ฉาก {scene.sceneNo} · {scene.visualKind} · {scene.estimatedSpokenChars} ตัว</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-semibold">ฉาก {scene.sceneNo} · {scene.visualKind} · {scene.estimatedSpokenChars} ตัว</p>
+                <button type="button" onClick={() => props.onScene(scene.id, { captions: [...scene.captions, ""] })} className="rounded-lg border border-slate-600 px-2 py-1 text-xs">+ เพิ่มการ์ดซับ</button>
+                <button type="button" onClick={() => props.onScene(scene.id, { captions: splitCaptionCardsTwoLines(scene.captions) })} className="rounded-lg border border-slate-600 px-2 py-1 text-xs">จัดการ์ดละไม่เกิน 2 บรรทัด</button>
+              </div>
               {scene.captions.map((caption, index) => (
-                <textarea key={index} value={caption} rows={2} onChange={(event) => {
-                  const captions = [...scene.captions];
-                  captions[index] = event.target.value;
-                  props.onScene(scene.id, { captions, estimatedSpokenChars: countSpokenChars(captions) });
-                }} className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
+                <div key={index} className="mt-2">
+                  <AutoGrowTextarea value={caption} minHeightPx={64} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm" onChange={(value) => {
+                    const captions = [...scene.captions];
+                    captions[index] = value;
+                    props.onScene(scene.id, { captions, estimatedSpokenChars: countSpokenChars(captions) });
+                  }} />
+                  {scene.captions.length > 1 && (
+                    <button type="button" onClick={() => props.onScene(scene.id, { captions: scene.captions.filter((_, cardIndex) => cardIndex !== index) })} className="mt-1 text-xs text-rose-300">ลบการ์ด</button>
+                  )}
+                </div>
               ))}
               <div className="mt-2 rounded-xl bg-slate-950 p-3 text-sm">
                 {scene.captions.map((caption, index) => <HighlightedCaption key={index} text={caption} color={props.brand.highlightHex} />)}
               </div>
             </article>
           ))}
-          <button type="button" onClick={props.onSave} className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-900">บันทึกฉบับร่าง</button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={props.onSave} className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-900">บันทึกฉบับร่าง</button>
+            {props.detail.episodeStatus !== "APPROVED" && props.detail.episodeStatus !== "PUBLISHED" && (
+              <button type="button" onClick={props.onDelete} className="rounded-lg border border-rose-400 px-4 py-2 text-sm text-rose-200">ลบตอนร่างนี้</button>
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -533,9 +688,14 @@ function Teleprompter(props: {
   onBusy: (message: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const stopRecorderRef = useRef<(() => void) | null>(null);
   const [fontSize, setFontSize] = useState(42);
   const [speed, setSpeed] = useState(28);
   const [scrolling, setScrolling] = useState(false);
+  const [mode, setMode] = useState<"cue" | "scroll">("cue");
+  const [sceneIndex, setSceneIndex] = useState(0);
+  const [autoScrollOnRecord, setAutoScrollOnRecord] = useState(true);
   const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
   const [micId, setMicId] = useState("");
   const [level, setLevel] = useState(0);
@@ -544,7 +704,11 @@ function Teleprompter(props: {
   const [countdown, setCountdown] = useState(0);
   const [audioUrl, setAudioUrl] = useState<string | null>(props.detail.voiceoverSignedUrl);
   const blobRef = useRef<Blob | null>(null);
-  const script = props.detail.scenes.flatMap((scene) => scene.captions).join("\n\n");
+  useEffect(() => { setSceneIndex(0); }, [props.detail.id]);
+  const scenes = props.detail.scenes;
+  const scene = scenes[Math.min(sceneIndex, Math.max(0, scenes.length - 1))];
+  const nextScene = scenes[sceneIndex + 1];
+  const script = scenes.flatMap((item) => item.captions).join("\n\n");
 
   useEffect(() => {
     if (!scrolling) return;
@@ -566,8 +730,27 @@ function Teleprompter(props: {
     }).catch(() => undefined);
   }, []);
 
+  useEffect(() => {
+    if (mode !== "cue") return;
+    const onKey = (event: KeyboardEvent) => {
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+      if (event.code === "Space" || event.key === "ArrowRight" || event.key === "ArrowDown") {
+        event.preventDefault();
+        setSceneIndex((index) => Math.min(scenes.length - 1, index + 1));
+      }
+      if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+        event.preventDefault();
+        setSceneIndex((index) => Math.max(0, index - 1));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mode, scenes.length]);
+
   async function record() {
     props.onError("");
+    setSeconds(0);
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: micId ? { deviceId: { exact: micId } } : true });
@@ -607,16 +790,25 @@ function Teleprompter(props: {
       blobRef.current = blob;
       setAudioUrl(URL.createObjectURL(blob));
       setRecording(false);
+      setScrolling(false);
+      stopRecorderRef.current = null;
     };
     recorder.start();
     setRecording(true);
+    if (mode === "scroll" && autoScrollOnRecord) setScrolling(true);
     watch();
-    (scroller.current as HTMLDivElement & { __stop?: () => void }).__stop = () => recorder.stop();
+    stopRecorderRef.current = () => recorder.stop();
   }
 
   function stopRecording() {
-    const node = scroller.current as (HTMLDivElement & { __stop?: () => void }) | null;
-    node?.__stop?.();
+    stopRecorderRef.current?.();
+  }
+
+  async function toggleFullscreen() {
+    const node = frameRef.current;
+    if (!node) return;
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await node.requestFullscreen();
   }
 
   async function saveCloud() {
@@ -674,11 +866,15 @@ function Teleprompter(props: {
   }
 
   return (
-    <div className="space-y-3">
+    <div ref={frameRef} className="space-y-3 bg-slate-950 p-1">
       <div className="flex flex-wrap items-center gap-3 text-sm">
+        <button type="button" onClick={() => setMode("cue")} className={`rounded-lg px-3 py-2 ${mode === "cue" ? "bg-white text-slate-900" : "border border-slate-600"}`}>การ์ดทีละฉาก (Spacebar)</button>
+        <button type="button" onClick={() => setMode("scroll")} className={`rounded-lg px-3 py-2 ${mode === "scroll" ? "bg-white text-slate-900" : "border border-slate-600"}`}>เลื่อนต่อเนื่อง (Auto-Scroll)</button>
         <label>ขนาดตัวอักษร <input type="range" min={28} max={72} value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))} /></label>
-        <label>ความเร็วเลื่อน <input type="range" min={8} max={80} value={speed} onChange={(event) => setSpeed(Number(event.target.value))} /></label>
-        <button type="button" onClick={() => setScrolling((value) => !value)} className="rounded-lg border border-slate-600 px-3 py-2">{scrolling ? "หยุดเลื่อน" : "เลื่อนบท"}</button>
+        {mode === "scroll" && <label>ความเร็วเลื่อน <input type="range" min={8} max={80} value={speed} onChange={(event) => setSpeed(Number(event.target.value))} /></label>}
+        {mode === "scroll" && <button type="button" onClick={() => setScrolling((value) => !value)} className="rounded-lg border border-slate-600 px-3 py-2">{scrolling ? "หยุดเลื่อน" : "เลื่อนบท"}</button>}
+        {mode === "scroll" && <label className="flex items-center gap-2"><input type="checkbox" checked={autoScrollOnRecord} onChange={(event) => setAutoScrollOnRecord(event.target.checked)} />เลื่อนบทอัตโนมัติเมื่ออัดเสียง</label>}
+        <button type="button" onClick={() => void toggleFullscreen()} className="rounded-lg border border-slate-600 px-3 py-2">เต็มจอพากย์</button>
         <select value={micId} onChange={(event) => setMicId(event.target.value)} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-2">
           <option value="">ไมโครโฟนเริ่มต้น</option>
           {mics.map((mic) => <option key={mic.deviceId} value={mic.deviceId}>{mic.label || "ไมโครโฟน"}</option>)}
@@ -690,8 +886,26 @@ function Teleprompter(props: {
         <span>{seconds.toFixed(1)} วิ / เป้า {props.targetSeconds} วิ</span>
         {countdown > 0 && <span className="text-2xl font-bold">{countdown}</span>}
       </div>
-      <div ref={scroller} className="h-[52vh] overflow-y-auto rounded-2xl bg-slate-900 p-8" style={{ fontSize }}>
-        <HighlightedCaption text={script} color={props.color} />
+      <div className="rounded-2xl bg-slate-950">
+        {mode === "cue" && scene && (
+          <div className="flex min-h-[52vh] flex-col justify-center px-8 py-10" style={{ fontSize }}>
+            <p className="mb-4 text-sm text-slate-400">ฉาก {scene.sceneNo} / {scenes.length} · เป้า {scene.durationSec.toFixed(1)} วิ</p>
+            <HighlightedCaption text={scene.captions.join("\n")} color={props.color} />
+            {nextScene && <p className="mt-8 text-base text-slate-600">{nextScene.captions[0]?.split("\n")[0]}</p>}
+            <div className="mt-8 flex gap-3 text-base">
+              <button type="button" onClick={() => setSceneIndex((index) => Math.max(0, index - 1))} className="rounded-xl border border-slate-600 px-5 py-3">← ฉากก่อนหน้า</button>
+              <button type="button" onClick={() => setSceneIndex((index) => Math.min(scenes.length - 1, index + 1))} className="rounded-xl bg-white px-5 py-3 font-semibold text-slate-900">ฉากถัดไป (Spacebar) →</button>
+            </div>
+          </div>
+        )}
+        {mode === "scroll" && (
+          <div className="relative">
+            <div className="pointer-events-none absolute inset-x-8 top-16 z-10 border-t border-amber-300/70" />
+            <div ref={scroller} className="h-[68vh] overflow-y-auto rounded-2xl bg-slate-900 py-20 px-8" style={{ fontSize }}>
+              <HighlightedCaption text={script} color={props.color} />
+            </div>
+          </div>
+        )}
       </div>
       {audioUrl && <audio controls src={audioUrl} className="w-full" />}
       <div className="flex flex-wrap gap-2">
@@ -713,11 +927,18 @@ function VisualTab(props: {
   onError: (message: string) => void;
   onBusy: (message: string) => void;
 }) {
+  const [openPromptId, setOpenPromptId] = useState<string | null>(null);
+  const [copiedNotice, setCopiedNotice] = useState("");
   const allPrompts = props.detail.scenes.map((scene) => {
-    const image = buildSceneImagePrompt(props.brand, scene, props.master);
-    const veo = scene.visualKind === "VEO_VIDEO" ? buildSceneVeoPrompt(props.brand, scene, props.master) : "";
+    const image = scene.imagePromptEn.trim() || buildSceneImagePrompt(props.brand, scene, props.master);
+    const veo = scene.veoMotionPromptEn.trim() || (scene.visualKind === "VEO_VIDEO" ? buildSceneVeoPrompt(props.brand, scene, props.master) : "");
     return `ฉาก ${scene.sceneNo}\n${image}${veo ? `\n\n${veo}` : ""}`;
   }).join("\n\n---\n\n");
+
+  async function copyPrompt(value: string) {
+    await copyText(value);
+    setCopiedNotice("คัดลอก Prompt แล้ว");
+  }
 
   async function dropFile(scene: MediaEpisodeScene, file: File) {
     props.onBusy(`กำลังอัปโหลดฉาก ${scene.sceneNo}`);
@@ -758,13 +979,15 @@ function VisualTab(props: {
             <p className="text-sm text-slate-400">{props.master.localFilename}</p>
             {props.master.signedUrl && <a href={props.master.signedUrl} download={props.master.localFilename ?? props.master.assetCode} className="text-sm text-amber-300">ดาวน์โหลดไว้แนบใน Gemini</a>}
           </div>
-          <button type="button" onClick={() => void copyText(allPrompts)} className="rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900">คัดลอก Prompt ทั้งตอน</button>
+          <button type="button" onClick={() => void copyPrompt(allPrompts)} className="rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900">คัดลอก Prompt ทั้งตอน</button>
+          {copiedNotice && <p className="text-sm text-emerald-300">{copiedNotice}</p>}
         </article>
       )}
       {props.detail.scenes.map((scene) => (
         <article key={scene.id} className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
           <div className="flex flex-wrap gap-2 text-sm">
             <span className="font-semibold">ฉาก {scene.sceneNo}</span>
+            <p className="w-full text-xs text-slate-400">{scene.captions.join(" ").slice(0, 80)}</p>
             <select value={scene.visualKind} onChange={(event) => props.onScene(scene.id, { visualKind: event.target.value as MediaVisualKind })} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1">
               <option value="IMAGE">IMAGE</option>
               <option value="VEO_VIDEO">VEO_VIDEO</option>
@@ -773,10 +996,23 @@ function VisualTab(props: {
             <select value={scene.motionPreset ?? "static"} onChange={(event) => props.onScene(scene.id, { motionPreset: event.target.value as MediaMotionPreset })} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1">
               {MOTIONS.map((motion) => <option key={motion} value={motion}>{motion}</option>)}
             </select>
-            <label className="flex items-center gap-2"><input type="checkbox" checked={scene.keepClipAudio} onChange={(event) => props.onScene(scene.id, { keepClipAudio: event.target.checked, clipAudioVolume: event.target.checked ? 1 : 0 })} />เปิดเสียงคลิปจริง</label>
-            <button type="button" onClick={() => void copyText(buildSceneImagePrompt(props.brand, scene, props.master))} className="rounded-lg border border-slate-600 px-2 py-1">คัดลอก Image Prompt 9:16</button>
-            <button type="button" onClick={() => void copyText(buildSceneVeoPrompt(props.brand, scene, props.master))} className="rounded-lg border border-slate-600 px-2 py-1">คัดลอก Veo Motion Prompt</button>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={scene.keepClipAudio} onChange={(event) => props.onScene(scene.id, { keepClipAudio: event.target.checked, clipAudioVolume: event.target.checked ? 0.35 : 0 })} />เปิดเสียงคลิปจริง</label>
+            {scene.keepClipAudio && (
+              <label className="flex items-center gap-2">ระดับเสียง
+                <input type="number" min={0.05} max={1} step={0.05} value={scene.clipAudioVolume} onChange={(event) => props.onScene(scene.id, { clipAudioVolume: Math.min(1, Math.max(0.05, Number(event.target.value) || 0.35)) })} className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1" />
+              </label>
+            )}
+            <button type="button" onClick={() => void copyPrompt(scene.imagePromptEn.trim() || buildSceneImagePrompt(props.brand, scene, props.master))} className="rounded-lg border border-slate-600 px-2 py-1">คัดลอก Image Prompt 9:16</button>
+            <button type="button" onClick={() => void copyPrompt(scene.veoMotionPromptEn.trim() || buildSceneVeoPrompt(props.brand, scene, props.master))} className="rounded-lg border border-slate-600 px-2 py-1">คัดลอก Veo Motion Prompt</button>
+            <button type="button" onClick={() => setOpenPromptId((current) => current === scene.id ? null : scene.id)} className="rounded-lg border border-slate-600 px-2 py-1">ดู / แก้ไข Prompt ฉากนี้</button>
+            {copiedNotice && <span className="text-xs text-emerald-300">{copiedNotice}</span>}
           </div>
+          {openPromptId === scene.id && (
+            <div className="mt-3 space-y-2">
+              <AutoGrowTextarea value={scene.imagePromptEn || buildSceneImagePrompt(props.brand, scene, props.master)} onChange={(value) => props.onScene(scene.id, { imagePromptEn: value })} minHeightPx={96} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs" />
+              <AutoGrowTextarea value={scene.veoMotionPromptEn || buildSceneVeoPrompt(props.brand, scene, props.master)} onChange={(value) => props.onScene(scene.id, { veoMotionPromptEn: value })} minHeightPx={80} className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs" />
+            </div>
+          )}
           <div
             className="mt-3 rounded-xl border border-dashed border-slate-600 p-4 text-sm text-slate-300"
             onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }}
@@ -827,6 +1063,7 @@ function ExportTab(props: {
     props.onBusy("กำลังส่งเข้าคิว");
     const saved = await saveMediaEpisodeDraftAction({
       episodeId: props.detail.id,
+      episodeCode: props.detail.episodeCode,
       title: props.detail.title,
       hookTitle: props.detail.hookTitle,
       hookDurationSec: props.detail.hookDurationSec,
@@ -875,6 +1112,7 @@ function ExportTab(props: {
         <li>{voiceReady ? "พร้อม" : "ยังขาด"} · เสียงพากย์หรือโหมดเพลงอย่างเดียว</li>
         <li>{visualsReady ? "พร้อม" : "ยังขาด"} · ชื่อไฟล์ฟุตเทจครบทุกฉาก</li>
       </ul>
+      <p className="text-sm text-slate-200">ฟุตเทจบนเว็บ: อัปโหลดแล้ว {props.detail.scenes.filter((scene) => scene.visualStoragePath).length} / {props.detail.scenes.length} ฉาก (หรือวางไฟล์ในเครื่องที่ C:\STV_MEDIA\{props.detail.slug}\projects\{props.detail.episodeCode})</p>
       <p className="text-sm text-slate-400">วาง config.json ที่ C:\STV_MEDIA\{props.detail.slug}\projects\{props.detail.episodeCode}\config.json</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" onClick={downloadConfig} className="rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900">ดาวน์โหลด config.json</button>
@@ -884,7 +1122,7 @@ function ExportTab(props: {
       <textarea readOnly value={command} rows={3} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs" />
       {props.detail.exportSignedUrl && <video src={props.detail.exportSignedUrl} controls className="max-h-96 rounded-xl" />}
       <label className="block text-sm">แคปชัน
-        <textarea value={props.detail.socialCaptionDraft} onChange={(event) => props.onDetail({ socialCaptionDraft: event.target.value })} rows={4} className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2" />
+        <AutoGrowTextarea value={props.detail.socialCaptionDraft} onChange={(value) => props.onDetail({ socialCaptionDraft: value })} minHeightPx={96} className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2" />
       </label>
       <label className="block text-sm">แฮชแท็ก คั่นด้วยช่องว่าง
         <input value={props.detail.socialHashtags.join(" ")} onChange={(event) => props.onDetail({ socialHashtags: event.target.value.split(/\s+/).filter(Boolean) })} className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2" />

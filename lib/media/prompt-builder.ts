@@ -35,9 +35,9 @@ export const BRAND_CREATIVE: Record<MediaBrandCode, BrandCreativeProfile> = {
     targetCharsMin: 700,
     targetCharsMax: 760,
     defaultSceneCount: 7,
-    visualStylePrompt: `${SAFE_FRAME} Warm science-explainer look, cream light, soft gold rim light, shallow depth, calm classroom-meets-sky mood.`,
+    visualStylePrompt: `${SAFE_FRAME} 3D Storybook Low-Stimulation: soft rounded forms, gentle pastel light, calm uncluttered backgrounds, no harsh contrast.`,
     characterTokensPrompt:
-      "The host is Owen, a warm Thai science explainer. Attach Owen-D.jpeg and lock his face, hair, and cream-gold cardigan. Do not redesign him.",
+      "The host is Owen. Attach Owen-D.jpeg and lock his face and wardrobe: round tortoiseshell glasses, backwards cream-and-navy baseball cap, mustard-yellow t-shirt under an olive-green explorer utility vest with badges, and a compass lanyard. Do not redesign him.",
     negativePrompt: "subtitles, captions, letters, watermarks, extra fingers, distorted face, horizontal frame, crowded lower third",
     defaultBgmLocalName: "Under_the_Softened_Sky.mp3",
     fontName: "Leelawadee UI",
@@ -100,6 +100,22 @@ export const BRAND_CREATIVE: Record<MediaBrandCode, BrandCreativeProfile> = {
 
 export function creativeProfile(code: MediaBrandCode): BrandCreativeProfile {
   return BRAND_CREATIVE[code];
+}
+
+export function splitCaptionCardsTwoLines(captions: string[]): string[] {
+  const cards: string[] = [];
+  for (const caption of captions) {
+    const lines = caption.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+    if (lines.length === 0) continue;
+    if (lines.length <= 2) {
+      cards.push(lines.join("\n"));
+      continue;
+    }
+    for (let index = 0; index < lines.length; index += 2) {
+      cards.push(lines.slice(index, index + 2).join("\n"));
+    }
+  }
+  return cards;
 }
 
 export function countSpokenChars(textOrCaptions: string | string[]): number {
