@@ -50,6 +50,18 @@ Storage Buckets: `company_assets` (PUBLIC, 5MB, เก็บโลโก้แ�
 
 ---
 
-## PART E: ACTIVE PHASE 37 TARGET SCHEMA `media` — Multi-Brand Media & Content Studio (`[🚀 AUTHORIZED FOR PHASE 37.2]`)
-- Target Schema: `media` + Storage Bucket: `media_studio` (ASCII paths ล้วน, RLS + `service_role` policy)
-- Target Tables: `media.brand_kits` (`POWEN_LAB`, `SUPTHAVEE`, `LUCKY_CUP`, `CHATORN`), `media.episodes`, `media.episode_scenes`, `media.render_jobs`, `media.social_posts`
+## PART E: ACTIVE PHASE 37 SCHEMA `media` — Multi-Brand Media & Content Studio (`[✅ 37.1 เสร็จ] [📝 37.2A migration พร้อมตรวจทาน ยังไม่รันบน Cloud]`)
+
+อัปเดต 19/12/2569 — Step 37.1 (`tools/media-worker/auto_editor.py` **MediaWorker rev03** + คลัง `C:\STV_MEDIA\`) เสร็จแล้ว ไฟล์ SQL คือ `supabase/migrations/20261219_phase37_2_media_studio_schema.sql` ยังไม่ถูกนำไปรันบน Supabase ช่วงหน้าร้านเปิด รหัสแบรนด์คือ `OWEN108` (Owen108, โฟลเดอร์ `owen108`) ไม่ใช้ `POWEN_LAB` / `P'Owen Lab` อีก ตัวตัดคลิปยังรับ alias เก่าแล้วแปลงเป็น `OWEN108`
+
+- Schema `media` แยกจาก `public` และ `fnb` ทั้งสิ้น RLS เปิดและมี policy เฉพาะ `service_role`
+- Storage bucket `media_studio` เป็น PRIVATE ขนาด 100MB (`104857600` bytes) พาธ ASCII เท่านั้น ไม่มี policy ให้ `anon` หรือ `authenticated`
+- ตาราง 6 ตาราง:
+  - `media.brand_kits` (`brand_code` UNIQUE: `OWEN108` slug `owen108` display `Owen108` highlight `#E6B655` outline `#2B1E16` และ `legacy_alias = POWEN_LAB`; `SUPTHAVEE` slug `supthavee`; `LUCKY_CUP` slug `lucky_cup`; `CHATORN` slug `chatorn`)
+  - `media.master_assets` (`asset_role` = `CHARACTER_STILL` | `BGM` | `LOGO` | `FONT` | `OTHER`) ซีดพี่โอเว่น: `Owen-D.jpeg`, `Under_the_Softened_Sky.mp3` ที่ `owen108/_brand_kit/`
+  - `media.episodes` (`episode_code`, `voice_align_start_sec`, `voice_align_end_sec`, `output_duration_sec`, `calibrated_chars_per_sec`, `pipeline_revision`)
+  - `media.episode_scenes` (`scene_no`, `captions` JSONB, `align_start_sec`, `align_end_sec`, `duration_sec`)
+  - `media.render_jobs` (`job_status` = `QUEUED` | `RUNNING` | `PREVIEW_READY` | `APPROVED` | `FAILED` | `CANCELLED`)
+  - `media.social_posts` (`platform` = `YOUTUBE_SHORTS` | `FACEBOOK_REELS` | `TIKTOK` | `X`; TikTok บังคับ `publish_mode = PULL_FROM_URL`)
+- ตอนอ้างอิง `001-SkyBrightDark` สถานะ `RENDERED` / `MediaWorker rev03`: เสียงพูดเรียงฉาก 0.00–77.46 วินาที (9 ฉากต่อเนื่อง), ไฟล์จบ 79.27 วินาที, `calibrated_chars_per_sec = 11.68`
+- หน้าเว็บ `/holding/media-studio` ยังไม่ถูกสร้างในขั้นนี้ ขอบเขตที่เหลือของ Step 37.2 คือ AI Storyboard Generator, Read-Only ERP Product Bridge, Web Teleprompter พากย์เสียงสด, Copy Prompt Pack, Hybrid Dropzone (เฉพาะ Super Admin) จากนั้น Step 37.3 คือ `tools/media-worker/worker.py` Queue Daemon และ Preview Gate และ Step 37.4 คือ Social Publishing Hub (YouTube Shorts, Facebook Reels, TikTok `PULL_FROM_URL`, X API v2)

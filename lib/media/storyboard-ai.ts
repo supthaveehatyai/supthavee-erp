@@ -1,0 +1,149 @@
+import "server-only";
+
+import { generateWithGeminiFallback, resolveGeminiApiKey } from "@/lib/ai/gemini-client";
+import type {
+  ErpCatalogReferenceItem,
+  MediaAudioMode,
+  MediaBrandKit,
+  MediaMotionPreset,
+  MediaVisualKind,
+} from "@/types/media-studio";
+
+export type StoryboardSceneDraft = {
+  sceneNo: number;
+  visualKind: MediaVisualKind;
+  motionPreset: MediaMotionPreset;
+  weight: number;
+  durationLockSec: number | null;
+  captions: string[];
+  scriptNotes: string;
+  imagePromptEn: string;
+  veoMotionPromptEn: string;
+};
+
+export type StoryboardDraft = {
+  episodeSlugEn: string;
+  title: string;
+  hookTitle: string;
+  socialCaptionDraft: string;
+  socialHashtags: string[];
+  scenes: StoryboardSceneDraft[];
+};
+
+const MOTIONS = new Set<MediaMotionPreset>(["zoom_in", "zoom_out", "pan_up", "pan_down", "static"]);
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function extractJson(raw: string): unknown {
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const body = (fenced?.[1] ?? raw).trim();
+  const start = body.indexOf("{");
+  const end = body.lastIndexOf("}");
+  if (start < 0 || end <= start) throw new Error("AI ไม่ได้ส่ง JSON ของบทกลับมา");
+  return JSON.parse(body.slice(start, end + 1));
+}
+
+function slug(value: string): string {
+  const cleaned = value.replace(/[^A-Za-z0-9]+/g, "");
+  return (cleaned || "Episode").slice(0, 24);
+}
+
+function motionOf(value: unknown, fallback: MediaMotionPreset): MediaMotionPreset {
+  const raw = text(value) as MediaMotionPreset;
+  return MOTIONS.has(raw) ? raw : fallback;
+}
+
+function captionsOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => text(item)).filter(Boolean).slice(0, 2);
+}
+
+export async function generateMediaStoryboard(input: {
+  brandKit: MediaBrandKit;
+  topicPrompt: string;
+  catalogItems: ErpCatalogReferenceItem[];
+  audioMode: MediaAudioMode;
+  sceneCount: number;
+  branchLabel: string | null;
+}): Promise<StoryboardDraft> {
+  const apiKey = resolveGeminiApiKey();
+  const catalog = input.catalogItems.slice(0, 8).map((item) => `${item.code} ${item.name}${item.subtitle ? ` (${item.subtitle})` : ""}`).join("\n") || "ไม่มีสินค้าหรือเมนูแนบ";
+  const veoNote = input.brandKit.brandCode === "OWEN108"
+    ? "ฉากที่ 1 เป็น VEO_VIDEO ฮุกเปิด และเลือกอีก 1 ฉากช่วงกลไกกลางเรื่องเป็น VEO_VIDEO ที่เหลือเป็น IMAGE"
+    : "ฉากที่ 1 เป็น VEO_VIDEO ฮุกเปิด ที่เหลือเป็น IMAGE เว้นแต่โจทย์ต้องโชว์มือชงหรือโรงงานจริง ค่อยใช้ VEO_VIDEO ไม่เกิน 2 ฉาก";
+  const lockNote = input.audioMode === "BGM_ONLY"
+    ? "duration_lock_sec ต้องเป็นตัวเลขมากกว่า 0 ทุกฉาก และผลรวมอยู่ในกรอบเวลาเป้าหมาย"
+    : "duration_lock_sec เป็น null ทุกฉาก เพราะเวลาจะมาจากเสียงพากย์";
+  const prompt = [
+    "คุณเป็นผู้กำกับคลิปสั้นแนวตั้ง 9:16 ของแบรนด์ในเครือทรัพย์ทวี",
+    "ตอบเป็น JSON วัตถุเดียวเท่านั้น ห้ามมีคำอธิบายนอก JSON และห้ามห่อ markdown ถ้าไม่จำเป็น",
+    `แบรนด์: ${input.brandKit.displayName} (${input.brandKit.brandCode})`,
+    `โหมดเสียง: ${input.audioMode}`,
+    `จำนวนฉาก: ${input.sceneCount}`,
+    `ตัวอักษรพูดทั้งตอนต้องอยู่ระหว่าง ${input.brandKit.targetCharsMin} ถึง ${input.brandKit.targetCharsMax} ตัว (นับเฉพาะตัวอักษรที่เปล่งเสียง ไม่นับช่องว่าง วรรคตอน และไม้ยมก)`,
+    `ป้ายสาขา: ${input.branchLabel || "ไม่ระบุ"}`,
+    `โจทย์: ${input.topicPrompt}`,
+    "สินค้าหรือเมนูอ้างอิง:",
+    catalog,
+    "สไตล์ภาพ:",
+    input.brandKit.visualStylePrompt,
+    input.brandKit.characterTokensPrompt,
+    veoNote,
+    lockNote,
+    "hook_title เป็นภาษาไทย 1-2 บรรทัด คั่นด้วย \\n บรรทัดละไม่เกิน 18 ตัวอักษรฐาน และห้ามตัดกลางพยางค์",
+    "captions ของแต่ละฉากเป็นอาเรย์ 2 สตริงภาษาไทย แต่ละสตริงเป็นการ์ดซับหนึ่งใบ ใส่ [คีย์เวิร์ด] ครอบคำสำคัญรวม 1-2 จุดต่อฉาก และใส่ \\n ในจุดเว้นวรรคที่อ่านเป็นคนละบรรทัดของการ์ดเดียวกัน",
+    "image_prompt_en เป็นภาษาอังกฤษ บรรยายฉาก แสง มุมกล้อง และท่าทางแบบละเอียด",
+    "veo_motion_prompt_en มีเฉพาะฉาก VEO_VIDEO เป็นภาษาอังกฤษ บรรยายการเคลื่อนไหวกล้องและตัวแบบอย่างนุ่มนวลประมาณ 8 วินาที ฉาก IMAGE ให้เป็นสตริงว่าง",
+    "social_hashtags เป็นอาเรย์ 4-6 แท็ก ขึ้นต้นด้วย #",
+    "คีย์ที่ต้องมี: episode_slug_en, title, hook_title, social_caption_draft, social_hashtags, scenes",
+    "แต่ละฉากมี: scene_no, visual_kind, motion_preset, weight, duration_lock_sec, captions, script_notes, image_prompt_en, veo_motion_prompt_en",
+    "episode_slug_en เป็นภาษาอังกฤษ ASCII สั้นๆ เช่น IceFloats หรือ FreshFruitTea",
+    "visual_kind เป็น IMAGE หรือ VEO_VIDEO เท่านั้น",
+    "motion_preset เป็น zoom_in, zoom_out, pan_up, pan_down หรือ static",
+  ].join("\n");
+
+  const result = await generateWithGeminiFallback({
+    apiKey,
+    parts: [{ text: prompt }],
+    fastOcr: false,
+    timeoutMs: 45_000,
+  });
+  const parsed = asRecord(extractJson(result.text));
+  if (!parsed) throw new Error("โครงสร้างบทจาก AI ไม่ใช่ JSON object");
+  const scenesRaw = Array.isArray(parsed.scenes) ? parsed.scenes : [];
+  const scenes = scenesRaw.map((item, index) => {
+    const row = asRecord(item) ?? {};
+    const visualKind: MediaVisualKind = text(row.visual_kind) === "VEO_VIDEO" ? "VEO_VIDEO" : "IMAGE";
+    const lock = Number(row.duration_lock_sec);
+    return {
+      sceneNo: index + 1,
+      visualKind,
+      motionPreset: motionOf(row.motion_preset, visualKind === "IMAGE" ? "zoom_in" : "static"),
+      weight: Number.isFinite(Number(row.weight)) && Number(row.weight) > 0 ? Number(row.weight) : 1,
+      durationLockSec: input.audioMode === "BGM_ONLY" && Number.isFinite(lock) && lock > 0 ? lock : null,
+      captions: captionsOf(row.captions),
+      scriptNotes: text(row.script_notes),
+      imagePromptEn: text(row.image_prompt_en),
+      veoMotionPromptEn: visualKind === "VEO_VIDEO" ? text(row.veo_motion_prompt_en) : "",
+    } satisfies StoryboardSceneDraft;
+  }).filter((scene) => scene.captions.length > 0 || scene.imagePromptEn);
+
+  if (scenes.length === 0) throw new Error("AI ไม่ได้ส่งฉากที่ใช้งานได้");
+  const hashtags = Array.isArray(parsed.social_hashtags)
+    ? parsed.social_hashtags.map((tag) => text(tag)).filter((tag) => tag.startsWith("#")).slice(0, 6)
+    : [];
+  return {
+    episodeSlugEn: slug(text(parsed.episode_slug_en)),
+    title: text(parsed.title) || input.topicPrompt.slice(0, 80),
+    hookTitle: text(parsed.hook_title) || text(parsed.title).slice(0, 18),
+    socialCaptionDraft: text(parsed.social_caption_draft),
+    socialHashtags: hashtags,
+    scenes: scenes.map((scene, index) => ({ ...scene, sceneNo: index + 1 })),
+  };
+}

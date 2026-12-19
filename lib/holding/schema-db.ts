@@ -1,7 +1,7 @@
 import { createClient } from "@/lib/supabase/server-admin";
 
 export const SCHEMA_SETUP_MESSAGE =
-  "ยังเปิดสคีมา holding, fnb, prop หรือ agri ใน Supabase Data API ไม่ครบ (PGRST106) เพิ่มสคีมาในหน้า API settings แล้วรีโหลดหน้านี้";
+  "ยังเปิดสคีมา holding, fnb, prop, agri หรือ media ใน Supabase Data API ไม่ครบ (PGRST106) เพิ่มสคีมาในหน้า API settings แล้วรีโหลดหน้านี้";
 
 type QueryError = { code?: string; message?: string } | null;
 
@@ -33,7 +33,7 @@ export type SchemaTable = {
 };
 
 export type SchemaAdmin = {
-  schema: (name: "holding" | "fnb" | "prop" | "agri") => {
+  schema: (name: "holding" | "fnb" | "prop" | "agri" | "media") => {
     from: (table: string) => SchemaTable;
   };
   from: (table: string) => SchemaTable;
@@ -41,7 +41,7 @@ export type SchemaAdmin = {
     from: (bucket: string) => {
       upload: (
         path: string,
-        body: Buffer,
+        body: Buffer | Uint8Array,
         options: { contentType: string; upsert: boolean },
       ) => Promise<{ error: { message?: string } | null }>;
       remove: (paths: string[]) => Promise<{ error: { message?: string } | null }>;

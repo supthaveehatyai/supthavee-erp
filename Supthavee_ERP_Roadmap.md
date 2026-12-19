@@ -17,11 +17,13 @@
 
 ## [🚀 ACTIVE DEVELOPMENT PHASE — เริ่มพัฒนาทันทีในแชทใหม่]
 
-## Phase 37: Multi-Brand Media & Content Studio (`/holding/media-studio/*` + Schema `media` + Local Python `tools/media-worker/`) — [🚀 เปิดเฟสเริ่มพัฒนา]
-- **Step 37.1 — Local Windows Python Media Plane PoC (`tools/media-worker/auto_editor.py`)**:
-  รันทดสอบในเครื่อง Windows ของพี่มะเส็งล้วนๆ โดยไม่แตะ Vercel หรือ Supabase ของพนักงานหน้าร้าน (Python 3.12 + `.venv` + FFmpeg + `faster-whisper`: Audio `silenceremove` / `loudnorm -16 LUFS` / Sidechain Auto-Ducking, Visual `1080×1920 @ 30fps` Supersample `2160×3840` Ken Burns กันภาพสั่น + `xfade 0.3s`, ซับ `.ass` ภาษาไทยไฮไลต์สี `[คีย์เวิร์ด]` แยกแบรนด์ `P'Owen Lab` `#E6B655` / `Supthavee` / `Lucky Cup` `#DC2626` / `ชาทรตะโหมด` `#6B0F1A`) ทดสอบกับตอนปฐมฤกษ์ `001-SkyBrightDark`
-- **Step 37.2 — Schema ห้องที่ 6 `media` + ถัง `media_studio` + Web Studio Control Plane (`/holding/media-studio/*` — Super Admin Only)**
-- **Step 37.3 — Queue Worker (`tools/media-worker/worker.py`) & Multi-Brand Preview Gate**
+## Phase 37: Multi-Brand Media & Content Studio (`/holding/media-studio/*` + Schema `media` + Local Python `tools/media-worker/`) — [✅ 37.1 เสร็จ · 📝 37.2A รอตรวจทาน]
+- [✅] **Step 37.1 — Local Windows Python Media Plane (`tools/media-worker/auto_editor.py` MediaWorker rev03) + คลัง `C:\STV_MEDIA\`**:
+  รันบนเครื่องพี่มะเส็งเท่านั้น ไม่แตะ Vercel หรือ Supabase ของพนักงานหน้าร้าน แบรนด์คือ `OWEN108` (Owen108, โฟลเดอร์ `owen108`, `#E6B655`), `SUPTHAVEE` (`supthavee`), `LUCKY_CUP` (`lucky_cup`, `#DC2626`), `CHATORN` (`chatorn`, `#6B0F1A`) ไม่ใช้รหัส `POWEN_LAB` / `P'Owen Lab` ตอน `001-SkyBrightDark` เรนเดอร์จริงแล้ว เสียงพูด 0.00–77.46 วินาที ไฟล์จบ 79.27 วินาที
+- [📝] **Step 37.2A — Schema ห้องที่ 6**: ไฟล์ `supabase/migrations/20261219_phase37_2_media_studio_schema.sql` มี 6 ตาราง (`media.brand_kits`, `media.master_assets`, `media.episodes`, `media.episode_scenes`, `media.render_jobs`, `media.social_posts`), RLS ของ `service_role`, ถัง private `media_studio` 100MB และซีด 4 แบรนด์พร้อมมาสเตอร์พี่โอเว่น (`Owen-D.jpeg`, `Under_the_Softened_Sky.mp3`) กับ 9 ฉากของ `001-SkyBrightDark` (`calibrated_chars_per_sec` 11.68) ยังไม่รันบน Supabase Cloud
+- [ ] **Step 37.2B — Web Studio Control Plane (`/holding/media-studio/*` — Super Admin Only)**: AI Storyboard Generator, Read-Only ERP Product Bridge, Web Teleprompter พากย์เสียงสด, Copy Prompt Pack, Hybrid Dropzone
+- [ ] **Step 37.3 — Queue Daemon & Preview Gate**: `tools/media-worker/worker.py` ดึงคิวเรนเดอร์แล้วเปิดประตูพรีวิวก่อนไฟล์ออกอากาศ
+- [ ] **Step 37.4 — Social Publishing Hub**: YouTube Shorts, Facebook Reels, TikTok แบบ `PULL_FROM_URL`, X API v2
 
 ---
 

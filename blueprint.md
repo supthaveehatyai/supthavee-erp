@@ -51,11 +51,12 @@ Owner / Super Admin: คุณณัฐวัฒน์ ลิ่มวรวิ�
 ## 4. เฟสที่เปิดพัฒนาปัจจุบัน (ACTIVE PHASE) & แผนงานต่อเนื่อง
 
 ### 4.1 🚀 ACTIVE PHASE — Phase 37: Multi-Brand Media & Content Studio (`/holding/media-studio/*` + Schema `media` + Local Python `tools/media-worker/`)
-- **เป้าหมายและสิทธิ์**: ระบบผลิตคลิปสั้นแนวตั้ง 9:16 อัตโนมัติสำหรับ **P'Owen Lab** (`#E6B655` คลิปวิทยาศาสตร์เด็ก 3D Storybook Low-Stimulation ของพี่โอเว่น + คุนคุน & วีวี่), **Supthavee**, **Lucky Cup** (`#DC2626`), และ **ชาทรตะโหมด** (`#6B0F1A`) ภายใต้ `/holding/media-studio/*` (เฉพาะ Super Admin เท่านั้น ซ่อนจากพนักงาน/LIFF 100%)
-- **ลำดับการพัฒนา 3 ระยะย่อย**:
-  - **Phase 37.1 — Local Windows Python Media Plane PoC (`tools/media-worker/auto_editor.py`)**: รันทดสอบในเครื่องพี่มะเส็งล้วนๆ ไม่แตะ Vercel/Supabase ของหน้าร้าน (Python 3.12 + FFmpeg + `faster-whisper`: `silenceremove` + `loudnorm -16 LUFS` + Sidechain Auto-Ducking + `1080×1920 @ 30fps` Supersample `2160×3840` Ken Burns + `xfade 0.3s` + ซับ `.ass` ไฮไลต์สี `[คีย์เวิร์ด]` ประจำแบรนด์) ทดสอบกับตอนปฐมฤกษ์ `001-SkyBrightDark`
-  - **Phase 37.2 — Schema ห้องที่ 6 `media` + ถัง `media_studio` + Web Studio Control Plane (`/holding/media-studio/*`)**
-  - **Phase 37.3 — Queue Worker (`tools/media-worker/worker.py`) & Multi-Brand Preview Gate**
+- **เป้าหมายและสิทธิ์**: ระบบผลิตคลิปสั้นแนวตั้ง 9:16 สำหรับ **OWEN108** (Owen108, โฟลเดอร์ `owen108`, `#E6B655` คลิปวิทยาศาสตร์เด็ก 3D Storybook Low-Stimulation ของพี่โอเว่น + คุนคุน & วีวี่), **Supthavee** (โฟลเดอร์ `supthavee`), **Lucky Cup** (โฟลเดอร์ `lucky_cup`, `#DC2626`), และ **ชาทรตะโหมด** (โฟลเดอร์ `chatorn`, `#6B0F1A`) ภายใต้ `/holding/media-studio/*` (เฉพาะ Super Admin ซ่อนจากพนักงานและ LIFF) รหัสเก่า `POWEN_LAB` / `P'Owen Lab` ไม่ใช้เป็นรหัสแบรนด์แล้ว
+- **ลำดับการพัฒนา**:
+  - **Step 37.1 — เสร็จสมบูรณ์ (`MediaWorker rev03`)**: `tools/media-worker/auto_editor.py` บนเครื่องพี่มะเส็งเท่านั้น ไม่แตะ Vercel หรือ Supabase ของหน้าร้าน คลังสื่ออยู่ที่ `C:\STV_MEDIA\` แยก `_shared`, `_scratch` และโฟลเดอร์ `owen108` / `supthavee` / `lucky_cup` / `chatorn` ตอนปฐมฤกษ์ `001-SkyBrightDark` เรนเดอร์แล้ว: เสียงพูด 0.00–77.46 วินาที, ไฟล์จบ 79.27 วินาที, `calibrated_chars_per_sec` 11.68
+  - **Step 37.2 — Schema ห้องที่ 6 + หน้าสตูดิโอ**: ไฟล์ `supabase/migrations/20261219_phase37_2_media_studio_schema.sql` เตรียมครบ 6 ตาราง (`media.brand_kits`, `media.master_assets`, `media.episodes`, `media.episode_scenes`, `media.render_jobs`, `media.social_posts`) พร้อม RLS ของ `service_role` และถัง private `media_studio` 100MB ยังไม่รันบน Cloud ช่วงหน้าร้านเปิด หน้าเว็บ `/holding/media-studio` ที่ยังต้องสร้างคือ AI Storyboard Generator, Read-Only ERP Product Bridge, Web Teleprompter พากย์เสียงสด, Copy Prompt Pack และ Hybrid Dropzone
+  - **Step 37.3 — Queue Daemon & Preview Gate**: `tools/media-worker/worker.py` ดึงคิว `media.render_jobs` มาเรนเดอร์บนเครื่อง แล้วเปิดประตูพรีวิวก่อนไฟล์ออกอากาศ
+  - **Step 37.4 — Social Publishing Hub**: ส่ง YouTube Shorts และ Facebook Reels, TikTok แบบ `PULL_FROM_URL`, และ X ผ่าน X API v2
 
 ### 4.2 แผนงานคู่ขนานและเฟสถัดไป
 - **FnB Remaining ~30% Real-World Tuning & `CT-BNP` Launch (`26/12/2569`)**: ให้พนักงานชาทรลงมือใช้งานจริงแล้วปรับจูนให้เหมาะกับงานฝั่งชาทร, อัปเดตเลขบัญชีจริงชาทร 3 สาขาใน `holding.bank_accounts`, ความพร้อมเปิดร้าน `CT-BNP`, เชื่อมร่าง `#โอนจ่าย` เข้า `/fnb/procurement?slip_draft=...` ของคุณจวง และรายงาน Variance & Food Cost

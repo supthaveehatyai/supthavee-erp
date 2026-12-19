@@ -1,0 +1,212 @@
+import type {
+  MediaAutoEditorConfig,
+  MediaBrandCode,
+  MediaBrandKit,
+  MediaEpisodeDetail,
+  MediaEpisodeScene,
+  MediaMasterAsset,
+} from "@/types/media-studio";
+
+export type BrandCreativeProfile = {
+  calibratedCharsPerSec: number;
+  targetDurationMinSec: number;
+  targetDurationMaxSec: number;
+  targetCharsMin: number;
+  targetCharsMax: number;
+  defaultSceneCount: number;
+  visualStylePrompt: string;
+  characterTokensPrompt: string;
+  negativePrompt: string;
+  defaultBgmLocalName: string | null;
+  fontName: string;
+  fontSize: number;
+  bgmVolume: number;
+  hookDurationSec: number;
+};
+
+const SAFE_FRAME =
+  "Vertical 9:16 portrait, 1080x1920. Keep the top 15% and the bottom 28% clear of faces, cups, and important objects so hook text and captions can sit there later. No letters, numbers, subtitles, captions, logos, or watermarks inside the image.";
+
+export const BRAND_CREATIVE: Record<MediaBrandCode, BrandCreativeProfile> = {
+  OWEN108: {
+    calibratedCharsPerSec: 11.68,
+    targetDurationMinSec: 60,
+    targetDurationMaxSec: 65,
+    targetCharsMin: 700,
+    targetCharsMax: 760,
+    defaultSceneCount: 7,
+    visualStylePrompt: `${SAFE_FRAME} Warm science-explainer look, cream light, soft gold rim light, shallow depth, calm classroom-meets-sky mood.`,
+    characterTokensPrompt:
+      "The host is Owen, a warm Thai science explainer. Attach Owen-D.jpeg and lock his face, hair, and cream-gold cardigan. Do not redesign him.",
+    negativePrompt: "subtitles, captions, letters, watermarks, extra fingers, distorted face, horizontal frame, crowded lower third",
+    defaultBgmLocalName: "Under_the_Softened_Sky.mp3",
+    fontName: "Leelawadee UI",
+    fontSize: 58,
+    bgmVolume: 0.1,
+    hookDurationSec: 4.5,
+  },
+  SUPTHAVEE: {
+    calibratedCharsPerSec: 12,
+    targetDurationMinSec: 45,
+    targetDurationMaxSec: 55,
+    targetCharsMin: 540,
+    targetCharsMax: 660,
+    defaultSceneCount: 6,
+    visualStylePrompt: `${SAFE_FRAME} Clean apparel catalog light, true fabric color, soft studio shadow, premium Hat Yai screen-print shop mood in blue and white.`,
+    characterTokensPrompt:
+      "Show the real garment or printed product. Attach the ERP product photo and keep the cut, color, and print placement identical.",
+    negativePrompt: "subtitles, captions, invented logos, warped prints, extra limbs, horizontal frame, cluttered lower third",
+    defaultBgmLocalName: null,
+    fontName: "Leelawadee UI",
+    fontSize: 56,
+    bgmVolume: 0.12,
+    hookDurationSec: 3.5,
+  },
+  LUCKY_CUP: {
+    calibratedCharsPerSec: 12,
+    targetDurationMinSec: 20,
+    targetDurationMaxSec: 30,
+    targetCharsMin: 240,
+    targetCharsMax: 360,
+    defaultSceneCount: 5,
+    visualStylePrompt: `${SAFE_FRAME} Bright cafe light, fresh fruit, condensation on a red cup, cheerful close-ups, Lucky Cup red as the accent.`,
+    characterTokensPrompt:
+      "Lock the drink to the real menu item. Attach the menu photo when one is provided. Keep the cup red and the garnish believable.",
+    negativePrompt: "subtitles, captions, misspelled labels, melted fruit, extra hands, horizontal frame, dirty counter",
+    defaultBgmLocalName: null,
+    fontName: "Leelawadee UI",
+    fontSize: 56,
+    bgmVolume: 0.14,
+    hookDurationSec: 3,
+  },
+  CHATORN: {
+    calibratedCharsPerSec: 12,
+    targetDurationMinSec: 25,
+    targetDurationMaxSec: 35,
+    targetCharsMin: 300,
+    targetCharsMax: 420,
+    defaultSceneCount: 6,
+    visualStylePrompt: `${SAFE_FRAME} Deep maroon and warm gold, Thai tea steam, evening shop light, calm and premium, Chatorn Tamot mood.`,
+    characterTokensPrompt:
+      "Lock the tea, cup, and garnish to the real menu photo when one is attached. Keep the maroon-and-gold brand feeling without painting text into the frame.",
+    negativePrompt: "subtitles, captions, random English signs, spilled tea, extra hands, horizontal frame, harsh neon",
+    defaultBgmLocalName: null,
+    fontName: "Leelawadee UI",
+    fontSize: 56,
+    bgmVolume: 0.12,
+    hookDurationSec: 3.2,
+  },
+};
+
+export function creativeProfile(code: MediaBrandCode): BrandCreativeProfile {
+  return BRAND_CREATIVE[code];
+}
+
+export function countSpokenChars(textOrCaptions: string | string[]): number {
+  const text = Array.isArray(textOrCaptions) ? textOrCaptions.join("") : textOrCaptions;
+  const spoken = text.replace(/\[([^\]]*)\]/g, "$1").replace(/ๆ/g, "");
+  return spoken.toLowerCase().replace(/[^0-9a-z\u0e00-\u0e7f]/g, "").length;
+}
+
+export function estimateVoiceSeconds(chars: number, calibratedCharsPerSec: number): number {
+  if (!Number.isFinite(chars) || chars <= 0) return 0;
+  if (!Number.isFinite(calibratedCharsPerSec) || calibratedCharsPerSec <= 0) return 0;
+  return chars / calibratedCharsPerSec;
+}
+
+export function buildSceneImagePrompt(
+  brandKit: MediaBrandKit,
+  scene: Pick<MediaEpisodeScene, "imagePromptEn" | "sceneNo">,
+  masterAsset: Pick<MediaMasterAsset, "promptTokenSnippet" | "fileName"> | null,
+): string {
+  const reference = masterAsset?.promptTokenSnippet
+    || (masterAsset?.fileName ? `Attach the reference file ${masterAsset.fileName}.` : "");
+  return [
+    brandKit.visualStylePrompt,
+    "",
+    "Identity lock:",
+    brandKit.characterTokensPrompt,
+    reference,
+    "",
+    `Scene ${scene.sceneNo}:`,
+    scene.imagePromptEn.trim(),
+    "",
+    `Avoid: ${brandKit.negativePrompt}`,
+  ].filter((line) => line !== "").join("\n");
+}
+
+export function buildSceneVeoPrompt(
+  brandKit: MediaBrandKit,
+  scene: Pick<MediaEpisodeScene, "veoMotionPromptEn" | "imagePromptEn" | "sceneNo">,
+  masterAsset: Pick<MediaMasterAsset, "promptTokenSnippet" | "fileName"> | null,
+): string {
+  const reference = masterAsset?.fileName
+    ? `Attach the still frame of scene ${scene.sceneNo}, or ${masterAsset.fileName}, and lock the face, product, and colors so they stay identical for the whole clip.`
+    : `Attach the still frame of scene ${scene.sceneNo} and lock the subject so it stays identical for the whole clip.`;
+  return [
+    "Generate one vertical 9:16 video, about 8 seconds, 1080x1920.",
+    "No on-screen text, subtitles, or logos.",
+    brandKit.characterTokensPrompt,
+    reference,
+    masterAsset?.promptTokenSnippet ?? "",
+    `Scene ${scene.sceneNo} motion:`,
+    (scene.veoMotionPromptEn || scene.imagePromptEn).trim(),
+    "Camera and subject move gently. Keep the top 15% and bottom 28% reasonably clear.",
+    `Avoid: ${brandKit.negativePrompt}`,
+  ].filter((line) => line !== "").join("\n");
+}
+
+export function buildAutoEditorConfigJson(
+  brandKit: MediaBrandKit,
+  episode: MediaEpisodeDetail,
+  scenes: MediaEpisodeScene[],
+): MediaAutoEditorConfig {
+  const profile = creativeProfile(episode.brandCode);
+  const voiceName = episode.audioMode === "VOICEOVER"
+    ? (episode.voiceoverLocalName || `${episode.episodeCode}_voice.webm`)
+    : "";
+  return {
+    brand_code: episode.brandCode,
+    episode_code: episode.episodeCode,
+    title: episode.title,
+    hook_title: episode.hookTitle,
+    hook_duration_sec: profile.hookDurationSec,
+    outro_badge_text: episode.outroBadgeText,
+    audio_mode: episode.audioMode,
+    master_voiceover_path: voiceName,
+    trim_silence: true,
+    trim_internal_silence: true,
+    silence_min_duration: 0.55,
+    silence_threshold_db: -38,
+    keep_pause_sec: 0.25,
+    atempo: episode.atempo,
+    bgm_path: brandKit.defaultBgmLocalName || "",
+    bgm_volume: episode.bgmVolume,
+    xfade_sec: 0.3,
+    tail_hold_sec: 1.8,
+    fps: 30,
+    font_name: brandKit.fontName,
+    font_size: brandKit.fontSize,
+    margin_v: 300,
+    highlight_color: brandKit.highlightHex,
+    outline_color: brandKit.outlineHex,
+    whisper_model: "small",
+    scenes: scenes.map((scene) => {
+      const row: MediaAutoEditorConfig["scenes"][number] = {
+        visual_path: scene.visualFileName,
+        motion: scene.visualKind === "IMAGE" ? scene.motionPreset : scene.motionPreset,
+        fit_mode: scene.fitMode,
+        keep_clip_audio: scene.keepClipAudio,
+        clip_audio_volume: scene.clipAudioVolume,
+        short_clip_strategy: scene.shortClipStrategy,
+        weight: scene.weight,
+        captions: scene.captions,
+      };
+      const locked = scene.durationLockSec != null && scene.durationLockSec > 0;
+      if (locked || episode.audioMode === "BGM_ONLY") {
+        row.duration_sec = locked ? scene.durationLockSec! : scene.durationSec;
+      }
+      return row;
+    }),
+  };
+}

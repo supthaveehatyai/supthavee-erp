@@ -11,6 +11,7 @@ const CARDS = [
   { href: "/holding/partners", title: "ทะเบียนคู่ค้ากลางข้ามธุรกิจ", detail: "ซัพพลายเออร์ร้านน้ำ Lucky Cup & ชาทร, ผู้รับเหมา, สมุดบัญชีคู่ค้า และกลุ่มภาษี 1.1 / 1.2 / 1.3" },
   { href: "/holding/bank-accounts", title: "สมุดบัญชีและ QR", detail: "บัญชีรับเงินของทุกธุรกิจ" },
   { href: "/holding/line-access", title: "LINE OA และ LIFF", detail: "คัดลอก Webhook และอนุมัติสิทธิ์" },
+  { href: "/holding/media-studio", title: "สตูดิโอคลิปสั้น 4 แบรนด์", detail: "OWEN108 ทรัพย์ทวี Lucky Cup และชาทรตะโหมด" },
 ];
 
 export default async function HoldingHomePage() {
