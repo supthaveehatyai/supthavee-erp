@@ -38,7 +38,24 @@ function movementBadge(type: string): { label: string; className: string } {
   if (type === "STAFF_DRINK_OUT") return { label: "🧑‍🍳 สวัสดิการพนักงาน", className: "bg-indigo-50 text-indigo-800 ring-indigo-200" };
   if (type === "VOID_RETURN_IN") return { label: "↩️ คืนจากยกเลิกบิล", className: "bg-teal-50 text-teal-800 ring-teal-200" };
   if (type === "CYCLE_COUNT_ADJ" || type === "BLIND_COUNT_ADJ") return { label: "📋 ปรับตามนับจริง (ADJ)", className: "bg-amber-50 text-amber-800 ring-amber-200" };
+  if (type === "CYCLE_COUNT_MATCH") return { label: "✅ ตรวจนับตรงระบบ (±0)", className: "bg-slate-100 text-slate-700 ring-slate-300" };
+  if (type === "OPENING_CHECK") return { label: "☀️ เช็กสต็อกเปิดร้าน (±0)", className: "bg-sky-50 text-sky-800 ring-sky-200" };
+  if (type === "EXPIRY_LOT_UPDATE") return { label: "🏷️ อัปเดตวันหมดอายุ (FEFO)", className: "bg-amber-50 text-amber-900 ring-amber-300" };
+  if (type === "MANAGER_SPOT_AUDIT") return { label: "🛡️ ผู้จัดการสุ่มตรวจผ่าน", className: "bg-emerald-50 text-emerald-800 ring-emerald-200" };
   return { label: type || "รายการ", className: "bg-slate-50 text-slate-700 ring-slate-200" };
+}
+
+function isZeroDeltaEvent(row: FnbStockCardMovement): boolean {
+  return row.in_count_qty === 0 && row.out_count_qty === 0 && row.in_recipe_qty === 0 && row.out_recipe_qty === 0;
+}
+
+function lotRecordedWhen(value?: string): string {
+  const raw = (value || "").trim();
+  if (!raw) return "";
+  const day = formatShortDateTH(raw);
+  if (day === "—") return "";
+  const clock = formatTimeHHMM(raw);
+  return clock !== "—" ? `${day} ${clock}` : day;
 }
 
 function formatSignedMovement(input: { countQty: number; recipeQty: number; direction: "in" | "out"; countMode: boolean; card: FnbStockCard | null; txType?: string }): string {
@@ -163,7 +180,7 @@ export function FnbStockCardSheet(props: {
   const [newestFirst, setNewestFirst] = useState(true);
   const [card, setCard] = useState<FnbStockCard | null>(null);
   const [mobileLotsOpen, setMobileLotsOpen] = useState(false);
-  const [txFilter, setTxFilter] = useState<"all" | "ops_only">("all");
+  const [txFilter, setTxFilter] = useState<"all" | "ops_only" | "delta_only">("all");
   const [expandedPosKeys, setExpandedPosKeys] = useState<Record<string, boolean>>({});
   const [pending, start] = useTransition();
   useEffect(() => { if (props.open) setZone(props.initialZone || "ALL"); }, [props.open, props.itemId, props.initialZone]);
@@ -196,7 +213,12 @@ export function FnbStockCardSheet(props: {
   const closing = countMode ? card?.closing_count_qty ?? 0 : card?.closing_recipe_qty ?? 0;
   const movements = newestFirst ? [...(card?.movements ?? [])].reverse() : (card?.movements ?? []);
   const opsCount = movements.filter((row) => row.tx_type !== "POS_SALE_OUT").length;
-  const visibleMoves = txFilter === "ops_only" ? movements.filter((row) => row.tx_type !== "POS_SALE_OUT") : movements;
+  const deltaCount = movements.filter((row) => !isZeroDeltaEvent(row)).length;
+  const visibleMoves = txFilter === "ops_only"
+    ? movements.filter((row) => row.tx_type !== "POS_SALE_OUT")
+    : txFilter === "delta_only"
+      ? movements.filter((row) => !isZeroDeltaEvent(row))
+      : movements;
   const lines = groupSaleLines(visibleMoves, txFilter === "all");
   const broughtBalance = balanceCell(card?.brought_forward_count_qty ?? 0, card?.brought_forward_recipe_qty ?? 0, countMode, card);
   const closingBalance = balanceCell(card?.closing_count_qty ?? 0, card?.closing_recipe_qty ?? 0, countMode, card);
@@ -364,7 +386,10 @@ export function FnbStockCardSheet(props: {
                         <td className="px-3 py-1.5"><span className={`rounded px-1.5 py-0.5 font-semibold ${meta.badgeClass}`}>{formatFnbDateTH(lot.expiry_date)} · {meta.label || "—"}</span></td>
                         <td className="px-3 py-1.5 text-right tabular-nums">{qty(lot.qty)} {lot.uom}</td>
                         <td className={`px-3 py-1.5 ${notes.get(index)?.startsWith("เสี่ยง") ? "font-semibold text-red-700" : "text-slate-600"}`}>{notes.get(index) || "—"}</td>
-                        <td className="px-3 py-1.5">{lot.recorded_by || "—"}</td>
+                        <td className="px-3 py-1.5">
+                          <p>{lot.recorded_by || "—"}</p>
+                          {lotRecordedWhen(lot.recorded_date) ? <p className="text-[11px] text-slate-500">{lotRecordedWhen(lot.recorded_date)}</p> : null}
+                        </td>
                       </tr>
                     );
                   })}
@@ -382,7 +407,7 @@ export function FnbStockCardSheet(props: {
                         <p className="shrink-0 font-bold tabular-nums">{qty(lot.qty)} {lot.uom}</p>
                       </div>
                       <div className="mt-1 flex items-baseline justify-between gap-2 text-[11px] text-slate-500">
-                        <p className="min-w-0 break-words">MFD {lot.mfg_date ? formatFnbDateTH(lot.mfg_date) : "—"} · {lot.recorded_by || "—"}</p>
+                        <p className="min-w-0 break-words">MFD {lot.mfg_date ? formatFnbDateTH(lot.mfg_date) : "—"} · {lot.recorded_by || "—"}{lotRecordedWhen(lot.recorded_date) ? ` · ${lotRecordedWhen(lot.recorded_date)}` : ""}</p>
                         <p className={`shrink-0 ${notes.get(index)?.startsWith("เสี่ยง") ? "font-semibold text-red-700" : ""}`}>{notes.get(index) || "—"}</p>
                       </div>
                     </article>
@@ -395,8 +420,10 @@ export function FnbStockCardSheet(props: {
           <div className="flex gap-1.5 overflow-x-auto pb-1 whitespace-nowrap text-xs">
             <button type="button" className={`rounded-full px-3 py-1 font-semibold ${txFilter === "all" ? "bg-slate-900 text-white" : "border bg-white"}`} onClick={() => setTxFilter("all")}>ทั้งหมด ({movements.length})</button>
             <button type="button" className={`rounded-full px-3 py-1 font-semibold ${txFilter === "ops_only" ? "bg-slate-900 text-white" : "border bg-white"}`} onClick={() => setTxFilter("ops_only")}>📦 เฉพาะรับ/ย้าย/นับ ({opsCount})</button>
+            <button type="button" className={`rounded-full px-3 py-1 font-semibold ${txFilter === "delta_only" ? "bg-slate-900 text-white" : "border bg-white"}`} onClick={() => setTxFilter("delta_only")}>⚖️ เฉพาะยอดเปลี่ยน ({deltaCount})</button>
           </div>
           {txFilter === "ops_only" ? <p className="text-[11px] text-slate-500">ซ่อนรายการตัดขาย POS ชั่วคราว · ยอดคงเหลืออิงตามสมุดคลังจริง</p> : null}
+          {txFilter === "delta_only" ? <p className="text-[11px] text-slate-500">แสดงเฉพาะรายการที่ยอดสต็อกเปลี่ยน · ยอดคงเหลืออิงตามสมุดคลังจริง</p> : null}
           <div className="overflow-hidden rounded-xl border border-slate-200 md:hidden">
             {newestFirst ? (
               <div className="flex items-center justify-between gap-2 bg-slate-50 px-3 py-2 text-xs"><span className="font-semibold">ยอดคงเหลือปัจจุบัน / ปลายงวด</span><span className={`font-bold tabular-nums ${closingBalance.danger ? "text-red-700" : ""}`}>{closingBalance.text}</span></div>
@@ -437,17 +464,18 @@ export function FnbStockCardSheet(props: {
               const row = line.row;
               const balance = balanceCell(row.balance_count_qty, row.balance_recipe_qty, countMode, card);
               const badge = movementBadge(row.tx_type);
+              const zeroDelta = isZeroDeltaEvent(row);
               const inboundText = formatSignedMovement({ countQty: row.in_count_qty, recipeQty: row.in_recipe_qty, direction: "in", countMode, card, txType: row.tx_type });
               const outboundText = formatSignedMovement({ countQty: row.out_count_qty, recipeQty: row.out_recipe_qty, direction: "out", countMode, card, txType: row.tx_type });
-              const signed = inboundText !== "—" ? inboundText : outboundText;
+              const signed = zeroDelta ? "±0" : inboundText !== "—" ? inboundText : outboundText;
               return (
-                <div key={row.id} className="border-t px-3 py-2">
+                <div key={row.id} className={`border-t px-3 py-2 ${zeroDelta ? "bg-slate-50/40" : ""}`}>
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-1">
                       <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ring-1 ring-inset ${badge.className}`}>{badge.label}</span>
                       {row.location_name_th ? <span className="truncate text-[11px] text-slate-600">{row.location_name_th}</span> : null}
                     </div>
-                    <span className={`shrink-0 font-bold tabular-nums ${inboundText !== "—" ? "text-emerald-600" : "text-rose-600"}`}>{signed}</span>
+                    <span className={`shrink-0 font-bold tabular-nums ${zeroDelta ? "text-slate-500" : inboundText !== "—" ? "text-emerald-600" : "text-rose-600"}`}>{signed}</span>
                   </div>
                   <div className="mt-1 flex items-baseline justify-between gap-2 text-[11px]">
                     <p className="min-w-0 flex-1 break-words text-slate-500">{formatShortDateTH(row.tx_datetime_th)} {formatTimeHHMM(row.tx_datetime_th)} · {row.actor_name || "—"}{row.notes ? ` · ${row.notes}` : ""}</p>
@@ -530,10 +558,11 @@ export function FnbStockCardSheet(props: {
                   const row = line.row;
                   const balance = balanceCell(row.balance_count_qty, row.balance_recipe_qty, countMode, card);
                   const badge = movementBadge(row.tx_type);
+                  const zeroDelta = isZeroDeltaEvent(row);
                   const inboundText = formatSignedMovement({ countQty: row.in_count_qty, recipeQty: row.in_recipe_qty, direction: "in", countMode, card, txType: row.tx_type });
                   const outboundText = formatSignedMovement({ countQty: row.out_count_qty, recipeQty: row.out_recipe_qty, direction: "out", countMode, card, txType: row.tx_type });
                   return [(
-                    <tr key={row.id}>
+                    <tr key={row.id} className={zeroDelta ? "bg-slate-50/40" : undefined}>
                       <td className="px-3 py-2.5 whitespace-nowrap">
                         <p className="font-medium text-slate-700">{formatShortDateTH(row.tx_datetime_th)} {formatTimeHHMM(row.tx_datetime_th)}</p>
                         <p className="text-[11px] text-slate-400">{row.actor_name || "—"}</p>
@@ -541,8 +570,8 @@ export function FnbStockCardSheet(props: {
                         {row.notes ? <p className="max-w-48 text-[11px] text-slate-500">{row.notes}</p> : null}
                       </td>
                       <td className="px-3 py-2.5"><span className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${badge.className}`}>{badge.label}</span></td>
-                      <td className={`px-3 py-2.5 text-right tabular-nums ${inboundText !== "—" ? "font-semibold text-emerald-600" : "text-slate-300"}`}>{inboundText}</td>
-                      <td className={`px-3 py-2.5 text-right tabular-nums ${outboundText !== "—" ? "font-semibold text-rose-600" : "text-slate-300"}`}>{outboundText}</td>
+                      <td className={`px-3 py-2.5 text-right tabular-nums ${zeroDelta ? "text-slate-400" : inboundText !== "—" ? "font-semibold text-emerald-600" : "text-slate-300"}`}>{zeroDelta ? "±0" : inboundText}</td>
+                      <td className={`px-3 py-2.5 text-right tabular-nums ${zeroDelta ? "text-slate-300" : outboundText !== "—" ? "font-semibold text-rose-600" : "text-slate-300"}`}>{zeroDelta ? "—" : outboundText}</td>
                       <td className={`px-3 py-2.5 text-right font-semibold tabular-nums ${balance.danger ? "text-red-700" : ""}`}>{balance.text}</td>
                     </tr>
                   )];
