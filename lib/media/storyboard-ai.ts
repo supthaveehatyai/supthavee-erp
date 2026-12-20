@@ -1,11 +1,13 @@
 import "server-only";
 
 import { generateWithGeminiFallback, resolveGeminiApiKey } from "@/lib/ai/gemini-client";
-import { splitCaptionCardsTwoLines } from "@/lib/media/prompt-builder";
+import { readSceneShotPreset, splitCaptionCardsTwoLines, writeSceneShotPreset } from "@/lib/media/prompt-builder";
+import { CAMERA_SHOT_PRESETS } from "@/types/media-studio";
 import type {
   ErpCatalogReferenceItem,
   MediaAudioMode,
   MediaBrandKit,
+  MediaCameraShotPreset,
   MediaMotionPreset,
   MediaVisualKind,
 } from "@/types/media-studio";
@@ -110,7 +112,17 @@ export async function generateMediaStoryboard(input: {
     "การ์ดซับแต่ละใบใน captions ห้ามเกิน 2 บรรทัด ใส่ \\n ได้ไม่เกิน 1 ครั้งต่อการ์ด บรรทัดละไม่เกิน 26 ตัวอักษรฐาน หากบทพูดในฉากยาวประมาณ 100 ตัวอักษร ให้แบ่งเป็น 2 ถึง 3 การ์ด การ์ดละ 2 บรรทัด",
     "image_prompt_en เป็นภาษาอังกฤษ บรรยายฉาก แสง มุมกล้อง และท่าทางแบบละเอียด",
     "ต้องมีคีย์ episode_setting_en เป็นภาษาอังกฤษ 1 ประโยค บอกสถานที่และบรรยากาศแสงหลักของทั้งตอน เช่น inside P'Owen's cozy wooden science explorer study room with warm bookshelves, wooden table, and soft golden lamp bokeh",
-    "image_prompt_en ของทุกฉากตั้งแต่ฉาก 1 ถึงฉากสุดท้าย ต้องระบุฉากหลังและโทนแสงในสถานที่เดียวกันกับ episode_setting_en ห้ามสั่งวาดพื้นหลังสีขาวโล่ง isolated white background เพื่อให้ภาพนิ่งและคลิป Veo อยู่ในห้องเดียวกันตลอดทั้งเรื่อง",
+    "image_prompt_en ของทุกฉากตั้งแต่ฉาก 1 ถึงฉากสุดท้าย ต้องระบุฉากหลังและโทนแสงในโลกเดียวกันกับ episode_setting_en แต่ต้องสลับโซนย่อย มุมกล้อง และท่าทาง ห้ามสั่งวาดพื้นหลังสีขาวโล่ง isolated white background และห้ามให้ทุกฉากยืนเต็มตัวมุมเดิม",
+    input.brandKit.brandCode === "OWEN108"
+      ? "ออกแบบโลกของตอนให้เข้ากับโจทย์ แล้วแตกเป็นโซนย่อยอย่างน้อย 4 โซนตลอดทั้งตอน เช่น โซนใกล้ตัวในบ้านตามหัวข้อ (กระจกห้องน้ำไม้โทนอุ่นสำหรับเรื่องร่างกาย ครัวไม้สำหรับเรื่องน้ำแข็งหรือความร้อน ระเบียงไม้หรือสวนสำหรับเรื่องธรรมชาติ) โซนโต๊ะทดลองไม้ โซนกระดานไม้ก๊อกแผนภาพ 3D และโซนซูมมาโครบนโต๊ะทดลอง"
+      : "สลับมุมกล้องของแบรนด์ธุรกิจไม่ให้ซ้ำกันในแต่ละฉาก: Extreme Close-Up Texture หรือ Pour, 45-Degree Bar หรือ Workshop Action, Tabletop Ingredient หรือ Colorway Flatlay หรือ Macro, แล้วปิดด้วย Warm Storefront หรือ Studio Hero Shot",
+    "กฎ 7-Beat Shot Progression: ห้ามมุมกล้องและโซนฉากซ้ำกันในฉากที่ติดกัน ห้ามตัวละครยืนตรงเต็มตัวหัวจรดรองเท้าเกิน 1 ฉากในทั้งตอน และเก็บมุมกว้าง WIDE_ENVIRONMENT ไว้เฉพาะฉากเปิดสถานที่หรือฉากปิดท้าย",
+    "ฉาก 1 ซึ่งเป็น VEO_VIDEO ฮุกเปิด ให้ใช้ MEDIUM_WAIST_UP หรือ THREE_QUARTER_DESK ในโซนที่เข้ากับคำถาม ดึงสายตาใกล้ใบหน้าและท่าทางสงสัย",
+    "ฉากกลางเรื่องอย่างน้อย 1-2 ฉาก เช่น ฉาก 3 หรือฉาก 5 ต้องเป็น MACRO_TABLETOP_PROP หรือ OVER_SHOULDER_DIAGRAM เพื่อเปลี่ยนจังหวะภาพ",
+    "สลับทิศทางตัวละคร หันซ้ายเล็กน้อย หันขวา 35 องศา โน้มตัวดูของบนโต๊ะ หรือนั่งเก้าอี้สตูลไม้ และสลับ motion_preset ของฉาก IMAGE ไม่ให้ซ้ำทิศในฉากที่ติดกัน เช่น zoom_in แล้ว zoom_out แล้ว pan_up แล้ว zoom_in แล้ว pan_down",
+    `รหัส Shot Preset ที่ใช้ได้: ${CAMERA_SHOT_PRESETS.map((preset) => `${preset.id} = ${preset.cameraEn}`).join(" | ")}`,
+    "script_notes ของแต่ละฉากต้องขึ้นต้นด้วย [รหัส Shot Preset] แล้วตามด้วย · และโซนฉากภาษาไทยสั้นๆ เช่น [MEDIUM_WAIST_UP] · โซนหน้ากระจกไม้โทนอุ่น หรือ [MACRO_TABLETOP_PROP] · ซูมโมเดลรากขนบนโต๊ะทดลอง",
+    "image_prompt_en และ veo_motion_prompt_en ต้องเขียน Camera Shot Framing, Background Zone และ Character Posture ของฉากนั้นอย่างชัดเจน และห้ามมีตัวหนังสือภาษาอังกฤษ ป้ายแผนภาพ หรือลูกศรพร้อมข้อความในภาพ",
     "veo_motion_prompt_en มีเฉพาะฉาก VEO_VIDEO เป็นภาษาอังกฤษ บรรยายการเคลื่อนไหวกล้องและตัวแบบอย่างนุ่มนวลประมาณ 8 วินาที ฉาก IMAGE ให้เป็นสตริงว่าง",
     "social_hashtags เป็นอาเรย์ 4-6 แท็ก ขึ้นต้นด้วย #",
     "คีย์ที่ต้องมี: episode_slug_en, episode_setting_en, title, hook_title, social_caption_draft, social_hashtags, scenes",
@@ -130,12 +142,18 @@ export async function generateMediaStoryboard(input: {
   if (!parsed) throw new Error("โครงสร้างบทจาก AI ไม่ใช่ JSON object");
   const scenesRaw = Array.isArray(parsed.scenes) ? parsed.scenes : [];
   const episodeSetting = text(parsed.episode_setting_en);
-  const scenes = scenesRaw.map((item, index) => {
+  const fallbackShots: MediaCameraShotPreset[] = ["MEDIUM_WAIST_UP", "THREE_QUARTER_DESK", "MACRO_TABLETOP_PROP", "OVER_SHOULDER_DIAGRAM", "OUTDOOR_EXPLORER_DECK", "MEDIUM_WAIST_UP", "WIDE_ENVIRONMENT"];
+  const mapped = scenesRaw.map((item, index) => {
     const row = asRecord(item) ?? {};
     const visualKind: MediaVisualKind = text(row.visual_kind) === "VEO_VIDEO" ? "VEO_VIDEO" : "IMAGE";
     const lock = Number(row.duration_lock_sec);
     const imagePrompt = text(row.image_prompt_en);
     const hasSetting = episodeSetting.length > 0 && imagePrompt.toLowerCase().includes(episodeSetting.toLowerCase());
+    const scriptNotes = text(row.script_notes);
+    const detected = readSceneShotPreset({ scriptNotes, imagePromptEn: imagePrompt });
+    const shot = detected || fallbackShots[index % fallbackShots.length];
+    const framedPrompt = episodeSetting && imagePrompt && !hasSetting ? `${imagePrompt} ${episodeSetting}` : imagePrompt || episodeSetting;
+    const camera = CAMERA_SHOT_PRESETS.find((preset) => preset.id === shot)?.cameraEn ?? "";
     return {
       sceneNo: index + 1,
       visualKind,
@@ -143,11 +161,23 @@ export async function generateMediaStoryboard(input: {
       weight: Number.isFinite(Number(row.weight)) && Number(row.weight) > 0 ? Number(row.weight) : 1,
       durationLockSec: input.audioMode === "BGM_ONLY" && Number.isFinite(lock) && lock > 0 ? lock : null,
       captions: captionsOf(row.captions),
-      scriptNotes: text(row.script_notes),
-      imagePromptEn: episodeSetting && imagePrompt && !hasSetting ? `${imagePrompt} ${episodeSetting}` : imagePrompt || episodeSetting,
+      scriptNotes: writeSceneShotPreset(scriptNotes, shot),
+      imagePromptEn: camera && !framedPrompt.includes(camera) ? `${framedPrompt} ${camera}` : framedPrompt,
       veoMotionPromptEn: visualKind === "VEO_VIDEO" ? text(row.veo_motion_prompt_en) : "",
     } satisfies StoryboardSceneDraft;
   }).filter((scene) => scene.captions.length > 0 || scene.imagePromptEn);
+  const motionCycle: MediaMotionPreset[] = ["zoom_in", "zoom_out", "pan_up", "pan_down"];
+  const scenes: StoryboardSceneDraft[] = [];
+  for (const scene of mapped) {
+    const previous = scenes[scenes.length - 1];
+    if (!previous || scene.visualKind !== "IMAGE" || previous.visualKind !== "IMAGE" || scene.motionPreset !== previous.motionPreset) {
+      scenes.push(scene);
+      continue;
+    }
+    const at = motionCycle.indexOf(previous.motionPreset);
+    const nextMotion = motionCycle[(at + 1 + motionCycle.length) % motionCycle.length] ?? "zoom_out";
+    scenes.push({ ...scene, motionPreset: nextMotion });
+  }
 
   if (scenes.length === 0) throw new Error("AI ไม่ได้ส่งฉากที่ใช้งานได้");
   const hashtags = Array.isArray(parsed.social_hashtags)

@@ -6,6 +6,47 @@ export type MediaVisualKind = "IMAGE" | "VEO_VIDEO" | "REAL_FOOTAGE";
 
 export type MediaMotionPreset = "zoom_in" | "zoom_out" | "pan_up" | "pan_down" | "static";
 
+export type MediaCameraShotPreset =
+  | "MEDIUM_WAIST_UP"
+  | "THREE_QUARTER_DESK"
+  | "MACRO_TABLETOP_PROP"
+  | "OVER_SHOULDER_DIAGRAM"
+  | "OUTDOOR_EXPLORER_DECK"
+  | "WIDE_ENVIRONMENT";
+
+export const CAMERA_SHOT_PRESETS: Array<{ id: MediaCameraShotPreset; labelTh: string; cameraEn: string }> = [
+  {
+    id: "MEDIUM_WAIST_UP",
+    labelTh: "ครึ่งตัวระดับเอว (เห็นหน้า+พร็อพชัด)",
+    cameraEn: "Medium waist-up shot (framed from the waist up — DO NOT show legs, lower pants, or shoes; P'Owen and the prop fill the middle frame clearly).",
+  },
+  {
+    id: "THREE_QUARTER_DESK",
+    labelTh: "มุมเฉียง 35° หลังโต๊ะทดลอง",
+    cameraEn: "Three-quarter 35-degree angle medium shot standing or leaning behind a warm wooden science workbench with subtle foreground depth (framed from hips up).",
+  },
+  {
+    id: "MACRO_TABLETOP_PROP",
+    labelTh: "ซูมโมเดลบนโต๊ะ (เห็นเฉพาะมือชี้/แว่นขยาย)",
+    cameraEn: "Close-up tabletop macro shot focusing tightly on the 3D miniature science model/diorama resting on a wooden workbench, showing ONLY P'Owen's hands pointing or holding a magnifying glass (face out of frame for visual variety).",
+  },
+  {
+    id: "OVER_SHOULDER_DIAGRAM",
+    labelTh: "มองข้ามไหล่ไปที่กระดานแผนภาพ 3D",
+    cameraEn: "Over-the-shoulder medium close-up angle looking past P'Owen toward a warm corkboard / wooden display board with 3D tactile clay diagrams.",
+  },
+  {
+    id: "OUTDOOR_EXPLORER_DECK",
+    labelTh: "มุมระเบียงไม้ / สวนธรรมชาติแสงอุ่น",
+    cameraEn: "Medium shot on a cozy wooden explorer balcony deck or sunny garden patio with soft natural foliage bokeh.",
+  },
+  {
+    id: "WIDE_ENVIRONMENT",
+    labelTh: "มุมกว้างเห็นบรรยากาศห้อง (ใช้เฉพาะเปิด/ปิดตอน)",
+    cameraEn: "Medium-wide environmental shot showing P'Owen in the room space with warm ambient depth.",
+  },
+];
+
 export type MediaEpisodeStatus =
   | "DRAFT_SCRIPT"
   | "VOICE_RECORDED"

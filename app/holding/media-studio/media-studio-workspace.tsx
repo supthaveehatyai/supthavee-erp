@@ -22,13 +22,17 @@ import {
   buildSceneVeoPrompt,
   countSpokenChars,
   estimateVoiceSeconds,
+  readSceneShotPreset,
   splitCaptionCardsTwoLines,
+  writeSceneShotPreset,
 } from "@/lib/media/prompt-builder";
+import { CAMERA_SHOT_PRESETS } from "@/types/media-studio";
 import type {
   ErpCatalogReferenceItem,
   MediaAudioMode,
   MediaBrandCode,
   MediaBrandKit,
+  MediaCameraShotPreset,
   MediaEpisodeDetail,
   MediaEpisodeScene,
   MediaEpisodeStatus,
@@ -663,6 +667,7 @@ function StoryTab(props: {
             <article key={scene.id} className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-sm font-semibold">ฉาก {scene.sceneNo} · {scene.visualKind} · {scene.estimatedSpokenChars} ตัว</p>
+                {scene.scriptNotes ? <span className="rounded-full bg-sky-950 px-2 py-0.5 text-[11px] text-amber-200">{scene.scriptNotes}</span> : null}
                 <button type="button" onClick={() => props.onScene(scene.id, { captions: [...scene.captions, ""] })} className="rounded-lg border border-slate-600 px-2 py-1 text-xs">+ เพิ่มการ์ดซับ</button>
                 <button type="button" onClick={() => props.onScene(scene.id, { captions: splitCaptionCardsTwoLines(scene.captions) })} className="rounded-lg border border-slate-600 px-2 py-1 text-xs">จัดการ์ดละไม่เกิน 2 บรรทัด</button>
               </div>
@@ -947,6 +952,7 @@ function VisualTab(props: {
   const [openPromptId, setOpenPromptId] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [shotDirty, setShotDirty] = useState(false);
   const copyTimer = useRef<number | null>(null);
   useEffect(() => () => { if (copyTimer.current) window.clearTimeout(copyTimer.current); }, []);
   const allPrompts = props.detail.scenes.map((scene) => {
@@ -1024,11 +1030,23 @@ function VisualTab(props: {
           </button>
         </article>
       )}
+      {shotDirty ? <p className="text-sm text-amber-200">ปรับมุมกล้องแล้ว กดบันทึกฉบับร่างเมื่อปรับเสร็จ</p> : null}
       {props.detail.scenes.map((scene) => (
         <article key={scene.id} className="rounded-2xl border border-slate-800 bg-slate-900 p-4">
           <div className="flex flex-wrap gap-2 text-sm">
             <span className="font-semibold">ฉาก {scene.sceneNo}</span>
-            <p className="w-full text-xs text-slate-400">{scene.captions.join(" ").slice(0, 80)}</p>
+            <p className="w-full text-xs text-slate-400">{scene.scriptNotes ? `${scene.scriptNotes} · ` : ""}{scene.captions.join(" ").slice(0, 80)}</p>
+            <select
+              value={readSceneShotPreset(scene)}
+              onChange={(event) => {
+                props.onScene(scene.id, { scriptNotes: writeSceneShotPreset(scene.scriptNotes, event.target.value as MediaCameraShotPreset | "") });
+                setShotDirty(true);
+              }}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1"
+            >
+              <option value="">ตาม Prompt เดิม</option>
+              {CAMERA_SHOT_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.labelTh}</option>)}
+            </select>
             <select value={scene.visualKind} onChange={(event) => props.onScene(scene.id, { visualKind: event.target.value as MediaVisualKind })} className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1">
               <option value="IMAGE">IMAGE</option>
               <option value="VEO_VIDEO">VEO_VIDEO</option>
