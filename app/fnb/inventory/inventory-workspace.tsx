@@ -12,7 +12,7 @@ import { ItemSlideShowPreview } from "@/components/fnb/item-slide-show";
 import { emptyExpiryLot, MfdExpiryLotEditor, resolvedExpiry, type ExpiryLotDraft } from "@/components/fnb/mfd-expiry-lot-editor";
 import { FnbStockCardSheet } from "@/components/fnb/fnb-stock-card-sheet";
 import { getExecutiveInventoryOverviewAction, listZoneCountBoardAction, saveItemCartonPackAction, saveSingleInventoryItemCountAction, submitManagerZoneAuditAction } from "@/lib/actions/fnb-inventory";
-import { previewStockAndExpiryLineAlertAction, sendStockAndExpiryLineAlertNowAction } from "@/lib/actions/fnb-shortage";
+import { getBranchLineBindingContextAction, previewStockAndExpiryLineAlertAction, saveBranchLineGroupAction, saveStoreOpsPolicyAction, sendStockAndExpiryLineAlertNowAction, testLineGroupAction } from "@/lib/actions/fnb-shortage";
 import { PinnedLoanBanner } from "@/components/fnb/pinned-loan-banner";
 import { BranchLoanDesk } from "@/components/fnb/branch-loan-desk";
 import { WarehouseToBackroomButton } from "@/components/fnb/warehouse-to-backroom-modal";
@@ -129,7 +129,10 @@ export function InventoryWorkspace({
   const [message, setMessage] = useState("");
   const [stockAlertOpen, setStockAlertOpen] = useState(false);
   const [stockAlertTab, setStockAlertTab] = useState<"branch" | "mgmt">("branch");
-  const [stockAlertPreview, setStockAlertPreview] = useState<{ branchText: string; mgmtText: string; lowCount: number; expiryCount: number; branchBound: boolean; mgmtBound: boolean } | null>(null);
+  const [stockAlertPreview, setStockAlertPreview] = useState<{ branchText: string; mgmtText: string; branchSections: { title: string; items: { name: string; color: string; lines: string[] }[] }[]; mgmtSections: { title: string; items: { name: string; color: string; lines: string[] }[] }[]; lowCount: number; expiryCount: number; branchBound: boolean; mgmtBound: boolean } | null>(null);
+  const [stockAlertRaw, setStockAlertRaw] = useState(false);
+  const [lineBindOpen, setLineBindOpen] = useState(false);
+  const [lineBind, setLineBind] = useState<{ crosscheck: boolean; groups: { id: string; name: string; suggestedChannelCode: string }[]; channels: { channelCode: string; channelName: string; oaBasicId: string }[]; mgmtGroupId: string; mgmtChannelCode: string; branchGroupId: string; branchChannelCode: string } | null>(null);
   const [pending, start] = useTransition();
   const tone = brand === "CHATORN" ? "fnb-chatorn" : "fnb-lucky";
   const sameBrand = branches.filter((item) => item.brand_code === brand);
@@ -230,18 +233,35 @@ export function InventoryWorkspace({
             {canAudit || isSuperAdmin ? <button type="button" className="rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700" onClick={() => {
               setStockAlertOpen(true);
               setStockAlertTab("branch");
+              setStockAlertRaw(false);
               setStockAlertPreview(null);
               void previewStockAndExpiryLineAlertAction({ brandCode: brand, branchCode: branch }).then((loaded) => {
                 if (loaded.error) toast.error(loaded.error);
+                const branchBound = loaded.data.branchBound[branch] === true;
                 setStockAlertPreview({
                   branchText: loaded.data.branchMessages[branch] || "ยังไม่มีข้อความของสาขานี้",
                   mgmtText: loaded.data.mgmtMessage || "ยังไม่มีข้อความกลุ่มผู้บริหาร",
+                  branchSections: loaded.data.branchSections[branch] ?? [],
+                  mgmtSections: loaded.data.mgmtSections,
                   lowCount: loaded.data.lowCount,
                   expiryCount: loaded.data.expiryCount,
-                  branchBound: loaded.data.branchBound[branch] === true,
+                  branchBound,
                   mgmtBound: loaded.data.mgmtBound,
                 });
+                setLineBindOpen(!branchBound || !loaded.data.mgmtBound);
               }).catch((error) => toast.error(error instanceof Error ? error.message : "สร้างตัวอย่างข้อความไม่สำเร็จ"));
+              void getBranchLineBindingContextAction(brand, branch).then((loaded) => {
+                if (loaded.error) toast.error(loaded.error);
+                setLineBind({
+                  crosscheck: loaded.data.crosscheck,
+                  groups: loaded.data.groups,
+                  channels: loaded.data.channels,
+                  mgmtGroupId: loaded.data.mgmtGroupId,
+                  mgmtChannelCode: loaded.data.mgmtChannelCode || (brand === "CHATORN" ? "FNB_CHATORN" : "FNB_LUCKY_CUP"),
+                  branchGroupId: loaded.data.branchGroupId,
+                  branchChannelCode: loaded.data.branchChannelCode || (brand === "CHATORN" ? "FNB_CHATORN" : "FNB_LUCKY_CUP"),
+                });
+              });
             }}>[ 📲 แจ้งเตือนใกล้หมด & หมดอายุ (LINE) ]</button> : null}
           </div>
           {isSuperAdmin ? <Link href={`/fnb/sop-settings?brand=${brand}&branch=${branch}`} className="text-xs text-[var(--fnb-brand)]">ตั้งชื่อย่อจุดจัดเก็บ</Link> : null}
@@ -261,11 +281,86 @@ export function InventoryWorkspace({
               </div>
               <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={() => setStockAlertOpen(false)}>ปิด</button>
             </div>
+            <button type="button" className="mb-3 rounded-full border px-3 py-1 text-xs font-semibold" onClick={() => setLineBindOpen((value) => !value)}>[ ⚙️ ตั้งค่าผูกกลุ่ม LINE สาขา & ผู้บริหาร ]</button>
+            {lineBindOpen && lineBind ? (
+              <div className="mb-3 space-y-2 rounded-xl border bg-slate-50 p-3 text-xs">
+                <label className="block">กลุ่ม LINE สาขา {branch}
+                  <select className="mt-1 h-9 w-full rounded-md border px-2" value={lineBind.branchGroupId} onChange={(event) => {
+                    const groupId = event.target.value;
+                    const suggested = lineBind.groups.find((group) => group.id === groupId)?.suggestedChannelCode;
+                    setLineBind({ ...lineBind, branchGroupId: groupId, branchChannelCode: suggested || lineBind.branchChannelCode });
+                  }}>
+                    <option value="">ยังไม่ผูก</option>
+                    {lineBind.groups.map((group) => <option key={`ib-${group.id}`} value={group.id}>{group.name}</option>)}
+                  </select>
+                </label>
+                <label className="block">LINE OA ของกลุ่มสาขา
+                  <select className="mt-1 h-9 w-full rounded-md border px-2" value={lineBind.branchChannelCode} onChange={(event) => setLineBind({ ...lineBind, branchChannelCode: event.target.value })}>
+                    {lineBind.channels.map((channel) => <option key={`ibc-${channel.channelCode}`} value={channel.channelCode}>{channel.channelCode}{channel.oaBasicId ? ` ${channel.oaBasicId}` : ""} · {channel.channelName}</option>)}
+                  </select>
+                </label>
+                <label className="block">กลุ่ม LINE ผู้บริหาร
+                  <select className="mt-1 h-9 w-full rounded-md border px-2" value={lineBind.mgmtGroupId} onChange={(event) => {
+                    const groupId = event.target.value;
+                    const suggested = lineBind.groups.find((group) => group.id === groupId)?.suggestedChannelCode;
+                    setLineBind({ ...lineBind, mgmtGroupId: groupId, mgmtChannelCode: suggested || lineBind.mgmtChannelCode });
+                  }}>
+                    <option value="">ยังไม่ผูก</option>
+                    {lineBind.groups.map((group) => <option key={`im-${group.id}`} value={group.id}>{group.name}</option>)}
+                  </select>
+                </label>
+                <label className="block">LINE OA ของกลุ่มผู้บริหาร
+                  <select className="mt-1 h-9 w-full rounded-md border px-2" value={lineBind.mgmtChannelCode} onChange={(event) => setLineBind({ ...lineBind, mgmtChannelCode: event.target.value })}>
+                    {lineBind.channels.map((channel) => <option key={`imc-${channel.channelCode}`} value={channel.channelCode}>{channel.channelCode}{channel.oaBasicId ? ` ${channel.oaBasicId}` : ""} · {channel.channelName}</option>)}
+                  </select>
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" className="rounded-md bg-slate-900 px-3 py-1.5 font-semibold text-white" onClick={() => start(async () => {
+                    const branchGroup = lineBind.groups.find((group) => group.id === lineBind.branchGroupId);
+                    const mgmtGroup = lineBind.groups.find((group) => group.id === lineBind.mgmtGroupId);
+                    const branchSaved = await saveBranchLineGroupAction({ branchCode: branch, groupId: lineBind.branchGroupId, groupLabel: branchGroup?.name || "", channelCode: lineBind.branchChannelCode });
+                    const mgmtSaved = await saveStoreOpsPolicyAction({ brandCode: brand, enableStockCrosscheck: lineBind.crosscheck, mgmtGroupId: lineBind.mgmtGroupId, mgmtGroupLabel: mgmtGroup?.name || "", mgmtChannelCode: lineBind.mgmtChannelCode });
+                    if (branchSaved.error || mgmtSaved.error) toast.error(branchSaved.error || mgmtSaved.error || "บันทึกกลุ่ม LINE ไม่สำเร็จ");
+                    else {
+                      toast.success("บันทึกการผูกกลุ่ม LINE แล้ว");
+                      setStockAlertPreview((current) => current ? { ...current, branchBound: Boolean(lineBind.branchGroupId), mgmtBound: Boolean(lineBind.mgmtGroupId) } : current);
+                    }
+                  })}>บันทึกการผูกกลุ่ม</button>
+                  <button type="button" className="rounded-md border px-3 py-1.5 font-semibold" disabled={!lineBind.branchGroupId} onClick={() => start(async () => {
+                    const sent = await testLineGroupAction({ brandCode: brand, channelCode: lineBind.branchChannelCode, groupId: lineBind.branchGroupId });
+                    if (sent.error) toast.error(sent.error);
+                    else toast.success("ส่งทดสอบเข้ากลุ่มสาขาแล้ว");
+                  })}>ทดสอบกลุ่มสาขา</button>
+                  <button type="button" className="rounded-md border px-3 py-1.5 font-semibold" disabled={!lineBind.mgmtGroupId} onClick={() => start(async () => {
+                    const sent = await testLineGroupAction({ brandCode: brand, channelCode: lineBind.mgmtChannelCode, groupId: lineBind.mgmtGroupId });
+                    if (sent.error) toast.error(sent.error);
+                    else toast.success("ส่งทดสอบเข้ากลุ่มผู้บริหารแล้ว");
+                  })}>ทดสอบกลุ่มผู้บริหาร</button>
+                </div>
+              </div>
+            ) : null}
             <div className="mb-3 flex flex-wrap gap-2">
               <button type="button" className={`rounded-full px-3 py-1 text-xs font-semibold ${stockAlertTab === "branch" ? "bg-slate-900 text-white" : "border"}`} onClick={() => setStockAlertTab("branch")}>ข้อความกลุ่มสาขา</button>
               <button type="button" className={`rounded-full px-3 py-1 text-xs font-semibold ${stockAlertTab === "mgmt" ? "bg-slate-900 text-white" : "border"}`} onClick={() => setStockAlertTab("mgmt")}>ข้อความกลุ่มผู้บริหาร/จัดซื้อ</button>
+              <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={() => setStockAlertRaw((value) => !value)}>{stockAlertRaw ? "ดูการ์ดสี" : "ดูข้อความดิบ"}</button>
             </div>
-            <pre className="whitespace-pre-wrap rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-800">{stockAlertTab === "branch" ? (stockAlertPreview?.branchText || "กำลังโหลด...") : (stockAlertPreview?.mgmtText || "กำลังโหลด...")}</pre>
+            {stockAlertRaw ? <pre className="whitespace-pre-wrap rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-800">{stockAlertTab === "branch" ? (stockAlertPreview?.branchText || "กำลังโหลด...") : (stockAlertPreview?.mgmtText || "กำลังโหลด...")}</pre> : (
+              <div className="space-y-3">
+                {(stockAlertTab === "branch" ? stockAlertPreview?.branchSections : stockAlertPreview?.mgmtSections)?.map((section) => (
+                  <section key={section.title} className="rounded-xl border bg-white p-3">
+                    <p className="mb-2 text-sm font-bold text-slate-900">{section.title}</p>
+                    <div className="space-y-2">
+                      {section.items.map((item) => (
+                        <article key={`${section.title}-${item.name}`}>
+                          <p className="text-sm font-bold" style={{ color: item.color }}>{item.name}</p>
+                          {item.lines.map((line) => <p key={line} className="text-xs text-slate-600">{line}</p>)}
+                        </article>
+                      ))}
+                    </div>
+                  </section>
+                )) ?? <p className="text-xs text-slate-500">กำลังโหลด...</p>}
+              </div>
+            )}
             <div className="mt-3 flex flex-wrap gap-2">
               <button type="button" className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white" onClick={() => start(async () => {
                 const sent = await sendStockAndExpiryLineAlertNowAction({ brandCode: brand, branchCode: branch, target: "BRANCH_ONLY" });

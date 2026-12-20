@@ -427,16 +427,25 @@ export async function setBarSauceAvailabilityAction(input: { id: string; mode: "
   }
 }
 
-export async function listKnownLineGroupsAction(): Promise<FnbActionResult<{ id: string; name: string; source: string }[]>> {
+export async function listKnownLineGroupsAction(): Promise<FnbActionResult<{ id: string; name: string; source: string; suggestedChannelCode: string }[]>> {
   try {
-    await requireAnyFnbModule(["sop_shift_settings", "store_portal"]);
-    const [fnbGroups, publicGroups] = await Promise.all([
-      schemaAdmin().schema("fnb").from("oa_known_groups").select("group_id,group_name").limit(80),
-      schemaAdmin().from("line_known_groups").select("group_id,group_name").limit(80),
+    await requireAnyFnbModule(["sop_shift_settings", "store_portal", "branch_inventory_transfer", "all_branch_analytics"]);
+    const [routings, fnbGroups, wfmGroups, publicGroups] = await Promise.all([
+      schemaAdmin().schema("holding").from("line_group_routings").select("group_id,group_label,channel_code").limit(120),
+      schemaAdmin().schema("fnb").from("oa_known_groups").select("group_id,group_name,channel_code").limit(120),
+      schemaAdmin().schema("fnb").from("wfm_line_known_targets").select("target_id,display_name,target_type,channel_mode").eq("target_type", "group").limit(120),
+      schemaAdmin().from("line_known_groups").select("group_id,group_name").limit(120),
     ]);
+    const suggested = new Map<string, string>();
+    for (const row of asRows(routings.data)) {
+      const id = text(row.group_id);
+      if (id && text(row.channel_code)) suggested.set(id, text(row.channel_code));
+    }
     const rows = [
-      ...asRows(fnbGroups.data).map((row) => ({ id: text(row.group_id), name: text(row.group_name) || text(row.group_id), source: "fnb" })),
-      ...asRows(publicGroups.data).map((row) => ({ id: text(row.group_id), name: text(row.group_name) || text(row.group_id), source: "public" })),
+      ...asRows(routings.data).map((row) => ({ id: text(row.group_id), name: text(row.group_label) || text(row.group_id), source: "routing", suggestedChannelCode: text(row.channel_code) })),
+      ...asRows(fnbGroups.data).map((row) => ({ id: text(row.group_id), name: text(row.group_name) || text(row.group_id), source: "fnb", suggestedChannelCode: suggested.get(text(row.group_id)) || text(row.channel_code) })),
+      ...asRows(wfmGroups.data).map((row) => ({ id: text(row.target_id), name: text(row.display_name) || text(row.target_id), source: "wfm", suggestedChannelCode: suggested.get(text(row.target_id)) || "" })),
+      ...asRows(publicGroups.data).map((row) => ({ id: text(row.group_id), name: text(row.group_name) || text(row.group_id), source: "public", suggestedChannelCode: suggested.get(text(row.group_id)) || "" })),
     ].filter((row) => row.id);
     const seen = new Set<string>();
     return result(rows.filter((row) => seen.has(row.id) ? false : (seen.add(row.id), true)));
@@ -453,7 +462,7 @@ export async function saveStoreOpsPolicyAction(input: {
   mgmtChannelCode: string;
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
-    const ctx = await requireAnyFnbModule(["sop_shift_settings"]);
+    const ctx = await requireAnyFnbModule(["sop_shift_settings", "branch_inventory_transfer", "all_branch_analytics"]);
     const db = schemaAdmin().schema("fnb");
     const existing = await db.from("store_ops_policies").select("brand_code").eq("brand_code", input.brandCode).maybeSingle();
     const payload = {
@@ -479,7 +488,7 @@ export async function saveStoreOpsPolicyAction(input: {
 
 export async function saveBranchLineGroupAction(input: { branchCode: string; groupId: string; groupLabel: string; channelCode: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
-    await requireAnyFnbModule(["sop_shift_settings"]);
+    await requireAnyFnbModule(["sop_shift_settings", "branch_inventory_transfer", "all_branch_analytics"]);
     const saved = await schemaAdmin().schema("fnb").from("branches").update({
       branch_line_group_id: input.groupId || null,
       branch_line_group_label: input.groupLabel || null,
@@ -494,12 +503,50 @@ export async function saveBranchLineGroupAction(input: { branchCode: string; gro
 
 export async function testLineGroupAction(input: { brandCode: string; channelCode: string; groupId: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
-    await requireAnyFnbModule(["sop_shift_settings"]);
+    await requireAnyFnbModule(["sop_shift_settings", "branch_inventory_transfer", "all_branch_analytics"]);
     const sent = await pushFnbGroupText(input.brandCode, input.channelCode, input.groupId, "🔔 ทดสอบข้อความจาก Supthavee F&B — กลุ่มนี้ผูกกับการแจ้งของขาดแล้ว");
     if (!sent.ok) return result({ ok: false }, sent.error || "ส่งทดสอบไม่สำเร็จ");
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "ส่งทดสอบไม่สำเร็จ");
+  }
+}
+
+export async function getBranchLineBindingContextAction(brandCode: string, branchCode: string): Promise<FnbActionResult<{
+  crosscheck: boolean;
+  mgmtGroupId: string;
+  mgmtGroupLabel: string;
+  mgmtChannelCode: string;
+  branchGroupId: string;
+  branchGroupLabel: string;
+  branchChannelCode: string;
+  groups: { id: string; name: string; source: string; suggestedChannelCode: string }[];
+  channels: { channelCode: string; channelName: string; oaBasicId: string }[];
+}>> {
+  const empty = { crosscheck: false, mgmtGroupId: "", mgmtGroupLabel: "", mgmtChannelCode: "", branchGroupId: "", branchGroupLabel: "", branchChannelCode: "", groups: [] as { id: string; name: string; source: string; suggestedChannelCode: string }[], channels: [] as { channelCode: string; channelName: string; oaBasicId: string }[] };
+  try {
+    await requireAnyFnbModule(["sop_shift_settings", "store_portal", "branch_inventory_transfer", "all_branch_analytics"]);
+    const [policy, branch, groups, channels] = await Promise.all([
+      schemaAdmin().schema("fnb").from("store_ops_policies").select("enable_stock_shortage_crosscheck,mgmt_line_group_id,mgmt_line_group_label,mgmt_line_channel_code").eq("brand_code", brandCode).maybeSingle(),
+      schemaAdmin().schema("fnb").from("branches").select("branch_line_group_id,branch_line_group_label,branch_line_channel_code").eq("branch_code", branchCode).maybeSingle(),
+      listKnownLineGroupsAction(),
+      schemaAdmin().schema("holding").from("line_channels").select("channel_code,channel_name,oa_basic_id,is_active").eq("is_active", true).limit(40),
+    ]);
+    const policyRow = (policy.data || {}) as Record<string, unknown>;
+    const branchRow = (branch.data || {}) as Record<string, unknown>;
+    return result({
+      crosscheck: policyRow.enable_stock_shortage_crosscheck === true,
+      mgmtGroupId: text(policyRow.mgmt_line_group_id),
+      mgmtGroupLabel: text(policyRow.mgmt_line_group_label),
+      mgmtChannelCode: text(policyRow.mgmt_line_channel_code),
+      branchGroupId: text(branchRow.branch_line_group_id),
+      branchGroupLabel: text(branchRow.branch_line_group_label),
+      branchChannelCode: text(branchRow.branch_line_channel_code),
+      groups: groups.data ?? [],
+      channels: asRows(channels.data).map((row) => ({ channelCode: text(row.channel_code), channelName: text(row.channel_name) || text(row.channel_code), oaBasicId: text(row.oa_basic_id) })),
+    });
+  } catch (error) {
+    return caught(empty, error, "อ่านการผูกกลุ่ม LINE ไม่สำเร็จ");
   }
 }
 
@@ -524,8 +571,8 @@ function brandCodeOf(value: string): FnbBrandCode | null {
   return value === "LUCKY_CUP" || value === "CHATORN" ? value : null;
 }
 
-export async function previewStockAndExpiryLineAlertAction(input: { brandCode: string; branchCode?: string }): Promise<FnbActionResult<{ branchMessages: Record<string, string>; mgmtMessage: string; lowCount: number; expiryCount: number; branchBound: Record<string, boolean>; mgmtBound: boolean }>> {
-  const empty = { branchMessages: {} as Record<string, string>, mgmtMessage: "", lowCount: 0, expiryCount: 0, branchBound: {} as Record<string, boolean>, mgmtBound: false };
+export async function previewStockAndExpiryLineAlertAction(input: { brandCode: string; branchCode?: string }): Promise<FnbActionResult<{ branchMessages: Record<string, string>; mgmtMessage: string; branchSections: Record<string, { title: string; items: { name: string; color: string; lines: string[] }[] }[]>; mgmtSections: { title: string; items: { name: string; color: string; lines: string[] }[] }[]; lowCount: number; expiryCount: number; branchBound: Record<string, boolean>; mgmtBound: boolean }>> {
+  const empty = { branchMessages: {} as Record<string, string>, mgmtMessage: "", branchSections: {} as Record<string, { title: string; items: { name: string; color: string; lines: string[] }[] }[]>, mgmtSections: [] as { title: string; items: { name: string; color: string; lines: string[] }[] }[], lowCount: 0, expiryCount: 0, branchBound: {} as Record<string, boolean>, mgmtBound: false };
   try {
     await requireAnyFnbModule(["branch_inventory_transfer", "sop_shift_settings", "all_branch_analytics"]);
     const brand = brandCodeOf(input.brandCode);
@@ -534,6 +581,8 @@ export async function previewStockAndExpiryLineAlertAction(input: { brandCode: s
     return result({
       branchMessages: built.branchMessages,
       mgmtMessage: built.mgmtMessage,
+      branchSections: built.branchSections,
+      mgmtSections: built.mgmtSections,
       lowCount: built.lowCount,
       expiryCount: built.expiryCount,
       branchBound: built.branchBound,

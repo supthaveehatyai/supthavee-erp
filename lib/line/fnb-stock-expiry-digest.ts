@@ -5,10 +5,21 @@ import { asRows, num, text, todayBangkok } from "@/lib/fnb/rows";
 import { formatFnbDateTH } from "@/lib/utils/fnb-format";
 import { locationShortLabel } from "@/lib/utils/fnb-location-label";
 import { schemaAdmin } from "@/lib/holding/schema-db";
-import { pushFnbGroupText } from "@/lib/line/fnb-shortage-line";
+import { pushFnbGroupFlex } from "@/lib/line/fnb-shortage-line";
 import type { FnbBrandCode } from "@/types/fnb";
 
 type DigestTarget = "BRANCH_ONLY" | "MGMT_ONLY" | "BOTH";
+
+export type StockDigestPreviewItem = {
+  name: string;
+  color: string;
+  lines: string[];
+};
+
+export type StockDigestPreviewSection = {
+  title: string;
+  items: StockDigestPreviewItem[];
+};
 
 type DigestResult = {
   ok: boolean;
@@ -17,6 +28,8 @@ type DigestResult = {
   sentMgmt: boolean;
   branchMessages: Record<string, string>;
   mgmtMessage: string;
+  branchSections: Record<string, StockDigestPreviewSection[]>;
+  mgmtSections: StockDigestPreviewSection[];
   lowCount: number;
   expiryCount: number;
   branchBound: Record<string, boolean>;
@@ -30,10 +43,11 @@ type LowRow = {
   name: string;
   uom: string;
   totalQty: number;
+  effectiveQty: number;
   daily: number;
   daysOfSupply: number | null;
   minPar: number;
-  level: "CRITICAL" | "PLAN_BATCH";
+  level: "CRITICAL" | "PLAN_BATCH" | "NEGATIVE_AUDIT";
   zones: string;
   suggest: number;
   suggestText: string;
@@ -48,7 +62,6 @@ type ExpRow = {
   expiry: string;
   qty: number;
   daysLeft: number;
-  level: "URGENT_EXP" | "WATCH_EXP";
   openedBar: boolean;
 };
 
@@ -84,32 +97,6 @@ function zoneLabel(zoneType: string, shortLabel: string, name: string, code: str
   return locationShortLabel(code, name, shortLabel);
 }
 
-function splitMessages(message: string): string[] {
-  if (message.length <= 4000) return [message];
-  const chunks: string[] = [];
-  let current = "";
-  for (const line of message.split("\n")) {
-    const next = current ? `${current}\n${line}` : line;
-    if (next.length > 4000 && current) {
-      chunks.push(current);
-      current = line;
-    } else {
-      current = next;
-    }
-  }
-  if (current) chunks.push(current);
-  return chunks;
-}
-
-async function pushLong(brand: string, channelCode: string, groupId: string, message: string): Promise<{ ok: boolean; error: string | null }> {
-  let last = { ok: true, error: null as string | null };
-  for (const chunk of splitMessages(message)) {
-    last = await pushFnbGroupText(brand, channelCode, groupId, chunk);
-    if (!last.ok) return last;
-  }
-  return last;
-}
-
 function cartonSuggest(suggest: number, packs: number, cartonLabel: string, uom: string): string {
   if (suggest <= 0) return "ไม่ต้องสั่งเพิ่ม";
   if (packs >= 2) {
@@ -121,68 +108,158 @@ function cartonSuggest(suggest: number, packs: number, cartonLabel: string, uom:
   return `${qtyText(suggest)} ${uom}`;
 }
 
-function branchMessage(branch: BranchDigest, workDate: string, forceEmpty: boolean): string | null {
-  if (branch.low.length === 0 && branch.expiry.length === 0) {
-    return forceEmpty ? `✅ สต็อกและวันหมดอายุของสาขา ${branch.branchCode} อยู่ในเกณฑ์ปกติทุกรายการ` : null;
-  }
-  const critical = branch.low.filter((row) => row.level === "CRITICAL");
-  const plan = branch.low.filter((row) => row.level === "PLAN_BATCH");
-  const lines = [`📦 สรุปสต็อกใกล้หมด & วันหมดอายุประจำวัน — สาขา ${branch.branchCode} (${formatFnbDateTH(workDate)})`];
-  if (critical.length > 0) {
-    lines.push("", "🔴 ของใกล้หมดด่วน (≤ 3 วัน)");
-    for (const row of critical) {
-      lines.push(`• ${row.code} ${row.name} คงเหลือ ${qtyText(row.totalQty)} ${row.uom}${row.daysOfSupply != null ? ` (~${qtyText(row.daysOfSupply)} วัน)` : ""}`);
-      if (row.zones) lines.push(`  จุดจัดเก็บ: ${row.zones}`);
-      lines.push(`  แนะนำสั่งเติม ${row.suggestText}`);
-    }
-  }
-  if (plan.length > 0) {
-    lines.push("", "🟠 เตรียมพ่วงรอบสั่งซื้อถัดไป (4-7 วัน — สั่งล่วงหน้าลดการยืมข้ามสาขา)");
-    for (const row of plan) {
-      lines.push(`• ${row.code} ${row.name} คงเหลือ ${qtyText(row.totalQty)} ${row.uom}${row.daysOfSupply != null ? ` (~${qtyText(row.daysOfSupply)} วัน)` : ""}`);
-      if (row.zones) lines.push(`  จุดจัดเก็บ: ${row.zones}`);
-      lines.push(`  แนะนำสั่งเติม ${row.suggestText}`);
-    }
-  }
-  if (branch.expiry.length > 0) {
-    lines.push("", "⏳ ล็อตใกล้หมดอายุ FEFO / ขวดเปิดหน้าบาร์");
-    for (const row of branch.expiry) {
-      const mark = row.level === "URGENT_EXP" ? "ด่วน" : "เฝ้าระวัง";
-      const kind = row.openedBar ? "ขวดเปิดหน้าบาร์" : "ล็อตยังไม่แกะ";
-      lines.push(`• [${mark}] ${row.code} ${row.name} · ${kind} · ${row.location} · หมดอายุ ${formatFnbDateTH(row.expiry)} · คงเหลือ ${qtyText(row.qty)} ${row.uom} · เหลือ ${row.daysLeft} วัน`);
-    }
-  }
-  return lines.join("\n");
+function dayWord(daysLeft: number, expiry: string): string {
+  if (daysLeft === 0) return "วันนี้";
+  if (daysLeft === 1) return "พรุ่งนี้";
+  if (daysLeft === -1) return "เมื่อวาน";
+  return formatFnbDateTH(expiry);
 }
 
-function mgmtMessage(brand: FnbBrandCode, workDate: string, branches: BranchDigest[]): string {
-  const lines = [`📦 สรุปสต็อกใกล้หมด & วันหมดอายุผู้บริหาร — ${brand} (${formatFnbDateTH(workDate)})`];
+function itemTitle(row: { code: string; name: string }): string {
+  return `${row.code} · ${row.name}`;
+}
+
+function groupedExpiry(rows: ExpRow[]): { urgent: StockDigestPreviewItem[]; watch: StockDigestPreviewItem[]; stale: StockDigestPreviewItem[] } {
+  const sorted = [...rows].sort((left, right) => left.daysLeft - right.daysLeft || left.expiry.localeCompare(right.expiry));
+  const urgentMap = new Map<string, ExpRow[]>();
+  const watchMap = new Map<string, ExpRow[]>();
+  const staleMap = new Map<string, ExpRow[]>();
+  for (const row of sorted) {
+    const urgent = (!row.openedBar && row.daysLeft >= 0 && row.daysLeft <= 7) || (row.openedBar && row.daysLeft >= -1 && row.daysLeft <= 1);
+    const watch = !urgent && row.daysLeft >= 8 && row.daysLeft <= 21;
+    const bucket = urgent ? urgentMap : watch ? watchMap : row.daysLeft < 0 ? staleMap : null;
+    if (!bucket) continue;
+    bucket.set(row.itemId, [...(bucket.get(row.itemId) ?? []), row]);
+  }
+  const detail = (list: Map<string, ExpRow[]>, color: string): StockDigestPreviewItem[] => [...list.values()].map((lots) => ({
+    name: itemTitle(lots[0]),
+    color,
+    lines: lots.map((lot) => `↳ ${lot.location} · หมด ${formatFnbDateTH(lot.expiry)} (${dayWord(lot.daysLeft, lot.expiry)}) · ${qtyText(lot.qty)} ${lot.uom}`),
+  }));
+  const stale = [...staleMap.values()].map((lots) => {
+    const dates = [...lots].map((lot) => lot.expiry.slice(0, 10)).sort();
+    const qty = lots.reduce((sum, lot) => sum + lot.qty, 0);
+    const span = dates[0] === dates[dates.length - 1] ? formatFnbDateTH(dates[0]) : `${formatFnbDateTH(dates[0])}–${formatFnbDateTH(dates[dates.length - 1])}`;
+    return {
+      name: itemTitle(lots[0]),
+      color: "#64748B",
+      lines: [`ค้าง ${lots.length} ล็อตเก่า (${span}) รวม ${qtyText(qty)} ${lots[0].uom}`],
+    };
+  });
+  return { urgent: detail(urgentMap, "#DC2626"), watch: detail(watchMap, "#D97706"), stale };
+}
+
+function lowItem(row: LowRow, color: string, donors: string[] = []): StockDigestPreviewItem {
+  const lines = [
+    `คงเหลือ ${qtyText(row.effectiveQty)} ${row.uom}${row.daysOfSupply != null ? ` (~${qtyText(row.daysOfSupply)} วัน)` : ""}`,
+  ];
+  if (row.zones) lines.push(`จุดจัดเก็บ: ${row.zones}`);
+  if (row.level !== "NEGATIVE_AUDIT") lines.push(`แนะนำสั่งเติม ${row.suggestText}`);
+  else lines.push("บัญชีคลังติดลบ — รอนับปรับยอดจริง");
+  lines.push(...donors);
+  return { name: itemTitle(row), color, lines };
+}
+
+function branchSections(branch: BranchDigest, workDate: string, forceEmpty: boolean): StockDigestPreviewSection[] {
+  if (branch.low.length === 0 && branch.expiry.length === 0) {
+    return forceEmpty ? [{ title: `สาขา ${branch.branchCode}`, items: [{ name: "อยู่ในเกณฑ์ปกติทุกรายการ", color: "#047857", lines: [`วันที่ ${formatFnbDateTH(workDate)}`] }] }] : [];
+  }
+  const expiry = groupedExpiry(branch.expiry);
+  const sections: StockDigestPreviewSection[] = [];
+  const critical = branch.low.filter((row) => row.level === "CRITICAL");
+  const plan = branch.low.filter((row) => row.level === "PLAN_BATCH");
+  const negative = branch.low.filter((row) => row.level === "NEGATIVE_AUDIT");
+  if (critical.length > 0) sections.push({ title: "🔴 ของใกล้หมดด่วน (≤ 3 วัน)", items: critical.map((row) => lowItem(row, "#DC2626")) });
+  if (plan.length > 0) sections.push({ title: "🟠 เตรียมพ่วงรอบสั่งซื้อถัดไป (4-7 วัน)", items: plan.map((row) => lowItem(row, "#B45309")) });
+  if (negative.length > 0) sections.push({ title: "บัญชีคลังติดลบ — รอนับปรับยอดจริง", items: negative.map((row) => lowItem(row, "#7C2D12")) });
+  if (expiry.urgent.length > 0) sections.push({ title: "🔴 ใกล้หมดอายุด่วน (วันนี้ – 7 วัน)", items: expiry.urgent });
+  if (expiry.watch.length > 0) sections.push({ title: "🟠 เฝ้าระวัง / เสี่ยงใช้ไม่ทัน (8 – 21 วัน)", items: expiry.watch });
+  if (expiry.stale.length > 0) sections.push({ title: "⚪ ล็อตค้างเก่าเลยกำหนดในระบบ (รอกดเคลียร์ตัดเสีย/นับปรับยอด)", items: expiry.stale });
+  return sections;
+}
+
+function mgmtSections(brand: FnbBrandCode, workDate: string, branches: BranchDigest[]): StockDigestPreviewSection[] {
+  const sections: StockDigestPreviewSection[] = [];
   for (const branch of branches) {
-    lines.push("", `สาขา ${branch.branchCode} ${branch.branchName}`);
     if (branch.low.length === 0 && branch.expiry.length === 0) {
-      lines.push("• อยู่ในเกณฑ์ปกติ");
+      sections.push({ title: `สาขา ${branch.branchCode} ${branch.branchName}`, items: [{ name: "อยู่ในเกณฑ์ปกติ", color: "#047857", lines: [formatFnbDateTH(workDate)] }] });
       continue;
     }
+    const items: StockDigestPreviewItem[] = [];
     for (const row of branch.low) {
-      const tag = row.level === "CRITICAL" ? "ด่วน" : "เตรียมสั่ง";
-      lines.push(`• [${tag}] ${row.code} ${row.name} คงเหลือ ${qtyText(row.totalQty)} ${row.uom}${row.daysOfSupply != null ? ` (~${qtyText(row.daysOfSupply)} วัน)` : ""} · แนะนำ ${row.suggestText}`);
-      if (row.level !== "CRITICAL") continue;
-      const donors = branches.filter((other) => other.branchCode !== branch.branchCode).flatMap((other) => {
+      const color = row.level === "CRITICAL" ? "#DC2626" : row.level === "NEGATIVE_AUDIT" ? "#7C2D12" : "#B45309";
+      const donors = row.level === "CRITICAL" ? branches.filter((other) => other.branchCode !== branch.branchCode).flatMap((other) => {
         const stock = other.stockByItem.get(row.itemId);
         if (!stock) return [];
         const enoughDays = stock.days != null && stock.days > 18;
         const enoughPar = row.minPar > 0 && stock.qty > row.minPar * 2;
         if (!enoughDays && !enoughPar) return [];
         return [`💡 เกลี่ยพ่วงรอบรถปกติได้: ${other.branchCode} มีเหลือ ${qtyText(stock.qty)} ${stock.uom}${stock.days != null ? ` (~${qtyText(stock.days)} วัน)` : ""}`];
-      });
-      if (donors.length > 0) lines.push(...donors.map((line) => `  ${line}`));
-      else lines.push("  🛒 ควรสั่งซัพพลายเออร์เข้าคลังรวมกันรอบถัดไป");
+      }) : [];
+      if (row.level === "CRITICAL" && donors.length === 0) donors.push("🛒 ควรสั่งซัพพลายเออร์เข้าคลังรวมกันรอบถัดไป");
+      items.push(lowItem(row, color, donors));
     }
-    for (const row of branch.expiry) {
-      lines.push(`• [${row.level === "URGENT_EXP" ? "หมดอายุด่วน" : "เฝ้าระวังหมดอายุ"}] ${row.code} ${row.name} · ${row.location} · ${formatFnbDateTH(row.expiry)} · ${qtyText(row.qty)} ${row.uom} · เหลือ ${row.daysLeft} วัน`);
+    const expiry = groupedExpiry(branch.expiry);
+    items.push(...expiry.urgent, ...expiry.watch, ...expiry.stale);
+    sections.push({ title: `สาขา ${branch.branchCode} ${branch.branchName} · ${brand}`, items });
+  }
+  return sections;
+}
+
+function sectionsText(header: string, sections: StockDigestPreviewSection[]): string {
+  const lines = [header];
+  for (const section of sections) {
+    lines.push("", section.title);
+    for (const item of section.items) {
+      lines.push(`• ${item.name}`);
+      for (const line of item.lines) lines.push(`  ${line}`);
     }
   }
   return lines.join("\n");
+}
+
+function brandColor(brand: FnbBrandCode): string {
+  return brand === "CHATORN" ? "#6B0F1A" : "#DC2626";
+}
+
+function flexBubbles(brand: FnbBrandCode, header: string, sections: StockDigestPreviewSection[]): Record<string, unknown>[] {
+  const flat = sections.flatMap((section) => section.items.map((item) => ({ section: section.title, item })));
+  const chunks: typeof flat[] = [];
+  for (let index = 0; index < Math.max(flat.length, 1); index += 12) chunks.push(flat.slice(index, index + 12));
+  return chunks.map((chunk, page) => {
+    const contents: Record<string, unknown>[] = [];
+    let lastSection = "";
+    for (const row of chunk) {
+      if (row.section !== lastSection) {
+        contents.push({ type: "text", text: row.section.slice(0, 80), weight: "bold", size: "sm", color: "#0F172A", wrap: true, margin: contents.length ? "md" : "none" });
+        lastSection = row.section;
+      }
+      contents.push({ type: "text", text: row.item.name.slice(0, 80), weight: "bold", size: "sm", color: row.item.color, wrap: true });
+      for (const line of row.item.lines) contents.push({ type: "text", text: line.slice(0, 120), size: "xs", color: "#475569", wrap: true });
+    }
+    if (contents.length === 0) contents.push({ type: "text", text: "ไม่มีรายการเข้าเกณฑ์", size: "sm", color: "#475569" });
+    return {
+      type: "bubble",
+      header: {
+        type: "box",
+        layout: "vertical",
+        backgroundColor: brandColor(brand),
+        contents: [{ type: "text", text: `${header}${chunks.length > 1 ? ` (${page + 1}/${chunks.length})` : ""}`.slice(0, 80), color: "#FFFFFF", weight: "bold", wrap: true, size: "sm" }],
+      },
+      body: { type: "box", layout: "vertical", spacing: "sm", contents },
+    };
+  });
+}
+
+async function pushDigest(brand: FnbBrandCode, channelCode: string, groupId: string, header: string, sections: StockDigestPreviewSection[], fallback: string): Promise<{ ok: boolean; error: string | null }> {
+  const bubbles = flexBubbles(brand, header, sections);
+  for (let index = 0; index < bubbles.length; index += 12) {
+    const slice = bubbles.slice(index, index + 12);
+    const contents = slice.length === 1 ? slice[0] : { type: "carousel", contents: slice };
+    const sent = await pushFnbGroupFlex(brand, channelCode, groupId, header, contents, fallback);
+    if (!sent.ok) return sent;
+  }
+  return { ok: true, error: null };
 }
 
 async function loadBranchDigest(branchCode: string, branchName: string, groupId: string, channelCode: string, workDate: string, items: Map<string, Record<string, unknown>>, pars: Map<string, Record<string, unknown>>): Promise<BranchDigest> {
@@ -203,65 +280,71 @@ async function loadBranchDigest(branchCode: string, branchName: string, groupId:
     if (!item || item.is_active === false || item.is_provisional_hidden === true) continue;
     const uom = text(rec.count_uom) || text(item.count_uom) || "ชิ้น";
     const totalQty = num(rec.total_count_qty);
+    const per = num(rec.recipe_per_count_uom) || 1;
+    const openInCount = per > 0 ? Math.max(0, num(rec.open_remainder_recipe_qty)) / per : 0;
+    const effectiveQty = Math.round((totalQty + openInCount) * 100) / 100;
     const daily = num(rec.avg_daily_count_qty);
     const daysOfSupply = rec.days_of_supply == null || rec.days_of_supply === "" ? null : num(rec.days_of_supply);
     const par = pars.get(`${branchCode}:${itemId}`);
     const minPar = par && par.alert_enabled !== false && num(par.min_par_count_qty) > 0 ? num(par.min_par_count_qty) : num(item.reorder_point_count_qty);
-    stockByItem.set(itemId, { qty: totalQty, days: daysOfSupply, minPar, uom });
-    const critical = (daily > 0 && daysOfSupply != null && daysOfSupply <= 3) || (minPar > 0 && totalQty <= minPar * 0.5) || (totalQty <= 0 && (daily > 0 || minPar > 0));
-    const plan = !critical && ((daily > 0 && daysOfSupply != null && daysOfSupply <= 7) || (minPar > 0 && totalQty <= minPar));
-    if (critical || plan) {
-      const byLocation = rec.by_location_recipe_qty && typeof rec.by_location_recipe_qty === "object" ? rec.by_location_recipe_qty as Record<string, unknown> : {};
-      const per = num(rec.recipe_per_count_uom) || 1;
-      const zones = Object.entries(byLocation)
-        .map(([code, qty]) => ({ label: locations.get(code) || code, qty: num(qty) / per }))
-        .filter((row) => row.qty > 0)
-        .map((row) => `${row.label} ${qtyText(row.qty)} ${uom}`)
-        .join(" / ");
-      const packs = num(item.packs_per_carton) || num(rec.packs_per_carton);
-      const targetQty = Math.max(daily * 14, minPar * 2);
-      const suggest = Math.max(0, Math.ceil(targetQty - Math.max(0, totalQty)));
-      low.push({
-        itemId,
-        code: text(rec.short_code) || text(item.short_code),
-        name: text(rec.name_th) || text(item.name_th),
-        uom,
-        totalQty,
-        daily,
-        daysOfSupply,
-        minPar,
-        level: critical ? "CRITICAL" : "PLAN_BATCH",
-        zones,
-        suggest,
-        suggestText: cartonSuggest(suggest, packs, text(item.carton_uom_label) || text(rec.carton_uom_label), uom),
-      });
+    stockByItem.set(itemId, { qty: effectiveQty, days: daysOfSupply, minPar, uom });
+    const byLocation = rec.by_location_recipe_qty && typeof rec.by_location_recipe_qty === "object" ? rec.by_location_recipe_qty as Record<string, unknown> : {};
+    const zoneParts = Object.entries(byLocation)
+      .map(([code, qty]) => ({ label: locations.get(code) || code, qty: num(qty) / per }))
+      .filter((row) => Math.abs(row.qty) >= 0.01)
+      .map((row) => `${row.label} ${qtyText(row.qty)} ${uom}`);
+    if (openInCount >= 0.05) zoneParts.push("(รวมเปิดใช้หน้าบาร์)");
+    const zones = zoneParts.join(" / ");
+    const packs = num(item.packs_per_carton) || num(rec.packs_per_carton);
+    const targetQty = Math.max(daily * 14, minPar * 2);
+    const suggest = Math.max(0, Math.ceil(targetQty - Math.max(0, effectiveQty)));
+    const base = {
+      itemId,
+      code: text(rec.short_code) || text(item.short_code),
+      name: text(rec.name_th) || text(item.name_th),
+      uom,
+      totalQty,
+      effectiveQty,
+      daily,
+      daysOfSupply,
+      minPar,
+      zones,
+      suggest,
+      suggestText: cartonSuggest(suggest, packs, text(item.carton_uom_label) || text(rec.carton_uom_label), uom),
+    };
+    if (totalQty < -0.01) {
+      low.push({ ...base, level: "NEGATIVE_AUDIT" });
+    } else {
+      const critical = effectiveQty >= 0 && ((daily > 0 && daysOfSupply != null && daysOfSupply <= 3) || (minPar > 0 && effectiveQty <= minPar * 0.5 && (daysOfSupply == null || daysOfSupply <= 7)) || (effectiveQty <= 0.05 && (daily > 0 || minPar > 0)));
+      const plan = !critical && effectiveQty >= 0 && ((daily > 0 && daysOfSupply != null && daysOfSupply <= 7) || (minPar > 0 && effectiveQty <= minPar && (daysOfSupply == null || daysOfSupply <= 10)));
+      if (critical || plan) low.push({ ...base, level: critical ? "CRITICAL" : "PLAN_BATCH" });
     }
     const lots = (Array.isArray(rec.expiry_lots) ? rec.expiry_lots : [])
       .map((lot) => {
         const row = lot && typeof lot === "object" ? lot as Record<string, unknown> : {};
         return { location: text(row.location_code), expiry: text(row.expiry_date), qty: num(row.qty) };
       })
-      .filter((lot) => lot.qty > 0 && lot.expiry)
-      .sort((left, right) => left.expiry.localeCompare(right.expiry));
+      .filter((lot) => lot.qty > 0 && lot.expiry);
     let consumed = 0;
-    for (const lot of lots) {
+    const ordered = [...lots].sort((left, right) => left.expiry.localeCompare(right.expiry));
+    for (const lot of ordered) {
       const left = daysUntil(lot.expiry, workDate);
       if (left == null) continue;
       consumed += lot.qty;
-      const urgent = left <= 7;
+      const urgent = left >= 0 && left <= 7;
       const watchWindow = left >= 8 && left <= 14;
-      const burnRisk = left <= 21 && daily > 0 && consumed > daily * Math.max(left, 0);
-      if (!urgent && !watchWindow && !burnRisk) continue;
+      const burnRisk = left >= 0 && left <= 21 && daily > 0 && consumed > daily * Math.max(left, 0);
+      const stale = left < 0;
+      if (!urgent && !watchWindow && !burnRisk && !stale) continue;
       expiry.push({
         itemId,
-        code: text(rec.short_code) || text(item.short_code),
-        name: text(rec.name_th) || text(item.name_th),
+        code: base.code,
+        name: base.name,
         uom,
         location: locations.get(lot.location) || lot.location || "คลัง",
         expiry: lot.expiry,
         qty: lot.qty,
         daysLeft: left,
-        level: urgent ? "URGENT_EXP" : "WATCH_EXP",
         openedBar: false,
       });
     }
@@ -270,18 +353,18 @@ async function loadBranchDigest(branchCode: string, branchName: string, groupId:
     if (openedLeft != null && openedLeft <= 1) {
       expiry.push({
         itemId,
-        code: text(rec.short_code) || text(item.short_code),
-        name: text(rec.name_th) || text(item.name_th),
+        code: base.code,
+        name: base.name,
         uom,
         location: "หน้าบาร์",
         expiry: opened,
-        qty: 1,
+        qty: Math.max(openInCount, 0.01),
         daysLeft: openedLeft,
-        level: "URGENT_EXP",
         openedBar: true,
       });
     }
   }
+  expiry.sort((left, right) => left.daysLeft - right.daysLeft);
   return { branchCode, branchName, groupId, channelCode, low, expiry, stockByItem };
 }
 
@@ -300,6 +383,8 @@ export async function buildAndSendDailyStockAndExpiryDigest(input: {
     sentMgmt: false,
     branchMessages: {},
     mgmtMessage: "",
+    branchSections: {},
+    mgmtSections: [],
     lowCount: 0,
     expiryCount: 0,
     branchBound: {},
@@ -333,20 +418,26 @@ export async function buildAndSendDailyStockAndExpiryDigest(input: {
   }
   const focus = input.branchCode ? digests.filter((row) => row.branchCode === input.branchCode) : digests;
   const branchMessages: Record<string, string> = {};
+  const branchSections: Record<string, StockDigestPreviewSection[]> = {};
   const branchBound: Record<string, boolean> = {};
+  const forceEmpty = input.force === true || input.previewOnly === true;
   for (const branch of focus) {
-    const message = branchMessage(branch, workDate, input.force === true || input.previewOnly === true);
-    if (message) branchMessages[branch.branchCode] = message;
+    const sections = branchSectionsFor(branch, workDate, forceEmpty);
+    if (sections.length > 0) {
+      branchSections[branch.branchCode] = sections;
+      branchMessages[branch.branchCode] = sectionsText(`📦 สรุปสต็อกใกล้หมด & วันหมดอายุประจำวัน — สาขา ${branch.branchCode} (${formatFnbDateTH(workDate)})`, sections);
+    }
     branchBound[branch.branchCode] = Boolean(branch.groupId);
   }
-  const mgmt = mgmtMessage(input.brand, workDate, digests);
+  const mgmt = mgmtSections(input.brand, workDate, digests);
+  const mgmtText = sectionsText(`📦 สรุปสต็อกใกล้หมด & วันหมดอายุผู้บริหาร — ${input.brand} (${formatFnbDateTH(workDate)})`, mgmt);
   const policyRow = policy.data && typeof policy.data === "object" ? policy.data as Record<string, unknown> : {};
   const mgmtGroup = text(policyRow.mgmt_line_group_id);
   const mgmtChannel = text(policyRow.mgmt_line_channel_code);
   const lowCount = focus.reduce((sum, row) => sum + row.low.length, 0);
   const expiryCount = focus.reduce((sum, row) => sum + row.expiry.length, 0);
   if (input.previewOnly) {
-    return { ok: true, sentBranches: 0, sentMgmt: false, branchMessages, mgmtMessage: mgmt, lowCount, expiryCount, branchBound, mgmtBound: Boolean(mgmtGroup) };
+    return { ok: true, sentBranches: 0, sentMgmt: false, branchMessages, mgmtMessage: mgmtText, branchSections, mgmtSections: mgmt, lowCount, expiryCount, branchBound, mgmtBound: Boolean(mgmtGroup) };
   }
   const target = input.target || "BOTH";
   let sentBranches = 0;
@@ -355,12 +446,13 @@ export async function buildAndSendDailyStockAndExpiryDigest(input: {
   if (target !== "MGMT_ONLY") {
     for (const branch of focus) {
       const message = branchMessages[branch.branchCode];
-      if (!message) continue;
+      const sections = branchSections[branch.branchCode];
+      if (!message || !sections) continue;
       if (!branch.groupId) {
         errors.push(`สาขา ${branch.branchCode} ยังไม่ได้ผูกกลุ่ม LINE`);
         continue;
       }
-      const sent = await pushLong(input.brand, branch.channelCode, branch.groupId, message);
+      const sent = await pushDigest(input.brand, branch.channelCode, branch.groupId, `สต็อกสาขา ${branch.branchCode}`, sections, message);
       if (sent.ok) sentBranches += 1;
       else errors.push(sent.error || `ส่งกลุ่มสาขา ${branch.branchCode} ไม่สำเร็จ`);
     }
@@ -369,7 +461,7 @@ export async function buildAndSendDailyStockAndExpiryDigest(input: {
   if (target !== "BRANCH_ONLY" && (anyAlert || input.force === true)) {
     if (!mgmtGroup) errors.push("ยังไม่ได้ผูกกลุ่ม LINE ผู้บริหาร");
     else {
-      const sent = await pushLong(input.brand, mgmtChannel, mgmtGroup, mgmt);
+      const sent = await pushDigest(input.brand, mgmtChannel, mgmtGroup, `สต็อกผู้บริหาร ${input.brand}`, mgmt, mgmtText);
       sentMgmt = sent.ok;
       if (!sent.ok) errors.push(sent.error || "ส่งกลุ่มผู้บริหารไม่สำเร็จ");
     }
@@ -392,11 +484,17 @@ export async function buildAndSendDailyStockAndExpiryDigest(input: {
     sentBranches,
     sentMgmt,
     branchMessages,
-    mgmtMessage: mgmt,
+    mgmtMessage: mgmtText,
+    branchSections,
+    mgmtSections: mgmt,
     lowCount,
     expiryCount,
     branchBound,
     mgmtBound: Boolean(mgmtGroup),
     error: errors[0],
   };
+}
+
+function branchSectionsFor(branch: BranchDigest, workDate: string, forceEmpty: boolean): StockDigestPreviewSection[] {
+  return branchSections(branch, workDate, forceEmpty);
 }
