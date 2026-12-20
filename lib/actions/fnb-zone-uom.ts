@@ -278,6 +278,7 @@ export async function saveZoneItemCountAction(input: {
       total_full_packs_qty: total,
       total_recipe_qty: exactRecipeQty,
       open_pack_weight_g: Number(input.openWeight) || 0,
+      open_pack_gross_weight_g: Number(input.openWeight) || 0,
       uom_breakdown_json: input.rows,
       breakdown_summary_text: summary || plainQty(total),
       lot_specified_packs_qty: Number(input.lotPacks) || 0,

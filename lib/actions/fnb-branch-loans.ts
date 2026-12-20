@@ -2,6 +2,7 @@
 
 import { addFnbCalendarDays } from "@/lib/fnb/date-format";
 import { formatFnbDateTimeTH } from "@/lib/utils/fnb-format";
+import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { pushFnbWfmText, withExternalBrowser } from "@/lib/line/fnb-wfm-line";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -118,17 +119,25 @@ async function stockSnapshots(rows: { branch: string; itemId: string; factor: nu
   const wanted = new Map(rows.filter((row) => row.branch && row.itemId).map((row) => [`${row.branch}|${row.itemId}`, row]));
   const db = schemaAdmin().schema("fnb");
   for (const branch of new Set(rows.map((row) => row.branch).filter(Boolean))) {
-    const [ledger, places] = await Promise.all([
-      db.from("stock_ledger").select("item_id,location_code,qty_delta,piece_qty_delta").eq("branch_code", branch).limit(8000),
+    const branchItemIds = [...new Set(rows.filter((row) => row.branch === branch && row.itemId).map((row) => row.itemId))];
+    const [aggregated, places] = await Promise.all([
+      callFnbRpc("get_branch_stock_balances_aggregated", { p_branch_codes: [branch], p_item_ids: branchItemIds }),
       db.from("storage_locations").select("location_code,location_name_th,zone_type").eq("branch_code", branch).limit(20),
     ]);
     const names = new Map(asRows(places.data).map((row) => [text(row.location_code), zoneShort(text(row.zone_type), text(row.location_name_th))]));
     const buckets = new Map<string, Map<string, number>>();
-    for (const line of asRows(ledger.data)) {
+    const body = aggregated.data && typeof aggregated.data === "object" ? aggregated.data as Record<string, unknown> : {};
+    const balanceRows = !aggregated.error && body.ok !== false
+      ? asRows(Array.isArray(body.rows) ? body.rows : Array.isArray(aggregated.data) ? aggregated.data : [])
+      : asRows((await db.from("stock_ledger").select("item_id,location_code,qty_delta,piece_qty_delta").eq("branch_code", branch).limit(8000)).data);
+    const fromRpc = !aggregated.error && body.ok !== false;
+    for (const line of balanceRows) {
       const key = `${branch}|${text(line.item_id)}`;
       const info = wanted.get(key);
       if (!info) continue;
-      const qty = info.pieces ? num(line.piece_qty_delta) : num(line.qty_delta) / (info.factor || 1);
+      const qty = info.pieces
+        ? num(fromRpc ? line.piece_qty : line.piece_qty_delta)
+        : num(fromRpc ? line.recipe_qty : line.qty_delta) / (info.factor || 1);
       const loc = names.get(text(line.location_code)) || "คลังอื่น";
       const bag = buckets.get(key) ?? new Map<string, number>();
       bag.set(loc, (bag.get(loc) || 0) + qty);

@@ -340,10 +340,22 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
       hidden: row.is_provisional_hidden === true,
     })).filter((item) => item.hidden !== true && ((brandLock !== "LUCKY_CUP" && brandLock !== "CHATORN") || item.brand === brandLock));
     const pieceOnHand = new Map<string, number>();
-    const pieceLedger = await db.from("stock_ledger").select("item_id,piece_qty_delta").eq("branch_code", branchCode).limit(8000);
-    for (const row of asRows(pieceLedger.data)) {
-      const id = text(row.item_id);
-      pieceOnHand.set(id, (pieceOnHand.get(id) ?? 0) + num(row.piece_qty_delta));
+    const catchWeightIds = catalog.filter((item) => item.catchWeight).map((item) => item.id);
+    if (catchWeightIds.length > 0) {
+      const aggregated = await callFnbRpc("get_branch_stock_balances_aggregated", { p_branch_codes: [branchCode], p_item_ids: catchWeightIds });
+      const body = aggregated.data && typeof aggregated.data === "object" ? aggregated.data as Record<string, unknown> : {};
+      if (!aggregated.error && body.ok !== false) {
+        for (const row of asRows(Array.isArray(body.rows) ? body.rows : Array.isArray(aggregated.data) ? aggregated.data : [])) {
+          const id = text(row.item_id);
+          pieceOnHand.set(id, (pieceOnHand.get(id) ?? 0) + num(row.piece_qty));
+        }
+      } else {
+        const pieceLedger = await db.from("stock_ledger").select("item_id,piece_qty_delta").eq("branch_code", branchCode).limit(8000);
+        for (const row of asRows(pieceLedger.data)) {
+          const id = text(row.item_id);
+          pieceOnHand.set(id, (pieceOnHand.get(id) ?? 0) + num(row.piece_qty_delta));
+        }
+      }
     }
     const written = new Map<string, number>();
     for (const row of asRows(writeOffs.data)) {
@@ -527,6 +539,14 @@ export async function saveZoneCountsAction(input: {
     const locked = await fnbMonthLockMessage(input.branchCode, input.workDate, input.brandLock);
     if (locked) return result({ ok: false }, locked);
     const db = schemaAdmin().schema("fnb");
+    const itemIds = [...new Set(input.lines.map((line) => line.itemId).filter(Boolean))];
+    const itemRows = itemIds.length > 0
+      ? asRows((await db.from("items").select("id,count_uom,is_catch_weight_produce,piece_uom_label").in("id", itemIds).limit(800)).data)
+      : [];
+    const countUomOf = new Map(itemRows.map((row) => [
+      text(row.id),
+      row.is_catch_weight_produce === true ? (text(row.piece_uom_label) || "ลูก") : (text(row.count_uom) || "ชิ้น"),
+    ]));
     for (const line of input.lines) {
       const expected = line.openingQty + line.replenishedQty - line.posSoldQty;
       const payload = {
@@ -543,12 +563,22 @@ export async function saveZoneCountsAction(input: {
         shrinkage_diff_qty: expected - line.countedQty,
         nearest_expiry_date: line.nearestExpiry || null,
         staff_name: actor.name,
-        count_uom: "pcs",
+        count_uom: countUomOf.get(line.itemId) || "ชิ้น",
       };
       const existing = await db.from("zone_stock_counts").select("id").eq("location_code", line.locationCode).eq("count_date", payload.count_date).eq("count_stage", input.stage).eq("item_id", line.itemId).maybeSingle();
       const id = text((existing.data as { id?: string } | null)?.id);
       const saved = id ? await db.from("zone_stock_counts").update(payload).eq("id", id) : await db.from("zone_stock_counts").insert(payload);
       if (saved.error) return fail({ ok: false }, saved.error, "บันทึกยอดนับไม่สำเร็จ");
+      if (input.stage !== "OPENING") {
+        const created = id ? null : await db.from("zone_stock_counts").select("id").eq("location_code", line.locationCode).eq("count_date", payload.count_date).eq("count_stage", input.stage).eq("item_id", line.itemId).maybeSingle();
+        const countId = id || text((created?.data as { id?: string } | null)?.id);
+        if (countId) {
+          const synced = await callFnbRpc("sync_zone_count_to_stock_ledger", { p_zone_count_id: countId, p_actor_name: actor.name });
+          if (synced.error) return fail({ ok: false }, synced.error, "ซิงก์บัตรสต็อกไม่สำเร็จ");
+          const body = synced.data && typeof synced.data === "object" ? synced.data as Record<string, unknown> : {};
+          if (body.ok === false) return result({ ok: false }, text(body.error) || "ซิงก์บัตรสต็อกไม่สำเร็จ");
+        }
+      }
     }
     return result({ ok: true });
   } catch (error) {

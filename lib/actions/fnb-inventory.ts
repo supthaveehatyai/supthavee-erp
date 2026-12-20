@@ -13,23 +13,42 @@ function branchAllowed(ctx: UserAccessContext, branchCode: string): boolean {
   return ctx.allowedBranchCodes.includes(branchCode);
 }
 
+async function loadAggregatedStockBalances(branchCodes: string[] | null, itemIds: string[] | null): Promise<{ ok: boolean; error: { message?: string; code?: string } | null; rows: Record<string, unknown>[] }> {
+  const saved = await callFnbRpc("get_branch_stock_balances_aggregated", {
+    p_branch_codes: branchCodes,
+    p_item_ids: itemIds,
+  });
+  if (saved.error) return { ok: false, error: saved.error, rows: [] };
+  const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
+  if (body.ok === false) return { ok: false, error: { message: text(body.error) || "อ่านยอดสต็อกรวมไม่สำเร็จ" }, rows: [] };
+  const rows = Array.isArray(body.rows) ? body.rows : Array.isArray(saved.data) ? saved.data : [];
+  return { ok: true, error: null, rows: asRows(rows) };
+}
+
 export async function listFnbStockAction(): Promise<FnbActionResult<FnbStockBalanceRow[]>> {
   try {
     const ctx = await requireAnyFnbModule(["branch_inventory_transfer", "store_portal"]);
     const db = schemaAdmin().schema("fnb");
-    const [items, ledger] = await Promise.all([
-      db.from("items").select("id,short_code,alias_codes,external_code,name_th,count_uom,recipe_uom,recipe_per_count_uom,is_catch_weight_produce,piece_uom_label").eq("is_active", true).limit(500),
-      db.from("stock_ledger").select("branch_code,item_id,qty_delta,piece_qty_delta").limit(8000),
-    ]);
+    const items = await db.from("items").select("id,short_code,alias_codes,external_code,name_th,count_uom,recipe_uom,recipe_per_count_uom,is_catch_weight_produce,piece_uom_label").eq("is_active", true).limit(500);
     if (items.error) return fail([], items.error, "อ่านสินค้าไม่สำเร็จ");
-    if (ledger.error) return fail([], ledger.error, "อ่านสต็อกไม่สำเร็จ");
     const catalog = new Map(asRows(items.data).map((row) => [text(row.id), row]));
     const totals = new Map<string, number>();
     const pieces = new Map<string, number>();
-    for (const row of asRows(ledger.data)) {
-      const key = `${text(row.branch_code)}|${text(row.item_id)}`;
-      totals.set(key, (totals.get(key) ?? 0) + num(row.qty_delta));
-      pieces.set(key, (pieces.get(key) ?? 0) + num(row.piece_qty_delta));
+    const aggregated = await loadAggregatedStockBalances(null, null);
+    if (aggregated.ok) {
+      for (const row of aggregated.rows) {
+        const key = `${text(row.branch_code)}|${text(row.item_id)}`;
+        totals.set(key, (totals.get(key) ?? 0) + num(row.recipe_qty));
+        pieces.set(key, (pieces.get(key) ?? 0) + num(row.piece_qty));
+      }
+    } else {
+      const ledger = await db.from("stock_ledger").select("branch_code,item_id,qty_delta,piece_qty_delta").limit(8000);
+      if (ledger.error) return fail([], ledger.error, "อ่านสต็อกไม่สำเร็จ");
+      for (const row of asRows(ledger.data)) {
+        const key = `${text(row.branch_code)}|${text(row.item_id)}`;
+        totals.set(key, (totals.get(key) ?? 0) + num(row.qty_delta));
+        pieces.set(key, (pieces.get(key) ?? 0) + num(row.piece_qty_delta));
+      }
     }
     const balances: FnbStockBalanceRow[] = [];
     for (const key of new Set([...totals.keys(), ...pieces.keys()])) {
@@ -149,12 +168,20 @@ export async function submitBlindCountAction(input: {
     const staffName = actor.actor.name;
     const db = schemaAdmin().schema("fnb");
     const items = await db.from("items").select("id,short_code,recipe_uom,recipe_per_count_uom,specific_gravity,tare_weight_g,moving_avg_cost_per_recipe_unit").limit(500);
-    const ledger = await db.from("stock_ledger").select("item_id,qty_delta").eq("branch_code", input.branch_code).limit(5000);
-    if (items.error || ledger.error) return fail({ count_no: "", lines: [] }, items.error ?? ledger.error, "อ่านสต็อกสำหรับนับไม่สำเร็จ");
+    if (items.error) return fail({ count_no: "", lines: [] }, items.error, "อ่านสต็อกสำหรับนับไม่สำเร็จ");
     const catalog = new Map(asRows(items.data).map((row) => [text(row.id), row]));
     const system = new Map<string, number>();
-    for (const row of asRows(ledger.data)) {
-      system.set(text(row.item_id), (system.get(text(row.item_id)) ?? 0) + num(row.qty_delta));
+    const aggregated = await loadAggregatedStockBalances([input.branch_code], null);
+    if (aggregated.ok) {
+      for (const row of aggregated.rows) {
+        system.set(text(row.item_id), (system.get(text(row.item_id)) ?? 0) + num(row.recipe_qty));
+      }
+    } else {
+      const ledger = await db.from("stock_ledger").select("item_id,qty_delta").eq("branch_code", input.branch_code).limit(5000);
+      if (ledger.error) return fail({ count_no: "", lines: [] }, ledger.error, "อ่านสต็อกสำหรับนับไม่สำเร็จ");
+      for (const row of asRows(ledger.data)) {
+        system.set(text(row.item_id), (system.get(text(row.item_id)) ?? 0) + num(row.qty_delta));
+      }
     }
     const id = crypto.randomUUID();
     const countNo = `FNB-BC-${todayBangkok().replace(/-/g, "")}-${id.slice(0, 4).toUpperCase()}`;
@@ -328,6 +355,7 @@ export async function saveSingleInventoryItemCountAction(input: {
         loose_pack_qty: per > 1 ? Number(input.loose_pack_qty) || 0 : totalPacks,
         total_full_packs_qty: totalPacks,
         open_pack_weight_g: Number(input.open_pack_gross_weight_g) || 0,
+        open_pack_gross_weight_g: Number(input.open_pack_gross_weight_g) || 0,
         lot_specified_packs_qty: specified,
         missing_lot_packs_qty: missing,
         has_incomplete_expiry_lots: incomplete,
@@ -392,7 +420,7 @@ export async function getFnbItemStockCardAction(input: {
       };
       return movement;
     });
-    const packRow = asRows((await schemaAdmin().schema("fnb").from("items").select("has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty,base_uom_label,reorder_point_count_qty,shelf_life_text,requires_expiry_tracking").eq("id", input.item_id).limit(1)).data)[0];
+    const packRow = asRows((await schemaAdmin().schema("fnb").from("items").select("has_carton_uom,packs_per_carton,carton_uom_label,allow_decimal_count_qty,base_uom_label,reorder_point_count_qty,shelf_life_text,requires_expiry_tracking,recipe_per_count_uom").eq("id", input.item_id).limit(1)).data)[0];
     const db = schemaAdmin().schema("fnb");
     const placeLookup = await db.from("storage_locations").select("location_code,location_name_th,short_label,zone_type").eq("branch_code", input.branch_code).limit(20);
     const selectedCode = input.location_code || "";
@@ -402,7 +430,7 @@ export async function getFnbItemStockCardAction(input: {
     let countQuery = db.from("zone_stock_counts").select("id,location_code,zone_code,count_date,count_stage,count_uom,carton_qty,loose_pack_qty,total_full_packs_qty,counted_qty,open_pack_weight_g,system_count_qty_before,expected_qty,variance_count_qty,variance_recipe_qty,lot_specified_packs_qty,expiry_lots_snapshot,notes,counted_by_name,staff_name,counted_at,updated_at,audit_status,audited_count_qty,audited_by_name,audited_at,audit_note").eq("branch_code", input.branch_code).eq("item_id", input.item_id).order("counted_at", { ascending: true }).limit(250);
     if (input.from_date) countQuery = countQuery.gte("count_date", input.from_date);
     if (input.to_date) countQuery = countQuery.lte("count_date", input.to_date);
-    const [lotRows, chillerRows, barRows, sauceRows, countRows, ledgerRows] = await Promise.all([
+    const [lotRows, chillerRows, barRows, sauceRows, countRows, ledgerRows, zoneBalances, countHistory] = await Promise.all([
       db.from("inventory_expiry_lots").select("location_code,entry_mode,mfg_date,expiry_date,lot_qty_in_count_uom,count_uom,recorded_by_name,last_counted_date,updated_at").eq("branch_code", input.branch_code).eq("item_id", input.item_id).gt("lot_qty_in_count_uom", 0).order("expiry_date", { ascending: true }).limit(40),
       db.from("display_chiller_lots").select("remaining_qty,display_expiry_date,placed_by_name,lot_status").eq("branch_code", input.branch_code).eq("item_id", input.item_id).limit(40),
       db.from("bar_wip_batches").select("expires_at,opened_at,opened_by_name,batch_status,batch_kind,is_voided_duplicate").eq("branch_code", input.branch_code).eq("item_id", input.item_id).eq("batch_status", "ACTIVE").limit(8),
@@ -411,8 +439,18 @@ export async function getFnbItemStockCardAction(input: {
       movementIds.length > 0
         ? db.from("stock_ledger").select("id,created_at,tx_date,tx_type,location_code,ref_table,ref_id,qty_delta").in("id", movementIds).limit(Math.max(movementIds.length, 1))
         : Promise.resolve({ data: [], error: null }),
+      loadAggregatedStockBalances([input.branch_code], [input.item_id]),
+      db.from("zone_stock_counts").select("location_code,zone_code,count_date,counted_at").eq("branch_code", input.branch_code).eq("item_id", input.item_id).limit(400),
     ]);
     const countUom = text(body.count_uom);
+    const recipePer = num(body.recipe_per_count_uom) || num(packRow?.recipe_per_count_uom) || 1;
+    const zoneRecipeQty = new Map<string, number>();
+    if (zoneBalances.ok) {
+      for (const row of zoneBalances.rows) {
+        const place = text(row.location_code);
+        zoneRecipeQty.set(place, (zoneRecipeQty.get(place) ?? 0) + num(row.recipe_qty));
+      }
+    }
     const warehouseLots: FnbStockCardLot[] = asRows(lotRows.error ? [] : lotRows.data).filter((row) => !input.location_code || input.location_code === "ALL" || text(row.location_code) === input.location_code).map((row) => ({
       location_code: text(row.location_code),
       entry_mode: text(row.entry_mode),
@@ -436,19 +474,29 @@ export async function getFnbItemStockCardAction(input: {
       lot_source: "DISPLAY",
     })) : [];
     const knownExpiry = new Set(warehouseLots.map((lot) => `${lot.location_code}|${lot.expiry_date}`));
-    const grRows = asRows((await db.from("item_expiry_lots").select("gr_id,gr_line_id,mfg_date,expiry_date,remaining_pack_qty,pack_uom,lot_status,recorded_by").eq("branch_code", input.branch_code).eq("item_id", input.item_id).eq("lot_status", "ACTIVE").gt("remaining_pack_qty", 0).limit(80)).data);
+    const grRows = asRows((await db.from("item_expiry_lots").select("gr_id,gr_line_id,mfg_date,expiry_date,remaining_pack_qty,pack_uom,lot_status,recorded_by,created_at").eq("branch_code", input.branch_code).eq("item_id", input.item_id).eq("lot_status", "ACTIVE").gt("remaining_pack_qty", 0).limit(80)).data);
     const lineIds = [...new Set(grRows.map((row) => text(row.gr_line_id)).filter(Boolean))];
     const receiptIds = [...new Set(grRows.map((row) => text(row.gr_id)).filter(Boolean))];
     const [grLines, grHeaders, places] = await Promise.all([
       lineIds.length > 0 ? db.from("goods_receipt_lines").select("id,gr_id,target_location_code").in("id", lineIds).limit(80) : Promise.resolve({ data: [], error: null }),
-      receiptIds.length > 0 ? db.from("goods_receipts").select("id,target_location_code").in("id", receiptIds).limit(80) : Promise.resolve({ data: [], error: null }),
+      receiptIds.length > 0 ? db.from("goods_receipts").select("id,target_location_code,received_date,created_at").in("id", receiptIds).limit(80) : Promise.resolve({ data: [], error: null }),
       Promise.resolve(placeLookup),
     ]);
     const linePlace = new Map(asRows(grLines.data).map((row) => [text(row.id), text(row.target_location_code)]));
     const lineReceipt = new Map(asRows(grLines.data).map((row) => [text(row.id), text(row.gr_id)]));
     const receiptPlace = new Map(asRows(grHeaders.data).map((row) => [text(row.id), text(row.target_location_code)]));
+    const receiptDay = new Map(asRows(grHeaders.data).map((row) => [text(row.id), (text(row.received_date) || text(row.created_at)).slice(0, 10)]));
     const backroom = text(asRows(places.data).find((row) => text(row.zone_type) === "BACKROOM")?.location_code);
-    const grLots: FnbStockCardLot[] = grRows.flatMap((row) => {
+    const countedAfterReceipt = (place: string, receivedOn: string): boolean => {
+      if (!receivedOn) return false;
+      return asRows(countHistory.error ? [] : countHistory.data).some((row) => {
+        const zone = text(row.location_code) || text(row.zone_code);
+        if (zone !== place) return false;
+        const countedOn = (text(row.count_date) || text(row.counted_at)).slice(0, 10);
+        return Boolean(countedOn) && countedOn >= receivedOn;
+      });
+    };
+    const grLots: FnbStockCardLot[] = warehouseLots.length > 0 ? [] : grRows.flatMap((row) => {
       if (text(row.lot_status) && text(row.lot_status) !== "ACTIVE") return [];
       if (num(row.remaining_pack_qty) <= 0) return [];
       const expiry = text(row.expiry_date).slice(0, 10);
@@ -457,6 +505,9 @@ export async function getFnbItemStockCardAction(input: {
       const place = linePlace.get(lineId) || receiptPlace.get(receiptId) || backroom;
       if (!expiry || !place || knownExpiry.has(`${place}|${expiry}`)) return [];
       if (input.location_code && input.location_code !== "ALL" && place !== input.location_code) return [];
+      if (zoneBalances.ok && (zoneRecipeQty.get(place) ?? 0) <= 0) return [];
+      const receivedOn = receiptDay.get(receiptId) || text(row.created_at).slice(0, 10);
+      if (countedAfterReceipt(place, receivedOn)) return [];
       return [{
         location_code: place,
         entry_mode: "EXP",
@@ -469,7 +520,36 @@ export async function getFnbItemStockCardAction(input: {
         lot_source: "GR",
       }];
     });
-    const expiryLots = [...warehouseLots, ...displayLots, ...grLots].sort((left, right) => left.expiry_date.localeCompare(right.expiry_date));
+    const capLotsToZoneBalance = (lots: FnbStockCardLot[]): FnbStockCardLot[] => {
+      if (!zoneBalances.ok) return lots;
+      const grouped = new Map<string, FnbStockCardLot[]>();
+      for (const lot of lots) {
+        const list = grouped.get(lot.location_code) ?? [];
+        list.push(lot);
+        grouped.set(lot.location_code, list);
+      }
+      const kept: FnbStockCardLot[] = [];
+      for (const [place, placeLots] of grouped) {
+        if (place === "DISPLAY") {
+          kept.push(...placeLots);
+          continue;
+        }
+        const cap = Math.ceil(((zoneRecipeQty.get(place) ?? 0) / recipePer) - 0.0001);
+        if (cap <= 0) continue;
+        const newestFirst = [...placeLots].sort((left, right) => right.expiry_date.localeCompare(left.expiry_date) || right.qty - left.qty);
+        let left = cap;
+        const keptPlace: FnbStockCardLot[] = [];
+        for (const lot of newestFirst) {
+          if (left <= 0) break;
+          const take = Math.min(lot.qty, left);
+          if (take > 0) keptPlace.push({ ...lot, qty: take });
+          left -= take;
+        }
+        kept.push(...keptPlace);
+      }
+      return kept;
+    };
+    const expiryLots = capLotsToZoneBalance([...warehouseLots, ...displayLots, ...grLots]).sort((left, right) => left.expiry_date.localeCompare(right.expiry_date));
     const sauce = asRows(sauceRows.error ? [] : sauceRows.data).find((row) => text(row.lot_status) === "ACTIVE");
     const wip = asRows(barRows.error ? [] : barRows.data)
       .filter((row) => text(row.batch_kind) === "OPEN_ITEM" && text(row.batch_status) === "ACTIVE" && row.is_voided_duplicate !== true)

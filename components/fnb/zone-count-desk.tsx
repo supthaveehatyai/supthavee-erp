@@ -223,13 +223,21 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
   async function save(itemId: string) {
     const item = desk.items.find((row) => row.id === itemId);
     if (!item || !zone) return;
+    const entry = rowsOf(item);
+    const usesBaseUnit = entry.some((row) => row.isBaseUnit === true);
+    const total = entry.reduce((sum, row) => sum + (Number(row.qty) || 0) * row.multiplier, 0);
+    if (isFrontSubUnitCount(item, zone, currentZone) && !usesBaseUnit && total >= 10) {
+      const confirmed = window.confirm(`ยืนยันบันทึก ${item.code} ${item.name} จำนวน ${Math.round(total * 100) / 100} ${item.countUom} ลงในโซน "${currentZone?.name || "ตู้หน้า"}" ใช่หรือไม่?\n(หากกำลังนับคลังหลังร้านหรือชั้น 2 กรุณากดยกเลิกแล้วสลับปุ่มโซนด้านบน)`);
+      if (!confirmed) return;
+    }
+    if (usesBaseUnit && typeof window !== "undefined") window.localStorage.removeItem(openKey(props.branch, props.workDate, zone, itemId));
     const saved = await saveZoneItemCountAction({
       branchCode: props.branch,
       countDate: props.workDate,
       zoneCode: zone,
       itemId,
-      rows: rowsOf(item).map((row) => ({ qty: Number(row.qty) || 0, label: row.shortLabel || row.label.split("(")[0]?.trim() || row.label, multiplier: row.multiplier, isBaseUnit: row.isBaseUnit === true })),
-      openWeight: currentZone?.allowOpen && item.category === "RAW_MATERIAL" && (item.recipeUom === "g" || item.recipeUom === "ml") && !item.catchWeight ? Number(openOf(itemId)) || 0 : 0,
+      rows: entry.map((row) => ({ qty: Number(row.qty) || 0, label: row.shortLabel || row.label.split("(")[0]?.trim() || row.label, multiplier: row.multiplier, isBaseUnit: row.isBaseUnit === true })),
+      openWeight: usesBaseUnit ? 0 : (currentZone?.allowOpen && item.category === "RAW_MATERIAL" && (item.recipeUom === "g" || item.recipeUom === "ml") && !item.catchWeight ? Number(openOf(itemId)) || 0 : 0),
       lotPacks: lotsOf(itemId).reduce((sum, lot) => sum + (Number(lot.qty) || 0), 0),
       lots: lotsOf(itemId).map((lot) => ({ entry_mode: lot.entry_mode, mfg_date: lot.mfg_date, shelf_life_value: lot.shelf_life_value, shelf_life_unit: lot.shelf_life_unit, expiry_date: resolvedExpiry(lot) || "", qty: lot.qty })),
       stage: props.stage,
@@ -336,7 +344,7 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
                   {item.tracksExpiry && lotOpen[cellKey(item.id)] ? <MfdExpiryLotEditor lots={lotsOf(item.id).length ? lotsOf(item.id) : [emptyExpiryLot()]} countUom={item.countUom} expectedQty={total} onChange={(next) => { setLots((current) => ({ ...current, [cellKey(item.id)]: next })); window.localStorage.setItem(lotsKey(props.branch, props.workDate, zone, item.id), JSON.stringify(next)); }} /> : null}
                   {item.tracksExpiry && sealedTotal > 0 && lotQty < sealedTotal ? <p className="text-sm font-semibold text-red-700">🔴 ข้อมูลวันหมดอายุยังไม่ครบ</p> : null}
                   <div className="flex gap-2">
-                    <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => { void save(item.id); }}>💾 บันทึก</button>
+                    <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => { void save(item.id); }}>{`💾 บันทึก (${(currentZone?.name || zone).replace(/^\d+\.\s*/, "")})`}</button>
                     {needsPack(item) ? <button type="button" className="rounded-md bg-amber-500 px-3 py-2 text-sm font-semibold text-white" onClick={() => openPack(item.id, true)}>⚡ กำหนดหน่วยแพ็ค/กล่อง (ใช้ได้ทันที)</button> : null}
                     <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => openPack(item.id, false)}>{item.locked && !props.admin ? "🔒 ล็อกหน่วยนับมาตรฐานแล้ว" : "⚙️ ตั้งค่า/แก้หน่วยนับ"}</button>
                   </div>
