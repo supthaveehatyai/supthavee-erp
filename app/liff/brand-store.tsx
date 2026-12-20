@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { MenusWorkspace } from "@/app/fnb/menus/menus-workspace";
 import { listFnbMenusAction } from "@/lib/actions/fnb-menus";
 import { listPendingMenuProposalsAction } from "@/lib/actions/fnb-menu-proposals";
+import { handleFnbClientActionError, isFnbServerActionSkew } from "@/lib/fnb/action-error-guard";
 import { toast } from "sonner";
 import { BranchMenuSales } from "@/app/liff/branch-menu-sales";
 import { OperationsWorkspace, ReimburseBox } from "@/app/fnb/operations/operations-workspace";
@@ -57,6 +58,15 @@ export function BrandStore({
   const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan" | "schedule" | "menus" | "stock" | "uom">("ops");
   const [loanUrgent, setLoanUrgent] = useState(0);
   const [itemProposal, setItemProposal] = useState(false);
+  useEffect(() => {
+    const onReject = (event: PromiseRejectionEvent) => {
+      if (!isFnbServerActionSkew(event.reason)) return;
+      event.preventDefault();
+      handleFnbClientActionError(event.reason);
+    };
+    window.addEventListener("unhandledrejection", onReject);
+    return () => window.removeEventListener("unhandledrejection", onReject);
+  }, []);
   return (
     <main className={`min-h-screen px-3 py-4 ${brand === "CHATORN" ? "fnb-chatorn bg-[#FDF2F4]" : "fnb-lucky bg-red-50"}`}>
       <LineBrowserTip />
@@ -105,7 +115,9 @@ function LiffRecipeTab(props: { brand: FnbBrandCode; branch: string; active: boo
   const [count, setCount] = useState(0);
   useEffect(() => {
     if (!props.branch) return;
-    void listPendingMenuProposalsAction(props.brand, props.branch).then((loaded) => setCount(loaded.data.pendingBomMenus.length));
+    void listPendingMenuProposalsAction(props.brand, props.branch).then((loaded) => setCount(loaded.data.pendingBomMenus.length)).catch((error) => {
+      handleFnbClientActionError(error);
+    });
   }, [props.brand, props.branch]);
   const label = count > 0 ? `🍹 เมนู · สูตรชง & เบส (รอผูกสูตร ${count})` : "🍹 เมนู · สูตรชง & เบส";
   return <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${props.active ? "bg-[var(--fnb-brand)] text-white" : count > 0 ? "bg-amber-100 text-amber-950 ring-1 ring-amber-400" : "bg-white ring-1 ring-red-200"}`} onClick={props.onOpen}>{label}</button>;
@@ -118,6 +130,9 @@ function LiffRecipeBook(props: { brand: FnbBrandCode; branch: string }) {
     void listFnbMenusAction().then((loaded) => {
       if (loaded.error) setError(loaded.error);
       setData(loaded.data);
+    }).catch((error) => {
+      const note = handleFnbClientActionError(error);
+      if (note) setError(note);
     });
   }, [props.brand]);
   if (error) return <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{error}</p>;

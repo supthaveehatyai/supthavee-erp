@@ -12,6 +12,7 @@ import { ItemSlideShowPreview } from "@/components/fnb/item-slide-show";
 import { emptyExpiryLot, MfdExpiryLotEditor, resolvedExpiry, type ExpiryLotDraft } from "@/components/fnb/mfd-expiry-lot-editor";
 import { FnbStockCardSheet } from "@/components/fnb/fnb-stock-card-sheet";
 import { getExecutiveInventoryOverviewAction, listZoneCountBoardAction, saveItemCartonPackAction, saveSingleInventoryItemCountAction, submitManagerZoneAuditAction } from "@/lib/actions/fnb-inventory";
+import { previewStockAndExpiryLineAlertAction, sendStockAndExpiryLineAlertNowAction } from "@/lib/actions/fnb-shortage";
 import { PinnedLoanBanner } from "@/components/fnb/pinned-loan-banner";
 import { BranchLoanDesk } from "@/components/fnb/branch-loan-desk";
 import { WarehouseToBackroomButton } from "@/components/fnb/warehouse-to-backroom-modal";
@@ -126,6 +127,9 @@ export function InventoryWorkspace({
   const [cardItem, setCardItem] = useState("");
   const [cardInitialZone, setCardInitialZone] = useState("ALL");
   const [message, setMessage] = useState("");
+  const [stockAlertOpen, setStockAlertOpen] = useState(false);
+  const [stockAlertTab, setStockAlertTab] = useState<"branch" | "mgmt">("branch");
+  const [stockAlertPreview, setStockAlertPreview] = useState<{ branchText: string; mgmtText: string; lowCount: number; expiryCount: number; branchBound: boolean; mgmtBound: boolean } | null>(null);
   const [pending, start] = useTransition();
   const tone = brand === "CHATORN" ? "fnb-chatorn" : "fnb-lucky";
   const sameBrand = branches.filter((item) => item.brand_code === brand);
@@ -223,6 +227,22 @@ export function InventoryWorkspace({
             <button type="button" className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${mode === "executive" ? "bg-slate-900 text-white" : "border border-slate-200 bg-white text-slate-700"}`} onClick={() => { setTab("work"); setLens("executive"); }}>[ 👔 ภาพรวมสต็อก (Overview) ]</button>
             <button type="button" className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${mode === "count" ? "bg-[var(--fnb-brand)] text-white" : "border border-slate-200 bg-white text-slate-700"}`} onClick={() => { setTab("work"); setLens("count"); }}>[ ✍️ คีย์ตรวจนับหน้างาน ]</button>
             <button type="button" className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${mode === "transfer" ? "bg-[var(--fnb-brand)] text-white" : "border border-slate-200 bg-white text-slate-700"}`} onClick={() => setTab("transfer")}>[ 🤝 ยืม–คืน & โอนระหว่างสาขา ]</button>
+            {canAudit || isSuperAdmin ? <button type="button" className="rounded-full border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700" onClick={() => {
+              setStockAlertOpen(true);
+              setStockAlertTab("branch");
+              setStockAlertPreview(null);
+              void previewStockAndExpiryLineAlertAction({ brandCode: brand, branchCode: branch }).then((loaded) => {
+                if (loaded.error) toast.error(loaded.error);
+                setStockAlertPreview({
+                  branchText: loaded.data.branchMessages[branch] || "ยังไม่มีข้อความของสาขานี้",
+                  mgmtText: loaded.data.mgmtMessage || "ยังไม่มีข้อความกลุ่มผู้บริหาร",
+                  lowCount: loaded.data.lowCount,
+                  expiryCount: loaded.data.expiryCount,
+                  branchBound: loaded.data.branchBound[branch] === true,
+                  mgmtBound: loaded.data.mgmtBound,
+                });
+              }).catch((error) => toast.error(error instanceof Error ? error.message : "สร้างตัวอย่างข้อความไม่สำเร็จ"));
+            }}>[ 📲 แจ้งเตือนใกล้หมด & หมดอายุ (LINE) ]</button> : null}
           </div>
           {isSuperAdmin ? <Link href={`/fnb/sop-settings?brand=${brand}&branch=${branch}`} className="text-xs text-[var(--fnb-brand)]">ตั้งชื่อย่อจุดจัดเก็บ</Link> : null}
         </div>
@@ -230,6 +250,42 @@ export function InventoryWorkspace({
       <PinnedLoanBanner brand={brand} branchCode={branch} actorSource="desktop" isManagerOrAdmin={canAudit} />
       <WarehouseToBackroomButton branch={branch} brand={brand} actorSource="desktop" items={items.map((item) => ({ id: item.id, code: item.short_code, name: item.name_th, uom: item.count_uom, ...loanPack(item) }))} onMoved={() => setAuditTick((value) => value + 1)} />
       {message ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{message}</p> : null}
+      {stockAlertOpen ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/40 p-3 sm:items-center">
+          <div className="max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-4 shadow-xl">
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div>
+                <p className="text-lg font-bold">แจ้งเตือนสต็อกใกล้หมด & หมดอายุ</p>
+                <p className="text-xs text-slate-500">สาขา {branch} · ใกล้หมด {stockAlertPreview?.lowCount ?? 0} รายการ · ใกล้หมดอายุ {stockAlertPreview?.expiryCount ?? 0} รายการ</p>
+                <p className="text-xs text-slate-500">{stockAlertPreview ? `${stockAlertPreview.branchBound ? "ผูกกลุ่มสาขาแล้ว" : "ยังไม่ผูกกลุ่มสาขา"} · ${stockAlertPreview.mgmtBound ? "ผูกกลุ่มผู้บริหารแล้ว" : "ยังไม่ผูกกลุ่มผู้บริหาร"}` : "กำลังสร้างตัวอย่างข้อความ..."}</p>
+              </div>
+              <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={() => setStockAlertOpen(false)}>ปิด</button>
+            </div>
+            <div className="mb-3 flex flex-wrap gap-2">
+              <button type="button" className={`rounded-full px-3 py-1 text-xs font-semibold ${stockAlertTab === "branch" ? "bg-slate-900 text-white" : "border"}`} onClick={() => setStockAlertTab("branch")}>ข้อความกลุ่มสาขา</button>
+              <button type="button" className={`rounded-full px-3 py-1 text-xs font-semibold ${stockAlertTab === "mgmt" ? "bg-slate-900 text-white" : "border"}`} onClick={() => setStockAlertTab("mgmt")}>ข้อความกลุ่มผู้บริหาร/จัดซื้อ</button>
+            </div>
+            <pre className="whitespace-pre-wrap rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-800">{stockAlertTab === "branch" ? (stockAlertPreview?.branchText || "กำลังโหลด...") : (stockAlertPreview?.mgmtText || "กำลังโหลด...")}</pre>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" className="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white" onClick={() => start(async () => {
+                const sent = await sendStockAndExpiryLineAlertNowAction({ brandCode: brand, branchCode: branch, target: "BRANCH_ONLY" });
+                if (sent.error || !sent.data.ok) toast.error(sent.error || "ส่งเข้ากลุ่มสาขาไม่สำเร็จ");
+                else toast.success("ส่งเข้ากลุ่มสาขานี้แล้ว");
+              })}>ส่งเข้ากลุ่มสาขานี้</button>
+              <button type="button" className="rounded-lg border px-3 py-2 text-xs font-semibold" onClick={() => start(async () => {
+                const sent = await sendStockAndExpiryLineAlertNowAction({ brandCode: brand, branchCode: branch, target: "MGMT_ONLY" });
+                if (sent.error || !sent.data.ok) toast.error(sent.error || "ส่งเข้ากลุ่มผู้บริหารไม่สำเร็จ");
+                else toast.success("ส่งเข้ากลุ่มผู้บริหารแล้ว");
+              })}>ส่งเข้ากลุ่มผู้บริหาร</button>
+              <button type="button" className="rounded-lg bg-[var(--fnb-brand)] px-3 py-2 text-xs font-semibold text-white" onClick={() => start(async () => {
+                const sent = await sendStockAndExpiryLineAlertNowAction({ brandCode: brand, branchCode: branch, target: "BOTH" });
+                if (sent.error || !sent.data.ok) toast.error(sent.error || "ส่งทั้งสองกลุ่มไม่สำเร็จ");
+                else toast.success("ส่งทั้งสองกลุ่มแล้ว");
+              })}>ส่งทั้งสองกลุ่มทันที</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       <FnbStockCardSheet open={sheetOpen} onOpenChange={setSheetOpen} branch={branch} itemId={cardItem} category={items.find((item) => item.id === cardItem)?.item_category || overview?.items.find((item) => item.item_id === cardItem)?.item_category || ""} zones={zones} fromDate={ledgerFrom} toDate={ledgerTo} initialZone={cardInitialZone} />
       {tab === "work" && lens === "executive" ? <ExecutiveOverview overview={overview} zones={zones} zoneRows={zoneRows} showCost={showCost} canAudit={canAudit} fromDate={ledgerFrom} toDate={ledgerTo} onDates={(from, to) => { setLedgerFrom(from); setLedgerTo(to); }} onOpen={(itemId, zoneCode) => { setCardInitialZone(zoneCode || "ALL"); setCardItem(itemId); setSheetOpen(true); }} onAudited={() => setAuditTick((value) => value + 1)} /> : null}
       {tab === "work" && lens === "count" ? <ZoneCountDesk key={`count-${auditTick}`} branch={branch} workDate={workDate} brand={brand} staffName={actorName} stage="CLOSING" admin={showCost} onDataChanged={() => setAuditTick((value) => value + 1)} /> : null}

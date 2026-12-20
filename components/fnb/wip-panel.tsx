@@ -7,6 +7,7 @@ import { PhotoLightbox } from "@/components/fnb/photo-attachment-slot";
 import { issueCatchWeightProduceSliceAction } from "@/lib/actions/fnb-produce";
 import { closeWipBatchAction, issueWipBatchAction, listWipBoardAction } from "@/lib/actions/fnb-wip";
 import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
+import { handleFnbClientActionError } from "@/lib/fnb/action-error-guard";
 import { produceProfile } from "@/lib/utils/fnb-format";
 import { ProduceSliceFields } from "@/components/fnb/produce-slice-form";
 import { ShowcaseRestockPanel } from "@/components/fnb/showcase-restock-panel";
@@ -79,13 +80,22 @@ export function WipPanel({
     void listWipBoardAction({ branch_code: branch, work_date: workDate, brand_lock: brand, actor_source: actorSource }).then((loaded) => {
       setBoard(loaded.data);
       if (loaded.error) setMessage(loaded.error);
+    }).catch((error) => {
+      const note = handleFnbClientActionError(error);
+      if (note) setMessage(note);
     });
   }
 
   useEffect(() => { reload(); }, [branch, workDate, brand, actorSource]);
   useEffect(() => {
-    void listBranchZonesAction(branch).then((loaded) => setLocations(loaded.data.map((row) => ({ locationCode: row.locationCode, locationNameTh: row.locationNameTh }))));
-    void listBranchStockVoidStatusesAction(branch, workDate).then((loaded) => setVoids(loaded.data ?? []));
+    void listBranchZonesAction(branch).then((loaded) => setLocations(loaded.data.map((row) => ({ locationCode: row.locationCode, locationNameTh: row.locationNameTh })))).catch((error) => {
+      const note = handleFnbClientActionError(error);
+      if (note) setMessage(note);
+    });
+    void listBranchStockVoidStatusesAction(branch, workDate).then((loaded) => setVoids(loaded.data ?? [])).catch((error) => {
+      const note = handleFnbClientActionError(error);
+      if (note) setMessage(note);
+    });
   }, [branch, workDate]);
 
   return (
@@ -98,7 +108,7 @@ export function WipPanel({
       <section className="space-y-2 rounded-xl border bg-white p-4">
         <h3 className="font-semibold">🫖 ต้มเบสชา / มัทฉะเพิ่มระหว่างวัน</h3>
         {(board?.brews ?? []).length === 0 ? <p className="text-sm text-slate-500">ยังไม่มีรอบต้มของวันนี้</p> : board?.brews.map((row, index) => (
-          <WipHistoryCard key={row.id} batchId={row.id} branch={branch} brand={brand} workDate={workDate} pending={voids.find((item) => item.targetId === row.id && item.status === "PENDING_APPROVAL")} rejected={voids.find((item) => item.targetId === row.id && item.status === "REJECTED")} onDone={() => { reload(); void listBranchStockVoidStatusesAction(branch, workDate).then((loaded) => setVoids(loaded.data ?? [])); }} title={`รอบที่ ${index + 1} · ${clock(row.opened_at)} น.`} lines={[`${row.item_label} · ${row.actual_usable_qty.toFixed(0)} ${row.recipe_uom} · ${brewPortionLabel(row)}`, row.sticker_label_text || "", `ผู้ต้ม ${row.opened_by_name}`]} photos={row.photo_urls ?? []} />
+          <WipHistoryCard key={row.id} batchId={row.id} branch={branch} brand={brand} workDate={workDate} pending={voids.find((item) => item.targetId === row.id && item.status === "PENDING_APPROVAL")} rejected={voids.find((item) => item.targetId === row.id && item.status === "REJECTED")} onDone={() => { reload(); void listBranchStockVoidStatusesAction(branch, workDate).then((loaded) => setVoids(loaded.data ?? [])).catch((error) => { const note = handleFnbClientActionError(error); if (note) setMessage(note); }); }} title={`รอบที่ ${index + 1} · ${clock(row.opened_at)} น.`} lines={[`${row.item_label} · ${row.actual_usable_qty.toFixed(0)} ${row.recipe_uom} · ${brewPortionLabel(row)}`, row.sticker_label_text || "", `ผู้ต้ม ${row.opened_by_name}`]} photos={row.photo_urls ?? []} />
         ))}
         <BrewForm brand={brand} actorSource={actorSource} branch={branch} workDate={workDate} actorName={actorName} enableShift3={enableShift3} bases={board?.bases ?? []} busy={busy} onDone={(label) => { setSticker(label); toast.success(`🏷️ เขียนป้ายติดภาชนะ: ${label}`); reload(); }} onError={(note) => { toast.error(note); setMessage(note); }} />
       </section>
@@ -109,7 +119,7 @@ export function WipPanel({
         <div className="space-y-2 rounded-lg bg-emerald-50 p-3">
           <p className="font-semibold text-emerald-950">✅ รายการเบิกเปิดขึ้นบาร์และหั่นผลไม้ที่บันทึกแล้ววันนี้ ({(board?.todayOpenedItems ?? []).length} รายการ)</p>
           {(board?.todayOpenedItems ?? []).length === 0 ? <p className="text-sm text-emerald-900">ยังไม่มีรายการเบิกเปิดของวันนี้</p> : (board?.todayOpenedItems ?? []).map((row) => (
-            <WipHistoryCard key={row.id} batchId={row.id} branch={branch} brand={brand} workDate={workDate} pending={voids.find((item) => item.targetId === row.id && item.status === "PENDING_APPROVAL")} rejected={voids.find((item) => item.targetId === row.id && item.status === "REJECTED")} onDone={() => { reload(); void listBranchStockVoidStatusesAction(branch, workDate).then((loaded) => setVoids(loaded.data ?? [])); }} title={`${row.item_label} · ${row.actual_usable_qty.toLocaleString()} ${row.recipe_uom || row.packs_deducted}`} lines={[`ป้าย ${row.sticker_label_text || formatFnbDateYYMMDD(row.expires_at)}`, `ผู้บันทึก ${row.opened_by_name} · ${clock(row.opened_at)} น.`]} photos={row.photo_urls ?? []} />
+            <WipHistoryCard key={row.id} batchId={row.id} branch={branch} brand={brand} workDate={workDate} pending={voids.find((item) => item.targetId === row.id && item.status === "PENDING_APPROVAL")} rejected={voids.find((item) => item.targetId === row.id && item.status === "REJECTED")} onDone={() => { reload(); void listBranchStockVoidStatusesAction(branch, workDate).then((loaded) => setVoids(loaded.data ?? [])).catch((error) => { const note = handleFnbClientActionError(error); if (note) setMessage(note); }); }} title={`${row.item_label} · ${row.actual_usable_qty.toLocaleString()} ${row.recipe_uom || row.packs_deducted}`} lines={[`ป้าย ${row.sticker_label_text || formatFnbDateYYMMDD(row.expires_at)}`, `ผู้บันทึก ${row.opened_by_name} · ${clock(row.opened_at)} น.`]} photos={row.photo_urls ?? []} />
           ))}
         </div>
         <OpenItemForm brand={brand} actorSource={actorSource} branch={branch} workDate={workDate} actorName={actorName} enableShift3={enableShift3} items={board?.items ?? []} busy={busy} onDone={(label) => { setSticker(label); toast.success(`🏷️ ป้ายวันหมดอายุหลังเปิด: ${label}`); reload(); }} onError={(note) => { toast.error(note); setMessage(note); }} />
@@ -186,6 +196,9 @@ function BrewForm(props: {
       void issueWipBatchAction(body).then((saved) => {
         if (saved.error || !saved.data.ok) props.onError(saved.error || saved.data.message || "ต้มเบสไม่สำเร็จ");
         else { setUrls([]); setOpen(false); props.onDone(saved.data.sticker || "ติดป้ายตามเวลาที่ระบบคำนวณ"); }
+      }).catch((error) => {
+        const note = handleFnbClientActionError(error);
+        if (note) props.onError(note);
       }).finally(() => setSubmitting(false));
     }}>
       <select className="h-10 w-full rounded-md border px-3 text-base" name="prep_base_code" value={baseCode} onChange={(event) => setBaseCode(event.target.value)}>{[...props.bases].sort((left, right) => left.sort_order - right.sort_order || left.base_code.localeCompare(right.base_code)).map((base) => <option key={base.base_code} value={base.base_code}>{prepBaseLabel(base)}</option>)}</select>
@@ -246,6 +259,9 @@ function OpenItemForm(props: {
         warehouse: rows.find((row) => row.zoneType === "WAREHOUSE")?.locationCode || "",
         fullNames,
       });
+    }).catch((error) => {
+      const note = handleFnbClientActionError(error);
+      if (note) props.onError(note);
     });
   }, [props.branch]);
   const validSource = sourceCode && [zones.back, zones.subStock, zones.warehouse].includes(sourceCode) ? sourceCode : "";
@@ -275,6 +291,9 @@ function OpenItemForm(props: {
         }).then((saved) => {
           if (saved.error || !saved.data.ok) props.onError(saved.error || saved.data.message || "บันทึกหั่นผลไม้ไม่สำเร็จ");
           else { setUrls([]); props.onDone(saved.data.sticker || `บันทึกหั่น${selected.name_th}แล้ว`); }
+        }).catch((error) => {
+          const note = handleFnbClientActionError(error);
+          if (note) props.onError(note);
         }).finally(() => setSubmitting(false));
         return;
       }
@@ -291,6 +310,9 @@ function OpenItemForm(props: {
       void issueWipBatchAction(body).then((saved) => {
         if (saved.error || !saved.data.ok) props.onError(saved.error || saved.data.message || "เบิกเปิดของไม่สำเร็จ");
         else { setUrls([]); props.onDone(saved.data.sticker || "ติดป้ายวันหมดอายุ"); }
+      }).catch((error) => {
+        const note = handleFnbClientActionError(error);
+        if (note) props.onError(note);
       }).finally(() => setSubmitting(false));
     }}>
       <div className="flex flex-wrap gap-1">
@@ -358,6 +380,9 @@ function ContainerCard(props: {
           if (mode === "EXPIRED_DUMPED") props.onDone(props.actorSource === "liff" ? `เคลียร์ทิ้งเรียบร้อยแล้ว (สูญเสีย ${saved.data.loss_pct.toFixed(1)}% ของภาชนะ)` : `เคลียร์ทิ้งแล้ว ทุนของเสีย ${saved.data.waste_cost_thb.toFixed(2)} บาท (${saved.data.loss_pct.toFixed(1)}% สูญเสียต่อกระป๋อง)`);
           else props.onDone("ใช้หมดเกลี้ยงแล้ว ไม่มีของเสีย");
         }
+      }).catch((error) => {
+        const note = handleFnbClientActionError(error);
+        if (note) props.onError(note);
       }).finally(() => setSubmitting(false));
     });
   }

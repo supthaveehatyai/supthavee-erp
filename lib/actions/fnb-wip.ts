@@ -206,21 +206,30 @@ export async function listWipBoardAction(input: {
     if (!actor.ok) return result(empty, actor.error);
     const brand = input.brand_lock ?? actor.actor.brandCode;
     const db = schemaAdmin().schema("fnb");
-    const [bases, items, batches, rules] = await Promise.all([
+    const [bases, items, todayBatches, activeBatches, rules] = await Promise.all([
       db.from("prep_bases").select("base_code, base_name_th, yield_qty_ml, brand_code, is_active, sort_order, availability_mode, shortage_pause_note").eq("is_active", true).limit(40),
       db.from("items").select("id, short_code, alias_codes, external_code, name_th, count_uom, allow_decimal_count_qty, brand_scope, item_category, is_catch_weight_produce, piece_uom_label, avg_gross_grams_per_piece, prep_yield_pct, display_sub_group, display_walk_order, display_shelf_life_days, packs_per_carton, carton_uom_label, recipe_per_count_uom, recipe_per_purchase_uom").eq("is_active", true).order("short_code", { ascending: true }).limit(2000),
-      db.from("bar_wip_batches").select("*").eq("branch_code", input.branch_code).limit(500),
+      db.from("bar_wip_batches").select("*").eq("branch_code", input.branch_code).eq("work_date", input.work_date).order("opened_at", { ascending: true }).limit(150),
+      db.from("bar_wip_batches").select("*").eq("branch_code", input.branch_code).eq("batch_status", "ACTIVE").order("opened_at", { ascending: false }).limit(120),
       db.from("item_open_shelf_life_rules").select("item_id").limit(2000),
     ]);
     if (bases.error) return fail(empty, bases.error, "อ่านเบสไม่สำเร็จ");
+    if (todayBatches.error) return fail(empty, todayBatches.error, "อ่านงานขึ้นบาร์ไม่สำเร็จ");
+    if (activeBatches.error) return fail(empty, activeBatches.error, "อ่านงานขึ้นบาร์ไม่สำเร็จ");
     const names = new Map(asRows(items.data).map((row) => [text(row.id), `${text(row.short_code)} ${text(row.name_th)}`]));
     const brandBases = asRows(bases.data).filter((row) => keepsBrand(text(row.base_name_th), text(row.brand_code), brand));
     const baseNames = new Map(brandBases.map((row) => [text(row.base_code), text(row.base_name_th)]));
     const hideCost = input.actor_source === "liff";
-    const rows = await Promise.all(asRows(batches.data).filter(aliveBatch).map(async (row) => ({
-      work_date: text(row.work_date),
-      batch: await signedBatch(mapBatch(row, text(row.prep_base_code) ? baseNames.get(text(row.prep_base_code)) || text(row.prep_base_code) : names.get(text(row.item_id)) || "วัตถุดิบ", hideCost)),
-    })));
+    const merged = new Map<string, Record<string, unknown>>();
+    for (const row of [...asRows(todayBatches.data), ...asRows(activeBatches.data)]) {
+      const id = text(row.id);
+      if (id && !merged.has(id)) merged.set(id, row);
+    }
+    const rows = await Promise.all([...merged.values()].filter(aliveBatch).map(async (row) => {
+      const mapped = mapBatch(row, text(row.prep_base_code) ? baseNames.get(text(row.prep_base_code)) || text(row.prep_base_code) : names.get(text(row.item_id)) || "วัตถุดิบ", hideCost);
+      const batch = text(row.work_date) === input.work_date ? await signedBatch(mapped) : { ...mapped, photo_urls: [] };
+      return { work_date: text(row.work_date), batch };
+    }));
     const ruled = new Set(asRows(rules.data).map((row) => text(row.item_id)));
     const [sauceLots, sauceConfigs] = await Promise.all([
       db.from("bar_active_sauce_lots").select("item_id,opened_date,bar_expires_date").eq("branch_code", input.branch_code).eq("lot_status", "ACTIVE").limit(40),
@@ -333,25 +342,33 @@ export async function issueWipBatchAction(formData: FormData): Promise<FnbAction
     const brandCode = actor.actor.brandCode || text(formData.get("brand_lock"));
     let sauceExpiry = "";
     if (text(formData.get("batch_kind")) === "OPEN_ITEM" && text(formData.get("item_id"))) {
-      const { syncBarSauceLotFromIssue } = await import("@/lib/actions/fnb-opening-precision");
-      sauceExpiry = await syncBarSauceLotFromIssue({
+      try {
+        const { syncBarSauceLotFromIssue } = await import("@/lib/actions/fnb-opening-precision");
+        sauceExpiry = await syncBarSauceLotFromIssue({
+          branchCode: text(formData.get("branch_code")),
+          brandCode,
+          itemId: text(formData.get("item_id")),
+          workDate,
+          actorName: actor.actor.name,
+          actorId: actor.actor.userId || "",
+        });
+      } catch {
+        sauceExpiry = "";
+      }
+    }
+    try {
+      const { resolveShortageAfterRestock } = await import("@/lib/actions/fnb-shortage");
+      await resolveShortageAfterRestock({
         branchCode: text(formData.get("branch_code")),
         brandCode,
-        itemId: text(formData.get("item_id")),
         workDate,
+        targetKey: text(formData.get("prep_base_code")) || text(formData.get("item_id")),
+        itemId: text(formData.get("item_id")),
         actorName: actor.actor.name,
-        actorId: actor.actor.userId || "",
       });
+    } catch {
+      // Side-effect LINE or shortage cleanup must not roll back a successful bar issue.
     }
-    const { resolveShortageAfterRestock } = await import("@/lib/actions/fnb-shortage");
-    await resolveShortageAfterRestock({
-      branchCode: text(formData.get("branch_code")),
-      brandCode,
-      workDate,
-      targetKey: text(formData.get("prep_base_code")) || text(formData.get("item_id")),
-      itemId: text(formData.get("item_id")),
-      actorName: actor.actor.name,
-    });
     const sticker = sauceExpiry ? `หมดอายุ ${formatFnbDateYYMMDD(sauceExpiry)}` : text(body.sticker_label_text) || null;
     return result({ ok: true, sticker, message: null });
   } catch (error) {
@@ -438,9 +455,19 @@ export async function closeWipBatchAction(formData: FormData): Promise<FnbAction
 export async function getClosingWipContextAction(branchCode: string, workDate: string): Promise<FnbActionResult<FnbClosingWipContext>> {
   const empty: FnbClosingWipContext = { brews: [], expired: [] };
   try {
-    const listed = await schemaAdmin().schema("fnb").from("bar_wip_batches").select("*").eq("branch_code", branchCode).limit(500);
-    if (listed.error) return fail(empty, listed.error, "อ่านยอดต้มไม่สำเร็จ");
-    const rows = asRows(listed.data).filter(aliveBatch).map((row) => ({ work_date: text(row.work_date), batch: mapBatch(row, text(row.prep_base_code) || "วัตถุดิบ", false) }));
+    const db = schemaAdmin().schema("fnb");
+    const [todayListed, activeListed] = await Promise.all([
+      db.from("bar_wip_batches").select("*").eq("branch_code", branchCode).eq("work_date", workDate).order("opened_at", { ascending: true }).limit(150),
+      db.from("bar_wip_batches").select("*").eq("branch_code", branchCode).eq("batch_status", "ACTIVE").order("opened_at", { ascending: false }).limit(120),
+    ]);
+    if (todayListed.error) return fail(empty, todayListed.error, "อ่านยอดต้มไม่สำเร็จ");
+    if (activeListed.error) return fail(empty, activeListed.error, "อ่านยอดต้มไม่สำเร็จ");
+    const merged = new Map<string, Record<string, unknown>>();
+    for (const row of [...asRows(todayListed.data), ...asRows(activeListed.data)]) {
+      const id = text(row.id);
+      if (id && !merged.has(id)) merged.set(id, row);
+    }
+    const rows = [...merged.values()].filter(aliveBatch).map((row) => ({ work_date: text(row.work_date), batch: mapBatch(row, text(row.prep_base_code) || "วัตถุดิบ", false) }));
     const grouped = new Map<string, FnbClosingWipContext["brews"][number]>();
     for (const entry of rows) {
       const row = entry.batch;

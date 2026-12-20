@@ -8,7 +8,8 @@ import { shortageReasonLabel } from "@/lib/fnb/shortage-labels";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import { pushFnbGroupText } from "@/lib/line/fnb-shortage-line";
-import type { FnbActionResult } from "@/types/fnb";
+import { buildAndSendDailyStockAndExpiryDigest } from "@/lib/line/fnb-stock-expiry-digest";
+import type { FnbActionResult, FnbBrandCode } from "@/types/fnb";
 
 function clock(): string {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
@@ -20,7 +21,7 @@ function menuText(names: string[]): string {
 
 async function onHandQty(branchCode: string, itemIds: string[]): Promise<number> {
   if (itemIds.length === 0) return 0;
-  const listed = await schemaAdmin().schema("fnb").from("stock_ledger").select("item_id,qty_delta").eq("branch_code", branchCode).limit(4000);
+  const listed = await schemaAdmin().schema("fnb").from("stock_ledger").select("item_id,qty_delta").eq("branch_code", branchCode).in("item_id", itemIds).limit(4000);
   const wanted = new Set(itemIds);
   return asRows(listed.data).reduce((sum, row) => wanted.has(text(row.item_id)) ? sum + num(row.qty_delta) : sum, 0);
 }
@@ -265,7 +266,7 @@ export async function getShortageConfirmContextAction(input: { branchCode: strin
     const unique = [...new Set(itemIds)];
     const [places, ledger, people] = await Promise.all([
       db.from("storage_locations").select("location_code,location_name_th,short_label,zone_type,sort_order").eq("branch_code", input.branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(40),
-      unique.length > 0 ? db.from("stock_ledger").select("item_id,location_code,qty_delta").eq("branch_code", input.branchCode).limit(4000) : Promise.resolve({ data: [], error: null }),
+      unique.length > 0 ? db.from("stock_ledger").select("item_id,location_code,qty_delta").eq("branch_code", input.branchCode).in("item_id", unique).limit(4000) : Promise.resolve({ data: [], error: null }),
       db.from("employees").select("id,nickname,full_name_th,user_id,primary_branch_code,allowed_branch_codes,employment_status,is_active").eq("employment_status", "ACTIVE").eq("is_active", true).limit(200),
     ]);
     const wanted = new Set(unique);
@@ -516,5 +517,47 @@ export async function getStoreOpsPolicyAction(brandCode: string): Promise<FnbAct
     });
   } catch (error) {
     return caught(empty, error, "อ่านนโยบายหน้าร้านไม่สำเร็จ");
+  }
+}
+
+function brandCodeOf(value: string): FnbBrandCode | null {
+  return value === "LUCKY_CUP" || value === "CHATORN" ? value : null;
+}
+
+export async function previewStockAndExpiryLineAlertAction(input: { brandCode: string; branchCode?: string }): Promise<FnbActionResult<{ branchMessages: Record<string, string>; mgmtMessage: string; lowCount: number; expiryCount: number; branchBound: Record<string, boolean>; mgmtBound: boolean }>> {
+  const empty = { branchMessages: {} as Record<string, string>, mgmtMessage: "", lowCount: 0, expiryCount: 0, branchBound: {} as Record<string, boolean>, mgmtBound: false };
+  try {
+    await requireAnyFnbModule(["branch_inventory_transfer", "sop_shift_settings", "all_branch_analytics"]);
+    const brand = brandCodeOf(input.brandCode);
+    if (!brand) return result(empty, "แบรนด์ไม่ถูกต้อง");
+    const built = await buildAndSendDailyStockAndExpiryDigest({ brand, branchCode: input.branchCode, previewOnly: true, force: true });
+    return result({
+      branchMessages: built.branchMessages,
+      mgmtMessage: built.mgmtMessage,
+      lowCount: built.lowCount,
+      expiryCount: built.expiryCount,
+      branchBound: built.branchBound,
+      mgmtBound: built.mgmtBound,
+    }, built.ok ? null : built.error || "สร้างตัวอย่างข้อความไม่สำเร็จ");
+  } catch (error) {
+    return caught(empty, error, "สร้างตัวอย่างข้อความไม่สำเร็จ");
+  }
+}
+
+export async function sendStockAndExpiryLineAlertNowAction(input: { brandCode: string; branchCode?: string; target: "BRANCH_ONLY" | "MGMT_ONLY" | "BOTH" }): Promise<FnbActionResult<{ ok: boolean; sentBranches: number; sentMgmt: boolean }>> {
+  const empty = { ok: false, sentBranches: 0, sentMgmt: false };
+  try {
+    await requireAnyFnbModule(["branch_inventory_transfer", "sop_shift_settings", "all_branch_analytics"]);
+    const brand = brandCodeOf(input.brandCode);
+    if (!brand) return result(empty, "แบรนด์ไม่ถูกต้อง");
+    const sent = await buildAndSendDailyStockAndExpiryDigest({
+      brand,
+      branchCode: input.branchCode,
+      target: input.target,
+      force: true,
+    });
+    return result({ ok: sent.ok, sentBranches: sent.sentBranches, sentMgmt: sent.sentMgmt }, sent.ok ? null : sent.error || "ส่งแจ้งเตือนสต็อกไม่สำเร็จ");
+  } catch (error) {
+    return caught(empty, error, "ส่งแจ้งเตือนสต็อกไม่สำเร็จ");
   }
 }
