@@ -2343,6 +2343,71 @@ def _resolve_path(base: Path, value: object) -> Path | None:
     return (base / raw).resolve()
 
 
+IMAGE_CANDIDATE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+VIDEO_CANDIDATE_EXTS = (".mp4", ".mov", ".webm", ".mkv")
+AUDIO_CANDIDATE_EXTS = (".webm", ".aac", ".m4a", ".mp3", ".wav", ".ogg")
+
+
+def resolve_visual_file(requested: Path, scene_no: int) -> tuple[Path, str | None]:
+    if requested.is_file():
+        return requested, None
+    stem = requested.stem.lower()
+    is_video_req = requested.suffix.lower() in VIDEO_CANDIDATE_EXTS or stem.startswith(("vdo", "video", "clip"))
+    allowed_exts = VIDEO_CANDIDATE_EXTS if is_video_req else IMAGE_CANDIDATE_EXTS
+    parent = requested.parent
+    if not parent.is_dir():
+        return requested, None
+    by_lower = {path.name.lower(): path for path in parent.iterdir() if path.is_file()}
+    named = by_lower.get(requested.name.lower())
+    if named is not None:
+        return named, None
+    for alt_ext in allowed_exts:
+        found = by_lower.get(f"{requested.stem}{alt_ext}".lower())
+        if found is not None:
+            return found, f"ฉาก {scene_no}: ใช้ไฟล์นามสกุล {found.name} แทน {requested.name}"
+    digits = re.findall(r"\d+", requested.stem)
+    target = int(digits[-1]) if digits else scene_no
+    ranked: list[tuple[int, str, Path]] = []
+    for path in parent.iterdir():
+        if not path.is_file() or path.suffix.lower() not in allowed_exts:
+            continue
+        numbers = [int(item) for item in re.findall(r"\d+", path.stem)]
+        if target not in numbers:
+            continue
+        score = 0
+        if numbers and numbers[-1] == target:
+            score += 10
+        lowered = path.name.lower()
+        if "scene" in lowered:
+            score += 5
+        if is_video_req and ("vdo" in lowered or "video" in lowered):
+            score += 5
+        if not path.stem.lower().startswith("ref"):
+            score += 2
+        if requested.suffix.lower() in {".jpg", ".jpeg"} and path.suffix.lower() in {".jpg", ".jpeg"}:
+            score += 1
+        ranked.append((score, lowered, path))
+    if not ranked:
+        return requested, None
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    found = ranked[0][2]
+    return found, f"ฉาก {scene_no}: จับคู่ไฟล์ {found.name} แทน {requested.name}"
+
+
+def resolve_audio_file(requested: Path | None) -> tuple[Path | None, str | None]:
+    if requested is None or requested.is_file():
+        return requested, None
+    parent = requested.parent
+    if not parent.is_dir():
+        return requested, None
+    by_lower = {path.name.lower(): path for path in parent.iterdir() if path.is_file()}
+    for ext in AUDIO_CANDIDATE_EXTS:
+        found = by_lower.get(f"{requested.stem}{ext}".lower())
+        if found is not None:
+            return found, f"ใช้ไฟล์เสียง {found.name} แทน {requested.name}"
+    return requested, None
+
+
 def _choice(value: str, key: str, allowed: set[str]) -> str:
     if value not in allowed:
         choices = ", ".join(sorted(allowed))
@@ -2529,6 +2594,12 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path, config_path: Path
             raise PipelineError(
                 f"ฉากที่ {index + 1} ต้องมี visual_path | Scene {index + 1} needs visual_path"
             )
+        visual, visual_note = resolve_visual_file(visual, index + 1)
+        if visual_note:
+            notes.append(visual_note)
+        voiceover, voice_note = resolve_audio_file(_resolve_path(base_dir, item.get("voiceover_path")))
+        if voice_note:
+            notes.append(f"ฉาก {index + 1}: {voice_note}")
         motion = _choice(str(item.get("motion") or "zoom_in"), "motion", {"zoom_in", "zoom_out", "pan_up", "pan_down", "static"})
         fit_mode = _choice(str(item.get("fit_mode") or "cover"), "fit_mode", {"cover", "contain"})
         strategy = _choice(
@@ -2560,7 +2631,7 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path, config_path: Path
                 keep_clip_audio=_as_bool(item, "keep_clip_audio", False),
                 clip_audio_volume=_as_float(item, "clip_audio_volume", 0.35),
                 short_clip_strategy=strategy,
-                voiceover_path=_resolve_path(base_dir, item.get("voiceover_path")),
+                voiceover_path=voiceover,
                 captions=scene_captions,
                 weight=scene_weight,
             )
@@ -2607,6 +2678,9 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path, config_path: Path
         raise PipelineError("silence_min_duration ต้องมากกว่า 0 | silence_min_duration must be > 0")
     if keep_pause < 0:
         raise PipelineError("keep_pause_sec ต้องไม่ติดลบ | keep_pause_sec must be >= 0")
+    master_voiceover, master_note = resolve_audio_file(_resolve_path(base_dir, data.get("master_voiceover_path")))
+    if master_note:
+        notes.append(master_note)
     episode = Episode(
         brand_code=brand_code,
         brand_slug=preset.slug,
@@ -2618,7 +2692,7 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path, config_path: Path
         outro_badge_text=str(data.get("outro_badge_text") or ""),
         audio_mode=audio_mode,
         scenes=scenes,
-        master_voiceover=_resolve_path(base_dir, data.get("master_voiceover_path")),
+        master_voiceover=master_voiceover,
         trim_silence=_as_bool(data, "trim_silence", False),
         atempo=_as_float(data, "atempo", preset.default_atempo),
         bgm_path=bgm_path,
