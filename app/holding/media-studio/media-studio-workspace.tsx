@@ -78,6 +78,18 @@ async function copyText(value: string) {
   await navigator.clipboard.writeText(value);
 }
 
+async function downloadSignedFile(url: string, filename: string) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("ดาวน์โหลดไฟล์ต้นแบบไม่สำเร็จ");
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(objectUrl);
+}
+
 function AutoGrowTextarea(props: {
   value: string;
   onChange: (value: string) => void;
@@ -199,8 +211,11 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
 
   const spoken = countSpokenChars(detail?.scenes.flatMap((scene) => scene.captions) ?? []);
   const seconds = estimateVoiceSeconds(spoken, brand?.calibratedCharsPerSec ?? 11.68);
-  const characterAsset = workspace.assets.find((asset) => asset.assetType === "CHARACTER_SHEET" && asset.isDefaultForBrand)
-    ?? workspace.assets.find((asset) => asset.assetType === "CHARACTER_SHEET")
+  const characterSheets = workspace.assets.filter((asset) => asset.assetType === "CHARACTER_SHEET");
+  const characterAsset = characterSheets.find((asset) => asset.isDefaultForBrand && Boolean(asset.signedUrl))
+    ?? characterSheets.find((asset) => Boolean(asset.signedUrl))
+    ?? characterSheets.find((asset) => asset.isDefaultForBrand)
+    ?? characterSheets[0]
     ?? workspace.assets[0]
     ?? null;
   const branches = workspace.branches.filter((item) => brand && (brand.brandCode === "LUCKY_CUP" || brand.brandCode === "CHATORN") ? item.brandCode === brand.brandCode : false);
@@ -517,6 +532,7 @@ export function MediaStudioWorkspaceView({ initial }: { initial: MediaStudioWork
               onAttached={(next) => setDetail(next)}
               onError={setError}
               onBusy={setBusy}
+              onOpenKit={() => setKitOpen(true)}
             />
           )}
           {tab === "export" && detail && (
@@ -926,18 +942,36 @@ function VisualTab(props: {
   onAttached: (detail: MediaEpisodeDetail) => void;
   onError: (message: string) => void;
   onBusy: (message: string) => void;
+  onOpenKit: () => void;
 }) {
   const [openPromptId, setOpenPromptId] = useState<string | null>(null);
-  const [copiedNotice, setCopiedNotice] = useState("");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const copyTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (copyTimer.current) window.clearTimeout(copyTimer.current); }, []);
   const allPrompts = props.detail.scenes.map((scene) => {
     const image = scene.imagePromptEn.trim() || buildSceneImagePrompt(props.brand, scene, props.master);
     const veo = scene.veoMotionPromptEn.trim() || (scene.visualKind === "VEO_VIDEO" ? buildSceneVeoPrompt(props.brand, scene, props.master) : "");
     return `ฉาก ${scene.sceneNo}\n${image}${veo ? `\n\n${veo}` : ""}`;
   }).join("\n\n---\n\n");
 
-  async function copyPrompt(value: string) {
+  async function copyPrompt(key: string, value: string) {
     await copyText(value);
-    setCopiedNotice("คัดลอก Prompt แล้ว");
+    setCopiedKey(key);
+    if (copyTimer.current) window.clearTimeout(copyTimer.current);
+    copyTimer.current = window.setTimeout(() => setCopiedKey(null), 2500);
+  }
+
+  async function downloadMaster() {
+    if (!props.master?.signedUrl) return;
+    setDownloading(true);
+    try {
+      await downloadSignedFile(props.master.signedUrl, props.master.localFilename || "Owen-D.jpg");
+    } catch (error) {
+      props.onError(error instanceof Error ? error.message : "ดาวน์โหลดไฟล์ต้นแบบไม่สำเร็จ");
+    } finally {
+      setDownloading(false);
+    }
   }
 
   async function dropFile(scene: MediaEpisodeScene, file: File) {
@@ -977,10 +1011,17 @@ function VisualTab(props: {
           <div>
             <p className="font-semibold">{props.master.title}</p>
             <p className="text-sm text-slate-400">{props.master.localFilename}</p>
-            {props.master.signedUrl && <a href={props.master.signedUrl} download={props.master.localFilename ?? props.master.assetCode} className="text-sm text-amber-300">ดาวน์โหลดไว้แนบใน Gemini</a>}
+            {props.master.signedUrl ? (
+              <button type="button" disabled={downloading} onClick={() => void downloadMaster()} className="mt-1 rounded-lg bg-amber-300 px-3 py-2 text-sm font-semibold text-slate-900 disabled:opacity-70">
+                {downloading ? "กำลังดาวน์โหลด..." : "ดาวน์โหลดไฟล์ต้นแบบไว้แนบใน Gemini"}
+              </button>
+            ) : (
+              <button type="button" onClick={props.onOpenKit} className="mt-1 rounded-lg border border-amber-300 px-3 py-2 text-sm text-amber-200">อัปโหลดไฟล์ต้นแบบขึ้น Cloud (เปิด Brand Kit)</button>
+            )}
           </div>
-          <button type="button" onClick={() => void copyPrompt(allPrompts)} className="rounded-lg bg-white px-3 py-2 text-sm font-semibold text-slate-900">คัดลอก Prompt ทั้งตอน</button>
-          {copiedNotice && <p className="text-sm text-emerald-300">{copiedNotice}</p>}
+          <button type="button" onClick={() => void copyPrompt("all", allPrompts)} className={`rounded-lg px-3 py-2 text-sm font-semibold ${copiedKey === "all" ? "border border-emerald-400 bg-emerald-950 text-emerald-200" : "bg-white text-slate-900"}`}>
+            {copiedKey === "all" ? "✓ คัดลอก Prompt ทั้งตอนแล้ว" : "คัดลอก Prompt ทั้งตอน"}
+          </button>
         </article>
       )}
       {props.detail.scenes.map((scene) => (
@@ -1002,10 +1043,13 @@ function VisualTab(props: {
                 <input type="number" min={0.05} max={1} step={0.05} value={scene.clipAudioVolume} onChange={(event) => props.onScene(scene.id, { clipAudioVolume: Math.min(1, Math.max(0.05, Number(event.target.value) || 0.35)) })} className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1" />
               </label>
             )}
-            <button type="button" onClick={() => void copyPrompt(scene.imagePromptEn.trim() || buildSceneImagePrompt(props.brand, scene, props.master))} className="rounded-lg border border-slate-600 px-2 py-1">คัดลอก Image Prompt 9:16</button>
-            <button type="button" onClick={() => void copyPrompt(scene.veoMotionPromptEn.trim() || buildSceneVeoPrompt(props.brand, scene, props.master))} className="rounded-lg border border-slate-600 px-2 py-1">คัดลอก Veo Motion Prompt</button>
+            <button type="button" onClick={() => void copyPrompt(`img:${scene.id}`, scene.imagePromptEn.trim() || buildSceneImagePrompt(props.brand, scene, props.master))} className={`rounded-lg border px-2 py-1 ${copiedKey === `img:${scene.id}` ? "border-emerald-400 text-emerald-200" : "border-slate-600"}`}>
+              {copiedKey === `img:${scene.id}` ? `✓ คัดลอก Image Prompt ฉาก ${scene.sceneNo} แล้ว` : "คัดลอก Image Prompt 9:16"}
+            </button>
+            <button type="button" title={scene.visualKind === "IMAGE" ? "ฉากนี้เป็นภาพนิ่ง หากเปลี่ยนเป็น VEO_VIDEO ปุ่มนี้จะใช้ได้เต็มที่" : undefined} onClick={() => void copyPrompt(`veo:${scene.id}`, scene.veoMotionPromptEn.trim() || buildSceneVeoPrompt(props.brand, scene, props.master))} className={`rounded-lg border px-2 py-1 ${scene.visualKind === "IMAGE" ? "opacity-50" : ""} ${copiedKey === `veo:${scene.id}` ? "border-emerald-400 text-emerald-200" : "border-slate-600"}`}>
+              {copiedKey === `veo:${scene.id}` ? `✓ คัดลอก Veo Prompt ฉาก ${scene.sceneNo} แล้ว` : "คัดลอก Veo Motion Prompt"}
+            </button>
             <button type="button" onClick={() => setOpenPromptId((current) => current === scene.id ? null : scene.id)} className="rounded-lg border border-slate-600 px-2 py-1">ดู / แก้ไข Prompt ฉากนี้</button>
-            {copiedNotice && <span className="text-xs text-emerald-300">{copiedNotice}</span>}
           </div>
           {openPromptId === scene.id && (
             <div className="mt-3 space-y-2">
@@ -1153,6 +1197,19 @@ function BrandKitDrawer(props: {
   const [form, setForm] = useState(props.brand);
   const [assetCode, setAssetCode] = useState("OWEN_CHARACTER_SHEET");
   const [role, setRole] = useState<MediaMasterAsset["assetType"]>("CHARACTER_SHEET");
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  async function downloadAsset(asset: MediaMasterAsset) {
+    if (!asset.signedUrl) return;
+    setDownloadingId(asset.id);
+    try {
+      await downloadSignedFile(asset.signedUrl, asset.localFilename || "Owen-D.jpg");
+    } catch (error) {
+      props.onError(error instanceof Error ? error.message : "ดาวน์โหลดไฟล์ต้นแบบไม่สำเร็จ");
+    } finally {
+      setDownloadingId(null);
+    }
+  }
 
   async function save() {
     const saved = await updateMediaBrandKitAction({
@@ -1240,8 +1297,20 @@ function BrandKitDrawer(props: {
             <option value="LOGO_OVERLAY">LOGO_OVERLAY</option>
           </select>
           <input type="file" className="mt-2 block" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadAsset(file); }} />
-          <ul className="mt-3 space-y-1 text-slate-300">
-            {props.assets.map((asset) => <li key={asset.id}>{asset.assetType} · {asset.localFilename || asset.title}</li>)}
+          <ul className="mt-3 space-y-2 text-slate-300">
+            {props.assets.map((asset) => (
+              <li key={asset.id} className="rounded-lg border border-slate-800 p-2">
+                <p>{asset.assetType} · {asset.localFilename || asset.title}</p>
+                {asset.signedUrl && /\.(jpe?g|png|webp)$/i.test(asset.localFilename ?? "") && <img src={asset.signedUrl} alt={asset.title} className="mt-2 h-20 w-14 rounded object-cover" />}
+                {asset.signedUrl ? (
+                  <button type="button" disabled={downloadingId === asset.id} onClick={() => void downloadAsset(asset)} className="mt-2 rounded-lg bg-amber-300 px-3 py-1.5 text-xs font-semibold text-slate-900 disabled:opacity-70">
+                    {downloadingId === asset.id ? "กำลังดาวน์โหลด..." : "ดาวน์โหลดไฟล์ต้นแบบไว้แนบใน Gemini"}
+                  </button>
+                ) : (
+                  <p className="mt-2 text-xs text-amber-200">อัปโหลดไฟล์ต้นแบบขึ้น Cloud (เปิด Brand Kit)</p>
+                )}
+              </li>
+            ))}
           </ul>
         </div>
       </div>

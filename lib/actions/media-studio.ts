@@ -396,8 +396,15 @@ export async function registerMasterAssetUploadAction(input: {
 }) {
   await requireSuperAdmin();
   const assetCode = input.assetCode.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 60) || `ASSET_${Date.now()}`;
+  if (input.isDefaultForBrand) {
+    const cleared = await media().from("master_assets").update({ is_default_for_brand: false }).eq("brand_code", input.brandCode).eq("asset_type", input.assetType);
+    if (cleared.error) return { ok: false as const, error: fail(cleared.error, "ปรับไฟล์แม่เริ่มต้นไม่สำเร็จ") };
+  }
   const existing = await media().from("master_assets").select("id").eq("asset_code", assetCode).maybeSingle();
   if (existing.error) return { ok: false as const, error: fail(existing.error, "ตรวจไฟล์แม่ไม่สำเร็จ") };
+  const siblings = await media().from("master_assets").select("id,storage_path").eq("brand_code", input.brandCode).eq("asset_type", input.assetType).limit(40);
+  if (siblings.error) return { ok: false as const, error: fail(siblings.error, "ตรวจไฟล์แม่ไม่สำเร็จ") };
+  const placeholderId = text(rows(siblings.data).find((row) => !text(row.storage_path))?.id);
   const payload = {
     brand_code: input.brandCode,
     asset_type: input.assetType,
@@ -409,8 +416,9 @@ export async function registerMasterAssetUploadAction(input: {
     is_default_for_brand: input.isDefaultForBrand,
     is_active: true,
   };
-  const saved = one(existing.data)
-    ? await media().from("master_assets").update(payload).eq("id", text(one(existing.data)?.id))
+  const targetId = text(one(existing.data)?.id) || placeholderId;
+  const saved = targetId
+    ? await media().from("master_assets").update(payload).eq("id", targetId)
     : await media().from("master_assets").insert({ asset_code: assetCode, ...payload });
   if (saved.error) return { ok: false as const, error: fail(saved.error, "บันทึกไฟล์แม่ไม่สำเร็จ") };
   if (input.assetType === "BGM_TRACK" && input.isDefaultForBrand) {

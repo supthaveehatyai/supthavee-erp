@@ -109,9 +109,11 @@ export async function generateMediaStoryboard(input: {
     "captions ของแต่ละฉากเป็นอาเรย์การ์ดซับภาษาไทย ใส่ [คีย์เวิร์ด] ครอบคำสำคัญรวม 1-2 จุดต่อฉาก",
     "การ์ดซับแต่ละใบใน captions ห้ามเกิน 2 บรรทัด ใส่ \\n ได้ไม่เกิน 1 ครั้งต่อการ์ด บรรทัดละไม่เกิน 26 ตัวอักษรฐาน หากบทพูดในฉากยาวประมาณ 100 ตัวอักษร ให้แบ่งเป็น 2 ถึง 3 การ์ด การ์ดละ 2 บรรทัด",
     "image_prompt_en เป็นภาษาอังกฤษ บรรยายฉาก แสง มุมกล้อง และท่าทางแบบละเอียด",
+    "ต้องมีคีย์ episode_setting_en เป็นภาษาอังกฤษ 1 ประโยค บอกสถานที่และบรรยากาศแสงหลักของทั้งตอน เช่น inside P'Owen's cozy wooden science explorer study room with warm bookshelves, wooden table, and soft golden lamp bokeh",
+    "image_prompt_en ของทุกฉากตั้งแต่ฉาก 1 ถึงฉากสุดท้าย ต้องระบุฉากหลังและโทนแสงในสถานที่เดียวกันกับ episode_setting_en ห้ามสั่งวาดพื้นหลังสีขาวโล่ง isolated white background เพื่อให้ภาพนิ่งและคลิป Veo อยู่ในห้องเดียวกันตลอดทั้งเรื่อง",
     "veo_motion_prompt_en มีเฉพาะฉาก VEO_VIDEO เป็นภาษาอังกฤษ บรรยายการเคลื่อนไหวกล้องและตัวแบบอย่างนุ่มนวลประมาณ 8 วินาที ฉาก IMAGE ให้เป็นสตริงว่าง",
     "social_hashtags เป็นอาเรย์ 4-6 แท็ก ขึ้นต้นด้วย #",
-    "คีย์ที่ต้องมี: episode_slug_en, title, hook_title, social_caption_draft, social_hashtags, scenes",
+    "คีย์ที่ต้องมี: episode_slug_en, episode_setting_en, title, hook_title, social_caption_draft, social_hashtags, scenes",
     "แต่ละฉากมี: scene_no, visual_kind, motion_preset, weight, duration_lock_sec, captions, script_notes, image_prompt_en, veo_motion_prompt_en",
     "episode_slug_en เป็นภาษาอังกฤษ ASCII สั้นๆ เช่น IceFloats หรือ FreshFruitTea",
     "visual_kind เป็น IMAGE หรือ VEO_VIDEO เท่านั้น",
@@ -127,10 +129,13 @@ export async function generateMediaStoryboard(input: {
   const parsed = asRecord(extractJson(result.text));
   if (!parsed) throw new Error("โครงสร้างบทจาก AI ไม่ใช่ JSON object");
   const scenesRaw = Array.isArray(parsed.scenes) ? parsed.scenes : [];
+  const episodeSetting = text(parsed.episode_setting_en);
   const scenes = scenesRaw.map((item, index) => {
     const row = asRecord(item) ?? {};
     const visualKind: MediaVisualKind = text(row.visual_kind) === "VEO_VIDEO" ? "VEO_VIDEO" : "IMAGE";
     const lock = Number(row.duration_lock_sec);
+    const imagePrompt = text(row.image_prompt_en);
+    const hasSetting = episodeSetting.length > 0 && imagePrompt.toLowerCase().includes(episodeSetting.toLowerCase());
     return {
       sceneNo: index + 1,
       visualKind,
@@ -139,7 +144,7 @@ export async function generateMediaStoryboard(input: {
       durationLockSec: input.audioMode === "BGM_ONLY" && Number.isFinite(lock) && lock > 0 ? lock : null,
       captions: captionsOf(row.captions),
       scriptNotes: text(row.script_notes),
-      imagePromptEn: text(row.image_prompt_en),
+      imagePromptEn: episodeSetting && imagePrompt && !hasSetting ? `${imagePrompt} ${episodeSetting}` : imagePrompt || episodeSetting,
       veoMotionPromptEn: visualKind === "VEO_VIDEO" ? text(row.veo_motion_prompt_en) : "",
     } satisfies StoryboardSceneDraft;
   }).filter((scene) => scene.captions.length > 0 || scene.imagePromptEn);
