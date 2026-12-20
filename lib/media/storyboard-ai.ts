@@ -203,6 +203,7 @@ export async function adjustMediaStoryboardLength(input: {
   const spoken = input.scenes.map((scene) => `ฉาก ${scene.sceneNo} (${scene.visualKind})\n${scene.captions.join("\n")}\nหมายเหตุ: ${scene.scriptNotes}`).join("\n\n");
   const prompt = [
     "ปรับความยาวบทพากย์ของคลิปสั้น โดยรักษาโครงฉาก ความหมายของภาพ และคำใน [คีย์เวิร์ด] เดิมไว้",
+    "กฎเหล็ก: ทุกฉาก (ฉาก 1 ถึง N) ต้องมีคำสำคัญอยู่ในเครื่องหมายวงเล็บเหลี่ยม [คีย์เวิร์ด] ฉากละ 1 ถึง 2 จุดเสมอ เพื่อใช้ทำซับไตเติลไฮไลต์สีประจำแบรนด์ ห้ามถอดเครื่องหมาย [ ] ทิ้งเด็ดขาด!",
     "ตอบเป็น JSON วัตถุเดียวเท่านั้น มีคีย์ scenes เป็นอาเรย์ของ { scene_no, captions }",
     `ชื่อตอน: ${input.title}`,
     `Hook: ${input.hookTitle}`,

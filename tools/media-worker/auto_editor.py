@@ -177,6 +177,7 @@ class Episode:
     initial_prompt: str | None
     captions: list[str] | None
     output_path: Path
+    voice_cleanup: str
 
 
 @dataclass
@@ -747,8 +748,30 @@ def atempo_filter(speed: float) -> str:
     return ",".join(parts)
 
 
-def _voice_loudness_chain(atempo: float, loudness_i: float) -> str:
+def voice_cleanup_filters(mode: str) -> list[str]:
+    if mode == "off":
+        return []
+    if mode == "strong_deroom":
+        return [
+            "highpass=f=95,lowpass=f=12000",
+            "afftdn=nr=14:nf=-30",
+            "equalizer=f=270:t=q:w=1.2:g=-5.5,equalizer=f=470:t=q:w=1.4:g=-3.5,equalizer=f=850:t=q:w=1.8:g=-1.8,equalizer=f=3300:t=q:w=1.2:g=2.2",
+            "agate=threshold=0.022:ratio=2.6:range=0.16:attack=8:release=150",
+            "acompressor=threshold=0.09:ratio=2.8:attack=12:release=150:makeup=1.35",
+        ]
+    return [
+        "highpass=f=85",
+        "lowpass=f=12500",
+        "afftdn=nr=10:nf=-32",
+        "equalizer=f=280:t=q:w=1.4:g=-3.8,equalizer=f=480:t=q:w=1.6:g=-2.2,equalizer=f=3200:t=q:w=1.2:g=1.8",
+        "agate=threshold=0.016:ratio=2.0:range=0.28:attack=10:release=190",
+        "acompressor=threshold=0.10:ratio=2.4:attack=15:release=160:makeup=1.25",
+    ]
+
+
+def _voice_loudness_chain(atempo: float, loudness_i: float, voice_cleanup: str = "off") -> str:
     filters: list[str] = []
+    filters.extend(voice_cleanup_filters(voice_cleanup))
     tempo = atempo_filter(atempo)
     if tempo:
         filters.append(tempo)
@@ -759,9 +782,9 @@ def _voice_loudness_chain(atempo: float, loudness_i: float) -> str:
 def _head_tail_silence_filter() -> str:
     return (
         "areverse,"
-        "silenceremove=start_periods=1:start_duration=0.20:start_threshold=-42dB,"
+        "silenceremove=start_periods=1:start_duration=0.20:start_threshold=-48dB:start_silence=0.18,"
         "areverse,"
-        "silenceremove=start_periods=1:start_duration=0.20:start_threshold=-42dB"
+        "silenceremove=start_periods=1:start_duration=0.20:start_threshold=-48dB:start_silence=0.18"
     )
 
 
@@ -784,35 +807,52 @@ def render_voice_file(
     silence_min_duration: float = 0.55,
     silence_threshold_db: float = -38.0,
     keep_pause_sec: float = 0.25,
+    voice_cleanup: str = "de_room",
 ) -> None:
-    tail = _voice_loudness_chain(atempo, loudness_i)
-    if trim_silence and trim_internal_silence:
-        internal = (
-            "silenceremove="
-            "start_periods=1:start_duration=0.15:"
-            f"start_threshold={silence_threshold_db:.1f}dB:"
-            "start_silence=0.10:"
-            "stop_periods=-1:"
-            f"stop_duration={silence_min_duration:.3f}:"
-            f"stop_threshold={silence_threshold_db:.1f}dB:"
-            f"stop_silence={keep_pause_sec:.3f}"
-        )
-        try:
-            run_ffmpeg(["-i", str(src), "-af", internal + "," + tail, "-c:a", "pcm_s16le", str(dest)])
-            log("[AUDIO] ตัดความเงียบกลางไฟล์แบบนุ่ม | trimmed internal silence, keeping a short pause")
-            return
-        except PipelineError as exc:
-            if not _silence_option_missing(exc):
-                raise
-            log(
-                "[WARN] FFmpeg ไม่รองรับ leave_silence จะตัดเฉพาะหัว-ท้าย | "
-                "leave_silence is unavailable, falling back to head-tail trim"
+    cleanup = voice_cleanup_filters(voice_cleanup)
+    if cleanup:
+        log(f"[AUDIO] ปรับคุณภาพเสียงพากย์อัตโนมัติ (voice_cleanup={voice_cleanup})")
+
+    def _render(chain_tail: str) -> None:
+        if trim_silence and trim_internal_silence:
+            internal = (
+                "silenceremove="
+                "start_periods=1:start_duration=0.15:"
+                "start_threshold=-48dB:"
+                "start_silence=0.18:"
+                "stop_periods=-1:"
+                f"stop_duration={silence_min_duration:.3f}:"
+                f"stop_threshold={silence_threshold_db:.1f}dB:"
+                f"stop_silence={keep_pause_sec:.3f}"
             )
-    filters: list[str] = []
-    if trim_silence:
-        filters.append(_head_tail_silence_filter())
-    filters.append(tail)
-    run_ffmpeg(["-i", str(src), "-af", ",".join(filters), "-c:a", "pcm_s16le", str(dest)])
+            try:
+                run_ffmpeg(["-i", str(src), "-af", internal + "," + chain_tail, "-c:a", "pcm_s16le", str(dest)])
+                log("[AUDIO] ตัดความเงียบกลางไฟล์แบบนุ่ม | trimmed internal silence, keeping a short pause")
+                return
+            except PipelineError as exc:
+                if not _silence_option_missing(exc):
+                    raise
+                log(
+                    "[WARN] FFmpeg ไม่รองรับ leave_silence จะตัดเฉพาะหัว-ท้าย | "
+                    "leave_silence is unavailable, falling back to head-tail trim"
+                )
+        filters: list[str] = []
+        if trim_silence:
+            filters.append(_head_tail_silence_filter())
+        filters.append(chain_tail)
+        run_ffmpeg(["-i", str(src), "-af", ",".join(filters), "-c:a", "pcm_s16le", str(dest)])
+
+    cleaned_tail = _voice_loudness_chain(atempo, loudness_i, voice_cleanup)
+    try:
+        _render(cleaned_tail)
+    except PipelineError:
+        if not cleanup:
+            raise
+        log(
+            "[WARN] ฟิลเตอร์ซ่อมเสียงใช้กับไฟล์นี้ไม่ได้ จะถอยไปใช้ loudnorm มาตรฐาน | "
+            "voice cleanup filters failed, falling back to standard loudnorm"
+        )
+        _render(_voice_loudness_chain(atempo, loudness_i, "off"))
 
 
 def fit_duration(src: Path, dest: Path, duration: float) -> None:
@@ -843,7 +883,7 @@ def concat_audio(pieces: list[Path], dest: Path) -> None:
     run_ffmpeg([*inputs, "-filter_complex", graph, "-map", "[a]", "-c:a", "pcm_s16le", str(dest)])
 
 
-def _voice_kwargs(ep: Episode) -> dict[str, float | bool]:
+def _voice_kwargs(ep: Episode) -> dict[str, float | bool | str]:
     return {
         "trim_silence": ep.trim_silence,
         "atempo": ep.atempo,
@@ -852,6 +892,7 @@ def _voice_kwargs(ep: Episode) -> dict[str, float | bool]:
         "silence_min_duration": ep.silence_min_duration,
         "silence_threshold_db": ep.silence_threshold_db,
         "keep_pause_sec": ep.keep_pause_sec,
+        "voice_cleanup": ep.voice_cleanup,
     }
 
 
@@ -2456,6 +2497,7 @@ EPISODE_KEYS = {
     "silence_min_duration",
     "silence_threshold_db",
     "keep_pause_sec",
+    "voice_cleanup",
 }
 SCENE_KEYS = {
     "visual_path",
@@ -2681,6 +2723,15 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path, config_path: Path
     master_voiceover, master_note = resolve_audio_file(_resolve_path(base_dir, data.get("master_voiceover_path")))
     if master_note:
         notes.append(master_note)
+    cleanup_raw = data.get("voice_cleanup")
+    if cleanup_raw is None or str(cleanup_raw).strip() == "":
+        voice_cleanup = "de_room" if audio_mode == "VOICEOVER" else "off"
+    else:
+        voice_cleanup = _choice(
+            str(cleanup_raw).strip().lower(),
+            "voice_cleanup",
+            {"de_room", "strong_deroom", "off"},
+        )
     episode = Episode(
         brand_code=brand_code,
         brand_slug=preset.slug,
@@ -2725,6 +2776,7 @@ def episode_from_mapping(data: dict[str, Any], base_dir: Path, config_path: Path
         initial_prompt=prompt if isinstance(prompt, str) and prompt.strip() else None,
         captions=captions,
         output_path=output,
+        voice_cleanup=voice_cleanup,
     )
     if episode.bgm_volume < 0 or episode.bgm_volume > 1:
         raise PipelineError("bgm_volume ต้องอยู่ระหว่าง 0 ถึง 1 | bgm_volume must be between 0 and 1")

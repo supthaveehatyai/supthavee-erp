@@ -719,10 +719,13 @@ function Teleprompter(props: {
   const [autoScrollOnRecord, setAutoScrollOnRecord] = useState(true);
   const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
   const [micId, setMicId] = useState("");
+  const [studioRawMic, setStudioRawMic] = useState(true);
+  const [activeMicLabel, setActiveMicLabel] = useState("");
   const [level, setLevel] = useState(0);
   const [seconds, setSeconds] = useState(0);
   const [recording, setRecording] = useState(false);
   const [countdown, setCountdown] = useState(0);
+  const [speakCue, setSpeakCue] = useState<"idle" | "preparing" | "speak">("idle");
   const [audioUrl, setAudioUrl] = useState<string | null>(props.detail.voiceoverSignedUrl);
   const blobRef = useRef<Blob | null>(null);
   useEffect(() => { setSceneIndex(0); }, [props.detail.id]);
@@ -769,15 +772,50 @@ function Teleprompter(props: {
     return () => window.removeEventListener("keydown", onKey);
   }, [mode, scenes.length]);
 
+  async function openMicStream(): Promise<MediaStream> {
+    if (!studioRawMic) {
+      return navigator.mediaDevices.getUserMedia({ audio: micId ? { deviceId: { exact: micId } } : true });
+    }
+    const full: MediaTrackConstraints = {
+      ...(micId ? { deviceId: { exact: micId } } : {}),
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      channelCount: 1,
+      sampleRate: 48000,
+    };
+    try {
+      return await navigator.mediaDevices.getUserMedia({ audio: full });
+    } catch {
+      return navigator.mediaDevices.getUserMedia({
+        audio: {
+          ...(micId ? { deviceId: { exact: micId } } : {}),
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      });
+    }
+  }
+
   async function record() {
     props.onError("");
     setSeconds(0);
+    setSpeakCue("idle");
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: micId ? { deviceId: { exact: micId } } : true });
+      stream = await openMicStream();
     } catch (error) {
       props.onError(error instanceof Error ? error.message : "เปิดไมโครโฟนไม่สำเร็จ");
       return;
+    }
+    const micLabel = stream.getAudioTracks()[0]?.label || "ไมโครโฟนที่เลือก";
+    setActiveMicLabel(micLabel);
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      setMics(devices.filter((device) => device.kind === "audioinput"));
+    } catch {
+      // Keep the previous dropdown list if the browser blocks a second device scan.
     }
     const context = new AudioContext();
     const analyser = context.createAnalyser();
@@ -799,10 +837,11 @@ function Teleprompter(props: {
     const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "audio/webm";
     const recorder = new MediaRecorder(stream, MediaRecorder.isTypeSupported(mime) ? { mimeType: mime } : undefined);
     const chunks: Blob[] = [];
+    let timer = 0;
+    let stopped = false;
     recorder.ondataavailable = (event) => { if (event.data.size > 0) chunks.push(event.data); };
-    const started = Date.now();
-    const timer = window.setInterval(() => setSeconds((Date.now() - started) / 1000), 200);
     recorder.onstop = () => {
+      stopped = true;
       window.clearInterval(timer);
       cancelAnimationFrame(raf);
       stream.getTracks().forEach((track) => track.stop());
@@ -812,13 +851,20 @@ function Teleprompter(props: {
       setAudioUrl(URL.createObjectURL(blob));
       setRecording(false);
       setScrolling(false);
+      setSpeakCue("idle");
       stopRecorderRef.current = null;
     };
-    recorder.start();
+    recorder.start(250);
     setRecording(true);
-    if (mode === "scroll" && autoScrollOnRecord) setScrolling(true);
+    setSpeakCue("preparing");
     watch();
     stopRecorderRef.current = () => recorder.stop();
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    if (stopped || recorder.state === "inactive") return;
+    setSpeakCue("speak");
+    const started = Date.now();
+    timer = window.setInterval(() => setSeconds((Date.now() - started) / 1000), 200);
+    if (mode === "scroll" && autoScrollOnRecord) setScrolling(true);
   }
 
   function stopRecording() {
@@ -900,12 +946,17 @@ function Teleprompter(props: {
           <option value="">ไมโครโฟนเริ่มต้น</option>
           {mics.map((mic) => <option key={mic.deviceId} value={mic.deviceId}>{mic.label || "ไมโครโฟน"}</option>)}
         </select>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={studioRawMic} onChange={(event) => setStudioRawMic(event.target.checked)} disabled={recording || countdown > 0} />โหมดไมค์สตูดิโอ / Hollyland (ปิดเสียงก้อง WebRTC ของเบราว์เซอร์)</label>
         {!recording ? <button type="button" onClick={() => void record()} className="rounded-lg bg-rose-500 px-3 py-2 font-semibold">อัดเสียง</button> : <button type="button" onClick={stopRecording} className="rounded-lg bg-white px-3 py-2 font-semibold text-slate-900">หยุด</button>}
       </div>
+      {activeMicLabel && <p className="text-sm text-slate-300">กำลังรับเสียงจาก: {activeMicLabel}</p>}
+      {activeMicLabel && /array|internal/i.test(activeMicLabel) && <p className="text-sm text-amber-200/80">สังเกต: ขณะนี้เป็นไมค์ฝังเครื่องโน้ตบุ๊ก หากต่อไมค์นอก Hollyland กรุณาเลือกชื่อไมค์ USB ในช่องตัวเลือก</p>}
       <div className="flex items-center gap-3 text-sm">
         <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-800"><div className="h-full bg-emerald-400" style={{ width: `${level}%` }} /></div>
         <span>{seconds.toFixed(1)} วิ / เป้า {props.targetSeconds} วิ</span>
         {countdown > 0 && <span className="text-2xl font-bold">{countdown}</span>}
+        {speakCue === "preparing" && <span className="text-lg font-semibold text-amber-200">เตรียมพูด...</span>}
+        {speakCue === "speak" && <span className="rounded-lg bg-emerald-500 px-3 py-1 text-lg font-bold text-slate-950">🎙️ พูดได้เลย!</span>}
       </div>
       <div className="rounded-2xl bg-slate-950">
         {mode === "cue" && scene && (
