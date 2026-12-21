@@ -23,6 +23,7 @@ export default async function ChatornLiffPage({ searchParams }: { searchParams: 
   const visible = ctx.isSuperAdmin
     ? branches.data
     : branches.data.filter((item) => ctx.allowedBranchCodes.includes(item.branch_code));
+  const peerBranches = branches.data.filter((item) => item.brand_code === "CHATORN" && item.branch_status !== "INACTIVE" && item.branch_status !== "PIPELINE");
   const branchLabel = visible.length === 1
     ? `สาขา ${visible[0]?.branch_code}`
     : visible.map((item) => item.branch_code).join(" · ");
@@ -31,6 +32,7 @@ export default async function ChatornLiffPage({ searchParams }: { searchParams: 
       brand="CHATORN"
       title="ชาทรตะโหมด"
       branches={visible}
+      peerBranches={peerBranches}
       shelfItems={shelf.data}
       items={items.data}
       pendingLots={expiry.data.pending}

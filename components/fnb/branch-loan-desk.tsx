@@ -13,7 +13,7 @@ type Slot = "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE";
 export function BranchLoanDesk(props: {
   brand: string;
   branchCode: string;
-  branches: { code: string; name: string }[];
+  branches: { code: string; name: string; brandCode?: string }[];
   items: { id: string; code: string; name: string; uom: string; catchWeight: boolean; pieceLabel: string; front: boolean; packsPerCarton?: number; cartonLabel?: string }[];
   actorSource: "desktop" | "liff";
   isManagerOrAdmin: boolean;
@@ -21,6 +21,8 @@ export function BranchLoanDesk(props: {
   const [rows, setRows] = useState<Card[]>([]);
   const [mode, setMode] = useState<"LOAN" | "PERMANENT_TRANSFER">("LOAN");
   const [fromBranch, setFromBranch] = useState(props.branches.find((row) => row.code !== props.branchCode)?.code || "");
+  const peerOptions = props.branches.filter((row) => row.code !== props.branchCode && (!row.brandCode || row.brandCode === props.brand));
+  const effectiveFromBranch = peerOptions.some((row) => row.code === fromBranch) ? fromBranch : (peerOptions[0]?.code || "");
   const [query, setQuery] = useState("");
   const [itemId, setItemId] = useState(props.items[0]?.id || "");
   const [qty, setQty] = useState("");
@@ -51,6 +53,9 @@ export function BranchLoanDesk(props: {
   }
   useEffect(() => { reload(); }, [props.brand, props.branchCode, props.isManagerOrAdmin]);
   useEffect(() => {
+    if (effectiveFromBranch !== fromBranch) setFromBranch(effectiveFromBranch);
+  }, [effectiveFromBranch, fromBranch]);
+  useEffect(() => {
     const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
     void listZoneCountDeskAction(props.branchCode, day).then((loaded) => {
       setConversions(loaded.data.conversions.map((row) => ({ itemId: row.itemId, label: row.label, multiplier: row.multiplier || 1 })));
@@ -65,10 +70,10 @@ export function BranchLoanDesk(props: {
       <form className="space-y-2 rounded-xl border bg-white p-3" onSubmit={(event) => {
         event.preventDefault();
         const typed = Number(qty) || 0;
-        if (submitting || !effectiveItem || typed <= 0) return;
+        if (submitting || !effectiveFromBranch || !effectiveItem || typed <= 0) return;
         const factor = chosen?.multiplier || 1;
         setSubmitting(true);
-        void createBranchStockRequestAction({ brand: props.brand, fromBranch, toBranch: props.branchCode, itemId: effectiveItem.id, qty: typed * factor, note, mode, requestedInputQty: typed, requestedInputUom: chosen?.label || baseUom }).then((saved) => {
+        void createBranchStockRequestAction({ brand: props.brand, fromBranch: effectiveFromBranch, toBranch: props.branchCode, itemId: effectiveItem.id, qty: typed * factor, note, mode, requestedInputQty: typed, requestedInputUom: chosen?.label || baseUom }).then((saved) => {
           if (saved.error || !saved.data.requestNo) toast.error(saved.error || "สร้างคำขอไม่สำเร็จ");
           else { toast.success(`สร้าง ${saved.data.requestNo} แล้ว`); setQty(""); reload(); }
         }).finally(() => setSubmitting(false));
@@ -77,7 +82,7 @@ export function BranchLoanDesk(props: {
           <button type="button" className={`rounded-full px-3 py-1 text-sm ${mode === "LOAN" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setMode("LOAN")}>🤝 ขอยืมสินค้า (ต้องคืนของ)</button>
           <button type="button" className={`rounded-full px-3 py-1 text-sm ${mode === "PERMANENT_TRANSFER" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setMode("PERMANENT_TRANSFER")}>🚚 โอนขาด (ไม่ต้องคืน)</button>
         </div>
-        <select className="h-10 w-full rounded-md border px-2" value={fromBranch} onChange={(event) => setFromBranch(event.target.value)}>{props.branches.filter((row) => row.code !== props.branchCode).map((row) => <option key={row.code} value={row.code}>จาก {row.code} {row.name}</option>)}</select>
+        <select className="h-10 w-full rounded-md border px-2" value={effectiveFromBranch} disabled={peerOptions.length === 0} onChange={(event) => setFromBranch(event.target.value)}>{peerOptions.length === 0 ? <option value="">ยังไม่มีสาขาอื่นในแบรนด์เดียวกันที่เปิดโอนได้</option> : peerOptions.map((row) => <option key={row.code} value={row.code}>จาก {row.code} {row.name}</option>)}</select>
         <input className="h-10 w-full rounded-md border px-2" placeholder="🔍 พิมพ์ค้นหารหัส เช่น CJ หรือชื่อสินค้า" value={query} onChange={(event) => setQuery(event.target.value)} />
         <select className="h-10 w-full rounded-md border px-2" value={effectiveItem?.id || ""} onChange={(event) => setItemId(event.target.value)}>{(searching ? filtered : props.items).map((row) => <option key={row.id} value={row.id}>{row.code} {row.name}</option>)}</select>
         {searching && filtered.length === 0 ? <p className="text-sm text-red-700">⚠️ ไม่พบสินค้าที่ตรงกับคำค้นหา</p> : null}
@@ -87,7 +92,7 @@ export function BranchLoanDesk(props: {
         </div>
         {(Number(qty) || 0) > 0 ? <p className="text-sm text-sky-900">คิดเป็นรวม {(Number(qty) || 0) * (chosen?.multiplier || 1)} {baseUom}</p> : null}
         <input className="h-10 w-full rounded-md border px-2" placeholder="หมายเหตุ เช่น ของหน้าบาร์ใกล้หมด" value={note} onChange={(event) => setNote(event.target.value)} />
-        <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-50" disabled={submitting || !effectiveItem || (Number(qty) || 0) <= 0}>{submitting ? "กำลังบันทึก..." : `สร้างคำขอ${mode === "LOAN" ? "ยืม" : "โอน"}: ${effectiveItem ? effectiveItem.code : ""}${(Number(qty) || 0) > 0 ? ` · ${qty} ${chosen?.label || baseUom}` : ""}`}</button>
+        <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-50" disabled={submitting || !effectiveFromBranch || !effectiveItem || (Number(qty) || 0) <= 0}>{submitting ? "กำลังบันทึก..." : `สร้างคำขอ${mode === "LOAN" ? "ยืม" : "โอน"}: ${effectiveItem ? effectiveItem.code : ""}${(Number(qty) || 0) > 0 ? ` · ${qty} ${chosen?.label || baseUom}` : ""}`}</button>
       </form>
       {rows.filter((row) => row.status !== "CANCELLED").map((row) => <LoanCard key={row.id} row={row} branch={props.branchCode} manager={props.isManagerOrAdmin} onDone={reload} />)}
       {rows.some((row) => row.status === "CANCELLED") ? (

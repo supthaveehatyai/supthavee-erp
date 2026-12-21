@@ -71,6 +71,7 @@ const categoryOpen = Object.fromEntries(FNB_OVERVIEW_CATEGORIES.map((group) => [
 export function InventoryWorkspace({
   brand,
   branches,
+  peerBranches,
   balances,
   items,
   blindCount = false,
@@ -82,6 +83,7 @@ export function InventoryWorkspace({
 }: {
   brand: FnbBrandCode;
   branches: FnbBranchOption[];
+  peerBranches?: FnbBranchOption[];
   balances: FnbStockBalanceRow[];
   items: CountItem[];
   blindCount?: boolean;
@@ -468,7 +470,10 @@ export function InventoryWorkspace({
           }) : null}
         </section>
       ) : null}
-      {tab === "transfer" ? <BranchLoanDesk brand={brand} branchCode={branch} branches={sameBrand.map((item) => ({ code: item.branch_code, name: item.branch_name_th }))} items={items.map((item) => ({ id: item.id, code: item.short_code, name: item.name_th, uom: item.count_uom, catchWeight: item.is_catch_weight_produce === true, pieceLabel: item.piece_uom_label || "ลูก", front: item.item_category === "ICE_CREAM" || item.short_code === "LEM", ...loanPack(item) }))} actorSource="desktop" isManagerOrAdmin={canAudit} /> : null}
+      {tab === "transfer" ? (() => {
+        const loanPeers = (peerBranches ?? sameBrand).filter((item) => item.brand_code === brand && item.branch_status !== "INACTIVE" && item.branch_status !== "PIPELINE");
+        return <BranchLoanDesk brand={brand} branchCode={branch} branches={loanPeers.map((item) => ({ code: item.branch_code, name: item.branch_name_th, brandCode: item.brand_code }))} items={items.map((item) => ({ id: item.id, code: item.short_code, name: item.name_th, uom: item.count_uom, catchWeight: item.is_catch_weight_produce === true, pieceLabel: item.piece_uom_label || "ลูก", front: item.item_category === "ICE_CREAM" || item.short_code === "LEM", ...loanPack(item) }))} actorSource="desktop" isManagerOrAdmin={canAudit} />;
+      })() : null}
     </div>
   );
 }

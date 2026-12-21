@@ -184,7 +184,13 @@ export async function listBranchLoanDeskAction(brand: string, branchCode: string
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result([], access.error);
+    if (brand !== "LUCKY_CUP" && brand !== "CHATORN") return result([], "แบรนด์ไม่ถูกต้อง");
+    if (!access.ctx.isSuperAdmin && access.ctx.assignedBrandCode && access.ctx.assignedBrandCode !== brand) return result([], "ไม่สามารถดูรายการยืม-โอนข้ามแบรนด์ได้");
     const db = schemaAdmin().schema("fnb");
+    if (branchCode) {
+      const branchRow = asRows((await db.from("branches").select("branch_code,brand_code").eq("branch_code", branchCode).limit(1)).data)[0];
+      if (!branchRow || text(branchRow.brand_code) !== brand) return result([], "สาขาไม่ตรงกับแบรนด์ที่เลือก");
+    }
     const [requests, votes] = await Promise.all([
       db.from("branch_stock_requests").select("id,request_no,request_mode,status,governance_status,from_branch_code,to_branch_code,brand_code,item_id,item_code,item_name_th,requested_qty,original_requested_qty,approved_qty,requested_input_qty,requested_input_uom,count_uom,note,remaining_loan_qty,due_return_date,allow_direct_front_receive,uom_to_recipe_factor,is_catch_weight_piece,lender_approved_by_name,lender_approved_at,lender_note,rejected_by_name,reject_reason,exec_ack_by_name,exec_ack_at,requested_at,created_at,requested_by_name,created_by_name,dispatched_by_name,dispatched_at,received_by_name,received_at,rejected_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(80),
       db.from("branch_stock_request_approvals").select("request_id,approver_role,approver_user_id").limit(400),
@@ -256,19 +262,22 @@ export async function createBranchStockRequestAction(input: { brand: string; fro
   try {
     const access = await requireFnbStoreOperationAccess(input.toBranch);
     if (!access.ok) return result({ requestNo: "" }, access.error);
+    if (input.brand !== "LUCKY_CUP" && input.brand !== "CHATORN") return result({ requestNo: "" }, "แบรนด์ไม่ถูกต้อง");
+    if (!access.ctx.isSuperAdmin && access.ctx.assignedBrandCode && access.ctx.assignedBrandCode !== input.brand) return result({ requestNo: "" }, "ไม่สามารถสร้างคำขอยืม-โอนข้ามแบรนด์ได้");
     if (input.fromBranch === input.toBranch) return result({ requestNo: "" }, "เลือกคนละสาขา");
     if (!Number.isFinite(input.qty) || input.qty <= 0) return result({ requestNo: "" }, "กรอกจำนวน");
     const db = schemaAdmin().schema("fnb");
     const [from, to, item] = await Promise.all([
       db.from("branches").select("brand_code,legal_entity_id").eq("branch_code", input.fromBranch).maybeSingle(),
       db.from("branches").select("brand_code,legal_entity_id").eq("branch_code", input.toBranch).maybeSingle(),
-      db.from("items").select("id,short_code,name_th,count_uom,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,recipe_per_count_uom,allow_direct_front_receive").eq("id", input.itemId).maybeSingle(),
+      db.from("items").select("id,short_code,name_th,count_uom,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,recipe_per_count_uom,allow_direct_front_receive,brand_scope").eq("id", input.itemId).maybeSingle(),
     ]);
     const fromRow = from.data as Record<string, unknown> | null;
     const toRow = to.data as Record<string, unknown> | null;
     const itemRow = item.data as Record<string, unknown> | null;
     if (!fromRow || !toRow || !itemRow) return result({ requestNo: "" }, "ไม่พบสาขาหรือสินค้า");
-    if (text(fromRow.brand_code) !== text(toRow.brand_code) || text(fromRow.brand_code) !== input.brand) return result({ requestNo: "" }, "ยืมได้เฉพาะสาขาแบรนด์เดียวกัน");
+    if (text(fromRow.brand_code) !== input.brand || text(toRow.brand_code) !== input.brand) return result({ requestNo: "" }, "ยืมหรือโอนได้เฉพาะสาขาในแบรนด์เดียวกันเท่านั้น");
+    if (text(itemRow.brand_scope) && text(itemRow.brand_scope) !== input.brand) return result({ requestNo: "" }, "สินค้านี้ไม่อยู่ในแบรนด์เดียวกัน");
     if (text(fromRow.legal_entity_id) !== text(toRow.legal_entity_id)) return result({ requestNo: "" }, "ยืมได้เฉพาะนิติบุคคลเดียวกัน");
     const catchWeight = itemRow.is_catch_weight_produce === true;
     const countUom = catchWeight ? (text(itemRow.piece_uom_label) || "ลูก") : (text(itemRow.count_uom) || "ชิ้น");

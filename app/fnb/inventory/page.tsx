@@ -16,12 +16,14 @@ export default async function FnbInventoryPage({ searchParams }: { searchParams:
   const brand = resolveActiveBrand(ctx.isSuperAdmin, ctx.assignedBrandCode, params.brand);
   const [branches, stock, items] = await Promise.all([listFnbBranchOptionsAction(), listFnbStockAction(), listBrandCountItemsAction(brand)]);
   const visible = branches.data.filter((item) => item.brand_code === brand && (ctx.isSuperAdmin || ctx.allowedBranchCodes.includes(item.branch_code)));
+  const peerBranches = branches.data.filter((item) => item.brand_code === brand && item.branch_status !== "INACTIVE" && item.branch_status !== "PIPELINE");
   return (
     <div className={fnbToneClass(brand)}>
       <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} branches={visible} /></Suspense>
       <InventoryWorkspace
         brand={brand}
         branches={visible}
+        peerBranches={peerBranches}
         balances={stock.data.filter((row) => visible.some((branch) => branch.branch_code === row.branch_code))}
         items={items.data}
         initialBranch={listedBranch(visible, requestedBranch)}
