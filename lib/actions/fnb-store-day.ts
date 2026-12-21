@@ -376,7 +376,7 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
     for (const [itemId, qty] of await posSoldQtyByItem(branchCode, workDate)) sold.set(itemId, qty);
     const moved = new Map<string, number>();
     for (const row of asRows(transfers.data)) {
-      if (text(row.notes).startsWith("CANCELLED|")) continue;
+      if (text(row.notes).startsWith("CANCELLED|") || text(row.notes).startsWith("[AUTO_SYNC]")) continue;
       const key = `${text(row.to_location_code)}|${text(row.item_id)}`;
       moved.set(key, (moved.get(key) ?? 0) + num(row.qty_in_count_uom));
     }
@@ -800,7 +800,7 @@ export async function listShowcaseMovesAction(branchCode: string, workDate: stri
     ]);
     if (moves.error) return fail([], moves.error, "อ่านรายการเบิกเติมไม่สำเร็จ");
     const names = new Map(asRows(items.data).map((row) => [text(row.id), `${text(row.short_code)} · ${text(row.name_th)}`]));
-    return result(asRows(moves.data).filter((row) => !text(row.notes).startsWith("CANCELLED|")).map((row) => ({
+    return result(asRows(moves.data).filter((row) => !text(row.notes).startsWith("CANCELLED|") && !text(row.notes).startsWith("[AUTO_SYNC]")).map((row) => ({
       id: text(row.id),
       itemId: text(row.item_id),
       item: names.get(text(row.item_id)) || "สินค้า",

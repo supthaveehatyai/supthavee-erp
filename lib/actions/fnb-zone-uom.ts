@@ -176,7 +176,7 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
           auditedAt: text(row.audited_at),
         }];
       }),
-      todayMoves: asRows(moveQuery.data).filter((row) => !text(row.notes).startsWith("CANCELLED|")).map((row) => {
+      todayMoves: asRows(moveQuery.data).filter((row) => !text(row.notes).startsWith("CANCELLED|") && !text(row.notes).startsWith("[AUTO_SYNC]")).map((row) => {
         const item = itemRows.find((entry) => text(entry.id) === text(row.item_id));
         const placeName = (code: string) => {
           const place = asRows(places.data).find((entry) => text(entry.location_code) === code);

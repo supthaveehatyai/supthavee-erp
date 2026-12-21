@@ -6,6 +6,7 @@ import { addFnbCalendarDays } from "@/lib/fnb/date-format";
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { compareDisplayFamily, resolveDisplayFamily } from "@/lib/fnb/display-order";
 import { posSoldQtyByItem } from "@/lib/fnb/pos-sold";
+import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin, type SchemaTable } from "@/lib/holding/schema-db";
 import type { FnbActionResult, FnbClosingCabinet, FnbClosingCountMode, FnbClosingSaveStatus, FnbClosingShowcaseBoard, FnbClosingShowcaseItem } from "@/types/fnb";
@@ -28,7 +29,7 @@ async function movement(branchCode: string, workDate: string) {
   const [locations, openings, transfers, writeOffs, prior, afternoon, sold] = await Promise.all([
     db.from("storage_locations").select("location_code,zone_type").eq("branch_code", branchCode).eq("is_active", true).limit(20),
     db.from("zone_stock_counts").select("item_id,location_code,counted_qty,count_stage").eq("branch_code", branchCode).eq("count_date", workDate).eq("count_stage", "OPENING").limit(2000),
-    db.from("internal_zone_transfers").select("item_id,to_location_code,qty_in_count_uom,notes").eq("branch_code", branchCode).eq("work_date", workDate).limit(500),
+    db.from("internal_zone_transfers").select("item_id,to_location_code,qty_in_count_uom,notes,is_auto_reconciled_at_close").eq("branch_code", branchCode).eq("work_date", workDate).limit(500),
     db.from("item_write_offs").select("item_id,qty_in_count_uom").eq("branch_code", branchCode).eq("work_date", workDate).limit(500),
     db.from("daily_shelf_checks").select("item_id,actual_closing_front_qty").eq("branch_code", branchCode).eq("check_date", yesterday).limit(500),
     db.from("shift_closings").select("id,verification_status").eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", "AFTERNOON").maybeSingle(),
@@ -48,6 +49,7 @@ async function movement(branchCode: string, workDate: string) {
   const restock = new Map<string, number>();
   for (const row of asRows(transfers.data)) {
     if (text(row.notes).startsWith("CANCELLED|")) continue;
+    if (row.is_auto_reconciled_at_close === true || text(row.notes).startsWith("[AUTO_SYNC]")) continue;
     if (frontCode && text(row.to_location_code) !== frontCode) continue;
     const itemId = text(row.item_id);
     restock.set(itemId, (restock.get(itemId) ?? 0) + num(row.qty_in_count_uom));
@@ -71,8 +73,8 @@ function itemOf(row: Record<string, unknown>, move: Awaited<ReturnType<typeof mo
   const restock = move.restock.get(itemId) ?? 0;
   const sold = mode === "FULL_BOX_PAR_CHECK" ? 0 : (move.sold.get(itemId) ?? 0);
   const waste = move.waste.get(itemId) ?? 0;
-  const available = opening + restock - waste;
-  const expected = Math.max(0, available - sold);
+  const rawNet = Math.round((opening + restock - waste - sold) * 100) / 100;
+  const expected = Math.max(0, rawNet);
   const actual = saved && saved.actual_closing_front_qty != null ? num(saved.actual_closing_front_qty) : null;
   return {
     itemId,
@@ -163,12 +165,13 @@ export async function saveClosingShowcaseItemAction(input: {
     const restock = move.restock.get(input.itemId) ?? 0;
     const sold = mode === "FULL_BOX_PAR_CHECK" ? 0 : (move.sold.get(input.itemId) ?? 0);
     const waste = move.waste.get(input.itemId) ?? 0;
-    const expected = Math.max(0, opening + restock - waste - sold);
+    const rawNet = Math.round((opening + restock - waste - sold) * 100) / 100;
+    const expected = Math.max(0, rawNet);
     const found = await db.from("daily_shelf_checks").select("id,recount_attempts,actual_closing_front_qty,variance_reason_code,variance_note").eq("branch_code", input.branchCode).eq("check_date", input.workDate).eq("item_id", input.itemId).maybeSingle();
     if (found.error) return fail(blank, found.error, "บันทึกยอดนับไม่สำเร็จ");
     const current = found.data as Record<string, unknown> | null;
     const attempts = num(current?.recount_attempts);
-    const mismatch = mode === "PIECE_RECONCILE" && move.posFinalized && actual !== expected;
+    const mismatch = mode === "PIECE_RECONCILE" && move.posFinalized && (actual !== expected || rawNet < -0.001);
     const incomingReason = text(input.reasonCode);
     const sameActual = current != null && num(current.actual_closing_front_qty) === actual;
     const storedReason = text(current?.variance_reason_code);
@@ -207,6 +210,21 @@ export async function saveClosingShowcaseItemAction(input: {
     if (written) return fail(blank, written, "บันทึกยอดนับไม่สำเร็จ");
     const zoned = await syncClosingZone(db, zoneInput);
     if (zoned) return fail(blank, zoned, "บันทึกยอดนับไม่สำเร็จ");
+    if (move.posFinalized || mode === "FULL_BOX_PAR_CHECK") {
+      const synced = await callFnbRpc("reconcile_showcase_front_ledger_atomic", {
+        p_branch_code: input.branchCode,
+        p_work_date: input.workDate,
+        p_stage_code: "CLOSING",
+        p_item_id: input.itemId,
+        p_counted_qty: actual,
+        p_staff_name: actor.actor.name,
+        p_reason_code: (mismatch || boxNeedsReason ? effectiveReason : "") || null,
+        p_pos_finalized: move.posFinalized,
+      });
+      if (synced.error) return fail(blank, synced.error, "ซิงก์สมุดคลังตู้หน้าไม่สำเร็จ");
+      const syncBody = synced.data && typeof synced.data === "object" ? synced.data as Record<string, unknown> : {};
+      if (syncBody.ok === false) return result(blank, text(syncBody.error) || "ซิงก์สมุดคลังตู้หน้าไม่สำเร็จ");
+    }
     if (mode === "FULL_BOX_PAR_CHECK") return result({ ok: true, status: boxNeedsReason ? "LOGGED" : "BOX_SAVED", recountAttempts: nextAttempts });
     if (!move.posFinalized) return result({ ok: true, status: "WAITING_POS", recountAttempts: nextAttempts });
     if (!mismatch) return result({ ok: true, status: "MATCHED", recountAttempts: nextAttempts });
@@ -251,10 +269,11 @@ export async function saveClosingCabinetBatchAction(input: { branchCode: string;
       const restock = move.restock.get(line.itemId) ?? 0;
       const sold = mode === "FULL_BOX_PAR_CHECK" ? 0 : (move.sold.get(line.itemId) ?? 0);
       const waste = move.waste.get(line.itemId) ?? 0;
-      const expected = Math.max(0, opening + restock - waste - sold);
+      const rawNet = Math.round((opening + restock - waste - sold) * 100) / 100;
+      const expected = Math.max(0, rawNet);
       const current = checks.get(line.itemId);
       const attempts = num(current?.recount_attempts);
-      const mismatch = mode === "PIECE_RECONCILE" && move.posFinalized && actual !== expected;
+      const mismatch = mode === "PIECE_RECONCILE" && move.posFinalized && (actual !== expected || rawNet < -0.001);
       const incomingReason = text(line.reasonCode);
       const sameActual = current != null && num(current.actual_closing_front_qty) === actual;
       const storedReason = text(current?.variance_reason_code);
@@ -281,6 +300,21 @@ export async function saveClosingCabinetBatchAction(input: { branchCode: string;
       const status: FnbClosingSaveStatus = (mismatch || boxNeedsReason) && !explained ? "NEED_REASON" : mode === "FULL_BOX_PAR_CHECK" ? (boxNeedsReason ? "LOGGED" : "BOX_SAVED") : !move.posFinalized ? "WAITING_POS" : mismatch ? "LOGGED" : "MATCHED";
       statuses[line.itemId] = status;
       if (status === "NEED_REASON") blockedItemIds.push(line.itemId);
+      if (status !== "NEED_REASON" && (move.posFinalized || mode === "FULL_BOX_PAR_CHECK")) {
+        const synced = await callFnbRpc("reconcile_showcase_front_ledger_atomic", {
+          p_branch_code: input.branchCode,
+          p_work_date: input.workDate,
+          p_stage_code: "CLOSING",
+          p_item_id: line.itemId,
+          p_counted_qty: actual,
+          p_staff_name: actor.actor.name,
+          p_reason_code: (mismatch || boxNeedsReason ? effectiveReason : "") || null,
+          p_pos_finalized: move.posFinalized,
+        });
+        if (synced.error) return synced.error.message || "ซิงก์สมุดคลังตู้หน้าไม่สำเร็จ";
+        const syncBody = synced.data && typeof synced.data === "object" ? synced.data as Record<string, unknown> : {};
+        if (syncBody.ok === false) return text(syncBody.error) || "ซิงก์สมุดคลังตู้หน้าไม่สำเร็จ";
+      }
       return "";
     });
     const errors = (await Promise.all(writes)).filter(Boolean);
@@ -378,19 +412,36 @@ async function writeCheck(input: {
 export async function syncClosingPosSoldQtyAction(branchCode: string, workDate: string): Promise<string | null> {
   const sold = await posSoldQtyByItem(branchCode, workDate);
   const db = schemaAdmin().schema("fnb");
-  const checks = await db.from("daily_shelf_checks").select("id,item_id,opening_front_qty,midday_restock_qty,waste_discard_qty").eq("branch_code", branchCode).eq("check_date", workDate).limit(500);
+  const checks = await db.from("daily_shelf_checks").select("id,item_id,opening_front_qty,midday_restock_qty,waste_discard_qty,actual_closing_front_qty,variance_reason_code,counted_by_name,staff_name,count_mode").eq("branch_code", branchCode).eq("check_date", workDate).limit(500);
   if (checks.error) return checks.error.message || "อ่านตารางเช็คของหายไม่สำเร็จ";
   for (const row of asRows(checks.data)) {
     const qty = sold.get(text(row.item_id)) || 0;
-    const expected = Math.max(0, num(row.opening_front_qty) + num(row.midday_restock_qty) - num(row.waste_discard_qty) - qty);
-    const updated = await db.from("daily_shelf_checks").update({ pos_sold_qty: qty, sold_qty: qty, expected_closing_qty: expected }).eq("id", text(row.id));
+    const rawNet = Math.round((num(row.opening_front_qty) + num(row.midday_restock_qty) - num(row.waste_discard_qty) - qty) * 100) / 100;
+    const expected = Math.max(0, rawNet);
+    const updated = await db.from("daily_shelf_checks").update({ pos_sold_qty: qty, sold_qty: qty, expected_closing_qty: expected, is_pos_finalized: true }).eq("id", text(row.id));
     if (updated.error) return updated.error.message || "อัปเดตยอดขายตามสลิปไม่สำเร็จ";
+    if (row.actual_closing_front_qty != null) {
+      const synced = await callFnbRpc("reconcile_showcase_front_ledger_atomic", {
+        p_branch_code: branchCode,
+        p_work_date: workDate,
+        p_stage_code: "CLOSING",
+        p_item_id: text(row.item_id),
+        p_counted_qty: num(row.actual_closing_front_qty),
+        p_staff_name: text(row.counted_by_name) || text(row.staff_name) || "ระบบซิงก์ปิดกะ",
+        p_reason_code: text(row.variance_reason_code) || null,
+        p_pos_finalized: true,
+      });
+      if (synced.error) return synced.error.message || "ซิงก์สมุดคลังตู้หน้าไม่สำเร็จ";
+      const syncBody = synced.data && typeof synced.data === "object" ? synced.data as Record<string, unknown> : {};
+      if (syncBody.ok === false) return text(syncBody.error) || "ซิงก์สมุดคลังตู้หน้าไม่สำเร็จ";
+    }
   }
   const zones = await db.from("zone_stock_counts").select("id,item_id,opening_qty_ref,replenished_in_qty,waste_qty").eq("branch_code", branchCode).eq("count_date", workDate).eq("count_stage", "CLOSING").limit(500);
   if (zones.error) return zones.error.message || "อ่านจุดนับปิดร้านไม่สำเร็จ";
   for (const row of asRows(zones.data)) {
     const qty = sold.get(text(row.item_id)) || 0;
-    const expected = Math.max(0, num(row.opening_qty_ref) + num(row.replenished_in_qty) - num(row.waste_qty) - qty);
+    const rawNet = Math.round((num(row.opening_qty_ref) + num(row.replenished_in_qty) - num(row.waste_qty) - qty) * 100) / 100;
+    const expected = Math.max(0, rawNet);
     const updated = await db.from("zone_stock_counts").update({ pos_sold_qty: qty, sold_qty: qty, expected_closing_qty: expected, expected_qty: expected }).eq("id", text(row.id));
     if (updated.error) {
       const fallback = await db.from("zone_stock_counts").update({ pos_sold_qty: qty, expected_qty: expected }).eq("id", text(row.id));
