@@ -39,6 +39,8 @@ export function SystemLineCommandGuide() {
   const [secret, setSecret] = useState("");
   const [script, setScript] = useState("");
   const [monthFormat, setMonthFormat] = useState<"YYYY_MM" | "YYYY-MM">("YYYY_MM");
+  const [stvMonthFormat, setStvMonthFormat] = useState<"YYYYMM" | "YYYY_MM" | "YYYY-MM">("YYYYMM");
+  const [stvPayFolder, setStvPayFolder] = useState("BankSlip-Pay");
   const [namingMode, setNamingMode] = useState<"JUANG_CLEAN" | "FULL_AUDIT">("JUANG_CLEAN");
   const [entityFolders, setEntityFolders] = useState({ JASMINE_PLUS: "", SUPTHAVEE: "", LIMWONWIWAT: "" });
   const [branchFolders, setBranchFolders] = useState({
@@ -86,6 +88,8 @@ export function SystemLineCommandGuide() {
       setWebappUrl(drive.data.webapp_url);
       setSecret(drive.data.shared_secret);
       setMonthFormat(drive.data.month_folder_format || "YYYY_MM");
+      setStvMonthFormat(drive.data.supthavee_month_folder_format || "YYYYMM");
+      setStvPayFolder(drive.data.supthavee_pay_subfolder_name || "BankSlip-Pay");
       setNamingMode(drive.data.file_naming_mode || "JUANG_CLEAN");
       setEntityFolders(drive.data.entity_folder_ids);
       setBranchFolders(drive.data.fnb_branch_folder_names);
@@ -284,6 +288,19 @@ export function SystemLineCommandGuide() {
           <label className="block text-xs text-slate-600">บจก. ทรัพย์ทวี หาดใหญ่ จำกัด (เว้นว่างเพื่อใช้โฟลเดอร์เริ่มต้น หรือวางลิงก์โฟลเดอร์จริง)
             <input value={entityFolders.SUPTHAVEE} onChange={(event) => setEntityFolders({ ...entityFolders, SUPTHAVEE: event.target.value })} className="mt-1 h-10 w-full rounded border border-slate-200 px-3 text-sm" />
           </label>
+          <p className="text-xs text-slate-500">โครงสร้างจัดเก็บอัตโนมัติของทรัพย์ทวี: STVAccount / YYYYMM (เช่น 202612) / BankSlip-Pay</p>
+          <div className="grid gap-2 md:grid-cols-2">
+            <label className="text-xs text-slate-600">รูปแบบโฟลเดอร์เดือนของทรัพย์ทวี
+              <select value={stvMonthFormat} onChange={(event) => setStvMonthFormat(event.target.value === "YYYY_MM" ? "YYYY_MM" : event.target.value === "YYYY-MM" ? "YYYY-MM" : "YYYYMM")} className="mt-1 h-10 w-full rounded border border-slate-200 px-3 text-sm">
+                <option value="YYYYMM">202612 (YYYYMM ติดกัน)</option>
+                <option value="YYYY_MM">2026_12</option>
+                <option value="YYYY-MM">2026-12</option>
+              </select>
+            </label>
+            <label className="text-xs text-slate-600">โฟลเดอร์ย่อยสลิปจ่ายทรัพย์ทวี
+              <input value={stvPayFolder} onChange={(event) => setStvPayFolder(event.target.value)} className="mt-1 h-10 w-full rounded border border-slate-200 px-3 text-sm" />
+            </label>
+          </div>
           <label className="block text-xs text-slate-600">บจก. ลิ่มวรวิวัฒน์ จำกัด (บ้านเช่า & สวนยาง)
             <input value={entityFolders.LIMWONWIWAT} onChange={(event) => setEntityFolders({ ...entityFolders, LIMWONWIWAT: event.target.value })} className="mt-1 h-10 w-full rounded border border-slate-200 px-3 text-sm" />
           </label>
@@ -317,6 +334,8 @@ export function SystemLineCommandGuide() {
               fileNamingMode: namingMode,
               entityFolderIds: entityFolders,
               fnbBranchFolderNames: branchFolders,
+              supthaveeMonthFolderFormat: stvMonthFormat,
+              supthaveePaySubfolderName: stvPayFolder,
             });
             if (saved.error) toast.error(saved.error);
             else toast.success("บันทึกการตั้งค่าทั้งหมดแล้ว");
@@ -328,6 +347,12 @@ export function SystemLineCommandGuide() {
             if (result.error) toast.error(result.error);
             else toast.success(`ทดสอบ: ${result.status}`);
           })}>🧪 ทดสอบส่งเข้า LuckyCupHY_จัสมิน00001</button>
+          <button type="button" disabled={pending} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" onClick={() => startTransition(async () => {
+            const result = await testGoogleDriveSlipUploadAction("SUPTHAVEE");
+            setTestResult(result);
+            if (result.error) toast.error(result.error);
+            else toast.success(`ทดสอบ: ${result.status}`);
+          })}>🧪 ทดสอบส่งเข้า STVAccount (BankSlip-Pay)</button>
           <button type="button" disabled={pending} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold" onClick={() => startTransition(async () => {
             const result = await testGoogleDriveSlipUploadAction("DEFAULT");
             setTestResult(result);

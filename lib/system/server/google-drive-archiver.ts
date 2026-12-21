@@ -86,6 +86,8 @@ export type LoadedDriveConfig = {
   fileNamingMode: GoogleDriveArchiverConfig["file_naming_mode"];
   entityFolderIds: GoogleDriveArchiverConfig["entity_folder_ids"];
   fnbBranchFolderNames: GoogleDriveFnbBranchFolderMap;
+  supthaveeMonthFolderFormat: "YYYYMM" | "YYYY_MM" | "YYYY-MM";
+  supthaveePaySubfolderName: string;
   updatedAt: string | null;
 };
 
@@ -128,6 +130,7 @@ function readConfig(row: Record<string, unknown> | null): LoadedDriveConfig {
   const enabled = row?.is_enabled !== false;
   const month = textOf(json.month_folder_format, "YYYY_MM");
   const naming = textOf(json.file_naming_mode, "JUANG_CLEAN");
+  const stvMonth = textOf(json.supthavee_month_folder_format, "YYYYMM");
   return {
     webappUrl: enabled ? textOf(json.webapp_url || process.env.GOOGLE_DRIVE_SLIP_WEBAPP_URL) : "",
     secret: textOf(json.shared_secret || process.env.GOOGLE_DRIVE_SLIP_SECRET),
@@ -140,6 +143,8 @@ function readConfig(row: Record<string, unknown> | null): LoadedDriveConfig {
       LIMWONWIWAT: textOf(ids.LIMWONWIWAT),
     },
     fnbBranchFolderNames: branchMapOf(json.fnb_branch_folder_names),
+    supthaveeMonthFolderFormat: stvMonth === "YYYY_MM" || stvMonth === "YYYY-MM" || stvMonth === "YYYYMM" ? stvMonth : "YYYYMM",
+    supthaveePaySubfolderName: textOf(json.supthavee_pay_subfolder_name, "BankSlip-Pay") || "BankSlip-Pay",
     updatedAt: row?.updated_at == null ? null : String(row.updated_at),
   };
 }
@@ -154,9 +159,11 @@ export async function loadGoogleDriveSlipConfig(): Promise<LoadedDriveConfig> {
   return readConfig((loaded.data ?? null) as Record<string, unknown> | null);
 }
 
-export function monthFolderName(transferDateIso: string, format: "YYYY_MM" | "YYYY-MM"): string {
+export function monthFolderName(transferDateIso: string, format: "YYYYMM" | "YYYY_MM" | "YYYY-MM"): string {
   const ym = transferDateIso.slice(0, 7);
-  return format === "YYYY_MM" ? ym.replace("-", "_") : ym;
+  if (format === "YYYYMM") return ym.replace("-", "");
+  if (format === "YYYY_MM") return ym.replace("-", "_");
+  return ym;
 }
 
 export function resolveSlipDriveDestination(config: LoadedDriveConfig, input: {
@@ -181,9 +188,12 @@ export function resolveSlipDriveDestination(config: LoadedDriveConfig, input: {
     return { targetFolderId: null, rootFolder: config.rootFolder, subFolders: ["บริษัท จัสมิน พลัส จำกัด", branchFolder, month], folderPath: `บริษัท จัสมิน พลัส จำกัด / ${branchFolder} / ${month}` };
   }
   if (entity === "SUPTHAVEE" || workspace === "supthavee") {
+    const stvMonth = monthFolderName(input.transferDateIso, config.supthaveeMonthFolderFormat);
+    const paySub = config.supthaveePaySubfolderName.trim();
+    const subList = [stvMonth, paySub].filter(Boolean);
     const folder = config.entityFolderIds.SUPTHAVEE.trim();
-    if (folder) return { targetFolderId: extractGoogleDriveFolderId(folder), rootFolder: config.rootFolder, subFolders: [month], folderPath: month };
-    return { targetFolderId: null, rootFolder: config.rootFolder, subFolders: ["บริษัท ทรัพย์ทวี หาดใหญ่ จำกัด", month], folderPath: `บริษัท ทรัพย์ทวี หาดใหญ่ จำกัด / ${month}` };
+    if (folder) return { targetFolderId: extractGoogleDriveFolderId(folder), rootFolder: config.rootFolder, subFolders: subList, folderPath: ["STVAccount", ...subList].join(" / ") };
+    return { targetFolderId: null, rootFolder: config.rootFolder, subFolders: ["STVAccount", ...subList], folderPath: ["STVAccount", ...subList].join(" / ") };
   }
   if (entity === "LIMWONWIWAT" || workspace === "prop" || workspace === "agri") {
     const unit = workspace === "agri" ? "สวนยางพารา" : "บ้านเช่าและที่ดิน";

@@ -497,6 +497,8 @@ export type GoogleDriveArchiverConfig = {
   file_naming_mode: "JUANG_CLEAN" | "FULL_AUDIT";
   entity_folder_ids: GoogleDriveEntityFolderMap;
   fnb_branch_folder_names: GoogleDriveFnbBranchFolderMap;
+  supthavee_month_folder_format?: "YYYYMM" | "YYYY_MM" | "YYYY-MM";
+  supthavee_pay_subfolder_name?: string;
   updated_at: string | null;
 };
 

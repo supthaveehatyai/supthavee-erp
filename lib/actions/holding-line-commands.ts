@@ -26,6 +26,14 @@ function text(value: unknown): string {
   return String(value ?? "").trim();
 }
 
+function slipFileMeta(path: string): { ext: "pdf" | "png" | "webp" | "jpg"; mimeType: string } {
+  const lower = path.toLowerCase();
+  if (lower.endsWith(".pdf")) return { ext: "pdf", mimeType: "application/pdf" };
+  if (lower.endsWith(".png")) return { ext: "png", mimeType: "image/png" };
+  if (lower.endsWith(".webp")) return { ext: "webp", mimeType: "image/webp" };
+  return { ext: "jpg", mimeType: "image/jpeg" };
+}
+
 function list(value: unknown): string[] {
   if (Array.isArray(value)) return value.map((item) => text(item)).filter(Boolean);
   return [];
@@ -310,6 +318,8 @@ export async function getGoogleDriveSlipConfigAction(): Promise<{
     file_naming_mode: "JUANG_CLEAN",
     entity_folder_ids: { JASMINE_PLUS: "", SUPTHAVEE: "", LIMWONWIWAT: "" },
     fnb_branch_folder_names: { ...DEFAULT_FNB_BRANCH_FOLDERS },
+    supthavee_month_folder_format: "YYYYMM",
+    supthavee_pay_subfolder_name: "BankSlip-Pay",
     updated_at: null,
   };
   if (!owner.ok) return { data: empty, appsScript: GOOGLE_APPS_SCRIPT_SLIP_BRIDGE_CODE, error: owner.error };
@@ -324,6 +334,8 @@ export async function getGoogleDriveSlipConfigAction(): Promise<{
       file_naming_mode: config?.fileNamingMode || "JUANG_CLEAN",
       entity_folder_ids: config?.entityFolderIds || empty.entity_folder_ids,
       fnb_branch_folder_names: config?.fnbBranchFolderNames || empty.fnb_branch_folder_names,
+      supthavee_month_folder_format: config?.supthaveeMonthFolderFormat || "YYYYMM",
+      supthavee_pay_subfolder_name: config?.supthaveePaySubfolderName || "BankSlip-Pay",
       updated_at: config?.updatedAt ?? null,
     },
     appsScript: GOOGLE_APPS_SCRIPT_SLIP_BRIDGE_CODE,
@@ -346,11 +358,18 @@ export async function saveGoogleDriveSlipConfigAction(input: {
   fileNamingMode?: "JUANG_CLEAN" | "FULL_AUDIT";
   entityFolderIds?: { JASMINE_PLUS?: string; SUPTHAVEE?: string; LIMWONWIWAT?: string };
   fnbBranchFolderNames?: Partial<GoogleDriveArchiverConfig["fnb_branch_folder_names"]>;
+  supthaveeMonthFolderFormat?: "YYYYMM" | "YYYY_MM" | "YYYY-MM";
+  supthaveePaySubfolderName?: string;
 }): Promise<{ error: string | null }> {
   const owner = await requireSessionUserId();
   if (!owner.ok) return { error: owner.error };
+  const current = await loadGoogleDriveSlipConfig().catch(() => null);
   const root = input.rootFolderName?.trim() || "สลิปโอนจ่าย";
   const branches = input.fnbBranchFolderNames ?? {};
+  const stvMonth = input.supthaveeMonthFolderFormat === "YYYYMM" || input.supthaveeMonthFolderFormat === "YYYY_MM" || input.supthaveeMonthFolderFormat === "YYYY-MM"
+    ? input.supthaveeMonthFolderFormat
+    : current?.supthaveeMonthFolderFormat || "YYYYMM";
+  const paySub = input.supthaveePaySubfolderName?.trim() || current?.supthaveePaySubfolderName || "BankSlip-Pay";
   const saved = await schemaAdmin().schema("holding").from("system_integrations").upsert(
     {
       integration_key: "GOOGLE_DRIVE_SLIP_ARCHIVER",
@@ -374,6 +393,8 @@ export async function saveGoogleDriveSlipConfigAction(input: {
           "CT-NMM": storedFolderRef(branches["CT-NMM"] || "", DEFAULT_FNB_BRANCH_FOLDERS["CT-NMM"]),
           UNSPECIFIED: storedFolderRef(branches.UNSPECIFIED || "", DEFAULT_FNB_BRANCH_FOLDERS.UNSPECIFIED),
         },
+        supthavee_month_folder_format: stvMonth,
+        supthavee_pay_subfolder_name: paySub,
       },
       updated_at: new Date().toISOString(),
     },
@@ -424,17 +445,18 @@ export async function syncPendingSlipsToGoogleDriveAction(): Promise<{ error: st
     const file = await fetch(source).then((response) => (response.ok ? response.arrayBuffer() : null)).catch(() => null);
     if (!file) continue;
     const transferDateIso = (draft.transfer_date || new Date().toISOString()).slice(0, 10);
+    const stored = slipFileMeta(path || source);
     const fileName = buildSlipDriveFileName(driveConfig, {
       transferDateIso,
       transferTime: draft.transfer_time,
       labelHint: draft.vendor_hint || draft.matched_vendor_name || draft.draft_no,
       amount: draft.slip_amount ?? 0,
       transRef: draft.trans_ref,
-      ext: "jpg",
+      ext: stored.ext,
     });
     const archived = await archiveSlipToGoogleDrive({
       buffer: Buffer.from(file),
-      mimeType: "image/jpeg",
+      mimeType: stored.mimeType,
       fileName,
       entityCode: draft.entity_code,
       workspaceKey: draft.workspace_key,

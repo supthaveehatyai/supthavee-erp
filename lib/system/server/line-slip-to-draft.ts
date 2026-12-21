@@ -153,7 +153,7 @@ export function routeSlipTarget(rest: string, groupDefault: string | null, chann
       explicitBranch: false,
     };
   }
-  const supthavee = /^(ทรัพย์ทวี|supthavee)(?:\s+([\s\S]*))?$/i.exec(raw);
+  const supthavee = /^(ทรัพย์ทวี|บจก\.?\s*ทรัพย์ทวี|supthavee|stv|st)(?:\s+([\s\S]*))?$/i.exec(raw);
   if (supthavee) {
     return {
       workspaceKey: "supthavee",
@@ -183,15 +183,20 @@ export function routeSlipTarget(rest: string, groupDefault: string | null, chann
   };
 }
 
-async function groupAuthorized(groupId: string | null): Promise<{ ok: boolean; allowSlip: boolean; workspace: string | null; slipClosed: boolean }> {
+async function groupAuthorized(groupId: string | null, channelCode?: string): Promise<{ ok: boolean; allowSlip: boolean; workspace: string | null; slipClosed: boolean }> {
   if (!groupId) return { ok: false, allowSlip: false, workspace: null, slipClosed: false };
   const loaded = await schemaAdmin()
     .schema("holding")
     .from("line_group_routings")
-    .select("group_id, is_internal_authorized, allow_slip_to_draft, default_workspace_key")
+    .select("group_id, channel_code, is_internal_authorized, allow_slip_to_draft, default_workspace_key")
     .eq("group_id", groupId)
-    .limit(1);
-  const row = rowsOf(loaded.data)[0] as (BufferRow & { is_internal_authorized?: boolean; allow_slip_to_draft?: boolean; default_workspace_key?: string }) | undefined;
+    .order("is_internal_authorized", { ascending: false })
+    .limit(10);
+  const rows = rowsOf(loaded.data) as (BufferRow & { channel_code?: string; is_internal_authorized?: boolean; allow_slip_to_draft?: boolean; default_workspace_key?: string })[];
+  const wanted = channelCode?.trim() || "";
+  const row = (wanted ? rows.find((item) => String(item.channel_code ?? "") === wanted) : undefined)
+    ?? rows.find((item) => item.is_internal_authorized === true)
+    ?? rows[0];
   const ok = row?.is_internal_authorized === true;
   return {
     ok,
@@ -253,12 +258,12 @@ export async function isAuthorizedInternalLineSource(input: {
   allowBootstrap?: boolean;
   requireSlipPermission?: boolean;
 }): Promise<{ ok: boolean; workspace: string | null }> {
-  const group = await groupAuthorized(input.groupId);
+  const group = await groupAuthorized(input.groupId, input.channelCode);
   const slipBlocked = Boolean(input.requireSlipPermission && input.groupId && group.slipClosed);
   if (slipBlocked) return { ok: false, workspace: group.workspace };
   if (group.ok && (!input.requireSlipPermission || group.allowSlip)) return { ok: true, workspace: group.workspace };
   if (input.allowBootstrap && (await bootstrapOwnerGroup(input.groupId, input.userId, input.channelCode || "SUPTHAVEE_MAIN"))) {
-    const again = await groupAuthorized(input.groupId);
+    const again = await groupAuthorized(input.groupId, input.channelCode);
     if (input.requireSlipPermission && input.groupId && again.slipClosed) return { ok: false, workspace: again.workspace };
     return { ok: again.ok && (!input.requireSlipPermission || again.allowSlip), workspace: again.workspace };
   }
@@ -440,29 +445,45 @@ async function matchVendor(workspaceKey: string, hint: string): Promise<{ id: st
     from: (table: "contacts") => {
       select: (columns: string) => {
         eq: (column: "is_active", value: boolean) => {
-          contains: (column: "contact_roles", value: string[]) => {
-            limit: (count: number) => Promise<{ data: { id: string; company_name: string | null; nickname: string | null }[] | null }>;
-          };
+          limit: (count: number) => Promise<{ data: { id: string; company_name: string | null; nickname: string | null; contact_roles?: string[] | null }[] | null }>;
         };
       };
     };
   };
-  const loaded = await admin.from("contacts").select("id, company_name, nickname").eq("is_active", true).contains("contact_roles", ["Vendor"]).limit(800);
+  const loaded = await admin.from("contacts").select("id, company_name, nickname, contact_roles").eq("is_active", true).limit(800);
   const rows = Array.isArray(loaded.data) ? loaded.data : [];
   let best: { id: string; name: string; score: number } | null = null;
   for (const row of rows) {
     const company = String(row.company_name ?? "");
     const nick = String(row.nickname ?? "");
     const keys = [normalizeThaiVendorKeyword(company), normalizeThaiVendorKeyword(nick)].filter((key) => key.length >= 2);
-    const score = keys.reduce((bestScore, key) => {
+    const nameScore = keys.reduce((bestScore, key) => {
       if (key === needle) return Math.max(bestScore, 100);
       if (key.includes(needle) || needle.includes(key)) return Math.max(bestScore, Math.min(key.length, needle.length));
       return bestScore;
     }, 0);
-    if (score < 2) continue;
+    if (nameScore < 2) continue;
+    const roles = Array.isArray(row.contact_roles) ? row.contact_roles.map((role) => String(role)) : [];
+    const score = nameScore + (roles.includes("Vendor") ? 20 : 0);
     if (!best || score > best.score) best = { id: String(row.id), name: company || nick, score };
   }
-  return best ? { id: best.id, name: best.name } : { id: null, name: null };
+  if (best) return { id: best.id, name: best.name };
+  const partners = await schemaAdmin()
+    .schema("holding")
+    .from("business_partners")
+    .select("id, partner_name_th, nickname, allowed_workspaces, is_active")
+    .eq("is_active", true)
+    .limit(400);
+  let partner: { id: string; name: string; score: number } | null = null;
+  for (const row of rowsOf(partners.data)) {
+    const item = row as BufferRow & { partner_name_th?: string; nickname?: string; allowed_workspaces?: unknown };
+    const allowed = Array.isArray(item.allowed_workspaces) ? item.allowed_workspaces.map((value) => String(value)) : String(item.allowed_workspaces ?? "").split(/[,|]/);
+    if (!allowed.map((value) => value.trim()).includes("supthavee")) continue;
+    const score = scoreName(needle, [String(item.partner_name_th ?? ""), String(item.nickname ?? "")]);
+    if (score < 2) continue;
+    if (!partner || score > partner.score) partner = { id: String(item.id), name: String(item.partner_name_th || item.nickname || ""), score };
+  }
+  return partner ? { id: partner.id, name: partner.name } : { id: null, name: null };
 }
 
 async function existingDraft(transRef: string): Promise<string | null> {
@@ -486,9 +507,12 @@ function branchFromMemo(memo: string): string | null {
   return null;
 }
 
-function cleanMemoLabel(memo: string): string {
+function cleanMemoLabel(memo: string, workspaceKey?: string): string {
+  const branchWords = workspaceKey === "supthavee"
+    ? /LC-HDY|LC-PSU|CT-KLN|CT-BNP|CT-NMM/gi
+    : /LC-HDY|LC-PSU|CT-KLN|CT-BNP|CT-NMM|หาดใหญ่|เพชรเกษม|ทุ่งรี|โรงช้าง|คลองแงะ|บ้านพรุ|นาหม่อม|\bPSU\b|00001|00002/gi;
   return memo
-    .replace(/LC-HDY|LC-PSU|CT-KLN|CT-BNP|CT-NMM|หาดใหญ่|เพชรเกษม|ทุ่งรี|โรงช้าง|คลองแงะ|บ้านพรุ|นาหม่อม|\bPSU\b|00001|00002/gi, "")
+    .replace(branchWords, "")
     .replace(/\b20\d{2}[-_/]?\d{2}(?:[-_/]?\d{2})?\b/g, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -671,6 +695,24 @@ function resolveSenderBankAccount(ocr: TransferSlipOcr | null, route: SlipRoute,
       entityFolder = "บริษัท ทรัพย์ทวี หาดใหญ่ จำกัด";
       branchCode = null;
     }
+  } else if (!route.explicitWorkspace && !route.explicitBranch) {
+    const sender = ocr?.senderName || "";
+    if (/ทรัพย์ทวี|supthavee/i.test(sender)) {
+      workspaceKey = "supthavee";
+      entityCode = "SUPTHAVEE";
+      entityFolder = "บริษัท ทรัพย์ทวี หาดใหญ่ จำกัด";
+      branchCode = null;
+      notes.push("ระบุบริษัทจากชื่อผู้โอนสลิป SUPTHAVEE");
+    } else if (/จัสมิน\s*พลัส|jasmine\s*plus/i.test(sender)) {
+      workspaceKey = "fnb";
+      entityCode = "JASMINE_PLUS";
+      entityFolder = "บริษัท จัสมิน พลัส จำกัด";
+    } else if (/ลิ่มวรวิวัฒน์|limworawiwat|limwonwiwat/i.test(sender)) {
+      entityCode = "LIMWONWIWAT";
+      entityFolder = "บริษัท ลิ่มวรวิวัฒน์ จำกัด";
+      workspaceKey = route.workspaceKey === "agri" ? "agri" : "prop";
+      branchCode = null;
+    }
   }
   return {
     workspaceKey,
@@ -699,11 +741,11 @@ async function fillBranchFallback(resolved: ResolvedSender, ocr: TransferSlipOcr
   return { ...resolved, branchCode, paidFromBankAccountId, note };
 }
 
-function slipLabel(route: SlipRoute, ocr: TransferSlipOcr | null, vendorName: string | null, index: number, total: number): string {
+function slipLabel(route: SlipRoute, ocr: TransferSlipOcr | null, vendorName: string | null, index: number, total: number, workspaceKey?: string): string {
   const hints = route.vendorHint.split(/[,\n]/).map((item) => item.trim()).filter(Boolean);
   if (hints.length === total && hints[index]) return hints[index];
   const sharedHint = hints.length === 1 ? hints[0] : "";
-  const memoClean = cleanMemoLabel(ocr?.memo || "");
+  const memoClean = cleanMemoLabel(ocr?.memo || "", workspaceKey || route.workspaceKey);
   if (sharedHint && memoClean) return memoClean.toLowerCase().includes(sharedHint.toLowerCase()) ? memoClean : `${sharedHint}_${memoClean}`;
   return memoClean || sharedHint || vendorName || ocr?.payeeName || "รายการ";
 }
@@ -776,7 +818,7 @@ async function buildBatchDrafts(input: {
     const transferDate = item.ocr?.transferDate || bangkokTodayIso();
     const amount = item.ocr?.amount ?? 0;
     const vendor = await matchVendor(resolved.workspaceKey, input.route.vendorHint || item.ocr?.payeeName || "");
-    const labelHint = slipLabel(input.route, item.ocr, vendor.name, index, prepared.length);
+    const labelHint = slipLabel(input.route, item.ocr, vendor.name, index, prepared.length, resolved.workspaceKey);
     if (!entityIds.has(resolved.entityCode)) {
       const entity = await schemaAdmin().schema("holding").from("legal_entities").select("id").eq("entity_code", resolved.entityCode).limit(1);
       entityIds.set(resolved.entityCode, String((rowsOf(entity.data)[0] as { id?: string } | undefined)?.id ?? "") || null);
