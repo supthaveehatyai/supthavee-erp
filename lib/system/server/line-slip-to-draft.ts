@@ -283,12 +283,40 @@ async function listBuffers(channelCode: string, scope: string, kind: string): Pr
     .eq("buffer_kind", kind);
   const loaded = await (query as unknown as {
     is: (column: string, value: null) => {
-      order: (column: string, options?: { ascending?: boolean }) => {
-        limit: (count: number) => Promise<{ data: unknown }>;
+      gt: (column: string, value: string) => {
+        order: (column: string, options?: { ascending?: boolean }) => {
+          limit: (count: number) => Promise<{ data: unknown }>;
+        };
       };
     };
-  }).is("claimed_at", null).order("created_at", { ascending: true }).limit(15);
-  return rowsOf(loaded.data);
+  }).is("claimed_at", null).gt("expires_at", new Date().toISOString()).order("created_at", { ascending: false }).limit(30);
+  return rowsOf(loaded.data).reverse();
+}
+
+async function purgeExpiredBuffers(scope: string): Promise<void> {
+  try {
+    const cutoff = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    await (schemaAdmin().schema("holding").from("line_pending_media_buffers").delete().eq("chat_scope_key", scope) as unknown as {
+      lt: (column: string, value: string) => Promise<unknown>;
+    }).lt("expires_at", cutoff);
+  } catch (error) {
+    console.error("[line-slip-buffer] purge", error);
+  }
+}
+
+async function findUnclaimedBufferByMessageId(messageId: string): Promise<BufferRow | null> {
+  const loaded = await schemaAdmin()
+    .schema("holding")
+    .from("line_pending_media_buffers")
+    .select("id, line_message_id, claimed_at, created_at")
+    .eq("line_message_id", messageId)
+    .limit(8);
+  return rowsOf(loaded.data).find((row) => !row.claimed_at) ?? null;
+}
+
+function createdAtMs(row: BufferRow): number {
+  const ms = Date.parse(String(row.created_at ?? ""));
+  return Number.isFinite(ms) ? ms : 0;
 }
 
 function imageSetIdOf(row: BufferRow): string | null {
@@ -312,16 +340,37 @@ function imageSetIndex(row: BufferRow): number | null {
 function pickImages(rows: BufferRow[], userId: string | null, now: number): BufferRow[] {
   const fresh = rows.filter((row) => alive(row, now) && row.line_message_id);
   const mine = userId ? fresh.filter((row) => String(row.sender_user_id ?? "") === userId) : [];
-  const pool = mine.length > 0 ? mine : fresh.filter((row) => now - Date.parse(String(row.created_at ?? "")) <= 3 * 60 * 1000);
-  return pool
-    .slice()
+  const pool = mine.length > 0 ? mine : fresh.filter((row) => now - createdAtMs(row) <= 3 * 60 * 1000);
+  const newestFirst = pool.slice().sort((left, right) => createdAtMs(right) - createdAtMs(left));
+  const burst: BufferRow[] = [];
+  for (const row of newestFirst) {
+    if (burst.length === 0) {
+      burst.push(row);
+      continue;
+    }
+    const newer = burst[burst.length - 1];
+    const gap = createdAtMs(newer) - createdAtMs(row);
+    const setId = imageSetIdOf(row);
+    const sameSet = Boolean(setId && burst.some((item) => imageSetIdOf(item) === setId));
+    if (!(sameSet || gap <= 60_000)) break;
+    burst.push(row);
+  }
+  return burst
     .sort((left, right) => {
       const leftIndex = imageSetIndex(left);
       const rightIndex = imageSetIndex(right);
       if (leftIndex != null && rightIndex != null && leftIndex !== rightIndex) return leftIndex - rightIndex;
-      return Date.parse(String(left.created_at ?? "")) - Date.parse(String(right.created_at ?? ""));
+      return createdAtMs(left) - createdAtMs(right);
     })
     .slice(0, 10);
+}
+
+function extFromMime(mimeType: string): "pdf" | "png" | "webp" | "jpg" {
+  const mime = mimeType.toLowerCase();
+  if (mime.includes("application/pdf")) return "pdf";
+  if (mime.includes("image/png")) return "png";
+  if (mime.includes("image/webp")) return "webp";
+  return "jpg";
 }
 
 async function downloadLine(token: string, messageId: string): Promise<{ buffer: Buffer; mimeType: string } | null> {
@@ -339,7 +388,7 @@ async function uploadSlip(buffer: Buffer, mimeType: string, index: number): Prom
     .format(now)
     .replace("-", "")
     .slice(0, 6);
-  const path = `${yyyymm}/lineslip_${Date.now()}_${index}.jpg`;
+  const path = `${yyyymm}/lineslip_${Date.now()}_${index}.${extFromMime(mimeType)}`;
   const uploaded = await schemaAdmin().storage.from(BUCKET).upload(path, buffer, { contentType: mimeType || "image/jpeg", upsert: false });
   if (uploaded.error) return null;
   const url = schemaAdmin().storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
@@ -655,7 +704,7 @@ function slipLabel(route: SlipRoute, ocr: TransferSlipOcr | null, vendorName: st
   if (hints.length === total && hints[index]) return hints[index];
   const sharedHint = hints.length === 1 ? hints[0] : "";
   const memoClean = cleanMemoLabel(ocr?.memo || "");
-  if (sharedHint && memoClean) return memoClean.includes(sharedHint) ? memoClean : `${sharedHint}_${memoClean}`;
+  if (sharedHint && memoClean) return memoClean.toLowerCase().includes(sharedHint.toLowerCase()) ? memoClean : `${sharedHint}_${memoClean}`;
   return memoClean || sharedHint || vendorName || ocr?.payeeName || "รายการ";
 }
 
@@ -740,7 +789,7 @@ async function buildBatchDrafts(input: {
       labelHint,
       amount,
       transRef: item.ocr?.transRef ?? null,
-      ext: "jpg",
+      ext: extFromMime(item.mimeType),
     });
     const fileName = disambiguateBatchFileName(usedNames, `${resolved.entityCode}|${resolved.branchCode || ""}|${transferDate.slice(0, 7)}`, rawName);
     const drive = await archiveSlipToGoogleDrive({
@@ -842,6 +891,7 @@ export async function executeSlipToDraftCommand(input: {
   userId: string | null;
   groupId: string | null;
   workspaceKey: string;
+  quotedMessageId?: string | null;
 }): Promise<SystemLineOutcome> {
   const parsed = parseSlipCommand(input.text);
   if (!parsed) return { status: "SKIPPED", error: null };
@@ -859,6 +909,20 @@ export async function executeSlipToDraftCommand(input: {
     rawCommandText: input.text.trim() || "#โอนจ่าย",
   };
   const scope = scopeKey(input.groupId, input.userId);
+  const quotedId = input.quotedMessageId?.trim() || "";
+  if (quotedId) {
+    const quoted = await findUnclaimedBufferByMessageId(quotedId);
+    if (quoted?.id) await claimBuffer(quoted.id);
+    return buildBatchDrafts({
+      token: input.token,
+      replyToken: input.replyToken,
+      channelCode: input.channelCode,
+      userId: input.userId,
+      groupId: input.groupId,
+      route,
+      messageIds: [quotedId],
+    });
+  }
   const now = Date.now();
   const images = pickImages(await listBuffers(input.channelCode, scope, "IMAGE_WAITING_CMD"), input.userId, now);
   if (images.length === 0) {
@@ -871,6 +935,7 @@ export async function executeSlipToDraftCommand(input: {
       pending_command_text: parkedCommand(route),
       expires_at: new Date(now + 10 * 60 * 1000).toISOString(),
     });
+    void purgeExpiredBuffers(scope);
     const label = parsed.verb === "โอนจ่าย" ? "#โอนจ่าย" : `#${parsed.verb}`;
     return reply(input.token, input.replyToken, `📥 รับคำสั่ง ${label} (${route.vendorHint || "ทั่วไป"}) แล้ว — กรุณาส่งรูปสลิปโอนเงินตามมาภายใน 10 นาทีครับ`);
   }
@@ -920,7 +985,7 @@ export async function bufferIncomingLineMediaIfAuthorized(input: {
     requireSlipPermission: true,
   });
   if (!auth.ok) return { status: "SKIPPED", error: null };
-  await schemaAdmin().schema("holding").from("line_pending_media_buffers").insert({
+  const inserted = await schemaAdmin().schema("holding").from("line_pending_media_buffers").insert({
     channel_code: input.channelCode,
     chat_scope_key: scope,
     source_group_id: input.groupId?.trim() || null,
@@ -930,6 +995,8 @@ export async function bufferIncomingLineMediaIfAuthorized(input: {
     pending_command_text: input.imageSet?.id ? JSON.stringify({ imageSetId: input.imageSet.id, index: input.imageSet.index ?? null, total: input.imageSet.total ?? null }) : "",
     expires_at: new Date(now + 15 * 60 * 1000).toISOString(),
   });
+  if (inserted.error) console.error("[line-slip-buffer]", inserted.error.message || "บันทึกรูปสลิปรอคำสั่งไม่สำเร็จ");
+  void purgeExpiredBuffers(scope);
   if (input.deferWaitingCommandClaim) return { status: "SKIPPED", error: null };
   const waiting = (await listBuffers(input.channelCode, scope, "CMD_WAITING_IMAGE")).filter((row) => alive(row, Date.now()));
   const mine = input.userId ? waiting.filter((row) => String(row.sender_user_id ?? "") === input.userId) : waiting;
@@ -944,21 +1011,29 @@ export async function bufferIncomingLineMediaIfAuthorized(input: {
       await sleep(350);
     }
   }
-  if (!(await claimBuffer(command.id))) return { status: "SKIPPED", error: null };
   const images = pickImages(await listBuffers(input.channelCode, scope, "IMAGE_WAITING_CMD"), input.userId, Date.now());
+  const pendingIds = images.flatMap((image) => (image.id && image.line_message_id ? [{ id: image.id, messageId: String(image.line_message_id) }] : []));
+  if (pendingIds.length === 0 && !input.messageId) return { status: "SKIPPED", error: null };
+  if (!(await claimBuffer(command.id))) return { status: "SKIPPED", error: null };
   const messageIds: string[] = [];
-  for (const image of images) {
-    if (!image.id || !image.line_message_id) continue;
-    if (await claimBuffer(image.id)) messageIds.push(String(image.line_message_id));
+  for (const image of pendingIds) {
+    if (await claimBuffer(image.id)) messageIds.push(image.messageId);
   }
+  if (messageIds.length === 0 && input.messageId) messageIds.push(input.messageId);
   if (messageIds.length === 0) return { status: "SKIPPED", error: null };
-  return buildBatchDrafts({
-    token: input.token,
-    replyToken: input.replyToken,
-    channelCode: input.channelCode,
-    userId: input.userId,
-    groupId: input.groupId,
-    route: routeFromParked(command.pending_command_text, input.workspaceKey),
-    messageIds,
-  });
+  try {
+    return await buildBatchDrafts({
+      token: input.token,
+      replyToken: input.replyToken,
+      channelCode: input.channelCode,
+      userId: input.userId,
+      groupId: input.groupId,
+      route: routeFromParked(command.pending_command_text, input.workspaceKey),
+      messageIds,
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "สร้างร่างสลิปไม่สำเร็จ";
+    console.error("[line-slip-buffer]", error);
+    return reply(input.token, input.replyToken, `รับรูปสลิปแล้ว แต่สร้างร่างไม่สำเร็จ: ${reason}`.slice(0, 480));
+  }
 }

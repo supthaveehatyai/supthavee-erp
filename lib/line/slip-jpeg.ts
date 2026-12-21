@@ -1,5 +1,3 @@
-import sharp from "sharp";
-
 const MAX_SLIP_BYTES = 12 * 1024 * 1024;
 
 export function isJpegBuffer(buffer: Buffer): boolean {
@@ -45,5 +43,12 @@ export async function toJpegBuffer(buffer: Buffer): Promise<Buffer> {
     throw new Error("ไฟล์ PDF ไม่ใช่รูปสลิป");
   }
   if (isJpegBuffer(buffer)) return buffer;
-  return sharp(buffer, { failOn: "none", animated: false }).rotate().jpeg({ quality: 85 }).toBuffer();
+  try {
+    const sharpMod = await import("sharp");
+    const sharpFn = sharpMod.default ?? sharpMod;
+    return await sharpFn(buffer, { failOn: "none", animated: false }).rotate().jpeg({ quality: 85 }).toBuffer();
+  } catch (error) {
+    console.error("[slip-jpeg]", error);
+    return buffer;
+  }
 }

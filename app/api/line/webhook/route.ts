@@ -29,7 +29,7 @@ type LineWebhookEvent = {
   type?: string;
   replyToken?: string;
   source?: LineSource;
-  message?: { type?: string; text?: string; id?: string; fileName?: string; imageSet?: { id?: string; index?: number; total?: number } };
+  message?: { type?: string; text?: string; id?: string; fileName?: string; quotedMessageId?: string; imageSet?: { id?: string; index?: number; total?: number } };
   timestamp?: number;
 };
 
@@ -287,6 +287,7 @@ async function replyCatalogIfCommand(
       userId: event.source?.userId ?? null,
       groupId: event.source?.groupId ?? null,
       workspaceKey: "supthavee",
+      quotedMessageId: event.message?.quotedMessageId ?? null,
     });
     if (system.status !== "SKIPPED") return system;
   }

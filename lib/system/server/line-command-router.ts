@@ -96,13 +96,14 @@ export async function handleSystemLineCommand(input: {
   groupId: string | null;
   workspaceKey: string;
   catalogGuide?: string | null;
+  quotedMessageId?: string | null;
 }): Promise<SystemLineOutcome> {
   const parsed = commandOf(input.text);
   if (!parsed) return { status: "SKIPPED", error: null };
   if (input.channelCode === "SUPTHAVEE_MAIN" && (CATALOG_VERBS.test(parsed.verb) || BANK_VERBS.test(parsed.verb))) {
     return { status: "SKIPPED", error: null };
   }
-  if (parseSlipCommand(input.text)) return executeSlipToDraftCommand(input);
+  if (parseSlipCommand(input.text)) return executeSlipToDraftCommand({ ...input, quotedMessageId: input.quotedMessageId ?? null });
   const auth = await isAuthorizedInternalLineSource({
     groupId: input.groupId,
     userId: input.userId,
@@ -123,7 +124,7 @@ export async function handleSystemLineCommand(input: {
   if (custom && String(custom.audience_scope ?? "") === "INTERNAL_ONLY" && !auth.ok) return { status: "SKIPPED", error: null };
   if (custom?.system_handler_code === "SLIP_TO_DRAFT" || (!custom && false)) {
     const verb = /ค่าใช้จ่าย/i.test(String(custom?.command_key ?? "")) ? "จ่ายค่าใช้จ่าย" : "โอนจ่าย";
-    return executeSlipToDraftCommand({ ...input, text: `#${verb} ${parsed.rest}`.trim() });
+    return executeSlipToDraftCommand({ ...input, text: `#${verb} ${parsed.rest}`.trim(), quotedMessageId: input.quotedMessageId ?? null });
   }
   if (custom?.system_handler_code === "BANK_QR" || (!custom && BANK_VERBS.test(parsed.verb))) {
     const workspace = (["supthavee", "fnb", "agri", "prop", "holding"].includes(input.workspaceKey) ? input.workspaceKey : "holding") as WorkspaceKey;

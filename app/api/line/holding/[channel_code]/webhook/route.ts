@@ -25,7 +25,7 @@ type LineEvent = {
   type?: string;
   replyToken?: string;
   source?: { type?: string; userId?: string; groupId?: string };
-  message?: { type?: string; text?: string; id?: string; fileName?: string; imageSet?: { id?: string; index?: number; total?: number } };
+  message?: { type?: string; text?: string; id?: string; fileName?: string; quotedMessageId?: string; imageSet?: { id?: string; index?: number; total?: number } };
 };
 
 function ok() {
@@ -154,6 +154,7 @@ export async function POST(
         userId: event.source?.userId ?? null,
         groupId: event.source?.groupId ?? null,
         workspaceKey: workspace,
+        quotedMessageId: event.message?.quotedMessageId ?? null,
       });
       replyStatus = system.status;
       replyError = system.error;
