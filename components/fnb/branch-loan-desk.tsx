@@ -8,7 +8,7 @@ import { listZoneCountDeskAction } from "@/lib/actions/fnb-zone-uom";
 import { formatFnbAgeBadgeTH, formatFnbDateTH, formatFnbDateTimeTH } from "@/lib/utils/fnb-format";
 
 type Card = Awaited<ReturnType<typeof listBranchLoanDeskAction>>["data"][number];
-type Slot = "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE";
+type Slot = "FRONT_DISPLAY" | "SUB_STOCK" | "BACKROOM" | "WAREHOUSE";
 
 export function BranchLoanDesk(props: {
   brand: string;
@@ -192,6 +192,6 @@ function LoanCard(props: { row: Card; branch: string; manager: boolean; onDone: 
 }
 
 function SlotPick(props: { value: Slot; front: boolean; onChange: (slot: Slot) => void }) {
-  const slots: [Slot, string][] = [["BACKROOM", "📦 2. หลังร้าน"], ["WAREHOUSE", "🏢 3. ชั้น 2 / โกดัง"], ...(props.front ? [["FRONT_DISPLAY", "🏪 1. หน้าบาร์"] as [Slot, string]] : [])];
+  const slots: [Slot, string][] = [["BACKROOM", "📦 2. หลังร้าน"], ["SUB_STOCK", "🧊 ใต้เคาน์เตอร์"], ["WAREHOUSE", "🏢 3. ชั้น 2 / โกดัง"], ...(props.front ? [["FRONT_DISPLAY", "🏪 1. หน้าบาร์"] as [Slot, string]] : [])];
   return <div className="flex flex-wrap gap-1">{slots.map(([code, label]) => <button key={code} type="button" className={`rounded-full px-2 py-1 text-xs ${props.value === code ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => props.onChange(code)}>{label}</button>)}</div>;
 }

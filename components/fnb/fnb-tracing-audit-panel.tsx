@@ -3,10 +3,10 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import * as XLSX from "xlsx";
-import { listFnbTracingAuditLogsAction } from "@/lib/actions/fnb-tracing-audit";
+import { listFnbTracingAuditPageAction } from "@/lib/actions/fnb-tracing-audit";
 import { fnbModuleLabel } from "@/lib/fnb/parse-fnb-audit-change";
 
-type Row = Awaited<ReturnType<typeof listFnbTracingAuditLogsAction>>["data"][number];
+type Row = Awaited<ReturnType<typeof listFnbTracingAuditPageAction>>["data"]["rows"][number];
 type Diff = Row["diffs"][number];
 
 const MODULES = ["MENU_BOM", "ITEM_MASTER", "APPROVAL_CENTER", "SHIFT_CLOSING", "STORE_OPS", "WIP_BAR", "INVENTORY_MOVE", "STOCK_COUNT", "GOODS_RECEIPT", "BRANCH_LOAN", "REIMBURSEMENT", "SCHEDULE_HR"];
@@ -23,6 +23,89 @@ function ValueText({ value }: { value: string }) {
 function DiffLine({ diff }: { diff: Diff }) {
   if (diff.insertSummary) return <div>{diff.label}: <ValueText value={diff.newValue} /></div>;
   return <div>{diff.label}: <ValueText value={diff.oldValue} /> ➡️ <ValueText value={diff.newValue} /></div>;
+}
+
+function bangkokToday(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+}
+
+function shiftIsoDay(iso: string, days: number): string {
+  const [year, month, day] = iso.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+function isStockCountRow(row: Row): boolean {
+  return row.tableLabel === "นับสต็อกโซน" || row.tableLabel === "เช็กสต็อกตู้โชว์ปิดร้าน" || row.tableLabel === "เปิด-ปิดร้าน" || row.moduleLabel.includes("นับสต็อก") || row.moduleLabel.includes("เปิด-ปิดร้าน");
+}
+
+function rowHasVariance(row: Row): boolean {
+  return row.diffs.some((diff) => diff.oldValue !== diff.newValue);
+}
+
+function groupCountRows(rows: Row[]): Array<{ kind: "row"; row: Row } | { kind: "group"; key: string; rows: Row[] }> {
+  const grouped: Array<{ kind: "row"; row: Row } | { kind: "group"; key: string; rows: Row[] }> = [];
+  let index = 0;
+  while (index < rows.length) {
+    const start = rows[index];
+    if (!isStockCountRow(start)) {
+      grouped.push({ kind: "row", row: start });
+      index += 1;
+      continue;
+    }
+    const batch = [start];
+    let cursor = index + 1;
+    while (cursor < rows.length) {
+      const next = rows[cursor];
+      const previous = batch[batch.length - 1];
+      const gap = Math.abs(Date.parse(previous.changedAtIso) - Date.parse(next.changedAtIso));
+      if (!isStockCountRow(next) || next.changedByName !== start.changedByName || next.branchCode !== start.branchCode || !Number.isFinite(gap) || gap > 180000) break;
+      batch.push(next);
+      cursor += 1;
+    }
+    if (batch.length >= 4) grouped.push({ kind: "group", key: batch.map((row) => row.id).join("|"), rows: batch });
+    else batch.forEach((row) => grouped.push({ kind: "row", row }));
+    index = cursor;
+  }
+  return grouped;
+}
+
+function AuditTableRow({ row, onOpen }: { row: Row; onOpen: (row: Row) => void }) {
+  return (
+    <tr className="border-t align-top">
+      <td className="px-2 py-2 whitespace-nowrap">
+        <div className="font-semibold text-slate-800">{row.changedDate}</div>
+        <div className="text-xs text-slate-500">{row.changedTime}</div>
+      </td>
+      <td className="px-2 py-2">{row.changedByName}</td>
+      <td className="px-2 py-2">{row.branchCode}</td>
+      <td className="px-2 py-2">{row.moduleLabel}<div className="text-xs text-slate-500">{row.tableLabel}</div></td>
+      <td className="px-2 py-2"><ActionBadge action={row.action} /></td>
+      <td className="px-2 py-2">{row.recordLabel}{row.recordSubLabel ? <div className="text-xs text-slate-500">{row.recordSubLabel}</div> : null}</td>
+      <td className="px-2 py-2">{row.diffs.length === 0 ? "—" : row.diffs.map((diff, index) => <DiffLine key={`${diff.field}-${index}`} diff={diff} />)}</td>
+      <td className="px-2 py-2"><button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={() => onOpen(row)}>[ 📋 ดูรายละเอียด ]</button></td>
+    </tr>
+  );
+}
+
+function FragmentGroup(props: { rows: Row[]; open: boolean; variance: number; onToggle: () => void; onOpen: (row: Row) => void }) {
+  const first = props.rows[0];
+  return (
+    <>
+      <tr className="border-t bg-slate-50 align-top">
+        <td className="px-2 py-2 whitespace-nowrap">
+          <div className="font-semibold text-slate-800">{first?.changedDate}</div>
+          <div className="text-xs text-slate-500">{first?.changedTime}</div>
+        </td>
+        <td className="px-2 py-2">{first?.changedByName}</td>
+        <td className="px-2 py-2">{first?.branchCode}</td>
+        <td className="px-2 py-2" colSpan={3}>📦 ชุดตรวจนับสต็อก/เปิด-ปิดร้าน (รวม {props.rows.length} รายการ · มีผลต่าง {props.variance} รายการ)</td>
+        <td className="px-2 py-2">
+          <button type="button" className="rounded-md border px-2 py-1 text-xs font-semibold" onClick={props.onToggle}>{props.open ? `[ หุบ ${props.rows.length} รายการย่อย ⌃ ]` : `[ กางดู ${props.rows.length} รายการย่อย ⌄ ]`}</button>
+        </td>
+      </tr>
+      {props.open ? props.rows.map((row) => <AuditTableRow key={row.id} row={row} onOpen={props.onOpen} />) : null}
+    </>
+  );
 }
 
 function ActionBadge({ action }: { action: string }) {
@@ -43,18 +126,59 @@ export function FnbTracingAuditPanel({ brand, branches, scopeBranch = "" }: { br
   const [rows, setRows] = useState<Row[]>([]);
   const [open, setOpen] = useState<Row | null>(null);
   const [photo, setPhoto] = useState("");
-  async function load() {
-    const loaded = await listFnbTracingAuditLogsAction({ brand: brandFilter, branch, moduleCode, action, actorQuery: query, keyword: query, dateFrom, dateTo, limit: 200 });
+  const [rawPageSize, setRawPageSize] = useState(600);
+  const [collapseCounts, setCollapseCounts] = useState(true);
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [totalRaw, setTotalRaw] = useState(0);
+  const [rawScanned, setRawScanned] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  async function load(more = false) {
+    if (more) setLoadingMore(true);
+    const loaded = await listFnbTracingAuditPageAction({
+      brand: brandFilter,
+      branch,
+      moduleCode,
+      action,
+      actorQuery: query,
+      keyword: query,
+      dateFrom,
+      dateTo,
+      rawPageSize,
+      beforeChangedAt: more ? nextCursor || undefined : undefined,
+    });
     if (loaded.error) toast.error(loaded.error);
-    setRows(loaded.data || []);
+    const page = loaded.data;
+    setRows((current) => more ? [...current, ...(page.rows || [])] : (page.rows || []));
+    setNextCursor(page.nextCursor);
+    setHasMore(page.hasMore === true);
+    setTotalRaw(page.totalRawInScope || 0);
+    setRawScanned((current) => more ? current + (page.rawScanned || 0) : (page.rawScanned || 0));
+    if (!more) setExpandedGroups({});
+    setLoadingMore(false);
   }
   useEffect(() => {
     setBranch(locked);
-    void listFnbTracingAuditLogsAction({ brand: brandFilter, branch: locked, moduleCode, action, actorQuery: query, keyword: query, dateFrom, dateTo, limit: 200 }).then((loaded) => {
+    void listFnbTracingAuditPageAction({ brand: brandFilter, branch: locked, moduleCode, action, actorQuery: query, keyword: query, dateFrom, dateTo, rawPageSize }).then((loaded) => {
       if (loaded.error) toast.error(loaded.error);
-      setRows(loaded.data || []);
+      setRows(loaded.data.rows || []);
+      setNextCursor(loaded.data.nextCursor);
+      setHasMore(loaded.data.hasMore === true);
+      setTotalRaw(loaded.data.totalRawInScope || 0);
+      setRawScanned(loaded.data.rawScanned || 0);
     });
   }, [brand, locked]);
+  function applyRange(kind: "today" | "3" | "7" | "month" | "all") {
+    const today = bangkokToday();
+    if (kind === "all") { setDateFrom(""); setDateTo(""); return; }
+    if (kind === "today") { setDateFrom(today); setDateTo(today); return; }
+    if (kind === "month") { setDateFrom(`${today.slice(0, 7)}-01`); setDateTo(today); return; }
+    setDateFrom(shiftIsoDay(today, kind === "3" ? -2 : -6));
+    setDateTo(today);
+  }
+  const visibleGroups = collapseCounts ? groupCountRows(rows) : rows.map((row) => ({ kind: "row" as const, row }));
+  const summary = `แสดง ${rows.length} เหตุการณ์ (จากข้อมูลที่โหลดแล้ว ${rawScanned} แถว / มีในฐานข้อมูลช่วงนี้ทั้งหมด ${totalRaw} แถว)`;
   function exportExcel() {
     const sheet = XLSX.utils.json_to_sheet(rows.map((row) => ({
       วันที่: row.changedDate,
@@ -78,6 +202,23 @@ export function FnbTracingAuditPanel({ brand, branches, scopeBranch = "" }: { br
         <h2 className="text-lg font-bold">🕵️ ประวัติการเปลี่ยนแปลงทั้งระบบ — Tracing Audit Log</h2>
         <button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={exportExcel}>[ 📥 ส่งออก Excel .xlsx ]</button>
       </div>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="rounded-full border px-3 py-1 text-xs font-semibold" onClick={() => applyRange("today")}>[ วันนี้ ]</button>
+        <button type="button" className="rounded-full border px-3 py-1 text-xs font-semibold" onClick={() => applyRange("3")}>[ 3 วันล่าสุด ]</button>
+        <button type="button" className="rounded-full border px-3 py-1 text-xs font-semibold" onClick={() => applyRange("7")}>[ 7 วันล่าสุด ]</button>
+        <button type="button" className="rounded-full border px-3 py-1 text-xs font-semibold" onClick={() => applyRange("month")}>[ เดือนนี้ ]</button>
+        <button type="button" className="rounded-full border px-3 py-1 text-xs font-semibold" onClick={() => applyRange("all")}>[ ทั้งหมด ]</button>
+        <select className={field} value={rawPageSize} onChange={(event) => setRawPageSize(Number(event.target.value) || 600)}>
+          <option value={300}>300 แถว/รอบ</option>
+          <option value={600}>600 แถว/รอบ</option>
+          <option value={1200}>1,200 แถว/รอบ</option>
+        </select>
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={collapseCounts} onChange={(event) => setCollapseCounts(event.target.checked)} />
+        ☑️ ยุบรวมชุดเช็กสต็อกเปิด–ปิดร้านรอบเดียวกันเป็นกลุ่ม (คลิกกางดูรายตัวได้)
+      </label>
+      <p className="text-sm text-slate-600">{summary}</p>
       <div className="grid gap-2 md:grid-cols-4">
         <select className={field} value={brandFilter} onChange={(event) => setBrandFilter(event.target.value)}>
           <option value="LUCKY_CUP">Lucky Cup</option>
@@ -101,7 +242,7 @@ export function FnbTracingAuditPanel({ brand, branches, scopeBranch = "" }: { br
         </select>
         <input className={field} type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} />
         <input className={field} type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} />
-        <input className={`${field} md:col-span-2`} value={query} placeholder="ค้นหา เช่น ไข่มุก, CJ, กะเช้า, แยม" onChange={(event) => setQuery(event.target.value)} />
+        <input className={`${field} md:col-span-2`} value={query} placeholder="ค้นหา เช่น ไข่มุก, CJ, กะเช้า, แยม" onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void load(); } }} />
       </div>
       <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" onClick={() => void load()}>กรองประวัติ</button>
       <div className="overflow-x-auto">
@@ -120,24 +261,22 @@ export function FnbTracingAuditPanel({ brand, branches, scopeBranch = "" }: { br
           </thead>
           <tbody>
             {rows.length === 0 ? <tr><td className="px-2 py-4 text-slate-500" colSpan={8}>ยังไม่มีประวัติในช่วงที่เลือก</td></tr> : null}
-            {rows.map((row) => (
-              <tr key={row.id} className="border-t align-top">
-                <td className="px-2 py-2 whitespace-nowrap">
-                  <div className="font-semibold text-slate-800">{row.changedDate}</div>
-                  <div className="text-xs text-slate-500">{row.changedTime}</div>
-                </td>
-                <td className="px-2 py-2">{row.changedByName}</td>
-                <td className="px-2 py-2">{row.branchCode}</td>
-                <td className="px-2 py-2">{row.moduleLabel}<div className="text-xs text-slate-500">{row.tableLabel}</div></td>
-                <td className="px-2 py-2"><ActionBadge action={row.action} /></td>
-                <td className="px-2 py-2">{row.recordLabel}{row.recordSubLabel ? <div className="text-xs text-slate-500">{row.recordSubLabel}</div> : null}</td>
-                <td className="px-2 py-2">{row.diffs.length === 0 ? "—" : row.diffs.map((diff, index) => <DiffLine key={`${diff.field}-${index}`} diff={diff} />)}</td>
-                <td className="px-2 py-2"><button type="button" className="rounded-md border px-2 py-1 text-xs" onClick={() => setOpen(row)}>[ 📋 ดูรายละเอียด ]</button></td>
-              </tr>
-            ))}
+            {visibleGroups.map((entry) => {
+              if (entry.kind === "group") {
+                const openGroup = expandedGroups[entry.key] === true;
+                const variance = entry.rows.filter(rowHasVariance).length;
+                return (
+                  <FragmentGroup key={entry.key} rows={entry.rows} open={openGroup} variance={variance} onToggle={() => setExpandedGroups((current) => ({ ...current, [entry.key]: !openGroup }))} onOpen={setOpen} />
+                );
+              }
+              const row = entry.row;
+              return <AuditTableRow key={row.id} row={row} onOpen={setOpen} />;
+            })}
           </tbody>
         </table>
       </div>
+      <p className="text-sm text-slate-600">{summary}</p>
+      {hasMore ? <button type="button" className="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white" disabled={loadingMore} onClick={() => void load(true)}>{loadingMore ? "กำลังโหลด..." : "[ ⬇️ โหลดประวัติเก่าเพิ่มเติม ]"}</button> : null}
       {open ? (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={() => setOpen(null)}>
           <aside className="h-full w-full max-w-2xl space-y-4 overflow-y-auto bg-white p-4" onClick={(event) => event.stopPropagation()}>

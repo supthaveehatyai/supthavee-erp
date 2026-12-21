@@ -417,6 +417,7 @@ export async function getFnbItemStockCardAction(input: {
         in_recipe_qty: num(rec.in_recipe_qty),
         out_recipe_qty: num(rec.out_recipe_qty),
         balance_recipe_qty: num(rec.balance_recipe_qty),
+        has_exact_piece_qty: rec.has_exact_piece_qty === true,
       };
       return movement;
     });
@@ -746,6 +747,7 @@ export async function getFnbItemStockCardAction(input: {
         in_recipe_qty: row.in_recipe_qty,
         out_recipe_qty: row.out_recipe_qty,
         balance_recipe_qty: row.balance_recipe_qty,
+        has_exact_piece_qty: row.has_exact_piece_qty === true,
       };
     });
     return result({
@@ -777,6 +779,7 @@ export async function getFnbItemStockCardAction(input: {
       closing_recipe_qty: num(body.closing_recipe_qty),
       movements: unifiedMovements,
       expiry_lots: expiryLots,
+      is_catch_weight_produce: body.is_catch_weight_produce === true,
     });
   } catch (error) {
     return caught(null, error, "อ่านบัตรสต็อกไม่สำเร็จ");
@@ -816,17 +819,23 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
       const rec = row && typeof row === "object" ? row as Record<string, unknown> : {};
       const per = num(rec.recipe_per_count_uom) || 1;
       const recipeByLocation = rec.by_location_recipe_qty && typeof rec.by_location_recipe_qty === "object" ? rec.by_location_recipe_qty as Record<string, unknown> : {};
+      const pieceByLocation = rec.by_location_piece_qty && typeof rec.by_location_piece_qty === "object" ? rec.by_location_piece_qty as Record<string, unknown> : {};
+      const pack = packsByItem.get(text(rec.item_id));
+      const isCatchWeight = rec.is_catch_weight_produce === true || pack?.is_catch_weight_produce === true;
       const byLocation: Record<string, number> = {};
       const byLocationRecipe: Record<string, number> = {};
       for (const [code, qty] of Object.entries(recipeByLocation)) {
         byLocationRecipe[code] = Math.round(num(qty) * 10) / 10;
         byLocation[code] = Math.round((num(qty) / per) * 10000) / 10000;
+        const zoneType = zoneTypeMap.get(code) || "";
+        if (isCatchWeight && zoneType !== "FRONT_DISPLAY" && (Math.abs(num(pieceByLocation[code])) >= 0.01 || Math.abs(num(qty)) < 0.01)) {
+          byLocation[code] = Math.round(num(pieceByLocation[code]) * 100) / 100;
+        }
       }
       const lots = (Array.isArray(rec.expiry_lots) ? rec.expiry_lots : []).map((lot) => {
         const item = lot && typeof lot === "object" ? lot as Record<string, unknown> : {};
         return { location_code: text(item.location_code), mfg_date: text(item.mfg_date), expiry_date: text(item.expiry_date), qty: num(item.qty), uom: text(item.uom), recorded_by: text(item.recorded_by) || text(item.recorded_by_name), recorded_date: text(item.recorded_date) || text(item.last_counted_date), lot_source: text(item.lot_source) };
       });
-      const pack = packsByItem.get(text(rec.item_id));
       return {
         item_id: text(rec.item_id),
         short_code: text(rec.short_code),

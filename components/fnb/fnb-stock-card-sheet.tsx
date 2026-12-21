@@ -58,7 +58,7 @@ function lotRecordedWhen(value?: string): string {
   return clock !== "—" ? `${day} ${clock}` : day;
 }
 
-function formatSignedMovement(input: { countQty: number; recipeQty: number; direction: "in" | "out"; countMode: boolean; card: FnbStockCard | null; txType?: string }): string {
+function formatSignedMovement(input: { countQty: number; recipeQty: number; direction: "in" | "out"; countMode: boolean; card: FnbStockCard | null; txType?: string; hasExactPieceQty?: boolean }): string {
   const c = Math.abs(input.countQty || 0);
   const r = Math.abs(input.recipeQty || 0);
   if (c < 0.00001 && r < 0.01) return "—";
@@ -68,6 +68,7 @@ function formatSignedMovement(input: { countQty: number; recipeQty: number; dire
   const per = input.card && input.card.recipe_per_count_uom > 0 ? input.card.recipe_per_count_uom : 1;
   const effRecipe = r > 0 ? r : c * per;
   if (!input.countMode) return `${sign}${qty(Math.round(effRecipe * 10) / 10)} ${recUom}`;
+  if (input.countMode && input.hasExactPieceQty && c >= 0.01) return `${sign}${qty(c)} ${cntUom}`;
   if (per > 1 && effRecipe < per - 0.05) return `${sign}${qty(Math.round(effRecipe * 10) / 10)} ${recUom}`;
   if (per > 1 && effRecipe >= per - 0.05) {
     const wholePacks = Math.floor((effRecipe + 0.05) / per);
@@ -450,7 +451,7 @@ export function FnbStockCardSheet(props: {
                     </div>
                     {expanded ? line.items.map((row) => {
                       const child = balanceCell(row.balance_count_qty, row.balance_recipe_qty, countMode, card);
-                      const childText = formatSignedMovement({ countQty: row.out_count_qty, recipeQty: row.out_recipe_qty, direction: "out", countMode, card, txType: row.tx_type });
+                      const childText = formatSignedMovement({ countQty: row.out_count_qty, recipeQty: row.out_recipe_qty, direction: "out", countMode, card, txType: row.tx_type, hasExactPieceQty: row.has_exact_piece_qty });
                       return (
                         <div key={row.id} className="mt-1 flex items-baseline justify-between gap-2 pl-2 text-[11px] text-slate-600">
                           <p className="min-w-0 flex-1 break-words">{formatTimeHHMM(row.tx_datetime_th)} · {row.notes || row.actor_name || "เมนู"}</p>
@@ -465,8 +466,8 @@ export function FnbStockCardSheet(props: {
               const balance = balanceCell(row.balance_count_qty, row.balance_recipe_qty, countMode, card);
               const badge = movementBadge(row.tx_type);
               const zeroDelta = isZeroDeltaEvent(row);
-              const inboundText = formatSignedMovement({ countQty: row.in_count_qty, recipeQty: row.in_recipe_qty, direction: "in", countMode, card, txType: row.tx_type });
-              const outboundText = formatSignedMovement({ countQty: row.out_count_qty, recipeQty: row.out_recipe_qty, direction: "out", countMode, card, txType: row.tx_type });
+              const inboundText = formatSignedMovement({ countQty: row.in_count_qty, recipeQty: row.in_recipe_qty, direction: "in", countMode, card, txType: row.tx_type, hasExactPieceQty: row.has_exact_piece_qty });
+              const outboundText = formatSignedMovement({ countQty: row.out_count_qty, recipeQty: row.out_recipe_qty, direction: "out", countMode, card, txType: row.tx_type, hasExactPieceQty: row.has_exact_piece_qty });
               const signed = zeroDelta ? "±0" : inboundText !== "—" ? inboundText : outboundText;
               return (
                 <div key={row.id} className={`border-t px-3 py-2 ${zeroDelta ? "bg-slate-50/40" : ""}`}>
@@ -538,8 +539,8 @@ export function FnbStockCardSheet(props: {
                     if (!expanded) return [summary];
                     return [summary, ...line.items.map((row) => {
                       const childBalance = balanceCell(row.balance_count_qty, row.balance_recipe_qty, countMode, card);
-                      const inboundText = formatSignedMovement({ countQty: row.in_count_qty, recipeQty: row.in_recipe_qty, direction: "in", countMode, card, txType: row.tx_type });
-                      const outboundText = formatSignedMovement({ countQty: row.out_count_qty, recipeQty: row.out_recipe_qty, direction: "out", countMode, card, txType: row.tx_type });
+                      const inboundText = formatSignedMovement({ countQty: row.in_count_qty, recipeQty: row.in_recipe_qty, direction: "in", countMode, card, txType: row.tx_type, hasExactPieceQty: row.has_exact_piece_qty });
+                      const outboundText = formatSignedMovement({ countQty: row.out_count_qty, recipeQty: row.out_recipe_qty, direction: "out", countMode, card, txType: row.tx_type, hasExactPieceQty: row.has_exact_piece_qty });
                       return (
                         <tr key={row.id} className="bg-pink-50/40">
                           <td className="px-3 py-2.5 whitespace-nowrap">
@@ -559,8 +560,8 @@ export function FnbStockCardSheet(props: {
                   const balance = balanceCell(row.balance_count_qty, row.balance_recipe_qty, countMode, card);
                   const badge = movementBadge(row.tx_type);
                   const zeroDelta = isZeroDeltaEvent(row);
-                  const inboundText = formatSignedMovement({ countQty: row.in_count_qty, recipeQty: row.in_recipe_qty, direction: "in", countMode, card, txType: row.tx_type });
-                  const outboundText = formatSignedMovement({ countQty: row.out_count_qty, recipeQty: row.out_recipe_qty, direction: "out", countMode, card, txType: row.tx_type });
+                  const inboundText = formatSignedMovement({ countQty: row.in_count_qty, recipeQty: row.in_recipe_qty, direction: "in", countMode, card, txType: row.tx_type, hasExactPieceQty: row.has_exact_piece_qty });
+                  const outboundText = formatSignedMovement({ countQty: row.out_count_qty, recipeQty: row.out_recipe_qty, direction: "out", countMode, card, txType: row.tx_type, hasExactPieceQty: row.has_exact_piece_qty });
                   return [(
                     <tr key={row.id} className={zeroDelta ? "bg-slate-50/40" : undefined}>
                       <td className="px-3 py-2.5 whitespace-nowrap">

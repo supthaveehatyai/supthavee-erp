@@ -31,6 +31,13 @@ async function avgCost(itemId: string): Promise<number> {
   return num(row?.moving_avg_cost_per_recipe_unit);
 }
 
+async function effectiveCatchWeightFactor(branchCode: string, itemId: string, fallback: number): Promise<number> {
+  const saved = await callFnbRpc("get_effective_grams_per_piece", { p_branch_code: branchCode, p_item_id: itemId });
+  const grams = num(saved.data);
+  if (!saved.error && grams > 0) return grams;
+  return fallback || 110;
+}
+
 async function postMove(input: { branch: string; itemId: string; location: string; tx: string; qty: number; pieces?: number | null; unitCostExVat?: number; actorName: string; refId: string; note: string }) {
   const unitCost = Number.isFinite(Number(input.unitCostExVat)) ? Number(input.unitCostExVat) : 0;
   return schemaAdmin().schema("fnb").from("stock_ledger").insert({
@@ -300,7 +307,7 @@ export async function createBranchStockRequestAction(input: { brand: string; fro
       requested_input_qty: Number(input.requestedInputQty) > 0 ? Number(input.requestedInputQty) : input.qty,
       requested_input_uom: input.requestedInputUom || countUom,
       is_catch_weight_piece: catchWeight,
-      uom_to_recipe_factor: catchWeight ? (num(itemRow.avg_gross_grams_per_piece) || 110) : (num(itemRow.recipe_per_count_uom) || 1),
+      uom_to_recipe_factor: catchWeight ? await effectiveCatchWeightFactor(input.fromBranch, input.itemId, num(itemRow.avg_gross_grams_per_piece) || 110) : (num(itemRow.recipe_per_count_uom) || 1),
       note: input.note,
       request_note: input.note,
       status: "REQUESTED",
@@ -464,7 +471,7 @@ export async function dispatchBranchRequestAction(input: { requestId: string; br
     const cap = num(row.approved_qty) || num(row.requested_qty);
     if (!Number.isFinite(qty) || qty <= 0) return result({ ok: false }, "กรอกจำนวนที่ส่งจริง");
     if (cap > 0 && qty > cap) return result({ ok: false }, "จำนวนที่ส่งต้องไม่เกินยอดที่อนุมัติ");
-    const factor = num(row.uom_to_recipe_factor) || 1;
+    const factor = row.is_catch_weight_piece === true ? await effectiveCatchWeightFactor(input.branchCode, text(row.item_id), num(row.uom_to_recipe_factor) || 110) : (num(row.uom_to_recipe_factor) || 1);
     const recipe = qty * factor;
     const posted = await postMove({ branch: input.branchCode, itemId: text(row.item_id), location, tx: text(row.request_mode) === "LOAN" ? "LOAN_OUT" : "TRANSFER_OUT", qty: -recipe, pieces: row.is_catch_weight_piece === true ? -qty : 0, unitCostExVat: await avgCost(text(row.item_id)), actorName: access.displayActorName, refId: input.requestId, note: `${text(row.request_mode) === "LOAN" ? "ส่งยืมออก" : "โอนออก"} ${text(row.request_no)} ไป ${text(row.to_branch_code)} (${prettyQty(qty)} ${text(row.count_uom)})` });
     if (posted.error) return fail({ ok: false }, posted.error, "ตัดสต็อกต้นทางไม่สำเร็จ");
@@ -489,7 +496,7 @@ export async function receiveBranchRequestAction(input: { requestId: string; bra
     const location = await place(input.branchCode, input.slot);
     const good = Number(input.goodQty);
     if (!Number.isFinite(good) || good < 0) return result({ ok: false }, "กรอกจำนวนดีที่รับจริง");
-    const factor = num(row.uom_to_recipe_factor) || 1;
+    const factor = row.is_catch_weight_piece === true ? await effectiveCatchWeightFactor(input.branchCode, text(row.item_id), num(row.uom_to_recipe_factor) || 110) : (num(row.uom_to_recipe_factor) || 1);
     const loan = text(row.request_mode) === "LOAN";
     const posted = await postMove({ branch: input.branchCode, itemId: text(row.item_id), location, tx: loan ? "LOAN_IN" : "TRANSFER_IN", qty: good * factor, pieces: row.is_catch_weight_piece === true ? good : 0, unitCostExVat: await avgCost(text(row.item_id)), actorName: access.displayActorName, refId: input.requestId, note: `${loan ? "รับของยืมเข้า" : "รับโอนเข้า"} ${text(row.request_no)} จาก ${text(row.from_branch_code)} (${prettyQty(good)} ${text(row.count_uom)})` });
     if (posted.error) return fail({ ok: false }, posted.error, "รับสินค้าเข้าสต็อกไม่สำเร็จ");
@@ -542,7 +549,7 @@ export async function sendLoanReturnAction(input: { requestId: string; branchCod
     const qty = Number(input.qty);
     if (!Number.isFinite(qty) || qty <= 0 || qty > num(row.remaining_loan_qty)) return result({ ok: false }, "จำนวนส่งคืนต้องไม่เกินยอดค้าง");
     const location = await place(input.branchCode, input.slot);
-    const factor = num(row.uom_to_recipe_factor) || 1;
+    const factor = row.is_catch_weight_piece === true ? await effectiveCatchWeightFactor(input.branchCode, text(row.item_id), num(row.uom_to_recipe_factor) || 110) : (num(row.uom_to_recipe_factor) || 1);
     const posted = await postMove({ branch: input.branchCode, itemId: text(row.item_id), location, tx: "LOAN_RETURN_OUT", qty: -(qty * factor), pieces: row.is_catch_weight_piece === true ? -qty : 0, unitCostExVat: await avgCost(text(row.item_id)), actorName: access.displayActorName, refId: input.requestId, note: "ส่งคืนสินค้าที่ยืม" });
     if (posted.error) return fail({ ok: false }, posted.error, "ตัดสต็อกตอนส่งคืนไม่สำเร็จ");
     await takeLots(input.branchCode, location, text(row.item_id), qty);
@@ -585,7 +592,7 @@ export async function confirmLoanReturnReceiptAction(input: { requestId: string;
     const qty = Number(input.qty);
     if (!Number.isFinite(qty) || qty <= 0) return result({ ok: false }, "กรอกจำนวนที่รับคืน");
     const location = await place(input.branchCode, input.slot);
-    const factor = num(row.uom_to_recipe_factor) || 1;
+    const factor = row.is_catch_weight_piece === true ? await effectiveCatchWeightFactor(input.branchCode, text(row.item_id), num(row.uom_to_recipe_factor) || 110) : (num(row.uom_to_recipe_factor) || 1);
     const posted = await postMove({ branch: input.branchCode, itemId: text(row.item_id), location, tx: "LOAN_RETURN_IN", qty: qty * factor, pieces: row.is_catch_weight_piece === true ? qty : 0, unitCostExVat: await avgCost(text(row.item_id)), actorName: access.displayActorName, refId: input.requestId, note: "รับสินค้าคืน" });
     if (posted.error) return fail({ ok: false }, posted.error, "รับของคืนเข้าสต็อกไม่สำเร็จ");
     const remaining = Math.max(0, num(row.remaining_loan_qty) - qty);

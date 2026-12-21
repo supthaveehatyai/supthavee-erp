@@ -1,7 +1,7 @@
 "use server";
 
 import { collectFnbAuditPhotos, describeFnbAuditFacts, emptyFnbAuditLookups, fnbActionLabel, fnbModuleLabel, fnbTableLabel, parseFnbAuditChange, redactFnbAuditJson, type FnbAuditDiff, type FnbAuditFact, type FnbAuditLookups } from "@/lib/fnb/parse-fnb-audit-change";
-import { asRows, caught, result, text } from "@/lib/fnb/rows";
+import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
 import { formatFnbDateTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
@@ -26,6 +26,7 @@ type FnbTracingAuditRow = {
   photos: string[];
   oldData: unknown;
   newData: unknown;
+  changedAtIso: string;
 };
 
 type RawLog = {
@@ -258,7 +259,51 @@ function collapseLogs(rows: RawLog[], lookups: FnbAuditLookups): RawLog[] {
     flush();
   }
   merged.push(...collapseBomLines(bom, recovered));
-  return merged.sort((left, right) => right.ms - left.ms);
+  return dedupeClosingMirrors(merged).sort((left, right) => right.ms - left.ms);
+}
+
+function closingMirrorZero(row: RawLog): boolean {
+  const data = payloadOf(row);
+  if (row.table === "zone_stock_counts") {
+    const managerChanged = text(data.audited_by_name) !== "" && data.audited_count_qty != null && data.audited_count_qty !== "" && Math.abs(num(data.audited_count_qty) - num(data.counted_qty || data.total_full_packs_qty)) >= 0.01;
+    if (managerChanged) return false;
+    if (data.variance_count_qty != null && data.variance_count_qty !== "") return Math.abs(num(data.variance_count_qty)) < 0.01;
+    const counted = num(data.counted_qty || data.total_full_packs_qty);
+    const before = data.system_count_qty_before == null || data.system_count_qty_before === "" ? num(data.expected_qty) : num(data.system_count_qty_before);
+    return Math.abs(counted - before) < 0.01;
+  }
+  if (row.table === "daily_shelf_checks") {
+    if (data.variance_count_qty != null && data.variance_count_qty !== "") return Math.abs(num(data.variance_count_qty)) < 0.01;
+    return !text(data.variance_reason_code) && !text(data.variance_note);
+  }
+  return false;
+}
+
+function richerMirror(left: RawLog, right: RawLog): RawLog {
+  const score = (row: RawLog) => Object.keys(payloadOf(row)).length + (row.recordLabel ? 2 : 0);
+  return score(left) >= score(right) ? left : right;
+}
+
+function dedupeClosingMirrors(rows: RawLog[]): RawLog[] {
+  const drop = new Set<string>();
+  for (let index = 0; index < rows.length; index += 1) {
+    const left = rows[index];
+    if (drop.has(left.id) || (left.table !== "daily_shelf_checks" && left.table !== "zone_stock_counts")) continue;
+    for (let next = index + 1; next < rows.length; next += 1) {
+      const right = rows[next];
+      if (drop.has(right.id) || left.table === right.table) continue;
+      if (right.table !== "daily_shelf_checks" && right.table !== "zone_stock_counts") continue;
+      if (left.actor !== right.actor || left.branch !== right.branch) continue;
+      if (Math.abs(left.ms - right.ms) > 60000) continue;
+      const leftItem = text(payloadOf(left).item_id);
+      const rightItem = text(payloadOf(right).item_id);
+      if (!leftItem || leftItem !== rightItem) continue;
+      if (!closingMirrorZero(left) || !closingMirrorZero(right)) continue;
+      const keep = richerMirror(left, right);
+      drop.add(keep.id === left.id ? right.id : left.id);
+    }
+  }
+  return rows.filter((row) => !drop.has(row.id));
 }
 
 async function pages(run: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message?: string } | null }>): Promise<Record<string, unknown>[]> {
@@ -326,54 +371,136 @@ export async function listFnbTracingAuditLogsAction(input: { brand?: string; bra
     if (input.dateTo) query = query.lte("changed_at", `${input.dateTo}T23:59:59+07:00`);
     const [listed, lookups] = await Promise.all([query, loadLookups()]);
     if (listed.error) return result([], listed.error.message || "อ่านประวัติทั้งระบบไม่สำเร็จ");
-    const raw = asRows(listed.data).map((row) => {
-      const at = text(row.changed_at);
-      const ms = Date.parse(at);
-      return {
-        id: text(row.id), at, ms: Number.isFinite(ms) ? ms : 0, actor: text(row.changed_by_name),
-        branch: text(row.branch_code), brand: text(row.brand_code), module: text(row.module_code),
-        table: text(row.table_name), action: text(row.action), recordLabel: text(row.record_label),
-        recordId: text(row.record_id), oldData: row.old_data, newData: row.new_data,
-      };
-    });
-    const actor = (input.actorQuery || "").trim().toLowerCase();
-    const keyword = (input.keyword || "").trim().toLowerCase();
-    const rows = collapseLogs(raw, lookups).map((row) => {
-      const context = { hideCost, action: row.action, table: row.table, lookups };
-      const title = recordTitle(row, lookups);
-      const clock = formatTimeHHMM(row.at);
-      const changedDate = formatFnbDateTH(row.at);
-      const changedTime = clock === "—" ? "—" : `${clock} น.`;
-      const current = row.action === "DELETE" ? row.oldData : row.newData;
-      return {
-        id: row.id,
-        changedAt: `${changedDate} ${changedTime}`,
-        changedDate,
-        changedTime,
-        changedByName: row.actor || "ระบบ",
-        branchCode: row.branch || "—",
-        brandCode: row.brand || "—",
-        moduleLabel: fnbModuleLabel(row.module || row.table),
-        tableLabel: row.groupedBomLines && row.groupedBomLines.length > 0 ? `สูตรชง BOM (${row.groupedBomLines.length} รายการ)` : fnbTableLabel(row.table),
-        action: row.action,
-        actionLabel: fnbActionLabel(row.action),
-        recordLabel: title.label,
-        recordSubLabel: title.sub,
-        diffs: parseFnbAuditChange(row.oldData, row.newData, context),
-        facts: describeFnbAuditFacts(current, context),
-        photos: collectFnbAuditPhotos(row.oldData, row.newData),
-        oldData: redactFnbAuditJson(row.oldData, hideCost),
-        newData: redactFnbAuditJson(row.newData, hideCost),
-      };
-    }).filter((row) => {
-      if (row.action === "UPDATE" && row.diffs.length === 0) return false;
-      const haystack = `${row.changedByName} ${row.recordLabel} ${row.recordSubLabel} ${row.moduleLabel} ${row.tableLabel} ${row.diffs.map((diff) => `${diff.label} ${diff.oldValue} ${diff.newValue}`).join(" ")}`.toLowerCase();
-      if (actor && !haystack.includes(actor)) return false;
-      if (keyword && !haystack.includes(keyword)) return false;
-      return true;
-    });
+    const rows = presentAuditRows(mapRawLogs(listed.data), lookups, hideCost, input.actorQuery || "", input.keyword || "");
     return result(rows);
   } catch (error) {
     return caught([], error, "อ่านประวัติทั้งระบบไม่สำเร็จ");
+  }
+}
+
+type AuditFilter = { brand?: string; branch?: string; moduleCode?: string; action?: string; dateFrom?: string; dateTo?: string };
+
+type AuditQuery = {
+  eq: (column: string, value: string) => AuditQuery;
+  gte: (column: string, value: string) => AuditQuery;
+  lte: (column: string, value: string) => AuditQuery;
+  lt: (column: string, value: string) => AuditQuery;
+  order: (column: string, options?: { ascending?: boolean }) => AuditQuery;
+  range: (from: number, to: number) => AuditQuery;
+} & PromiseLike<{ data: unknown; error: { message?: string } | null; count: number | null }>;
+
+function applyAuditFilters(query: AuditQuery, input: AuditFilter): AuditQuery {
+  let next = query;
+  if (input.brand) next = next.eq("brand_code", input.brand);
+  if (input.branch) next = next.eq("branch_code", input.branch);
+  if (input.moduleCode) next = next.eq("module_code", input.moduleCode);
+  if (input.action) next = next.eq("action", input.action);
+  if (input.dateFrom) next = next.gte("changed_at", `${input.dateFrom}T00:00:00+07:00`);
+  if (input.dateTo) next = next.lte("changed_at", `${input.dateTo}T23:59:59+07:00`);
+  return next;
+}
+
+function mapRawLogs(data: unknown): RawLog[] {
+  return asRows(data).map((row) => {
+    const at = text(row.changed_at);
+    const ms = Date.parse(at);
+    return {
+      id: text(row.id), at, ms: Number.isFinite(ms) ? ms : 0, actor: text(row.changed_by_name),
+      branch: text(row.branch_code), brand: text(row.brand_code), module: text(row.module_code),
+      table: text(row.table_name), action: text(row.action), recordLabel: text(row.record_label),
+      recordId: text(row.record_id), oldData: row.old_data, newData: row.new_data,
+    };
+  });
+}
+
+function presentAuditRows(raw: RawLog[], lookups: FnbAuditLookups, hideCost: boolean, actorQuery: string, keyword: string): FnbTracingAuditRow[] {
+  const actor = actorQuery.trim().toLowerCase();
+  const needle = keyword.trim().toLowerCase();
+  return collapseLogs(raw, lookups).map((row) => {
+    const context = { hideCost, action: row.action, table: row.table, lookups };
+    const title = recordTitle(row, lookups);
+    const clock = formatTimeHHMM(row.at);
+    const changedDate = formatFnbDateTH(row.at);
+    const changedTime = clock === "—" ? "—" : `${clock} น.`;
+    const current = row.action === "DELETE" ? row.oldData : row.newData;
+    return {
+      id: row.id,
+      changedAt: `${changedDate} ${changedTime}`,
+      changedDate,
+      changedTime,
+      changedByName: row.actor || "ระบบ",
+      branchCode: row.branch || "—",
+      brandCode: row.brand || "—",
+      moduleLabel: fnbModuleLabel(row.module || row.table),
+      tableLabel: row.groupedBomLines && row.groupedBomLines.length > 0 ? `สูตรชง BOM (${row.groupedBomLines.length} รายการ)` : fnbTableLabel(row.table),
+      action: row.action,
+      actionLabel: fnbActionLabel(row.action),
+      recordLabel: title.label,
+      recordSubLabel: title.sub,
+      diffs: parseFnbAuditChange(row.oldData, row.newData, context),
+      facts: describeFnbAuditFacts(current, context),
+      photos: collectFnbAuditPhotos(row.oldData, row.newData),
+      oldData: redactFnbAuditJson(row.oldData, hideCost),
+      newData: redactFnbAuditJson(row.newData, hideCost),
+      changedAtIso: row.at,
+    };
+  }).filter((row) => {
+    if (row.action === "UPDATE" && row.diffs.length === 0) return false;
+    const haystack = `${row.changedByName} ${row.recordLabel} ${row.recordSubLabel} ${row.moduleLabel} ${row.tableLabel} ${row.diffs.map((diff) => `${diff.label} ${diff.oldValue} ${diff.newValue}`).join(" ")}`.toLowerCase();
+    if (actor && !haystack.includes(actor)) return false;
+    if (needle && !haystack.includes(needle)) return false;
+    return true;
+  });
+}
+
+export async function listFnbTracingAuditPageAction(input: { brand?: string; branch?: string; moduleCode?: string; action?: string; actorQuery?: string; keyword?: string; dateFrom?: string; dateTo?: string; rawPageSize?: number; beforeChangedAt?: string }): Promise<FnbActionResult<{ rows: FnbTracingAuditRow[]; totalRawInScope: number; rawScanned: number; nextCursor: string | null; hasMore: boolean }>> {
+  const blank = { rows: [] as FnbTracingAuditRow[], totalRawInScope: 0, rawScanned: 0, nextCursor: null as string | null, hasMore: false };
+  try {
+    const ctx = await requireAnyFnbModule(["all_branch_analytics", "tax_accounting_reports"]);
+    const hideCost = !ctx.isSuperAdmin && ctx.fnbGuardrailPermissions.can_view_cost_price !== true;
+    const searching = Boolean((input.keyword || "").trim() || (input.actorQuery || "").trim());
+    const rawTarget = searching ? 4000 : Math.min(Math.max(Number(input.rawPageSize) || 600, 200), 2000);
+    const table = schemaAdmin().schema("fnb").from("audit_logs") as unknown as {
+      select: (columns: string, options?: { count?: "exact"; head?: boolean }) => AuditQuery;
+    };
+    const counted = await applyAuditFilters(table.select("id", { count: "exact", head: true }), input);
+    if (counted.error) return result(blank, counted.error.message || "นับประวัติทั้งระบบไม่สำเร็จ");
+    const totalRawInScope = counted.count ?? 0;
+    const scanned: RawLog[] = [];
+    let cursor = (input.beforeChangedAt || "").trim();
+    let rawChunkReachedEnd = false;
+    let lastChangedAt = "";
+    const lookups = await loadLookups();
+    while (scanned.length < rawTarget) {
+      let query = applyAuditFilters(table.select("id,changed_at,changed_by_name,branch_code,brand_code,module_code,table_name,action,record_label,record_id,old_data,new_data"), input)
+        .order("changed_at", { ascending: false })
+        .range(0, 999);
+      if (cursor) query = query.lt("changed_at", cursor);
+      const listed = await query;
+      if (listed.error) return result(blank, listed.error.message || "อ่านประวัติทั้งระบบไม่สำเร็จ");
+      const chunk = mapRawLogs(listed.data);
+      if (chunk.length === 0) {
+        rawChunkReachedEnd = true;
+        break;
+      }
+      scanned.push(...chunk);
+      lastChangedAt = chunk[chunk.length - 1]?.at || lastChangedAt;
+      cursor = lastChangedAt;
+      if (chunk.length < 1000) {
+        rawChunkReachedEnd = true;
+        break;
+      }
+      if (searching && presentAuditRows(scanned, lookups, hideCost, input.actorQuery || "", input.keyword || "").length >= 150) break;
+    }
+    const rows = presentAuditRows(scanned, lookups, hideCost, input.actorQuery || "", input.keyword || "");
+    return result({
+      rows,
+      totalRawInScope,
+      rawScanned: scanned.length,
+      nextCursor: lastChangedAt || null,
+      hasMore: rawChunkReachedEnd === false,
+    });
+  } catch (error) {
+    return caught(blank, error, "อ่านประวัติทั้งระบบไม่สำเร็จ");
   }
 }

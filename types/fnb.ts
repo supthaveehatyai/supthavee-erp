@@ -506,6 +506,7 @@ export type FnbStockCardMovement = {
   in_recipe_qty: number;
   out_recipe_qty: number;
   balance_recipe_qty: number;
+  has_exact_piece_qty?: boolean;
 };
 
 export type FnbStockCardLot = {
@@ -549,6 +550,7 @@ export type FnbStockCard = {
   days_of_supply?: number | null;
   usage_window_days?: number;
   opened_bar_lot?: { opened_date: string; expiry_date: string; opened_by: string; uom: string } | null;
+  is_catch_weight_produce?: boolean;
 };
 
 export type FnbExecutiveExpiryLot = {
