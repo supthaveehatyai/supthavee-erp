@@ -13,13 +13,13 @@ function docNo(prefix: string): string {
   return `${prefix}-${todayBangkok().slice(2).replace(/-/g, "")}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
 }
 
-async function place(branchCode: string, slot: "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE"): Promise<string> {
+async function place(branchCode: string, slot: "FRONT_DISPLAY" | "SUB_STOCK" | "BACKROOM" | "WAREHOUSE"): Promise<string> {
   const db = schemaAdmin().schema("fnb");
   const places = asRows((await db.from("storage_locations").select("location_code,zone_type").eq("branch_code", branchCode).eq("is_active", true).limit(20)).data);
   const direct = places.find((row) => text(row.zone_type) === slot);
   if (direct) return text(direct.location_code);
   const zones = asRows((await db.from("branch_storage_zones").select("zone_code,mapped_location_code").eq("branch_code", branchCode).limit(20)).data);
-  const pattern = slot === "FRONT_DISPLAY" ? /FRONT|ZONE_1|BAR/i : slot === "WAREHOUSE" ? /WAREHOUSE|FLOOR2|ZONE_3/i : /BACKROOM|ZONE_2/i;
+  const pattern = slot === "FRONT_DISPLAY" ? /FRONT|ZONE_1|BAR/i : slot === "SUB_STOCK" ? /SUB_STOCK|-MID|เคาน์เตอร์/i : slot === "WAREHOUSE" ? /WAREHOUSE|FLOOR2|ZONE_3/i : /BACKROOM|ZONE_2/i;
   const hit = zones.find((row) => pattern.test(`${text(row.zone_code)} ${text(row.mapped_location_code)}`));
   return text(hit?.mapped_location_code);
 }
@@ -436,7 +436,7 @@ export async function acknowledgeBranchLoanAction(input: { requestId: string; no
   }
 }
 
-export async function dispatchBranchRequestAction(input: { requestId: string; branchCode: string; slot: "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE"; qty: number; photoUrl: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+export async function dispatchBranchRequestAction(input: { requestId: string; branchCode: string; slot: "FRONT_DISPLAY" | "SUB_STOCK" | "BACKROOM" | "WAREHOUSE"; qty: number; photoUrl: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
@@ -468,7 +468,7 @@ export async function dispatchBranchRequestAction(input: { requestId: string; br
   }
 }
 
-export async function receiveBranchRequestAction(input: { requestId: string; branchCode: string; goodQty: number; damagedQty: number; slot: "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE"; riderAmount: number; slipUrl: string; damagePhotoUrl: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+export async function receiveBranchRequestAction(input: { requestId: string; branchCode: string; goodQty: number; damagedQty: number; slot: "FRONT_DISPLAY" | "SUB_STOCK" | "BACKROOM" | "WAREHOUSE"; riderAmount: number; slipUrl: string; damagePhotoUrl: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
@@ -522,7 +522,7 @@ export async function receiveBranchRequestAction(input: { requestId: string; bra
   }
 }
 
-export async function sendLoanReturnAction(input: { requestId: string; branchCode: string; qty: number; slot: "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE"; photoUrl: string; riderAmount: number; slipUrl: string }): Promise<FnbActionResult<{ ok: boolean }>> {
+export async function sendLoanReturnAction(input: { requestId: string; branchCode: string; qty: number; slot: "FRONT_DISPLAY" | "SUB_STOCK" | "BACKROOM" | "WAREHOUSE"; photoUrl: string; riderAmount: number; slipUrl: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
@@ -564,7 +564,7 @@ export async function sendLoanReturnAction(input: { requestId: string; branchCod
   }
 }
 
-export async function confirmLoanReturnReceiptAction(input: { requestId: string; branchCode: string; qty: number; slot: "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE" }): Promise<FnbActionResult<{ ok: boolean }>> {
+export async function confirmLoanReturnReceiptAction(input: { requestId: string; branchCode: string; qty: number; slot: "FRONT_DISPLAY" | "SUB_STOCK" | "BACKROOM" | "WAREHOUSE" }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);

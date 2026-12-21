@@ -950,6 +950,16 @@ async function deductApprovedShift(closingId: string, actorName: string): Promis
       return { ...item, location_code: frontLocationCode, unit_cost_ex_vat: cost, total_cost_ex_vat: Math.round(Math.abs(item.qty_delta) * cost * 100) / 100 };
     }));
     if (inserted.error) return inserted.error.message || "ตัดสต็อกไม่สำเร็จ";
+    try {
+      await callFnbRpc("rollover_negative_bar_containers_atomic", {
+        p_branch_code: branchCode,
+        p_work_date: text(row?.work_date) || todayBangkok(),
+        p_actor_name: actorName,
+        p_item_ids: itemIds,
+      });
+    } catch {
+      /* rollover warning must not block shift approval */
+    }
   }
   const stamped = new Date().toISOString();
   for (const sale of ready) {

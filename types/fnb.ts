@@ -1116,6 +1116,10 @@ export type FnbClosingShowcaseItem = {
   recountAttempts: number;
   reasonCode: string;
   note: string;
+  hasSubStockZone?: boolean;
+  frontOpenGrams?: number;
+  subStockExpected?: number;
+  subStockActual?: number | null;
 };
 
 export type FnbClosingShowcaseGroup = {

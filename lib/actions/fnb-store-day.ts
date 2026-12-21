@@ -376,7 +376,7 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
     for (const [itemId, qty] of await posSoldQtyByItem(branchCode, workDate)) sold.set(itemId, qty);
     const moved = new Map<string, number>();
     for (const row of asRows(transfers.data)) {
-      if (text(row.notes).startsWith("CANCELLED|") || text(row.notes).startsWith("[AUTO_SYNC]")) continue;
+      if (text(row.notes).startsWith("CANCELLED|") || text(row.notes).startsWith("[AUTO_SYNC]") || text(row.notes).startsWith("[AUTO_BAR_ROLLOVER]")) continue;
       const key = `${text(row.to_location_code)}|${text(row.item_id)}`;
       moved.set(key, (moved.get(key) ?? 0) + num(row.qty_in_count_uom));
     }
@@ -592,7 +592,7 @@ export async function saveDisplaySectionCountsAction(input: {
   stageCode: "OPENING" | "CLOSING";
   sectionKey: string;
   sectionTitle: string;
-  items: { itemId: string; countedQty: number }[];
+  items: { itemId: string; countedQty: number; subStockQty?: number | null }[];
   actorSource: string;
   brandLock: string;
   isEdit?: boolean;
@@ -628,7 +628,7 @@ export async function saveDisplaySectionCountsAction(input: {
       p_stage_code: input.stageCode,
       p_section_key: input.sectionKey,
       p_section_title_th: input.sectionTitle,
-      p_items_json: input.items.map((item) => ({ item_id: item.itemId, counted_qty: item.countedQty })),
+      p_items_json: input.items.map((item) => ({ item_id: item.itemId, counted_qty: item.countedQty, sub_stock_qty: item.subStockQty ?? null })),
       p_staff_name: actor.name,
       p_user_id: actor.userId,
       p_is_edit: Boolean(input.isEdit),
@@ -761,27 +761,44 @@ export async function saveShowcaseRestockBatchAction(input: {
   try {
     const lines = input.lines.filter((line) => line.itemId && line.qty > 0);
     if (lines.length === 0) return result(blank, "เลือกอย่างน้อย 1 รายการที่จำนวนมากกว่า 0");
-    const catalog = await schemaAdmin().schema("fnb").from("items").select("id,item_category").eq("is_active", true).limit(800);
+    const db = schemaAdmin().schema("fnb");
+    const [catalog, places] = await Promise.all([
+      db.from("items").select("id,item_category,short_code").eq("is_active", true).limit(800),
+      db.from("storage_locations").select("location_code,zone_type").eq("branch_code", input.branchCode).eq("is_active", true).limit(20),
+    ]);
     const categoryOf = new Map(asRows(catalog.data).map((row) => [text(row.id), text(row.item_category)]));
+    const codeOf = new Map(asRows(catalog.data).map((row) => [text(row.id), text(row.short_code)]));
+    const zoneOfLoc = new Map(asRows(places.data).map((row) => [text(row.location_code), text(row.zone_type)]));
+    const subLoc = text(asRows(places.data).find((row) => text(row.zone_type) === "SUB_STOCK")?.location_code);
     let saved = 0;
     let pieces = 0;
     for (const line of lines) {
       const bakery = categoryOf.get(line.itemId) === "BAKERY_FROZEN";
+      const code = codeOf.get(line.itemId) || "";
+      const scoop = categoryOf.get(line.itemId) === "ICE_CREAM" && code !== "CONE" && code !== "IC";
+      const fromZone = zoneOfLoc.get(input.fromLocationCode) || "";
+      let toLocationCode = input.toLocationCode;
+      let qty = line.qty;
+      if (scoop && subLoc && (fromZone === "BACKROOM" || fromZone === "WAREHOUSE")) toLocationCode = subLoc;
+      if (scoop && subLoc && (fromZone === "SUB_STOCK" || input.fromLocationCode === subLoc)) {
+        toLocationCode = input.toLocationCode;
+        if (qty > 1) return result({ ok: false, saved, pieces }, "แกะกล่องไอศกรีมขึ้นตู้หน้าได้ครั้งละไม่เกิน 1 กล่อง");
+      }
       const written = await replenishZoneAction({
         branchCode: input.branchCode,
         workDate: input.workDate,
         fromLocationCode: input.fromLocationCode,
-        toLocationCode: input.toLocationCode,
+        toLocationCode,
         itemId: line.itemId,
-        qty: line.qty,
+        qty,
         actorSource: input.actorSource,
         brandLock: input.brandLock,
         eveningForTomorrow: bakery ? input.eveningForTomorrow === true : false,
-        notes: bakery && input.eveningForTomorrow ? "เติมเย็นเตรียมขายพรุ่งนี้" : "เบิกเติมตู้โชว์ระหว่างวัน",
+        notes: scoop && toLocationCode === subLoc ? "ย้ายกล่องสำรองไอศกรีมเข้าใต้เคาน์เตอร์" : bakery && input.eveningForTomorrow ? "เติมเย็นเตรียมขายพรุ่งนี้" : "เบิกเติมตู้โชว์ระหว่างวัน",
       });
       if (written.error || !written.data.ok) return result({ ok: false, saved, pieces }, written.error || "บันทึกเบิกเติมไม่สำเร็จ");
       saved += 1;
-      pieces += line.qty;
+      pieces += qty;
     }
     return result({ ok: true, saved, pieces });
   } catch (error) {
@@ -800,7 +817,7 @@ export async function listShowcaseMovesAction(branchCode: string, workDate: stri
     ]);
     if (moves.error) return fail([], moves.error, "อ่านรายการเบิกเติมไม่สำเร็จ");
     const names = new Map(asRows(items.data).map((row) => [text(row.id), `${text(row.short_code)} · ${text(row.name_th)}`]));
-    return result(asRows(moves.data).filter((row) => !text(row.notes).startsWith("CANCELLED|") && !text(row.notes).startsWith("[AUTO_SYNC]")).map((row) => ({
+    return result(asRows(moves.data).filter((row) => !text(row.notes).startsWith("CANCELLED|") && !text(row.notes).startsWith("[AUTO_SYNC]") && !text(row.notes).startsWith("[AUTO_BAR_ROLLOVER]")).map((row) => ({
       id: text(row.id),
       itemId: text(row.item_id),
       item: names.get(text(row.item_id)) || "สินค้า",

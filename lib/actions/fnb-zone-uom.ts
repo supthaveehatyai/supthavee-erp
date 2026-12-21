@@ -176,7 +176,7 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
           auditedAt: text(row.audited_at),
         }];
       }),
-      todayMoves: asRows(moveQuery.data).filter((row) => !text(row.notes).startsWith("CANCELLED|") && !text(row.notes).startsWith("[AUTO_SYNC]")).map((row) => {
+      todayMoves: asRows(moveQuery.data).filter((row) => !text(row.notes).startsWith("CANCELLED|") && !text(row.notes).startsWith("[AUTO_SYNC]") && !text(row.notes).startsWith("[AUTO_BAR_ROLLOVER]")).map((row) => {
         const item = itemRows.find((entry) => text(entry.id) === text(row.item_id));
         const placeName = (code: string) => {
           const place = asRows(places.data).find((entry) => text(entry.location_code) === code);
@@ -234,8 +234,8 @@ export async function saveZoneItemCountAction(input: {
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result(blank, access.error);
     const db = schemaAdmin().schema("fnb");
-    let item = await db.from("items").select("recipe_per_count_uom,count_uom,recipe_uom,base_uom_label,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,requires_expiry_tracking,item_category").eq("id", input.itemId).limit(1);
-    if (item.error) item = await db.from("items").select("recipe_per_count_uom,count_uom,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,requires_expiry_tracking,item_category").eq("id", input.itemId).limit(1);
+    let item = await db.from("items").select("recipe_per_count_uom,count_uom,recipe_uom,base_uom_label,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,requires_expiry_tracking,item_category,short_code").eq("id", input.itemId).limit(1);
+    if (item.error) item = await db.from("items").select("recipe_per_count_uom,count_uom,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,requires_expiry_tracking,item_category,short_code").eq("id", input.itemId).limit(1);
     const itemRow = asRows(item.data)[0];
     const tracksExpiry = itemRow?.requires_expiry_tracking !== false && !["MERCHANDISE", "EQUIPMENT_CAPEX", "CLEANING_SUPPLY"].includes(text(itemRow?.item_category));
     const catchWeight = itemRow?.is_catch_weight_produce === true;
@@ -261,6 +261,13 @@ export async function saveZoneItemCountAction(input: {
       }
     }
     if (!location) return result(blank, "ไม่พบรหัสคลังของโซนนี้");
+    const placeType = await db.from("storage_locations").select("zone_type").eq("branch_code", input.branchCode).eq("location_code", location).limit(1);
+    const zoneType = text(asRows(placeType.data)[0]?.zone_type);
+    const scoopIce = text(itemRow?.item_category) === "ICE_CREAM" && text(itemRow?.short_code) !== "CONE" && text(itemRow?.short_code) !== "IC";
+    const keyedGrams = input.rows.some((row) => rowIsBaseUnit(row));
+    if (scoopIce && zoneType === "FRONT_DISPLAY" && !keyedGrams && total > 1.0001) {
+      return result(blank, "โซนตู้หน้าเก็บเฉพาะไอศกรีมถังที่เปิดตักอยู่ไม่เกิน 1 กล่อง (6,000 g) สำหรับกล่องสำรองที่ยังไม่แกะ กรุณาสลับไปบันทึกที่โซน ใต้เคาน์เตอร์");
+    }
     const found = await db.from("zone_stock_counts").select("id,location_code,zone_code,count_stage").eq("branch_code", input.branchCode).eq("count_date", input.countDate).eq("item_id", input.itemId).limit(12);
     const stage = input.stage || "CLOSING";
     const existing = asRows(found.data).filter((row) => text(row.count_stage) !== "OPENING");

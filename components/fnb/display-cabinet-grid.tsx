@@ -22,8 +22,12 @@ function groupOf(line: FnbZoneCountLine): string {
 
 const NIGHT_REASONS = ["กะเมื่อคืนนับคลาดเคลื่อน", "หยิบเติมหลังนับปิดร้าน", "พบของชำรุด/แตกหัก", "อื่นๆ"];
 
+function isScoopIce(line: FnbZoneCountLine): boolean {
+  return line.category === "ICE_CREAM" && line.shortCode !== "CONE" && line.shortCode !== "IC";
+}
+
 function rowHint(line: FnbZoneCountLine): string {
-  if (line.category === "ICE_CREAM" || (line.shortCode !== "CONE" && groupOf(line) === "ICECREAM_CONE" && line.category !== "CONE" && line.nameTh.includes("ไอศกรีม"))) return "📦 นับรวมทุกกล่องในตู้แช่หน้า: กล่องที่เปิดตักอยู่ 1 + กล่องสำรองที่ยังไม่แกะ";
+  if (isScoopIce(line)) return "";
   if (line.category === "CONE" || line.shortCode === "CONE" || line.nameTh.includes("โคน")) return "🍦 นับจำนวนโคนดีที่พร้อมขายเป็นรายโคน";
   return "";
 }
@@ -104,8 +108,10 @@ function CabinetRows(props: {
   today: string;
   night: Record<string, number>;
   qty: Record<string, string>;
+  subQty?: Record<string, string>;
   marks?: Record<string, string>;
   onQty: (itemId: string, value: string) => void;
+  onSubQty?: (itemId: string, value: string) => void;
   bakery: boolean;
   evening: boolean;
   setEvening: (value: boolean) => void;
@@ -135,9 +141,34 @@ function CabinetRows(props: {
             const typed = props.qty[line.itemId];
             const differs = nightQty != null && typed !== "" && typed != null && Number(typed) !== nightQty;
             const chosen = props.reasons[line.itemId];
+            const scoop = isScoopIce(line);
+            const openChoice = typed === "1" || typed === "0" ? typed : "";
+            const subTyped = props.subQty?.[line.itemId] ?? "";
             return (
               <div key={line.itemId} className="mt-1 space-y-1 rounded-lg bg-slate-50 px-2 py-1.5">
-                <UnifiedCountRow name={line.nameTh} code={line.shortCode} unit={unit} hint={rowHint(line)} value={typed ?? ""} mark={props.marks?.[line.itemId] || ""} onChange={(value) => props.onQty(line.itemId, value)} />
+                {scoop ? (
+                  <div className="space-y-2">
+                    <p className="text-sm font-semibold">{line.shortCode} {line.nameTh}</p>
+                    <div className="space-y-1 rounded-md bg-emerald-50 p-2">
+                      <p className="text-xs font-semibold text-emerald-950">ตู้หน้า (ถังเปิดตักอยู่ ไม่เกิน 1 กล่อง)</p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button type="button" className={`rounded-xl px-3 py-3 text-sm font-semibold ${openChoice === "1" ? "bg-emerald-600 text-white" : "bg-white ring-1 ring-emerald-200"}`} onClick={() => props.onQty(line.itemId, "1")}>1 กล่อง</button>
+                        <button type="button" className={`rounded-xl px-3 py-3 text-sm font-semibold ${openChoice === "0" ? "bg-orange-600 text-white" : "bg-white ring-1 ring-orange-200"}`} onClick={() => props.onQty(line.itemId, "0")}>0 กล่อง</button>
+                      </div>
+                    </div>
+                    <div className="space-y-1 rounded-md bg-sky-50 p-2">
+                      <p className="text-xs font-semibold text-sky-950">ใต้เคาน์เตอร์ (กล่องสำรองยังไม่แกะ)</p>
+                      <div className="flex items-center gap-2">
+                        <button type="button" className="h-10 w-10 rounded-lg border bg-white" onClick={() => props.onSubQty?.(line.itemId, String(Math.max(0, Math.trunc(Number(subTyped) || 0) - 1)))}>-</button>
+                        <input type="text" inputMode="numeric" className="h-10 w-16 rounded-lg border text-center text-base font-semibold" value={subTyped} onChange={(event) => props.onSubQty?.(line.itemId, event.target.value.replace(/[^\d]/g, ""))} />
+                        <span className="text-sm font-semibold">กล่อง</span>
+                        <button type="button" className="h-10 w-10 rounded-lg border bg-white" onClick={() => props.onSubQty?.(line.itemId, String(Math.max(0, Math.trunc(Number(subTyped) || 0) + 1)))}>+</button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <UnifiedCountRow name={line.nameTh} code={line.shortCode} unit={unit} hint={rowHint(line)} value={typed ?? ""} mark={props.marks?.[line.itemId] || ""} onChange={(value) => props.onQty(line.itemId, value)} />
+                )}
                 {nightQty != null ? <p className="text-[11px] text-slate-500">🌙 ปิดเมื่อคืน: {nightQty} {unit}</p> : null}
                 {differs ? (
                   <div className="space-y-1 rounded-md bg-amber-50 px-2 py-1">
@@ -224,6 +255,7 @@ export function DisplayCabinetGrid(props: {
   const live = useLiveBranch();
   const dirty = useRef(new Set<string>());
   const [qty, setQty] = useState<Record<string, string>>({});
+  const [subQty, setSubQty] = useState<Record<string, string>>({});
   const [night, setNight] = useState<Record<string, number>>({});
   const [evening, setEvening] = useState(bangkokHour() >= 17);
   const [busyKey, setBusyKey] = useState("");
@@ -251,11 +283,25 @@ export function DisplayCabinetGrid(props: {
         next[itemId] = shown;
         changed = true;
       };
-      for (const row of rows) apply(row.itemId, String(Math.round(row.countedQty)));
+      for (const row of rows) {
+        if (props.frontCode && row.locationCode && row.locationCode !== props.frontCode) continue;
+        apply(row.itemId, String(Math.round(row.countedQty)));
+      }
       for (const [itemId, shown] of saved) apply(itemId, shown);
       return changed ? next : current;
     });
-  }, [live.snapshot, sec4, sec5, props.lines]);
+    setSubQty((current) => {
+      let changed = false;
+      const next = { ...current };
+      for (const row of rows) {
+        if (!props.frontCode || !row.locationCode || row.locationCode === props.frontCode) continue;
+        if (dirty.current.has(`sub:${row.itemId}`) || next[row.itemId] === String(Math.round(row.countedQty))) continue;
+        next[row.itemId] = String(Math.round(row.countedQty));
+        changed = true;
+      }
+      return changed ? next : current;
+    });
+  }, [live.snapshot, sec4, sec5, props.lines, props.frontCode]);
   useEffect(() => {
     void listOvernightCarryAction(props.branch, props.workDate, props.actorSource, props.brand).then((listed) => {
       const next: Record<string, number> = {};
@@ -283,6 +329,7 @@ export function DisplayCabinetGrid(props: {
     window.clearTimeout(saveTimer.current[itemId]);
     saveTimer.current[itemId] = window.setTimeout(() => {
       const line = props.lines.find((row) => row.itemId === itemId);
+      const scoop = Boolean(line && isScoopIce(line));
       void postFnbInstantSave({
         action: "DISPLAY_ITEM_COUNT",
         branchCode: props.branch,
@@ -291,11 +338,15 @@ export function DisplayCabinetGrid(props: {
         sectionKey: line && (line.category === "MERCHANDISE") ? "SEC_5_MERCH" : "SEC_4_BAKERY_ICE",
         itemId,
         locationCode: props.frontCode,
-        countedQty: Math.trunc(Number(value) || 0),
+        countedQty: scoop ? (Number(value) >= 1 ? 1 : 0) : Math.trunc(Number(value) || 0),
       }).then((saved) => {
         setMarks((current) => ({ ...current, [itemId]: saved.ok ? "☁️ บันทึกแล้ว" : "⚠️ ยังไม่ขึ้นคลาวด์" }));
       });
     }, 700);
+  }
+  function onSubQty(itemId: string, value: string) {
+    dirty.current.add(`sub:${itemId}`);
+    setSubQty((current) => ({ ...current, [itemId]: value }));
   }
   async function replenish(line: FnbZoneCountLine, count: number) {
     if (!props.backCode || !props.frontCode) { toast.error("ยังไม่พบจุดคลังหลังร้านหรือตู้โชว์"); return; }
@@ -318,12 +369,19 @@ export function DisplayCabinetGrid(props: {
   function counted(line: FnbZoneCountLine): number {
     const typed = qty[line.itemId];
     if (typed !== undefined && typed !== "") return Math.trunc(Number(typed) || 0);
-    const remote = (live.snapshot?.zoneStockCounts ?? []).find((row) => row.itemId === line.itemId && row.countStage === "OPENING");
-    return remote ? Math.round(remote.countedQty) : 0;
+    const remote = (live.snapshot?.zoneStockCounts ?? []).find((row) => row.itemId === line.itemId && row.countStage === "OPENING" && (!props.frontCode || row.locationCode === props.frontCode));
+    const qtyNow = remote ? Math.round(remote.countedQty) : 0;
+    return isScoopIce(line) ? (qtyNow >= 1 ? 1 : 0) : qtyNow;
   }
   async function saveSection(key: "SEC_4_BAKERY_ICE" | "SEC_5_MERCH", title: string, lines: FnbZoneCountLine[]) {
     if (!props.frontCode) { toast.error("ยังไม่พบจุดคลังหลังร้านหรือตู้โชว์"); return; }
     if (busyKey) return;
+    for (const line of lines) {
+      if (!isScoopIce(line)) continue;
+      const front = qty[line.itemId];
+      if (front !== "0" && front !== "1") { toast.error(`กรุณาเลือกถังเปิดตักในตู้หน้าของ ${line.shortCode} ${line.nameTh}`); return; }
+      if (subQty[line.itemId] == null || subQty[line.itemId] === "") { toast.error(`กรุณากรอกกล่องสำรองใต้เคาน์เตอร์ของ ${line.shortCode} ${line.nameTh}`); return; }
+    }
     setBusyKey(key);
     const rows = lines.map((line) => ({
       itemId: line.itemId,
@@ -344,7 +402,11 @@ export function DisplayCabinetGrid(props: {
       stageCode: "OPENING",
       sectionKey: key,
       sectionTitle: title,
-      items: rows.map((line) => ({ itemId: line.itemId, countedQty: line.countedQty })),
+      items: rows.map((line) => {
+        const source = lines.find((row) => row.itemId === line.itemId);
+        const scoop = Boolean(source && isScoopIce(source));
+        return { itemId: line.itemId, countedQty: scoop ? (line.countedQty >= 1 ? 1 : 0) : line.countedQty, subStockQty: scoop ? Math.max(0, Math.trunc(Number(subQty[line.itemId]) || 0)) : null };
+      }),
       actorSource: props.actorSource,
       brandLock: props.brand,
       isEdit: Boolean(existing),
@@ -413,7 +475,7 @@ export function DisplayCabinetGrid(props: {
             <h4 className="font-semibold">🥐 ตู้แช่โชว์เบเกอรี่</h4>
             <CabinetRows lines={bakery} lots={props.lots} today={props.today} night={night} qty={qty} onQty={onQty} marks={marks} bakery evening={evening} setEvening={setEvening} onReplenish={(line, count) => void replenish(line, count)} reasons={reasons} onReason={onReason} onFillZero={() => fillZero(bakery)} />
             <h4 className="font-semibold">🍦 ตู้แช่แข็งไอศกรีม & โคน</h4>
-            <CabinetRows lines={ice} lots={props.lots} today={props.today} night={night} qty={qty} onQty={onQty} marks={marks} bakery={false} evening={evening} setEvening={setEvening} onReplenish={() => undefined} reasons={reasons} onReason={onReason} onFillZero={() => fillZero(ice)} />
+            <CabinetRows lines={ice} lots={props.lots} today={props.today} night={night} qty={qty} subQty={subQty} onQty={onQty} onSubQty={onSubQty} marks={marks} bakery={false} evening={evening} setEvening={setEvening} onReplenish={() => undefined} reasons={reasons} onReason={onReason} onFillZero={() => fillZero(ice)} />
             <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busyKey !== ""} onClick={() => void saveSection("SEC_4_BAKERY_ICE", "หมวดที่ 4: ตู้แช่เบเกอรี่และตู้ไอศกรีมหน้าร้าน", bakeryIce)}>{busyKey === "SEC_4_BAKERY_ICE" ? "กำลังบันทึก..." : "💾 บันทึกยืนยันหมวดที่ 4 (เบเกอรี่และไอศกรีม)"}</button>
             {bakeryIce.some((line) => dirty.current.has(line.itemId)) ? <UnsavedDraftBar sectionNo={4} /> : null}
           </>

@@ -61,6 +61,16 @@ export async function submitShiftClosingAndMenuSalesAction(input: FnbShiftHandov
     if (saved.error) return result({ ok: false, createdMenus: 0 }, saved.error.message || "บันทึกส่งยอดกะไม่สำเร็จ");
     const body = rpcBody(saved.data);
     if (body.ok !== true) return result({ ok: false, createdMenus: 0 }, text(body.error) || "บันทึกส่งยอดกะไม่สำเร็จ");
+    try {
+      await callFnbRpc("rollover_negative_bar_containers_atomic", {
+        p_branch_code: input.branchCode,
+        p_work_date: input.workDate,
+        p_actor_name: gate.displayActorName,
+        p_item_ids: null,
+      });
+    } catch {
+      /* rollover warning must not block shift handover */
+    }
     await schemaAdmin().schema("fnb").from("shift_closings").update({
       report_attachments_json: {
         lineman: input.linemanScreenUrls ?? [],

@@ -153,7 +153,7 @@ export function ShowcaseRestockPanel(props: {
             <div className="min-w-0 flex-1">
               <p className="text-base font-bold leading-snug text-slate-900">{item.name_th}</p>
               <p className="text-xs font-mono text-slate-500">{item.short_code} · เบิกเป็น {unitLabel}{packSize >= 2 ? ` (1 ${packLabel} = ${packSize} ${unitLabel})` : ""}</p>
-              {scoop ? <p className="text-xs text-slate-500">ย้ายเข้าตู้หน้าร้านเตรียมตักขาย · คุมวันหมดอายุตามล็อตข้างกล่องปกติ</p> : null}
+              {scoop ? <p className="text-xs text-slate-500">{fromKind === "SUB_STOCK" ? "🍨 แกะกล่องขึ้นตู้หน้าเปิดตักขาย (สูงสุด 1 กล่อง)" : places.subStock ? "🧊 ย้ายกล่องสำรองยังไม่แกะเข้า ตู้แช่ใต้เคาน์เตอร์" : "ย้ายเข้าตู้หน้าร้านเตรียมตักขาย · คุมวันหมดอายุตามล็อตข้างกล่องปกติ"}</p> : null}
               {tab === "BAKERY" ? <p className="text-xs text-slate-500">สติ๊กเกอร์หมด {formatFnbDateYYMMDD(addDays(start, life - 1))}</p> : null}
             </div>
             <span className="flex items-center gap-1">

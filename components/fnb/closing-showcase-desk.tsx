@@ -23,14 +23,17 @@ function dormantItem(item: FnbClosingShowcaseItem): boolean {
   return item.opening === 0 && item.restock === 0 && item.sold === 0 && item.waste === 0;
 }
 
-function boxStatus(count: number): string {
-  if (count <= 0) return "🚨 หมดตู้หน้า 0 กล่อง";
-  if (count === 1) return "⚠️ มีรวม 1 กล่อง: เปิดตัก 1 · สำรอง 0 · เตรียมเบิกเติม";
-  return `🟢 มีรวม ${count} กล่อง: เปิดตัก 1 · สำรอง ${count - 1} กล่อง`;
-}
-
 function draftKey(branch: string, date: string, itemId: string): string {
   return `fnb-close:${branch}:${date}:${itemId}`;
+}
+
+function subDraftKey(branch: string, date: string, itemId: string): string {
+  return `fnb-close-sub:${branch}:${date}:${itemId}`;
+}
+
+function iceOpenTub(raw: string): "0" | "1" | "" {
+  if (raw === "") return "";
+  return Number(raw) >= 1 ? "1" : "0";
 }
 
 function statusBadge(status: FnbClosingSaveStatus | "", reason: string): { text: string; className: string } | null {
@@ -50,6 +53,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
   const [board, setBoard] = useState<FnbClosingShowcaseBoard | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [qty, setQty] = useState<Record<string, string>>({});
+  const [subQty, setSubQty] = useState<Record<string, string>>({});
   const [marks, setMarks] = useState<Record<string, FnbClosingSaveStatus | "">>({});
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [removeItem, setRemoveItem] = useState<FnbClosingShowcaseItem | null>(null);
@@ -77,7 +81,21 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
             if (editingIds.current.has(item.itemId)) continue;
             if (next[item.itemId] != null && next[item.itemId] !== "") continue;
             const draft = window.localStorage.getItem(draftKey(props.branch, props.workDate, item.itemId));
-            if (item.actual != null) next[item.itemId] = String(item.actual);
+            if (item.actual != null) next[item.itemId] = item.mode === "FULL_BOX_PAR_CHECK" ? (item.actual >= 1 ? "1" : "0") : String(item.actual);
+            else if (draft) next[item.itemId] = item.mode === "FULL_BOX_PAR_CHECK" ? (iceOpenTub(draft) || draft) : draft;
+          }
+        }
+        return next;
+      });
+      setSubQty((current) => {
+        const next = { ...current };
+        for (const group of listed.data.groups) {
+          for (const item of group.items) {
+            if (item.mode !== "FULL_BOX_PAR_CHECK") continue;
+            if (editingIds.current.has(item.itemId)) continue;
+            if (next[item.itemId] != null && next[item.itemId] !== "") continue;
+            const draft = window.localStorage.getItem(subDraftKey(props.branch, props.workDate, item.itemId));
+            if (item.subStockActual != null) next[item.itemId] = String(Math.max(0, Math.trunc(item.subStockActual)));
             else if (draft) next[item.itemId] = draft;
           }
         }
@@ -108,25 +126,26 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
       branchCode: props.branch,
       workDate: props.workDate,
       itemId: item.itemId,
-      actualQty: Number(raw),
+      actualQty: item.mode === "FULL_BOX_PAR_CHECK" ? (Number(raw) >= 1 ? 1 : 0) : Number(raw),
       actorSource: props.actorSource,
       brandLock: props.brandLock,
       clientShiftSlot: live.shiftSlot,
       reasonCode,
       note: noteText,
+      subStockQty: item.mode === "FULL_BOX_PAR_CHECK" ? Math.max(0, Math.trunc(Number(subQty[item.itemId]) || 0)) : null,
     });
     setPending((current) => ({ ...current, [item.itemId]: false }));
     if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกยอดนับไม่สำเร็จ"); return saved; }
     setMarks((current) => ({ ...current, [item.itemId]: saved.data.status }));
     if (saved.data.status === "NEED_REASON") setOpenReasons((current) => ({ ...current, [item.itemId]: true }));
-    if (saved.data.status === "LOGGED") {
+    if (saved.data.status === "LOGGED" || saved.data.status === "BOX_SAVED") {
       setOpenReasons((current) => ({ ...current, [item.itemId]: false }));
       setPickedReasons((current) => ({ ...current, [item.itemId]: reasonCode || item.reasonCode }));
       setBoard((current) => current ? {
         ...current,
         groups: current.groups.map((group) => ({
           ...group,
-          items: group.items.map((row) => row.itemId === item.itemId ? { ...row, actual: Number(raw), reasonCode: reasonCode || row.reasonCode, note: noteText } : row),
+          items: group.items.map((row) => row.itemId === item.itemId ? { ...row, actual: item.mode === "FULL_BOX_PAR_CHECK" ? (Number(raw) >= 1 ? 1 : 0) : Number(raw), subStockActual: item.mode === "FULL_BOX_PAR_CHECK" ? Math.max(0, Math.trunc(Number(subQty[item.itemId]) || 0)) : row.subStockActual, reasonCode: reasonCode || row.reasonCode, note: noteText } : row),
         })),
       } : current);
     }
@@ -141,6 +160,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
     setMarks((current) => ({ ...current, [item.itemId]: "" }));
     window.clearTimeout(timers.current[item.itemId]);
     if (openReasons[item.itemId] || marks[item.itemId] === "NEED_REASON") return;
+    if (item.mode === "FULL_BOX_PAR_CHECK" && (subQty[item.itemId] == null || subQty[item.itemId] === "")) return;
     timers.current[item.itemId] = window.setTimeout(() => {
       delete timers.current[item.itemId];
       void saveOne(item, value).finally(() => {
@@ -149,8 +169,24 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
     }, 700);
   }
 
+  function rememberSub(item: FnbClosingShowcaseItem, value: string) {
+    editingIds.current.add(item.itemId);
+    setSubQty((current) => ({ ...current, [item.itemId]: value }));
+    window.localStorage.setItem(subDraftKey(props.branch, props.workDate, item.itemId), value);
+    setMarks((current) => ({ ...current, [item.itemId]: "" }));
+    window.clearTimeout(timers.current[item.itemId]);
+    const front = qty[item.itemId];
+    if (front == null || front === "" || value === "") return;
+    timers.current[item.itemId] = window.setTimeout(() => {
+      delete timers.current[item.itemId];
+      void saveOne(item, front).finally(() => {
+        if (timers.current[item.itemId] == null) editingIds.current.delete(item.itemId);
+      });
+    }, 700);
+  }
+
   async function confirmCabinet(group: FnbClosingShowcaseGroup) {
-    const lines: { itemId: string; actualQty: number; reasonCode?: string; note?: string }[] = [];
+    const lines: { itemId: string; actualQty: number; reasonCode?: string; note?: string; subStockQty?: number | null }[] = [];
     for (const item of group.items) {
       const typed = qty[item.itemId];
       const raw = typed != null && typed !== "" ? typed : item.actual != null ? String(item.actual) : dormantItem(item) ? "0" : "";
@@ -160,6 +196,17 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
         window.setTimeout(() => cardRefs.current[item.itemId]?.scrollIntoView({ behavior: "smooth", block: "center" }), 40);
         return;
       }
+      if (item.mode === "FULL_BOX_PAR_CHECK") {
+        const subRaw = subQty[item.itemId] != null && subQty[item.itemId] !== "" ? subQty[item.itemId] : item.subStockActual != null ? String(item.subStockActual) : dormantItem(item) ? "0" : "";
+        if (subRaw === "") {
+          toast.error(`กรุณากรอกกล่องสำรองใต้เคาน์เตอร์ของ ${item.code} ${item.name}`);
+          if (dormantItem(item)) setDormantOpen((current) => ({ ...current, [group.code]: true }));
+          window.setTimeout(() => cardRefs.current[item.itemId]?.scrollIntoView({ behavior: "smooth", block: "center" }), 40);
+          return;
+        }
+        lines.push({ itemId: item.itemId, actualQty: Number(raw) >= 1 ? 1 : 0, reasonCode: pickedReasons[item.itemId] || item.reasonCode, note: notes[item.itemId] ?? item.note, subStockQty: Math.max(0, Math.trunc(Number(subRaw) || 0)) });
+        continue;
+      }
       lines.push({ itemId: item.itemId, actualQty: Number(raw), reasonCode: pickedReasons[item.itemId] || item.reasonCode, note: notes[item.itemId] ?? item.note });
     }
     setConfirmingGroup((current) => ({ ...current, [group.code]: true }));
@@ -167,7 +214,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
     setConfirmingGroup((current) => ({ ...current, [group.code]: false }));
     if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกยอดนับทั้งตู้ไม่สำเร็จ"); return; }
     setMarks((current) => ({ ...current, ...saved.data.statuses }));
-    setBoard((current) => current ? { ...current, posFinalized: saved.data.posFinalized, groups: current.groups.map((row) => row.code === group.code ? { ...row, items: row.items.map((item) => { const line = lines.find((entry) => entry.itemId === item.itemId); return line ? { ...item, actual: line.actualQty, reasonCode: line.reasonCode || item.reasonCode, note: line.note || item.note } : item; }) } : row) } : current);
+    setBoard((current) => current ? { ...current, posFinalized: saved.data.posFinalized, groups: current.groups.map((row) => row.code === group.code ? { ...row, items: row.items.map((item) => { const line = lines.find((entry) => entry.itemId === item.itemId); return line ? { ...item, actual: line.actualQty, subStockActual: line.subStockQty ?? item.subStockActual, reasonCode: line.reasonCode || item.reasonCode, note: line.note || item.note } : item; }) } : row) } : current);
     if (saved.data.blockedItemIds.length > 0) {
       setOpenReasons((current) => ({ ...current, ...Object.fromEntries(saved.data.blockedItemIds.map((itemId) => [itemId, true])) }));
       const first = group.items.find((item) => saved.data.blockedItemIds.includes(item.itemId));
@@ -220,13 +267,48 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
     const variance = item.actual == null ? null : item.actual - item.expected;
     const typed = qty[item.itemId] !== "" && qty[item.itemId] != null ? Number(qty[item.itemId]) : item.actual;
     const mark = pending[item.itemId] ? "⏳" : badge ? "☁️ บันทึกแล้ว" : "";
+    const openChoice = iceOpenTub(qty[item.itemId] ?? (item.actual != null ? String(item.actual) : ""));
+    const subTyped = subQty[item.itemId] ?? (item.subStockActual != null ? String(item.subStockActual) : "");
     return (
       <article key={item.itemId} ref={(node) => { cardRefs.current[item.itemId] = node; }} className="space-y-2 rounded-xl border bg-white p-3 text-sm">
-        <p className="text-xs font-semibold text-slate-700">จำนวนที่เหลือจริงในตู้</p>
-        <UnifiedCountRow name={item.name} code={item.code} imageUrl={item.imageUrl} unit={item.unitLabel} hint={item.mode === "FULL_BOX_PAR_CHECK" ? "📦 นับรวมทุกกล่องในตู้แช่หน้า (กล่องที่เปิดตักอยู่ 1 + กล่องสำรอง)" : item.code === "CONE" || item.name.includes("โคน") ? "🍦 นับจำนวนโคนดีที่พร้อมขายเป็นรายโคน" : undefined} value={qty[item.itemId] ?? ""} mark={mark} onChange={(value) => remember(item, value)} />
+        {item.mode === "FULL_BOX_PAR_CHECK" ? (
+          <div className="space-y-3">
+            <div className="flex items-start gap-2">
+              {item.imageUrl ? <img src={item.imageUrl} alt="" className="h-14 w-14 rounded-lg object-cover" /> : <span className="flex h-14 w-14 items-center justify-center rounded-lg bg-slate-100 text-xl">🍨</span>}
+              <div>
+                <p className="font-semibold">{item.code} {item.name}</p>
+                <p className="text-xs text-slate-500">{mark}</p>
+              </div>
+            </div>
+            <div className="space-y-2 rounded-lg bg-emerald-50 p-2">
+              <p className="text-xs font-semibold text-emerald-950">🍨 ตู้หน้า (ถังที่แกะเปิดตักขายอยู่ — ไม่เกิน 1 กล่อง)</p>
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" className={`rounded-xl px-3 py-3 text-sm font-semibold ${openChoice === "1" ? "bg-emerald-600 text-white" : "bg-white ring-1 ring-emerald-200"}`} onClick={() => remember(item, "1")}>1 กล่อง (มีเปิดตักอยู่)</button>
+                <button type="button" className={`rounded-xl px-3 py-3 text-sm font-semibold ${openChoice === "0" ? "bg-orange-600 text-white" : "bg-white ring-1 ring-orange-200"}`} onClick={() => remember(item, "0")}>0 (หมดเกลี้ยง)</button>
+              </div>
+              {!blind && item.frontOpenGrams != null ? <p className="text-[11px] text-slate-600">น้ำหนักคงเหลือในระบบ ~{Math.round(item.frontOpenGrams).toLocaleString("th-TH")} g / 6,000 g</p> : null}
+            </div>
+            <div className="space-y-2 rounded-lg bg-sky-50 p-2">
+              <p className="text-xs font-semibold text-sky-950">🧊 ใต้เคาน์เตอร์ (สต็อกสำรองยังไม่แกะ — หน่วยนับกล่อง)</p>
+              <p className="text-[11px] text-slate-600">เฉพาะกล่องที่ยังไม่แกะฝาในตู้แช่สำรองใต้เคาน์เตอร์</p>
+              <div className="flex items-center gap-2">
+                <button type="button" className="h-11 w-11 rounded-lg border bg-white text-lg" onClick={() => rememberSub(item, String(Math.max(0, Math.trunc(Number(subTyped) || 0) - 1)))}>-</button>
+                <input type="text" inputMode="numeric" className="h-11 w-20 rounded-lg border text-center text-base font-semibold tabular-nums" value={subTyped} onChange={(event) => rememberSub(item, event.target.value.replace(/[^\d]/g, ""))} />
+                <span className="text-sm font-semibold">กล่อง</span>
+                <button type="button" className="h-11 w-11 rounded-lg border bg-white text-lg" onClick={() => rememberSub(item, String(Math.max(0, Math.trunc(Number(subTyped) || 0) + 1)))}>+</button>
+              </div>
+              {!blind && item.subStockExpected != null ? <p className="text-[11px] text-slate-600">ระบบคาดไว้ {item.subStockExpected} กล่อง</p> : null}
+            </div>
+          </div>
+        ) : (
+          <>
+            <p className="text-xs font-semibold text-slate-700">จำนวนที่เหลือจริงในตู้</p>
+            <UnifiedCountRow name={item.name} code={item.code} imageUrl={item.imageUrl} unit={item.unitLabel} hint={item.code === "CONE" || item.name.includes("โคน") ? "🍦 นับจำนวนโคนดีที่พร้อมขายเป็นรายโคน" : undefined} value={qty[item.itemId] ?? ""} mark={mark} onChange={(value) => remember(item, value)} />
+          </>
+        )}
         <button type="button" className="rounded-md border border-red-200 px-2 py-1 text-xs font-semibold text-red-800" onClick={() => setRemoveItem(item)}>🚫 แจ้งไม่มีสินค้านี้ / เลิกขาย</button>
         {blind ? null : item.mode === "FULL_BOX_PAR_CHECK" ? (
-          <p>เปิดเช้า {item.opening} + เบิกเติม {item.restock} = รวมเข้าตู้หน้า {item.opening + item.restock} กล่อง • ปิดร้านเหลือ {qty[item.itemId] || item.actual || 0} กล่องเต็ม</p>
+          <p>ตู้หน้าเปิดตัก {openChoice || typed || 0} · สำรองใต้เคาน์เตอร์ {subTyped || 0} กล่อง</p>
         ) : (
           <p>เปิดเช้า {item.opening} + เบิกเติม {item.restock} - ขาย POS {item.sold} - ตัดเสีย {item.waste} = ควรเหลือ {item.expected}</p>
         )}
@@ -234,7 +316,6 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
         {blind ? null : board?.posFinalized && item.mode === "PIECE_RECONCILE" && variance != null && variance !== 0 ? (
           <p className={`rounded-md px-2 py-1 text-xs font-semibold ${variance < 0 ? "bg-red-100 text-red-800" : "bg-orange-100 text-orange-900"}`}>{variance < 0 ? `ขาด ${variance} ชิ้น` : `เกิน +${variance} ชิ้น`}{item.recountAttempts > 0 ? ` · นับทวน ${item.recountAttempts} ครั้ง` : ""}{item.reasonCode ? ` · ${REASONS.find((reason) => reason.code === item.reasonCode)?.label}` : ""}</p>
         ) : null}
-        {item.mode === "FULL_BOX_PAR_CHECK" && typed != null ? <p className="rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold">{boxStatus(typed)}</p> : null}
         {logged ? (
           <p className="flex flex-wrap items-center gap-2 rounded-md bg-amber-100 px-2 py-1 text-xs text-amber-950">✅ ยืนยันยอดนับ {qty[item.itemId] || item.actual} {item.unitLabel} แล้ว · สาเหตุ: {reasonLabel}{chosenNote ? ` (${chosenNote})` : ""} <button type="button" className="underline" onClick={() => setOpenReasons((current) => ({ ...current, [item.itemId]: true }))}>[แก้ไขสาเหตุ]</button></p>
         ) : null}
@@ -277,7 +358,7 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
               <p className="font-semibold">{summaryLabel(group.code)}</p>
               <ul className="space-y-1">
                 {group.items.filter((item) => item.actual != null || (qty[item.itemId] != null && qty[item.itemId] !== "")).map((item) => (
-                  <li key={item.itemId} className="flex justify-between gap-2"><span>{item.code} {item.name}</span><span>{qty[item.itemId] || item.actual} {item.unitLabel}</span></li>
+                  <li key={item.itemId} className="flex justify-between gap-2"><span>{item.code} {item.name}</span><span>{item.mode === "FULL_BOX_PAR_CHECK" ? `ตู้หน้าเปิดตัก ${qty[item.itemId] || item.actual || 0} · สำรองใต้เคาน์เตอร์ ${subQty[item.itemId] || item.subStockActual || 0} กล่อง` : `${qty[item.itemId] || item.actual} ${item.unitLabel}`}</span></li>
                 ))}
               </ul>
             </div>

@@ -403,6 +403,16 @@ export async function savePrecisionCalibrationAction(input: {
     if (synced.error) return fail({ ok: false, warnings }, synced.error, "บันทึกมาตรฐานอุปกรณ์แล้ว แต่ตัดสต็อกเทสต์ไม่สำเร็จ");
     const syncBody = synced.data && typeof synced.data === "object" ? synced.data as Record<string, unknown> : {};
     if (syncBody.ok === false) return result({ ok: false, warnings }, text(syncBody.error) || "บันทึกมาตรฐานอุปกรณ์แล้ว แต่ตัดสต็อกเทสต์ไม่สำเร็จ");
+    try {
+      await callFnbRpc("rollover_negative_bar_containers_atomic", {
+        p_branch_code: input.branchCode,
+        p_work_date: input.workDate,
+        p_actor_name: actor.actor.name,
+        p_item_ids: null,
+      });
+    } catch {
+      /* rollover warning must not block morning calibration */
+    }
     return result({ ok: true, warnings });
   } catch (error) {
     return caught({ ok: false, warnings: [] }, error, "บันทึกมาตรฐานอุปกรณ์ไม่สำเร็จ");
@@ -503,6 +513,16 @@ export async function saveSingleEquipmentHeadAction(input: {
     if (synced.error) return fail(blank, synced.error, "บันทึกมาตรฐานอุปกรณ์แล้ว แต่ตัดสต็อกเทสต์ไม่สำเร็จ");
     const syncBody = synced.data && typeof synced.data === "object" ? synced.data as Record<string, unknown> : {};
     if (syncBody.ok === false) return result(blank, text(syncBody.error) || "บันทึกมาตรฐานอุปกรณ์แล้ว แต่ตัดสต็อกเทสต์ไม่สำเร็จ");
+    try {
+      await callFnbRpc("rollover_negative_bar_containers_atomic", {
+        p_branch_code: input.branchCode,
+        p_work_date: input.workDate,
+        p_actor_name: actor.actor.name,
+        p_item_ids: null,
+      });
+    } catch {
+      /* rollover warning must not block morning calibration */
+    }
     const confirmed = heads.length > 0 && heads.every((item) => readingComplete(item, merged.find((row) => row.headCode === item.headCode)));
     if (confirmed) {
       await confirmStageSectionAction({
@@ -670,6 +690,16 @@ export async function confirmSauceLotAction(input: {
         last_checked_at: new Date().toISOString(),
         last_checked_by_name: actor.actor.name,
       }).eq("id", text(lot.id));
+      try {
+        await callFnbRpc("rollover_negative_bar_containers_atomic", {
+          p_branch_code: input.branchCode,
+          p_work_date: today,
+          p_actor_name: actor.actor.name,
+          p_item_ids: [input.itemId],
+        });
+      } catch {
+        /* rollover warning must not block morning ready check */
+      }
       return result({ ok: true, expiresDate: effectiveExpires });
     }
     if (input.mode === "DUMP") {
