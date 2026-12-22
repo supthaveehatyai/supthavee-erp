@@ -168,7 +168,7 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
               <button type="button" className={`rounded-full border px-2 py-1 ${previousMode === "EXPIRED_DUMPED" ? "bg-rose-700 text-white" : ""}`} onClick={() => setPreviousMode("EXPIRED_DUMPED")}>🗑️ ขวดเดิมหมดอายุ / เททิ้ง</button>
             </div>
           ) : null}
-          {lot && previousMode === "EXPIRED_DUMPED" ? <input className="h-10 w-full rounded-md border px-2" inputMode="decimal" placeholder={`กรัม/มล. ที่เททิ้ง (${sauce.countUom})`} value={waste} onChange={(event) => setWaste(event.target.value)} /> : null}
+          {lot && previousMode === "EXPIRED_DUMPED" ? <input className="h-10 w-full rounded-md border px-2" inputMode="decimal" placeholder="ปริมาณเนื้อซอสที่เททิ้งเป็น กรัม หรือ มล. (เช่น 250 — ไม่รวมขวดเปล่า)" value={waste} onChange={(event) => setWaste(event.target.value)} /> : null}
           <div className="flex flex-wrap gap-1">
             <button type="button" className={`rounded-full border px-2 py-1 ${fromCode === props.backroomCode ? "bg-slate-900 text-white" : ""}`} onClick={() => setSourceCode(props.backroomCode)}>📦 คลังหลังร้าน</button>
             {props.subStockCode ? <button type="button" className={`rounded-full border px-2 py-1 ${fromCode === props.subStockCode ? "bg-slate-900 text-white" : ""}`} onClick={() => setSourceCode(props.subStockCode || "")}>🧊 ใต้เคาน์เตอร์</button> : null}
@@ -183,7 +183,7 @@ function SauceLotCard(props: { sauce: FnbSauceWatch; branch: string; workDate: s
       <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="SEC_3" targetKey={sauce.itemId || sauce.code} itemId={sauce.itemId || undefined} code={sauce.code} name={sauce.nameTh} onReported={props.onDone} />
       {lot?.expired ? (
         <div className="grid gap-2">
-          <label>ปริมาณที่เหลือทิ้งโดยประมาณ<input className="mt-1 h-10 w-full rounded-md border px-2" type="number" min="0.1" step="0.1" value={waste} onChange={(event) => setWaste(event.target.value)} /></label>
+          <label>ปริมาณเนื้อซอสที่เหลือทิ้ง (หน่วย กรัม หรือ มล. — ไม่รวมขวดเปล่า)<input className="mt-1 h-10 w-full rounded-md border px-2" type="number" min="0.1" step="0.1" value={waste} onChange={(event) => setWaste(event.target.value)} /></label>
           <button type="button" className="rounded-md bg-red-700 px-3 py-2 text-white disabled:opacity-60" disabled={busy} onClick={() => void run("DUMP")}>🗑️ เททิ้งของหมดอายุ</button>
           <button type="button" className="rounded-md border px-3 py-2" disabled={busy} onClick={() => { if (!mfg) { setMode("NEW"); return; } void run("DUMP", true); }}>เททิ้งแล้วเบิกขวดใหม่ต่อ</button>
         </div>

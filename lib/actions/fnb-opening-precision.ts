@@ -709,10 +709,9 @@ export async function confirmSauceLotAction(input: {
         p_branch_code: input.branchCode,
         p_work_date: today,
         p_item_id: input.itemId,
-        p_lot_id: text(lot.id) || null,
-        p_waste_qty: qty,
+        p_waste_recipe_qty: qty,
         p_staff_name: actor.actor.name,
-        p_note: input.note || "เททิ้งซอสหมดอายุหน้าบาร์",
+        p_notes: input.note || "เททิ้งซอสหมดอายุหน้าบาร์",
       });
       if (dumped.error) return fail(blank, dumped.error, "บันทึกเททิ้งซอสไม่สำเร็จ");
       const dumpBody = dumped.data && typeof dumped.data === "object" ? dumped.data as Record<string, unknown> : {};
@@ -776,10 +775,9 @@ export async function confirmSauceLotAction(input: {
         p_branch_code: input.branchCode,
         p_work_date: today,
         p_item_id: input.itemId,
-        p_lot_id: text(lot.id) || null,
-        p_waste_qty: Number(input.wasteQty) || 0,
+        p_waste_recipe_qty: Number(input.wasteQty) || 0,
         p_staff_name: actor.actor.name,
-        p_note: input.note || "ขวดเดิมหมดอายุ",
+        p_notes: input.note || "ขวดเดิมหมดอายุ",
       });
       if (dumped.error) return fail(blank, dumped.error, "บันทึกเททิ้งขวดเดิมไม่สำเร็จ");
       const dumpBody = dumped.data && typeof dumped.data === "object" ? dumped.data as Record<string, unknown> : {};
