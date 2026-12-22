@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { emptyExpiryLot, MfdExpiryLotEditor, resolvedExpiry, type ExpiryLotDraft } from "@/components/fnb/mfd-expiry-lot-editor";
 import { FnbStockCardSheet } from "@/components/fnb/fnb-stock-card-sheet";
+import { WarehouseToBackroomButton } from "@/components/fnb/warehouse-to-backroom-modal";
 import { getFnbItemStockCardAction, getStaffBranchStockOverviewAction, saveWarehouseExpiryLotsOnlyAction } from "@/lib/actions/fnb-inventory";
 import { expiryAlertBadgeMeta, shelfLifeUnit } from "@/lib/utils/fnb-expiry";
 import { formatFnbDateTH } from "@/lib/utils/fnb-format";
@@ -309,7 +310,10 @@ export function StaffBranchStockView(props: { branches: FnbBranchOption[]; branc
           ))}
         </div>
       ) : <p className="text-sm font-semibold">{branch} {data?.branchName}</p>}
-      {props.onOpenUomInspector ? <button type="button" className="rounded-md border border-red-300 bg-white px-3 py-2 text-sm font-semibold text-red-900" onClick={props.onOpenUomInspector}>[ 📐 ตรวจ/ขอแก้โครงสร้างหน่วยนับ 3 ระดับ ]</button> : null}
+      <div className="flex flex-wrap items-start gap-2">
+        <WarehouseToBackroomButton branch={branch} brand={props.branches.find((row) => row.branch_code === branch)?.brand_code || "LUCKY_CUP"} actorSource="liff" items={[]} buttonLabel="🔁 ย้ายของในร้าน (เติมใต้เคาน์เตอร์ / หลังร้าน)" buttonClassName="rounded-md bg-slate-900 px-3 py-2 text-sm font-semibold text-white" showTodayHistory onMoved={() => setTick((value) => value + 1)} />
+        {props.onOpenUomInspector ? <button type="button" className="rounded-md border border-red-300 bg-white px-3 py-2 text-sm font-semibold text-red-900" onClick={props.onOpenUomInspector}>[ 📐 ตรวจ/ขอแก้โครงสร้างหน่วยนับ 3 ระดับ ]</button> : null}
+      </div>
       <div className="relative">
         <input className="h-11 w-full rounded-md border bg-white px-3 pr-10 text-base" placeholder="ค้นรหัสย่อหรือชื่อสินค้า" value={query} onChange={(event) => setQuery(event.target.value)} />
         {query ? <button type="button" className="absolute top-1/2 right-2 -translate-y-1/2 px-2 text-sm text-slate-500" onClick={() => setQuery("")}>✕</button> : null}

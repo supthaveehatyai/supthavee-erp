@@ -21,6 +21,7 @@ import { produceProfile } from "@/lib/utils/fnb-format";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import { CashFloatConfirm } from "@/components/fnb/cash-float-confirm";
 import { ZoneCountDesk } from "@/components/fnb/zone-count-desk";
+import { WarehouseToBackroomButton } from "@/components/fnb/warehouse-to-backroom-modal";
 import { CleaningSpots } from "@/components/fnb/cleaning-spots";
 import { CoworkerBanner } from "@/components/fnb/coworker-banner";
 import { DisplayCabinetGrid } from "@/components/fnb/display-cabinet-grid";
@@ -619,8 +620,10 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
           {sauceItem ? <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="SEC_3" targetKey={sauceItem.id} itemId={sauceItem.id} code={sauceItem.short_code} name={sauceItem.name_th} /> : null}
         </div>
       ) : null}
-      {open === "move" && back && front ? (
-        <ShowcaseMoveForm
+      {open === "move" ? (
+        <div className="space-y-3">
+          <WarehouseToBackroomButton branch={props.branch} brand={props.brand} actorSource={props.actorSource} items={[]} buttonLabel="🔁 ย้ายวัตถุดิบ/แก้วระหว่างคลังเก็บ (หลังร้าน ↔ ใต้เคาน์เตอร์)" showTodayHistory onMoved={reload} />
+          {back && front ? <ShowcaseMoveForm
           items={items}
           branch={props.branch}
           workDate={props.workDate}
@@ -631,7 +634,8 @@ export function MiddayShortcuts(props: { branch: string; workDate: string; actor
           subStockCode={subStock?.locationCode || ""}
           toCode={front.locationCode}
           onDone={reload}
-        />
+        /> : null}
+        </div>
       ) : null}
     </section>
   );

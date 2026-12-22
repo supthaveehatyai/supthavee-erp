@@ -953,3 +953,31 @@ export async function saveCleaningPhotoAction(input: {
     return caught({ ok: false }, error, "บันทึกรูปจุดความสะอาดไม่สำเร็จ");
   }
 }
+
+export async function getItemZoneBalancesForMoveAction(branchCode: string, itemId: string): Promise<FnbActionResult<{ uom: string; balances: Record<string, number> }>> {
+  const blank = { uom: "ชิ้น", balances: {} as Record<string, number> };
+  try {
+    const access = await requireFnbStoreOperationAccess(branchCode);
+    if (!access.ok) return result(blank, access.error);
+    const item = await schemaAdmin().schema("fnb").from("items").select("count_uom,is_catch_weight_produce,piece_uom_label,recipe_per_count_uom").eq("id", itemId).maybeSingle();
+    if (item.error) return fail(blank, item.error, "อ่านสินค้าไม่สำเร็จ");
+    const row = item.data && typeof item.data === "object" ? item.data as Record<string, unknown> : {};
+    const catchWeight = row.is_catch_weight_produce === true;
+    const uom = catchWeight ? (text(row.piece_uom_label) || "ลูก") : (text(row.count_uom) || "ชิ้น");
+    const per = num(row.recipe_per_count_uom) || 1;
+    const aggregated = await callFnbRpc("get_branch_stock_balances_aggregated", { p_branch_codes: [branchCode], p_item_ids: [itemId] });
+    if (aggregated.error) return fail({ uom, balances: {} }, aggregated.error, "อ่านยอดสต็อกรายคลังไม่สำเร็จ");
+    const body = aggregated.data && typeof aggregated.data === "object" ? aggregated.data as Record<string, unknown> : {};
+    if (body.ok === false) return result({ uom, balances: {} }, text(body.error) || "อ่านยอดสต็อกรายคลังไม่สำเร็จ");
+    const balances: Record<string, number> = {};
+    for (const entry of asRows(Array.isArray(body.rows) ? body.rows : Array.isArray(aggregated.data) ? aggregated.data : [])) {
+      const code = text(entry.location_code);
+      if (!code) continue;
+      const qty = catchWeight ? num(entry.piece_qty) : Math.round((num(entry.recipe_qty) / per) * 100) / 100;
+      balances[code] = Math.round(((balances[code] ?? 0) + qty) * 100) / 100;
+    }
+    return result({ uom, balances });
+  } catch (error) {
+    return caught(blank, error, "อ่านยอดสต็อกรายคลังไม่สำเร็จ");
+  }
+}

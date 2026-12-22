@@ -99,7 +99,7 @@ export function BrandStore({
             {tab === "schedule" ? <MySchedulePanel brand={brand} /> : null}
             {tab === "stock" ? <StaffBranchStockView branches={branches} branchCode={lock.branchCode} onOpenUomInspector={() => setTab("uom")} /> : null}
             {tab === "uom" ? <StaffUomInspector brand={brand} branchCode={lock.branchCode} /> : null}
-            {tab === "receive" && showGoodsReceipt ? <><button type="button" className="mb-3 rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setItemProposal(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button><ManualReceive branches={branches} items={items} brandLock={brand} revealCost={false} actorSource="liff" branchCode={lock.branchCode} onSwitchToInternalMove={() => setTab("count")} onViewStock={() => setTab("stock")} /></> : null}
+            {tab === "receive" && showGoodsReceipt ? <><button type="button" className="mb-3 rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setItemProposal(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button><ManualReceive branches={branches} items={items} brandLock={brand} revealCost={false} actorSource="liff" branchCode={lock.branchCode} onSwitchToInternalMove={() => setTab("stock")} onViewStock={() => setTab("stock")} /></> : null}
             {itemProposal ? <StoreItemProposalModal brand={brand} branch={lock.branchCode} onClose={() => setItemProposal(false)} /> : null}
             {tab === "lots" && showGoodsReceipt ? <ExpiryPanel pending={pendingLots} lots={lots} brandLock={brand} actorSource="liff" /> : null}
             {tab === "count" ? <LiffStockCount brand={brand} branches={branches} branchCode={lock.branchCode} actorName={actorName} /> : null}

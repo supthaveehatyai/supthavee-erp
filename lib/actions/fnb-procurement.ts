@@ -345,12 +345,12 @@ async function stampReceiptExpiryLots(grNo: string, branch: string, staff: strin
 }
 
 async function locationForSlot(branch: string, slot: string): Promise<string> {
-  const wanted = slot === "FRONT_DISPLAY" || slot === "WAREHOUSE" ? slot : "BACKROOM";
+  const wanted = slot === "FRONT_DISPLAY" || slot === "SUB_STOCK" || slot === "WAREHOUSE" ? slot : "BACKROOM";
   const places = asRows((await schemaAdmin().schema("fnb").from("storage_locations").select("location_code,zone_type").eq("branch_code", branch).eq("is_active", true).limit(20)).data);
   const place = places.find((row) => text(row.zone_type) === wanted);
   if (place) return text(place.location_code);
   const zones = asRows((await schemaAdmin().schema("fnb").from("branch_storage_zones").select("zone_code,mapped_location_code").eq("branch_code", branch).limit(20)).data);
-  const pattern = wanted === "FRONT_DISPLAY" ? /FRONT|ZONE_1|BAR/i : wanted === "WAREHOUSE" ? /WAREHOUSE|FLOOR2|ZONE_3/i : /BACKROOM|ZONE_2/i;
+  const pattern = wanted === "FRONT_DISPLAY" ? /FRONT|ZONE_1|BAR/i : wanted === "WAREHOUSE" ? /WAREHOUSE|FLOOR2|ZONE_3/i : wanted === "SUB_STOCK" ? /SUB_STOCK|-MID|เคาน์เตอร์/i : /BACKROOM|ZONE_2/i;
   const zone = zones.find((row) => pattern.test(`${text(row.zone_code)} ${text(row.mapped_location_code)}`));
   return text(zone?.mapped_location_code);
 }

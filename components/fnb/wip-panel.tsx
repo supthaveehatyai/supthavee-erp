@@ -10,6 +10,7 @@ import { formatFnbDateYYMMDD } from "@/lib/fnb/date-format";
 import { handleFnbClientActionError } from "@/lib/fnb/action-error-guard";
 import { produceProfile } from "@/lib/utils/fnb-format";
 import { ProduceSliceFields } from "@/components/fnb/produce-slice-form";
+import { WarehouseToBackroomButton } from "@/components/fnb/warehouse-to-backroom-modal";
 import { ShowcaseRestockPanel } from "@/components/fnb/showcase-restock-panel";
 import { FranchisePauseBanner, ShortagePicker } from "@/components/fnb/shortage-picker";
 import { ShiftDrinkRemakeModal } from "@/components/fnb/shift-incident-block";
@@ -111,6 +112,11 @@ export function WipPanel({
           <WipHistoryCard key={row.id} batchId={row.id} branch={branch} brand={brand} workDate={workDate} pending={voids.find((item) => item.targetId === row.id && item.status === "PENDING_APPROVAL")} rejected={voids.find((item) => item.targetId === row.id && item.status === "REJECTED")} onDone={() => { reload(); void listBranchStockVoidStatusesAction(branch, workDate).then((loaded) => setVoids(loaded.data ?? [])).catch((error) => { const note = handleFnbClientActionError(error); if (note) setMessage(note); }); }} title={`รอบที่ ${index + 1} · ${clock(row.opened_at)} น.`} lines={[`${row.item_label} · ${row.actual_usable_qty.toFixed(0)} ${row.recipe_uom} · ${brewPortionLabel(row)}`, row.sticker_label_text || "", `ผู้ต้ม ${row.opened_by_name}`]} photos={row.photo_urls ?? []} />
         ))}
         <BrewForm brand={brand} actorSource={actorSource} branch={branch} workDate={workDate} actorName={actorName} enableShift3={enableShift3} bases={board?.bases ?? []} busy={busy} onDone={(label) => { setSticker(label); toast.success(`🏷️ เขียนป้ายติดภาชนะ: ${label}`); reload(); }} onError={(note) => { toast.error(note); setMessage(note); }} />
+      </section>
+      <section className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3">
+        <h3 className="text-sm font-semibold text-sky-950">🧊 ย้ายของยังไม่แกะเติมคลังย่อย (เช่น หลังร้าน / โกดัง ➡️ ใต้เคาน์เตอร์)</h3>
+        <p className="text-xs leading-snug text-sky-900">ยังไม่แกะซีล = กดปุ่มย้ายของในร้านตรงนี้ · แกะฝาเปิดใช้ชงบนบาร์ = กดเบิกเปิดขึ้นบาร์ด้านล่าง</p>
+        <WarehouseToBackroomButton branch={branch} brand={brand} actorSource={actorSource} items={[]} buttonLabel="🔁 ย้ายของระหว่างคลังเก็บ (ยังไม่แกะ)" showTodayHistory onMoved={reload} />
       </section>
       <section className="space-y-2 rounded-xl border bg-white p-4">
         <h3 className="font-semibold">🥫 เบิกเปิดซอส · นม · เมล็ดกาแฟ · หั่นเลมอนขึ้นบาร์ (เฉพาะวัตถุดิบชงเครื่องดื่ม)</h3>

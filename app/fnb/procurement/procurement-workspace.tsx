@@ -27,6 +27,26 @@ import type { FnbBranchOption, FnbBrandCode, FnbExpiryLotRow, FnbItemRow, FnbRei
 
 const field = "h-10 w-full rounded-md border border-slate-200 px-3 text-sm";
 type FnbBankChoice = { id: string; branch_code: string; bank_name: string; account_no: string; account_name: string };
+type StoreSlot = "FRONT_DISPLAY" | "SUB_STOCK" | "BACKROOM" | "WAREHOUSE";
+type SplitSlot = "SUB_STOCK" | "BACKROOM" | "WAREHOUSE";
+
+function storeSlotOf(zoneType: string): StoreSlot {
+  if (zoneType === "FRONT_DISPLAY" || zoneType === "SUB_STOCK" || zoneType === "WAREHOUSE") return zoneType;
+  return "BACKROOM";
+}
+
+function storeSlotLabel(slot: string): string {
+  if (slot === "SUB_STOCK") return "ใต้เคาน์เตอร์";
+  if (slot === "WAREHOUSE") return "ชั้น 2/โกดัง";
+  if (slot === "FRONT_DISPLAY") return "หน้าบาร์";
+  return "คลังหลังร้าน";
+}
+
+function defaultSplitSlot(storeSlot: StoreSlot, hasSubStock: boolean): SplitSlot {
+  if (storeSlot === "WAREHOUSE") return "BACKROOM";
+  if (storeSlot === "SUB_STOCK" || storeSlot === "FRONT_DISPLAY") return "BACKROOM";
+  return hasSubStock ? "SUB_STOCK" : "WAREHOUSE";
+}
 
 function branchPay(branches: FnbBranchOption[], banks: FnbBankChoice[], branchCode: string) {
   const branch = branches.find((item) => item.branch_code === branchCode);
@@ -261,11 +281,11 @@ export function ManualReceive({
   slipDraft?: LinePaymentSlipDraftRow | null;
   bankAccounts?: FnbBankChoice[];
 }) {
-  const blankLine = { item_id: items[0]?.id ?? "", qty: "", uom: items[0]?.default_purchase_uom ?? "", mode: "WEIGHT" as "WEIGHT" | "PIECE", pieces: "", grams: "", gramUnit: "kg" as "g" | "kg", lots: [] as ExpiryLotDraft[], storeSlot: "BACKROOM" as "FRONT_DISPLAY" | "BACKROOM" | "WAREHOUSE", split: false, splitQty: "", splitSlot: "WAREHOUSE" as "BACKROOM" | "WAREHOUSE" };
+  const blankLine = { item_id: items[0]?.id ?? "", qty: "", uom: items[0]?.default_purchase_uom ?? "", mode: "WEIGHT" as "WEIGHT" | "PIECE", pieces: "", grams: "", gramUnit: "kg" as "g" | "kg", lots: [] as ExpiryLotDraft[], storeSlot: "BACKROOM" as StoreSlot, split: false, splitQty: "", splitSlot: "WAREHOUSE" as SplitSlot, slotTouched: false };
   const [lines, setLines] = useState([blankLine]);
   const [receiveBranch, setReceiveBranch] = useState(branchCode || branches[0]?.branch_code || "");
   const [query, setQuery] = useState("");
-  const [zones, setZones] = useState<{ locationCode: string; locationNameTh: string; isDefaultGrTarget: boolean }[]>([]);
+  const [zones, setZones] = useState<{ locationCode: string; locationNameTh: string; isDefaultGrTarget: boolean; zoneType: string }[]>([]);
   const [location, setLocation] = useState("");
   const [busy, setBusy] = useState(false);
   const [photoUrls, setPhotoUrls] = useState<string[]>(slipDraft?.slip_image_urls ?? []);
@@ -311,9 +331,13 @@ export function ManualReceive({
     const branch = receiveBranch || branches[0]?.branch_code;
     if (!branch) return;
     void listBranchZonesAction(branch).then((loaded) => {
-      const next = loaded.data.map((row) => ({ locationCode: row.locationCode, locationNameTh: row.locationNameTh, isDefaultGrTarget: row.isDefaultGrTarget }));
+      const next = loaded.data.map((row) => ({ locationCode: row.locationCode, locationNameTh: row.locationNameTh, isDefaultGrTarget: row.isDefaultGrTarget, zoneType: row.zoneType }));
       setZones(next);
-      setLocation(next.find((row) => /หลังร้าน|BACKROOM|ZONE_2/i.test(`${row.locationNameTh} ${row.locationCode}`))?.locationCode ?? next.find((row) => row.isDefaultGrTarget)?.locationCode ?? next[0]?.locationCode ?? "");
+      const chosen = next.find((row) => /หลังร้าน|BACKROOM|ZONE_2/i.test(`${row.locationNameTh} ${row.locationCode}`))?.locationCode ?? next.find((row) => row.isDefaultGrTarget)?.locationCode ?? next[0]?.locationCode ?? "";
+      setLocation(chosen);
+      const slot = storeSlotOf(next.find((row) => row.locationCode === chosen)?.zoneType || "BACKROOM");
+      const hasSubStock = next.some((row) => row.zoneType === "SUB_STOCK");
+      setLines((current) => current.map((row) => row.slotTouched ? row : { ...row, storeSlot: slot, splitSlot: defaultSplitSlot(slot, hasSubStock) }));
     });
   }, [branches, receiveBranch]);
   return (
@@ -399,7 +423,13 @@ export function ManualReceive({
       <div className="grid gap-2 md:grid-cols-2">
         <BranchPayBar branches={branches} banks={bankAccounts} branchCode={receiveBranch} />
         <select className={field} name="receiving_branch_code" value={receiveBranch} disabled={branches.length <= 1} onChange={(event) => setReceiveBranch(event.target.value)}>{branches.map((branch) => <option key={branch.branch_code} value={branch.branch_code}>{branch.branch_code} {branch.branch_name_th}</option>)}</select>
-        <select className={field} name="target_location_code" value={location} onChange={(event) => setLocation(event.target.value)}>{zones.map((zone) => <option key={zone.locationCode} value={zone.locationCode}>รับเข้าเก็บที่ {zone.locationNameTh}</option>)}</select>
+        <select className={field} name="target_location_code" value={location} onChange={(event) => {
+          const nextLocation = event.target.value;
+          setLocation(nextLocation);
+          const slot = storeSlotOf(zones.find((zone) => zone.locationCode === nextLocation)?.zoneType || "BACKROOM");
+          const hasSubStock = zones.some((zone) => zone.zoneType === "SUB_STOCK");
+          setLines((current) => current.map((row) => row.slotTouched ? row : { ...row, storeSlot: slot, splitSlot: defaultSplitSlot(slot, hasSubStock) }));
+        }}>{zones.map((zone) => <option key={zone.locationCode} value={zone.locationCode}>รับเข้าเก็บที่ {zone.locationNameTh}</option>)}</select>
         <input className={`${field} md:col-span-2`} value={query} placeholder="ค้นรหัสย่อ รหัสเรียก หรือชื่อสินค้า" onChange={(event) => setQuery(event.target.value)} />
         <input className={field} name="vendor_name" placeholder="ผู้ขาย" defaultValue={slipDraft?.matched_vendor_name || slipDraft?.vendor_hint || ""} />
       </div>
@@ -412,6 +442,8 @@ export function ManualReceive({
           ? (typedGrams > 0 ? typedGrams : pieceCount * profile.avg)
           : (line.uom === "กก." || line.uom.toLowerCase() === "kg" ? (Number(line.qty) || 0) * 1000 : (Number(line.qty) || 0) * (item?.recipe_per_purchase_uom || 1000));
         const choices = visible.some((row) => row.id === line.item_id) ? visible : items.filter((row) => row.id === line.item_id).concat(visible);
+        const hasSubStock = zones.some((zone) => zone.zoneType === "SUB_STOCK");
+        const splitChoices = (["SUB_STOCK", "BACKROOM", "WAREHOUSE"] as SplitSlot[]).filter((slot) => slot !== line.storeSlot && zones.some((zone) => zone.zoneType === slot));
         return (
           <div key={index} className="space-y-2 rounded-lg bg-slate-50 p-3">
             <select className={field} value={line.item_id} onChange={(event) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, item_id: event.target.value, uom: items.find((candidate) => candidate.id === event.target.value)?.default_purchase_uom ?? row.uom } : row))}>{choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.short_code} {choice.name_th}</option>)}</select>
@@ -450,15 +482,19 @@ export function ManualReceive({
             )}
             <div className="space-y-2">
               <div className="flex flex-wrap gap-2 text-sm">
-                <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "BACKROOM" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "BACKROOM", splitSlot: "WAREHOUSE" } : row))}>📦 2. หลังร้าน</button>
-                <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "WAREHOUSE" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "WAREHOUSE", splitSlot: "BACKROOM" } : row))}>🏢 3. ชั้น 2 / โกดัง</button>
-                {item?.allow_direct_front_receive === true || item?.short_code === "LEM" || item?.item_category === "ICE_CREAM" ? <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "FRONT_DISPLAY" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "FRONT_DISPLAY", splitSlot: "BACKROOM" } : row))}>🏪 1. หน้าบาร์ / ตู้โชว์</button> : null}
-                <button type="button" className={`rounded-full px-3 py-1 ${line.split ? "bg-amber-700 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, split: !row.split, splitSlot: row.storeSlot === "WAREHOUSE" ? "BACKROOM" : "WAREHOUSE" } : row))}>➗ แบ่งเก็บ 2 จุด</button>
+                {hasSubStock ? <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "SUB_STOCK" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "SUB_STOCK", splitSlot: defaultSplitSlot("SUB_STOCK", hasSubStock), slotTouched: true } : row))}>🧊 ใต้เคาน์เตอร์</button> : null}
+                <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "BACKROOM" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "BACKROOM", splitSlot: defaultSplitSlot("BACKROOM", hasSubStock), slotTouched: true } : row))}>📦 2. หลังร้าน</button>
+                <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "WAREHOUSE" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "WAREHOUSE", splitSlot: defaultSplitSlot("WAREHOUSE", hasSubStock), slotTouched: true } : row))}>🏢 3. ชั้น 2 / โกดัง</button>
+                {item?.allow_direct_front_receive === true || item?.short_code === "LEM" || item?.item_category === "ICE_CREAM" ? <button type="button" className={`rounded-full px-3 py-1 ${line.storeSlot === "FRONT_DISPLAY" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, storeSlot: "FRONT_DISPLAY", splitSlot: defaultSplitSlot("FRONT_DISPLAY", hasSubStock), slotTouched: true } : row))}>🏪 1. หน้าบาร์ / ตู้โชว์</button> : null}
+                <button type="button" className={`rounded-full px-3 py-1 ${line.split ? "bg-amber-700 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, split: !row.split, splitSlot: defaultSplitSlot(row.storeSlot, hasSubStock), slotTouched: true } : row))}>➗ แบ่งเก็บ 2 จุด</button>
               </div>
               {line.split ? (
                 <div className="space-y-1 text-sm">
-                  <label className="flex items-center gap-2">จำนวนที่แบ่งไปอีกจุด <FnbQtyInput value={line.splitQty} onChange={(value) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, splitQty: value, splitSlot: row.storeSlot === "WAREHOUSE" ? "BACKROOM" : "WAREHOUSE" } : row))} /></label>
-                  <p className="font-semibold text-slate-800">เก็บที่ {line.storeSlot === "WAREHOUSE" ? "ชั้น 2/โกดัง" : line.storeSlot === "FRONT_DISPLAY" ? "หน้าบาร์" : "คลังหลังร้าน"} {Math.max(0, (profile.enabled && line.mode === "PIECE" ? pieceCount : Number(line.qty) || 0) - (Number(line.splitQty) || 0))} {profile.enabled && line.mode === "PIECE" ? profile.label : (line.uom || item?.count_uom || "หน่วย")} + แบ่งเก็บที่ {line.splitSlot === "WAREHOUSE" ? "ชั้น 2/โกดัง" : "คลังหลังร้าน"} {Number(line.splitQty) || 0} {profile.enabled && line.mode === "PIECE" ? profile.label : (line.uom || item?.count_uom || "หน่วย")}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {splitChoices.map((slot) => <button key={slot} type="button" className={`rounded-full px-3 py-1 ${line.splitSlot === slot ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, splitSlot: slot, slotTouched: true } : row))}>{slot === "SUB_STOCK" ? "🧊 ใต้เคาน์เตอร์" : slot === "WAREHOUSE" ? "🏢 ชั้น 2 / โกดัง" : "📦 หลังร้าน"}</button>)}
+                  </div>
+                  <label className="flex items-center gap-2">จำนวนที่แบ่งไปอีกจุด <FnbQtyInput value={line.splitQty} onChange={(value) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, splitQty: value } : row))} /></label>
+                  <p className="font-semibold text-slate-800">เก็บที่ {storeSlotLabel(line.storeSlot)} {Math.max(0, (profile.enabled && line.mode === "PIECE" ? pieceCount : Number(line.qty) || 0) - (Number(line.splitQty) || 0))} {profile.enabled && line.mode === "PIECE" ? profile.label : (line.uom || item?.count_uom || "หน่วย")} + แบ่งเก็บที่ {storeSlotLabel(line.splitSlot)} {Number(line.splitQty) || 0} {profile.enabled && line.mode === "PIECE" ? profile.label : (line.uom || item?.count_uom || "หน่วย")}</p>
                 </div>
               ) : null}
             </div>
@@ -475,7 +511,7 @@ export function ManualReceive({
           </div>
         );
       })}
-      <button type="button" className="text-sm text-red-700" onClick={() => setLines((current) => [...current, { ...blankLine, item_id: items[0]?.id ?? "", uom: items[0]?.default_purchase_uom ?? "" }])}>เพิ่มรายการ</button>
+      <button type="button" className="text-sm text-red-700" onClick={() => setLines((current) => [...current, { ...blankLine, item_id: items[0]?.id ?? "", uom: items[0]?.default_purchase_uom ?? "", storeSlot: storeSlotOf(zones.find((zone) => zone.locationCode === location)?.zoneType || "BACKROOM"), splitSlot: defaultSplitSlot(storeSlotOf(zones.find((zone) => zone.locationCode === location)?.zoneType || "BACKROOM"), zones.some((zone) => zone.zoneType === "SUB_STOCK")) }])}>เพิ่มรายการ</button>
       <label className="block rounded-lg border border-dashed p-3 text-sm" onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); }}>รูปของที่มาส่ง<input className="mt-2 block text-base" name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(event) => {
         const files = [...(event.target.files ?? [])];
         event.target.value = "";

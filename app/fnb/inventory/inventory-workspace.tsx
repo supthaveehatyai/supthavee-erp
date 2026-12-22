@@ -270,7 +270,7 @@ export function InventoryWorkspace({
         </div>
       </div>
       <PinnedLoanBanner brand={brand} branchCode={branch} actorSource="desktop" isManagerOrAdmin={canAudit} />
-      <WarehouseToBackroomButton branch={branch} brand={brand} actorSource="desktop" items={items.map((item) => ({ id: item.id, code: item.short_code, name: item.name_th, uom: item.count_uom, ...loanPack(item) }))} onMoved={() => setAuditTick((value) => value + 1)} />
+      <WarehouseToBackroomButton branch={branch} brand={brand} actorSource="desktop" items={items.map((item) => item.is_catch_weight_produce === true ? { id: item.id, code: item.short_code, name: item.name_th, uom: item.piece_uom_label || "ลูก", packsPerCarton: 0 } : { id: item.id, code: item.short_code, name: item.name_th, uom: item.count_uom, ...loanPack(item) })} onMoved={() => setAuditTick((value) => value + 1)} />
       {message ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{message}</p> : null}
       {stockAlertOpen ? (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/40 p-3 sm:items-center">
