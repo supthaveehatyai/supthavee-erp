@@ -120,7 +120,7 @@ export function WipPanel({
       </section>
       <section className="space-y-2 rounded-xl border bg-white p-4">
         <h3 className="font-semibold">🥫 เบิกเปิดซอส · นม · เมล็ดกาแฟ · หั่นเลมอนขึ้นบาร์ (เฉพาะวัตถุดิบชงเครื่องดื่ม)</h3>
-        <p className="text-[11px] leading-snug text-slate-500">💡 ทุกครั้งที่หยิบซอส นมสด เมล็ดกาแฟ ผงมัทฉะ หรือแถวแก้ว/ฝา ออกจากคลังหลังร้านมาไว้หน้าบาร์ ให้กดเบิกที่นี่ ระบบจะตัดคลังต้นทางโอนเข้าโซนหน้าบาร์ทันที</p>
+        <p className="text-[11px] leading-snug text-slate-500">💡 เฉพาะของที่ &quot;แกะฝา/ฉีกซองเปิดใช้ชงบนบาร์จริง&quot; (ระบบจะออกป้ายวันหมดอายุหลังเปิดและปิดขวดเดิม) · หากเพียงหยิบของที่ยังไม่แกะมาแช่/เก็บสำรองไว้ที่ &quot;ใต้เคาน์เตอร์&quot; ให้กดปุ่ม &quot;🔁 ย้ายของระหว่างคลังเก็บ (ยังไม่แกะ)&quot; ด้านบนแทน</p>
         <p className="text-sm text-slate-500">สำหรับยกไอศกรีม โคน เบเกอรี่ หรือของพรีเมียมมาเติมตู้หน้าร้าน ให้ใช้หมวดที่ 3 ด้านล่าง</p>
         <div className="space-y-2 rounded-lg bg-emerald-50 p-3">
           <p className="font-semibold text-emerald-950">✅ รายการเบิกเปิดขึ้นบาร์และหั่นผลไม้ที่บันทึกแล้ววันนี้ ({(board?.todayOpenedItems ?? []).length} รายการ)</p>
@@ -318,6 +318,12 @@ function OpenItemForm(props: {
       body.set("batch_kind", "OPEN_ITEM");
       body.set("brew_portion_mode", "FULL_RECIPE");
       body.set("photo_urls", urls.join("|"));
+      const numericPackQty = selected?.allow_decimal_count_qty ? (Number(qty) || 0) : Math.trunc(Number(qty) || 0);
+      const warnThreshold = selected?.item_category === "PACKAGING" ? 4 : 2;
+      if (selected && numericPackQty >= warnThreshold) {
+        const confirmed = window.confirm(`คุณกำลังบันทึก "แกะเปิดใช้บนบาร์" ${selected.short_code} ${selected.name_th} พร้อมกันถึง ${numericPackQty} ${selected.count_uom || "หน่วย"} (ระบบจะโอนเข้าตู้หน้าและเริ่มนับวันหมดอายุหลังเปิดทันที)\n\n• หากต้องการย้ายของที่ "ยังไม่แกะซีล" ไปเก็บไว้ที่ "ใต้เคาน์เตอร์" กรุณากด "ยกเลิก" แล้วใช้ปุ่ม "🔁 ย้ายของระหว่างคลังเก็บ (ยังไม่แกะ)" ด้านบนแทน\n• กด "ตกลง" เฉพาะกรณีแกะเปิดใช้จริงบนบาร์พร้อมกันเท่านั้น`);
+        if (!confirmed) return;
+      }
       body.set("pack_qty", selected?.allow_decimal_count_qty ? qty : String(Math.trunc(Number(qty) || 0)));
       body.set("from_location_code", fromCode);
       setSubmitting(true);

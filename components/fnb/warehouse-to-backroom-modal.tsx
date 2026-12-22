@@ -48,6 +48,7 @@ export function WarehouseToBackroomButton(props: {
   const [voidMove, setVoidMove] = useState<TodayMove | null>(null);
   const [balances, setBalances] = useState<Record<string, number>>({});
   const [balanceUom, setBalanceUom] = useState("");
+  const [balanceReady, setBalanceReady] = useState(false);
   const catalog = props.items.length > 0 ? props.items : deskItems;
   const filtered = catalog.filter((row) => `${row.code} ${row.name}`.toLowerCase().includes(query.trim().toLowerCase()));
   const item = catalog.find((row) => row.id === itemId) || filtered[0] || catalog[0];
@@ -112,14 +113,22 @@ export function WarehouseToBackroomButton(props: {
     if (!open || !item?.id) {
       setBalances({});
       setBalanceUom("");
+      setBalanceReady(false);
       return;
     }
+    setBalanceReady(false);
     void getItemZoneBalancesForMoveAction(props.branch, item.id).then((loaded) => {
       setBalances(loaded.data.balances);
       setBalanceUom(loaded.data.uom);
+      setBalanceReady(true);
     });
   }, [open, props.branch, item?.id]);
   const balanceText = places.map((row) => `${row.name} ${balances[row.code] ?? 0} ${balanceUom || baseUom}`).join(" · ");
+  const typedNum = Number(qty) || 0;
+  const plannedBaseQty = typedNum * (chosen?.multiplier || 1);
+  const sourceAvail = balances[fromCode] ?? 0;
+  const insufficientSource = balanceReady && Boolean(fromCode) && plannedBaseQty > 0 && plannedBaseQty > sourceAvail + 0.001;
+  const insufficientNote = `⚠️ คลัง "${places.find((row) => row.code === fromCode)?.name || fromCode}" มียอดในระบบ ${sourceAvail} ${balanceUom || baseUom} ไม่พอย้าย ${plannedBaseQty} ${baseUom} (กรุณาเช็กคลังต้นทาง หรือบันทึกรับของ/นับสต็อกก่อนย้าย)`;
   return (
     <>
       <button type="button" className={props.buttonClassName || "rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-semibold"} onClick={() => setOpen(true)}>{props.buttonLabel || "🔁 ย้ายของในร้าน"}</button>
@@ -144,6 +153,7 @@ export function WarehouseToBackroomButton(props: {
             const typedQty = Number(qty) || 0;
             const baseQty = typedQty * factor;
             if (baseQty <= 0) { toast.error("กรอกจำนวนที่ย้าย"); return; }
+            if (insufficientSource) { toast.error(insufficientNote); return; }
             const from = places.find((row) => row.code === fromCode);
             const to = places.find((row) => row.code === toCode);
             if (!from || !to || from.code === to.code) { toast.error("เลือกคลังต้นทางและคลังปลายทางคนละจุด"); return; }
@@ -167,6 +177,11 @@ export function WarehouseToBackroomButton(props: {
                 toast.success(`${note}แล้ว ${typedQty} ${chosen?.label || baseUom} = ${baseQty} ${baseUom}`);
                 props.onMoved?.(item.id, { qty: baseQty, fromLocationCode: from.code, toLocationCode: to.code });
                 if (props.showTodayHistory) reloadHistory();
+                void getItemZoneBalancesForMoveAction(props.branch, item.id).then((loaded) => {
+                  setBalances(loaded.data.balances);
+                  setBalanceUom(loaded.data.uom);
+                  setBalanceReady(true);
+                });
                 setOpen(false);
                 setQty("");
               }
@@ -196,6 +211,7 @@ export function WarehouseToBackroomButton(props: {
               <select className="h-10 rounded-md border px-2" value={chosen?.label || ""} onChange={(event) => setUnit(event.target.value)}>{units.map((row) => <option key={row.label} value={row.label}>{row.label}{row.multiplier > 1 && !row.label.includes("×") && !row.label.includes("(") ? ` ×${row.multiplier}` : ""}</option>)}</select>
             </div>
             {(Number(qty) || 0) > 0 && (chosen?.multiplier || 1) > 1 ? <p className="rounded-md bg-sky-50 px-2 py-1 text-sm text-sky-950">สรุปย้ายออก: {Number(qty) || 0} {chosen?.label} = {(Number(qty) || 0) * (chosen?.multiplier || 1)} {baseUom}</p> : null}
+            {insufficientSource ? <p className="rounded-md bg-red-50 px-2 py-1 text-sm text-red-800">{insufficientNote}</p> : null}
             <p className="text-xs leading-snug text-slate-500">💡 สำหรับย้ายของที่ &quot;ยังไม่แกะซีล&quot; ระหว่างคลังเก็บ · หากแกะฝาเปิดใช้ชงบนบาร์ให้กดเมนู &quot;เบิกเปิดขึ้นบาร์&quot;</p>
             <div className="flex gap-2">
               <button className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" disabled={busy}>ยืนยันย้าย</button>
