@@ -13,6 +13,13 @@ function branchAllowed(ctx: UserAccessContext, branchCode: string): boolean {
   return ctx.allowedBranchCodes.includes(branchCode);
 }
 
+async function effectiveCatchWeightFactor(branchCode: string, itemId: string, fallback: number): Promise<number> {
+  const saved = await callFnbRpc("get_effective_grams_per_piece", { p_branch_code: branchCode, p_item_id: itemId });
+  const grams = num(saved.data);
+  if (!saved.error && grams > 0) return grams;
+  return fallback || 110;
+}
+
 async function loadAggregatedStockBalances(branchCodes: string[] | null, itemIds: string[] | null): Promise<{ ok: boolean; error: { message?: string; code?: string } | null; rows: Record<string, unknown>[] }> {
   const saved = await callFnbRpc("get_branch_stock_balances_aggregated", {
     p_branch_codes: branchCodes,
@@ -99,7 +106,7 @@ export async function transferFnbStockAction(input: {
     const [from, to, item] = await Promise.all([
       db.from("branches").select("legal_entity_id,brand_code").eq("branch_code", input.from_branch_code).maybeSingle(),
       db.from("branches").select("legal_entity_id,brand_code").eq("branch_code", input.to_branch_code).maybeSingle(),
-      db.from("items").select("recipe_per_count_uom,moving_avg_cost_per_recipe_unit,brand_scope").eq("id", input.item_id).maybeSingle(),
+      db.from("items").select("recipe_per_count_uom,moving_avg_cost_per_recipe_unit,brand_scope,is_catch_weight_produce,avg_gross_grams_per_piece").eq("id", input.item_id).maybeSingle(),
     ]);
     if (from.error || to.error || item.error) return fail({ transfer_no: "" }, from.error ?? to.error ?? item.error, "อ่านข้อมูลโอนไม่สำเร็จ");
     const fromEntity = text((from.data as Record<string, unknown> | null)?.legal_entity_id);
@@ -107,11 +114,17 @@ export async function transferFnbStockAction(input: {
     if (!fromEntity || fromEntity !== toEntity) return result({ transfer_no: "" }, "โอนได้เฉพาะสาขาในนิติบุคคลเดียวกัน");
     const fromBrand = text((from.data as Record<string, unknown> | null)?.brand_code);
     const toBrand = text((to.data as Record<string, unknown> | null)?.brand_code);
-    const itemBrand = text((item.data as Record<string, unknown> | null)?.brand_scope);
+    const itemRow = item.data as Record<string, unknown> | null;
+    const itemBrand = text(itemRow?.brand_scope);
     if (!fromBrand || fromBrand !== toBrand || itemBrand !== fromBrand) return result({ transfer_no: "" }, "โอนได้เฉพาะภายในแบรนด์เดียวกัน");
-    const per = num((item.data as Record<string, unknown> | null)?.recipe_per_count_uom) || 1;
-    const recipeQty = (Number(input.qty_in_count_uom) || 0) * per;
-    const unit = num((item.data as Record<string, unknown> | null)?.moving_avg_cost_per_recipe_unit);
+    const qty = Number(input.qty_in_count_uom) || 0;
+    const catchWeight = itemRow?.is_catch_weight_produce === true;
+    const fallbackGrams = num(itemRow?.avg_gross_grams_per_piece) || 110;
+    const fromFactor = catchWeight ? await effectiveCatchWeightFactor(input.from_branch_code, input.item_id, fallbackGrams) : (num(itemRow?.recipe_per_count_uom) || 1);
+    const toFactor = catchWeight ? await effectiveCatchWeightFactor(input.to_branch_code, input.item_id, fallbackGrams) : fromFactor;
+    const outRecipeQty = qty * fromFactor;
+    const inRecipeQty = qty * toFactor;
+    const unit = num(itemRow?.moving_avg_cost_per_recipe_unit);
     const id = crypto.randomUUID();
     const transferNo = `FNB-TF-${todayBangkok().replace(/-/g, "")}-${id.slice(0, 4).toUpperCase()}`;
     const header = await db.from("inter_branch_transfers").insert({
@@ -126,14 +139,14 @@ export async function transferFnbStockAction(input: {
     const line = await db.from("inter_branch_transfer_lines").insert({
       transfer_id: id,
       item_id: input.item_id,
-      qty_in_count_uom: Number(input.qty_in_count_uom) || 0,
-      total_recipe_qty: recipeQty,
+      qty_in_count_uom: qty,
+      total_recipe_qty: outRecipeQty,
       unit_cost_ex_vat: unit,
     });
     if (line.error) return fail({ transfer_no: transferNo }, line.error, "บันทึกรายการโอนไม่สำเร็จ");
     for (const [branch, delta, tx] of [
-      [input.from_branch_code, -recipeQty, "TRANSFER_OUT"],
-      [input.to_branch_code, recipeQty, "TRANSFER_IN"],
+      [input.from_branch_code, -outRecipeQty, "TRANSFER_OUT"],
+      [input.to_branch_code, inRecipeQty, "TRANSFER_IN"],
     ] as const) {
       const ledger = await db.from("stock_ledger").insert({
         branch_code: branch,
@@ -141,6 +154,7 @@ export async function transferFnbStockAction(input: {
         tx_date: todayBangkok(),
         tx_type: tx,
         qty_delta: delta,
+        ...(catchWeight ? { piece_qty_delta: delta < 0 ? -qty : qty } : {}),
         unit_cost_ex_vat: unit,
         total_cost_ex_vat: Math.abs(delta) * unit,
         ref_table: "inter_branch_transfers",
@@ -254,7 +268,7 @@ function mapCountItem(row: Record<string, unknown>) {
     name_th: text(row.name_th),
     item_category: text(row.item_category),
     count_uom: text(row.count_uom) || "ชิ้น",
-    allow_decimal_count_qty: row.allow_decimal_count_qty === true,
+    allow_decimal_count_qty: row.is_catch_weight_produce === true ? false : row.allow_decimal_count_qty === true,
     recipe_per_count_uom: num(row.recipe_per_count_uom) || 1,
     recipe_uom: text(row.recipe_uom) || "g",
     is_catch_weight_produce: row.is_catch_weight_produce === true,
@@ -272,8 +286,8 @@ function mapCountItem(row: Record<string, unknown>) {
     external_code: text(row.external_code),
     spec_text: text(row.spec_text),
     shelf_life_text: text(row.shelf_life_text),
-    has_carton_uom: row.has_carton_uom === true,
-    packs_per_carton: num(row.packs_per_carton),
+    has_carton_uom: row.is_catch_weight_produce === true ? false : row.has_carton_uom === true,
+    packs_per_carton: row.is_catch_weight_produce === true ? 0 : num(row.packs_per_carton),
     carton_uom_label: text(row.carton_uom_label) || "ลัง",
     default_purchase_uom: text(row.default_purchase_uom),
     recipe_per_purchase_uom: num(row.recipe_per_purchase_uom),
@@ -757,11 +771,11 @@ export async function getFnbItemStockCardAction(input: {
       count_uom: text(body.count_uom),
       recipe_uom: text(body.recipe_uom),
       recipe_per_count_uom: num(body.recipe_per_count_uom) || 1,
-      has_carton_uom: body.has_carton_uom === true || packRow?.has_carton_uom === true,
-      packs_per_carton: num(body.packs_per_carton) || num(packRow?.packs_per_carton),
+      has_carton_uom: body.is_catch_weight_produce === true ? false : body.has_carton_uom === true || packRow?.has_carton_uom === true,
+      packs_per_carton: body.is_catch_weight_produce === true ? 0 : num(body.packs_per_carton) || num(packRow?.packs_per_carton),
       carton_uom_label: text(body.carton_uom_label) || text(packRow?.carton_uom_label) || "ลัง",
-      allow_decimal_count_qty: body.allow_decimal_count_qty === true || packRow?.allow_decimal_count_qty === true,
-      open_remainder_recipe_qty: num(body.open_remainder_recipe_qty ?? body.closing_open_recipe_qty),
+      allow_decimal_count_qty: body.is_catch_weight_produce === true ? false : body.allow_decimal_count_qty === true || packRow?.allow_decimal_count_qty === true,
+      open_remainder_recipe_qty: body.is_catch_weight_produce === true ? 0 : num(body.open_remainder_recipe_qty ?? body.closing_open_recipe_qty),
       base_uom_label: text(body.base_uom_label) || text(packRow?.base_uom_label),
       reorder_point_count_qty: num(body.reorder_point_count_qty) || num(packRow?.reorder_point_count_qty),
       shelf_life_text: text(body.shelf_life_text) || text(packRow?.shelf_life_text),
@@ -770,7 +784,7 @@ export async function getFnbItemStockCardAction(input: {
       avg_daily_count_qty: num(body.avg_daily_count_qty),
       days_of_supply: body.days_of_supply == null || body.days_of_supply === "" ? null : num(body.days_of_supply),
       usage_window_days: num(body.usage_window_days) || 14,
-      opened_bar_lot: openedBarLot && (openedBarLot.opened_date || openedBarLot.expiry_date) ? openedBarLot : null,
+      opened_bar_lot: body.is_catch_weight_produce === true ? null : openedBarLot && (openedBarLot.opened_date || openedBarLot.expiry_date) ? openedBarLot : null,
       from_date: text(body.from_date),
       to_date: text(body.to_date),
       brought_forward_count_qty: num(body.brought_forward_count_qty),
@@ -859,11 +873,11 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
         last_counted_at: text(rec.last_counted_at),
         last_counted_by: text(rec.last_counted_by),
         open_pack_net_recipe_qty: num(rec.open_pack_net_recipe_qty),
-        has_carton_uom: rec.has_carton_uom === true || pack?.has_carton_uom === true,
-        packs_per_carton: num(rec.packs_per_carton) || num(pack?.packs_per_carton),
+        has_carton_uom: isCatchWeight ? false : rec.has_carton_uom === true || pack?.has_carton_uom === true,
+        packs_per_carton: isCatchWeight ? 0 : num(rec.packs_per_carton) || num(pack?.packs_per_carton),
         carton_uom_label: text(rec.carton_uom_label) || text(pack?.carton_uom_label) || "ลัง",
-        allow_decimal_count_qty: rec.allow_decimal_count_qty === true || pack?.allow_decimal_count_qty === true,
-        open_remainder_recipe_qty: num(rec.open_remainder_recipe_qty),
+        allow_decimal_count_qty: isCatchWeight ? false : rec.allow_decimal_count_qty === true || pack?.allow_decimal_count_qty === true,
+        open_remainder_recipe_qty: isCatchWeight ? 0 : num(rec.open_remainder_recipe_qty),
         display_sub_group: text(rec.display_sub_group) || subgroups.get(text(rec.item_id)) || "",
         unit_cost_per_count_uom: canView ? num(rec.unit_cost_per_count_uom) || num(rec.unit_cost) || (num(rec.total_count_qty) ? Math.round((num(rec.total_stock_value_thb) / num(rec.total_count_qty)) * 100) / 100 : 0) : null,
         active_lot_count: num(rec.active_lot_count) || lots.length,
@@ -871,7 +885,7 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
         spec_text: text(hints.get(text(rec.item_id))?.spec_text),
         shelf_life_text: text(hints.get(text(rec.item_id))?.shelf_life_text) || text(rec.shelf_life_text),
         requires_expiry_tracking: typeof rec.requires_expiry_tracking === "boolean" ? rec.requires_expiry_tracking : hints.get(text(rec.item_id))?.requires_expiry_tracking === true,
-        opened_bar_expiry_date: text(rec.opened_bar_expiry_date),
+        opened_bar_expiry_date: isCatchWeight ? "" : text(rec.opened_bar_expiry_date),
         opened_bar_date: text(rec.opened_bar_date),
         opened_bar_by_name: text(rec.opened_bar_by_name),
         is_reference_cost_fallback: hints.get(text(rec.item_id))?.is_reference_cost_fallback === true || rec.is_reference_cost_fallback === true,

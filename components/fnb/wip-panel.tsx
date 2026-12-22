@@ -275,13 +275,21 @@ function OpenItemForm(props: {
       if (submitting || uploadingPhoto) return;
       const body = new FormData(event.currentTarget);
       if (profile.enabled && selected) {
+        const pieceCount = Math.trunc(Number(pieces) || 0);
+        if (grams !== "" && Number(grams) > 0 && pieceCount > 0) {
+          const avgNetPerPiece = Number(grams) / pieceCount;
+          if (avgNetPerPiece > 125 || avgNetPerPiece < 40) {
+            const ok = window.confirm(`น้ำหนักเนื้อหลังหั่นเฉลี่ย ${Math.round(avgNetPerPiece)} g/${profile.label} (${Number(grams)} g จาก ${pieceCount} ${profile.label}) ${avgNetPerPiece > 125 ? "สูงกว่าปกติ — กรุณาตรวจว่ากดปุ่ม Tare ตัดน้ำหนักกล่อง/ภาชนะบนตาชั่งแล้ว" : "ต่ำกว่าปกติ"}\nกด "ตกลง" หากน้ำหนักเนื้อล้วนถูกต้องแล้ว หรือกด "ยกเลิก" เพื่อชั่งใหม่`);
+            if (!ok) return;
+          }
+        }
         setSubmitting(true);
         void issueCatchWeightProduceSliceAction({
           branch_code: props.branch,
           work_date: props.workDate,
           shift_instance: String(body.get("shift_instance") || "SHIFT_1"),
           item_id: selected.id,
-          piece_count: Math.trunc(Number(pieces) || 0),
+          piece_count: pieceCount,
           actual_sliced_grams: grams === "" ? null : Number(grams),
           photo_urls: urls,
           notes: `หั่น${selected.name_th}`,

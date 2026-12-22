@@ -152,6 +152,14 @@ export async function saveProduceWasteSummaryAction(input: {
         staff_name: access.displayActorName,
       });
     if (saved.error) return fail(blank, saved.error, "บันทึกของทิ้งผลไม้ไม่สำเร็จ");
+    const closedAt = new Date().toISOString();
+    const closed = await db.from("bar_wip_batches").update({
+      batch_status: "CLOSED_EOD",
+      closed_at: closedAt,
+      closed_by_name: access.displayActorName,
+      updated_at: closedAt,
+    }).eq("branch_code", input.branch_code).in("item_id", ready.map((line) => line.item_id)).eq("shelf_life_mode", "DAILY_EOD").eq("batch_status", "ACTIVE").lte("work_date", workDate);
+    if (closed.error) return fail(blank, closed.error, "ปิดแบตช์หั่นสิ้นวันไม่สำเร็จ");
     return result({ ok: true, sentence: sentences.join(" · ") });
   } catch (error) {
     return caught(blank, error, "บันทึกของทิ้งผลไม้ไม่สำเร็จ");

@@ -755,17 +755,56 @@ export async function confirmHqGoodsReceiptAction(input: {
         : await db.from("goods_receipt_lines").insert(payload);
       if (written.error) return fail({ ok: false, mismatch }, written.error, "อัปเดตรายการรับของไม่สำเร็จ");
     }
-    const posted = await db.from("stock_ledger").select("id").eq("ref_id", input.gr_id).limit(1);
+    const posted = await db.from("stock_ledger").select("id,item_id,qty_delta,unit_cost_ex_vat,total_cost_ex_vat,ref_table").eq("ref_id", input.gr_id).limit(200);
     if (posted.error) return fail({ ok: false, mismatch }, posted.error, "ตรวจสต็อกไม่สำเร็จ");
-    if (asRows(posted.data).length > 0) return result({ ok: true, mismatch });
+    const postedRows = asRows(posted.data).filter((row) => !text(row.ref_table) || text(row.ref_table) === "goods_receipts");
+    const itemIds = [...new Set(priced.map((line) => line.item_id).filter(Boolean))];
+    const onHandByItem = new Map<string, number>();
+    if (itemIds.length > 0) {
+      const aggregated = await callFnbRpc("get_branch_stock_balances_aggregated", { p_branch_codes: null, p_item_ids: itemIds });
+      if (aggregated.error) return fail({ ok: false, mismatch }, aggregated.error, "คำนวณทุนเฉลี่ยไม่สำเร็จ");
+      const body = aggregated.data && typeof aggregated.data === "object" ? aggregated.data as Record<string, unknown> : {};
+      if (body.ok === false) return result({ ok: false, mismatch }, text(body.error) || "คำนวณทุนเฉลี่ยไม่สำเร็จ");
+      const balanceRows = asRows(Array.isArray(body.rows) ? body.rows : Array.isArray(aggregated.data) ? aggregated.data : []);
+      for (const row of balanceRows) {
+        const id = text(row.item_id);
+        onHandByItem.set(id, (onHandByItem.get(id) ?? 0) + num(row.recipe_qty));
+      }
+    }
+    if (postedRows.length > 0) {
+      for (const line of priced) {
+        if (!line.item_id || !(line.net > 0) || !(line.total_recipe_qty > 0)) continue;
+        const unitCost = line.net / line.total_recipe_qty;
+        const grRows = postedRows.filter((row) => text(row.item_id) === line.item_id);
+        if (grRows.length === 0) continue;
+        const staleCost = grRows.some((row) => num(row.unit_cost_ex_vat) === 0 || Math.abs(num(row.unit_cost_ex_vat) - unitCost) > 0.0001);
+        if (!staleCost) continue;
+        const item = await db.from("items").select("moving_avg_cost_per_recipe_unit").eq("id", line.item_id).maybeSingle();
+        if (item.error) return fail({ ok: false, mismatch }, item.error, "คำนวณทุนเฉลี่ยไม่สำเร็จ");
+        const oldCost = num((item.data as Record<string, unknown> | null)?.moving_avg_cost_per_recipe_unit);
+        const currentAllBranchesRecipeQty = onHandByItem.get(line.item_id) ?? 0;
+        const priorQty = Math.max(0, currentAllBranchesRecipeQty - line.total_recipe_qty);
+        const nextCost = priorQty + line.total_recipe_qty <= 0 ? unitCost : ((priorQty * oldCost) + line.net) / (priorQty + line.total_recipe_qty);
+        const costSaved = await db.from("items").update({ moving_avg_cost_per_recipe_unit: nextCost }).eq("id", line.item_id);
+        if (costSaved.error) return fail({ ok: false, mismatch }, costSaved.error, "อัปเดตทุนเฉลี่ยไม่สำเร็จ");
+        for (const row of grRows) {
+          const qtyDelta = num(row.qty_delta);
+          const costRow = await db.from("stock_ledger").update({
+            unit_cost_ex_vat: unitCost,
+            total_cost_ex_vat: Math.round(Math.abs(qtyDelta) * unitCost * 100) / 100,
+          }).eq("id", text(row.id));
+          if (costRow.error) return fail({ ok: false, mismatch }, costRow.error, "อัปเดตทุนใบรับของไม่สำเร็จ");
+        }
+      }
+      return result({ ok: true, mismatch });
+    }
     for (const line of priced) {
       if (!line.item_id || line.total_recipe_qty <= 0) continue;
       const unit = line.net / line.total_recipe_qty;
       const item = await db.from("items").select("moving_avg_cost_per_recipe_unit").eq("id", line.item_id).maybeSingle();
-      const onHandRows = await db.from("stock_ledger").select("qty_delta").eq("item_id", line.item_id).limit(2000);
-      if (item.error || onHandRows.error) return fail({ ok: false, mismatch }, item.error ?? onHandRows.error, "คำนวณทุนเฉลี่ยไม่สำเร็จ");
+      if (item.error) return fail({ ok: false, mismatch }, item.error, "คำนวณทุนเฉลี่ยไม่สำเร็จ");
       const oldCost = num((item.data as Record<string, unknown> | null)?.moving_avg_cost_per_recipe_unit);
-      const onHand = asRows(onHandRows.data).reduce((sum, row) => sum + num(row.qty_delta), 0);
+      const onHand = onHandByItem.get(line.item_id) ?? 0;
       const nextCost = onHand + line.total_recipe_qty <= 0 ? unit : ((onHand * oldCost) + line.net) / (onHand + line.total_recipe_qty);
       const costSaved = await db.from("items").update({ moving_avg_cost_per_recipe_unit: nextCost }).eq("id", line.item_id);
       if (costSaved.error) return fail({ ok: false, mismatch }, costSaved.error, "อัปเดตทุนเฉลี่ยไม่สำเร็จ");

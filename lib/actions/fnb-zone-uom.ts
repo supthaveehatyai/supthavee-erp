@@ -141,10 +141,16 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
         locked: row.is_uom_locked === true,
         walk: num(row.display_walk_order),
         catchWeight: row.is_catch_weight_produce === true,
-        packsPerCarton: cartonPacks(row),
+        packsPerCarton: row.is_catch_weight_produce === true ? 0 : cartonPacks(row),
         cartonUomLabel: text(row.carton_uom_label) || text(row.default_purchase_uom) || "ลัง",
       })),
-      conversions: asRows(conversions.data).filter((row) => itemIds.has(text(row.item_id))).map((row) => ({
+      conversions: asRows(conversions.data).filter((row) => {
+        if (!itemIds.has(text(row.item_id))) return false;
+        const item = itemRows.find((entry) => text(entry.id) === text(row.item_id));
+        if (item?.is_catch_weight_produce !== true) return true;
+        const label = `${text(row.uom_label)} ${text(row.unit_short_name)}`.toLowerCase();
+        return !label.includes("กก.") && !label.includes("kg");
+      }).map((row) => ({
         id: text(row.id),
         itemId: text(row.item_id),
         label: text(row.uom_label) || text(row.unit_short_name),

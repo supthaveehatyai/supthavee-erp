@@ -918,8 +918,10 @@ async function deductApprovedShift(closingId: string, actorName: string): Promis
   const bom = menuIds.length > 0 ? await db.from("menu_bom_lines").select("menu_id,component_type,item_id,usage_qty").limit(2000) : null;
   const bomRows = asRows(bom?.data).filter((item) => menuIds.includes(text(item.menu_id)) && !pending.has(text(item.menu_id)));
   const fallbackIds = [...new Set(ready.map((sale) => text(sale.linked_item_id) || text(sale.item_id)).filter(Boolean))];
-  const recipeItems = fallbackIds.length > 0 ? await db.from("items").select("id,recipe_per_count_uom").in("id", fallbackIds).limit(800) : null;
+  const deductItemIds = [...new Set([...bomRows.map((item) => text(item.item_id)), ...fallbackIds].filter(Boolean))];
+  const recipeItems = deductItemIds.length > 0 ? await db.from("items").select("id,recipe_per_count_uom,is_catch_weight_produce").in("id", deductItemIds).limit(800) : null;
   const recipePerCountOf = new Map(asRows(recipeItems?.data).map((item) => [text(item.id), num(item.recipe_per_count_uom)]));
+  const catchWeightIds = new Set(asRows(recipeItems?.data).filter((item) => item.is_catch_weight_produce === true).map((item) => text(item.id)));
   const branchCode = text(row?.branch_code);
   const frontLocationCode = await frontSaleLocation(branchCode);
   const movements: { branch_code: string; item_id: string; tx_date: string; tx_type: string; qty_delta: number; ref_table: string; ref_id: string; notes: string; actor_name: string }[] = [];
@@ -931,13 +933,14 @@ async function deductApprovedShift(closingId: string, actorName: string): Promis
       const menuBom = bomRows.filter((item) => text(item.menu_id) === text(sale.menu_id));
       const parts = menuBom.filter((item) => !["UTILITY", "PREP_BASE"].includes(text(item.component_type).toUpperCase()) && text(item.item_id));
       for (const part of parts) {
+        if (catchWeightIds.has(text(part.item_id))) continue;
         movements.push({ branch_code: branchCode, item_id: text(part.item_id), tx_date: text(row?.work_date), tx_type: "POS_SALE_OUT", qty_delta: -num(part.usage_qty) * qty, ref_table: "shift_closings", ref_id: closingId, notes: note, actor_name: actorName });
       }
       const fallbackItemId = text(sale.linked_item_id) || text(sale.item_id);
-      if (menuBom.length === 0 && fallbackItemId && qty > 0) {
+      if (menuBom.length === 0 && fallbackItemId && qty > 0 && !catchWeightIds.has(fallbackItemId)) {
         movements.push({ branch_code: branchCode, item_id: fallbackItemId, tx_date: text(row?.work_date), tx_type: "POS_SALE_OUT", qty_delta: -qty * Math.max(recipePerCountOf.get(fallbackItemId) || 1, 1), ref_table: "shift_closings", ref_id: closingId, notes: note, actor_name: actorName });
       }
-    } else if (text(sale.item_id) && qty > 0) {
+    } else if (text(sale.item_id) && qty > 0 && !catchWeightIds.has(text(sale.item_id))) {
       movements.push({ branch_code: branchCode, item_id: text(sale.item_id), tx_date: text(row?.work_date), tx_type: "POS_SALE_OUT", qty_delta: -qty, ref_table: "shift_closings", ref_id: closingId, notes: note, actor_name: actorName });
     }
   }

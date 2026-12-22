@@ -395,7 +395,7 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
       const replenished = moved.get(`${locationCode}|${item.id}`) ?? 0;
       const posSold = sold.get(item.id) ?? 0;
       const writeOffQty = written.get(`${locationCode}|${item.id}`) ?? 0;
-      const pieceMode = item.catchWeight && back?.locationCode === locationCode;
+      const pieceMode = item.catchWeight && front?.locationCode !== locationCode;
       const expected = pieceMode ? Math.max(0, pieceOnHand.get(item.id) ?? 0) : Math.max(0, opening + replenished - posSold - writeOffQty);
       const counted = todayCount(locationCode, item.id, stage);
       const countedQty = counted.qty;
