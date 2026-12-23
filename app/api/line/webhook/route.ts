@@ -14,6 +14,7 @@ import {
   type LineBotReplyResult,
 } from "@/lib/line/catalog-sales-bot";
 import { tryReplyCompanyInfoLineCommand } from "@/lib/line/company-info-reply";
+import { tryAutoTranslateLineGroupMessage } from "@/lib/system/server/line-chat-translator";
 import { handleSystemLineCommand } from "@/lib/system/server/line-command-router";
 import { bufferIncomingLineMediaIfAuthorized } from "@/lib/system/server/line-slip-to-draft";
 
@@ -22,14 +23,17 @@ export const dynamic = "force-dynamic";
 type LineSource = {
   type?: string;
   groupId?: string;
+  roomId?: string;
   userId?: string;
 };
 
 type LineWebhookEvent = {
   type?: string;
   replyToken?: string;
+  webhookEventId?: string;
+  deliveryContext?: { isRedelivery?: boolean };
   source?: LineSource;
-  message?: { type?: string; text?: string; id?: string; fileName?: string; quotedMessageId?: string; imageSet?: { id?: string; index?: number; total?: number } };
+  message?: { type?: string; text?: string; id?: string; fileName?: string; quotedMessageId?: string; quoteToken?: string; mention?: { mentionees?: Array<{ index?: number; length?: number; isSelf?: boolean }> }; imageSet?: { id?: string; index?: number; total?: number } };
   timestamp?: number;
 };
 
@@ -286,12 +290,39 @@ async function replyCatalogIfCommand(
       text,
       userId: event.source?.userId ?? null,
       groupId: event.source?.groupId ?? null,
+      roomId: event.source?.roomId ?? null,
       workspaceKey: "supthavee",
       quotedMessageId: event.message?.quotedMessageId ?? null,
+      quoteToken: event.message?.quoteToken ?? null,
     });
     if (system.status !== "SKIPPED") return system;
   }
-  if (parseLineCatalogCommand(text) === null) return { status: "SKIPPED", error: null };
+  if (parseLineCatalogCommand(text) === null) {
+    if (
+      token &&
+      event.replyToken &&
+      text.trim() &&
+      !text.trim().startsWith("#") &&
+      (event.source?.groupId || event.source?.roomId)
+    ) {
+      return tryAutoTranslateLineGroupMessage({
+        channelCode: "SUPTHAVEE_MAIN",
+        workspaceKey: "supthavee",
+        token,
+        replyToken: event.replyToken,
+        text,
+        groupId: event.source?.groupId ?? null,
+        roomId: event.source?.roomId ?? null,
+        userId: event.source?.userId ?? null,
+        messageId: event.message?.id ?? null,
+        webhookEventId: event.webhookEventId ?? null,
+        isRedelivery: event.deliveryContext?.isRedelivery === true,
+        quoteToken: event.message?.quoteToken ?? null,
+        mentionees: event.message?.mention?.mentionees ?? null,
+      });
+    }
+    return { status: "SKIPPED", error: null };
+  }
   if (!event.replyToken || !token) {
     return {
       status: "FAILED",

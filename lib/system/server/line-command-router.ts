@@ -4,6 +4,7 @@ import { schemaAdmin } from "@/lib/holding/schema-db";
 import { replyLineMessages } from "@/lib/line/line-oa";
 import { replyHoldingBankQr } from "@/lib/line/bank-qr-reply";
 import { catalogUsageGuideText } from "@/lib/line/catalog-sales-bot";
+import { handleLineTranslateCommand, isTranslateLineCommand } from "@/lib/system/server/line-chat-translator";
 import {
   executeSlipToDraftCommand,
   isAuthorizedInternalLineSource,
@@ -94,12 +95,28 @@ export async function handleSystemLineCommand(input: {
   text: string;
   userId: string | null;
   groupId: string | null;
+  roomId?: string | null;
   workspaceKey: string;
   catalogGuide?: string | null;
   quotedMessageId?: string | null;
+  quoteToken?: string | null;
 }): Promise<SystemLineOutcome> {
   const parsed = commandOf(input.text);
   if (!parsed) return { status: "SKIPPED", error: null };
+  if (isTranslateLineCommand(parsed.verb)) {
+    return handleLineTranslateCommand({
+      channelCode: input.channelCode,
+      token: input.token,
+      replyToken: input.replyToken,
+      verb: parsed.verb,
+      rest: parsed.rest,
+      userId: input.userId,
+      groupId: input.groupId,
+      roomId: input.roomId ?? null,
+      workspaceKey: input.workspaceKey,
+      quoteToken: input.quoteToken ?? null,
+    });
+  }
   if (input.channelCode === "SUPTHAVEE_MAIN" && (CATALOG_VERBS.test(parsed.verb) || BANK_VERBS.test(parsed.verb))) {
     return { status: "SKIPPED", error: null };
   }

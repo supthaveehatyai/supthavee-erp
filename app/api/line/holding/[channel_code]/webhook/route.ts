@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { lineSignatureValid } from "@/lib/line/line-oa";
 import { replyHoldingBankQr } from "@/lib/line/bank-qr-reply";
 import { tryReplyCompanyInfoLineCommand } from "@/lib/line/company-info-reply";
+import { tryAutoTranslateLineGroupMessage } from "@/lib/system/server/line-chat-translator";
 import { handleSystemLineCommand } from "@/lib/system/server/line-command-router";
 import { bufferIncomingLineMediaIfAuthorized } from "@/lib/system/server/line-slip-to-draft";
 import { captureFnbOaEvent, captureFnbOaGroup, fnbChannelBrand, loadFnbOaChannelMeta } from "@/lib/line/fnb-onboarding-oa";
@@ -24,8 +25,10 @@ type ChannelRow = {
 type LineEvent = {
   type?: string;
   replyToken?: string;
-  source?: { type?: string; userId?: string; groupId?: string };
-  message?: { type?: string; text?: string; id?: string; fileName?: string; quotedMessageId?: string; imageSet?: { id?: string; index?: number; total?: number } };
+  webhookEventId?: string;
+  deliveryContext?: { isRedelivery?: boolean };
+  source?: { type?: string; userId?: string; groupId?: string; roomId?: string };
+  message?: { type?: string; text?: string; id?: string; fileName?: string; quotedMessageId?: string; quoteToken?: string; mention?: { mentionees?: Array<{ index?: number; length?: number; isSelf?: boolean }> }; imageSet?: { id?: string; index?: number; total?: number } };
 };
 
 function ok() {
@@ -153,8 +156,10 @@ export async function POST(
         text,
         userId: event.source?.userId ?? null,
         groupId: event.source?.groupId ?? null,
+        roomId: event.source?.roomId ?? null,
         workspaceKey: workspace,
         quotedMessageId: event.message?.quotedMessageId ?? null,
+        quoteToken: event.message?.quoteToken ?? null,
       });
       replyStatus = system.status;
       replyError = system.error;
@@ -177,6 +182,34 @@ export async function POST(
       });
       replyStatus = reply.status;
       replyError = reply.error;
+    }
+    if (
+      replyStatus === "SKIPPED" &&
+      event.type === "message" &&
+      event.message?.type === "text" &&
+      event.replyToken &&
+      accessToken &&
+      text &&
+      !text.startsWith("#") &&
+      (event.source?.groupId || event.source?.roomId)
+    ) {
+      const translated = await tryAutoTranslateLineGroupMessage({
+        channelCode: channel_code,
+        workspaceKey: workspace,
+        token: accessToken,
+        replyToken: event.replyToken,
+        text: event.message.text ?? text,
+        groupId: event.source?.groupId ?? null,
+        roomId: event.source?.roomId ?? null,
+        userId: event.source?.userId ?? null,
+        messageId: event.message?.id ?? null,
+        webhookEventId: event.webhookEventId ?? null,
+        isRedelivery: event.deliveryContext?.isRedelivery === true,
+        quoteToken: event.message?.quoteToken ?? null,
+        mentionees: event.message?.mention?.mentionees ?? null,
+      });
+      replyStatus = translated.status;
+      replyError = translated.error;
     }
     await admin.schema("holding").from("line_webhook_logs").insert({
       channel_code,
