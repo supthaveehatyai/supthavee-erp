@@ -557,6 +557,51 @@ async function existingDraft(transRef: string): Promise<string | null> {
   return hit ? String((hit as { draft_no?: string }).draft_no ?? "") : null;
 }
 
+function slipDocPrefix(workspaceKey: string): string {
+  if (workspaceKey === "supthavee") return "SLIP-STV";
+  if (workspaceKey === "fnb") return "SLIP-FNB";
+  if (workspaceKey === "prop") return "SLIP-PRP";
+  if (workspaceKey === "agri") return "SLIP-AGR";
+  return "SLIP-HLD";
+}
+
+function slipSeqOf(draftNo: string): number {
+  const tail = String(draftNo ?? "").split("-").pop() || "";
+  const seq = Number.parseInt(tail, 10);
+  return Number.isFinite(seq) ? seq : 0;
+}
+
+async function allocateUniqueSlipDraftNo(workspaceKey: string, transferDate: string, legalEntityId: string | null): Promise<{ prefix: string; yymm: string; seq: number; draftNo: string }> {
+  const prefix = slipDocPrefix(workspaceKey);
+  const yymm = `${transferDate.slice(2, 4) || "00"}${transferDate.slice(5, 7) || "00"}`;
+  const candidate = await nextHoldingDocumentNo(workspaceKey, prefix, transferDate, legalEntityId).catch(() => "");
+  const admin = createClient() as unknown as {
+    schema: (name: "holding") => {
+      from: (table: "line_payment_slip_drafts") => {
+        select: (columns: string) => {
+          like: (column: string, pattern: string) => {
+            order: (column: string, options?: { ascending?: boolean }) => {
+              limit: (count: number) => Promise<{ data: { draft_no?: string }[] | null }>;
+            };
+          };
+        };
+      };
+    };
+  };
+  const loaded = await admin
+    .schema("holding")
+    .from("line_payment_slip_drafts")
+    .select("draft_no")
+    .like("draft_no", `${prefix}-${yymm}-%`)
+    .order("draft_no", { ascending: false })
+    .limit(1);
+  const latest = Array.isArray(loaded.data) ? String(loaded.data[0]?.draft_no ?? "") : "";
+  const maxExistingSeq = slipSeqOf(latest);
+  const candidateSeq = candidate.startsWith(`${prefix}-${yymm}-`) ? slipSeqOf(candidate) : 0;
+  const seq = Math.max(candidateSeq > maxExistingSeq + 1 ? 0 : candidateSeq, maxExistingSeq + 1, 1);
+  return { prefix, yymm, seq, draftNo: `${prefix}-${yymm}-${String(seq).padStart(4, "0")}` };
+}
+
 function branchFromMemo(memo: string): string | null {
   const raw = memo.toLowerCase();
   if (/lc-hdy|หาดใหญ่|เพชรเกษม|00001/.test(raw)) return "LC-HDY";
@@ -616,6 +661,7 @@ type BatchLine = {
   amount: number;
   branchCode: string | null;
   accountHint: string;
+  workspaceKey: string;
   folderPath: string;
   fileName: string;
   link: string;
@@ -830,9 +876,14 @@ function primaryDraftLink(base: string, id: string, route: SlipRoute): string {
   return `${base}/purchases/manual-receipt?slip_draft=${id}`;
 }
 
-function bankCaption(branchCode: string | null, accountHint: string): string {
+function bankCaption(branchCode: string | null, accountHint: string, workspaceKey?: string): string {
   if (branchCode && accountHint) return `${branchCode} (${accountHint})`;
-  return branchCode || (accountHint ? `(${accountHint})` : "");
+  if (branchCode) return branchCode;
+  if (!accountHint) return "";
+  if (workspaceKey === "supthavee") return `ทรัพย์ทวี (${accountHint})`;
+  if (workspaceKey === "fnb") return `จัสมิน พลัส (${accountHint})`;
+  if (workspaceKey === "prop" || workspaceKey === "agri") return `ลิ่มวรวิวัฒน์ (${accountHint})`;
+  return `(${accountHint})`;
 }
 
 async function buildBatchDrafts(input: {
@@ -863,14 +914,14 @@ async function buildBatchDrafts(input: {
   for (let index = 0; index < prepared.length; index += 1) {
     const item = prepared[index];
     if (!item) {
-      lines.push({ ok: false, skipped: null, failed: `ใบที่ ${index + 1} ดาวน์โหลดไม่สำเร็จ`, draftNo: "", amount: 0, branchCode: null, accountHint: "", folderPath: "", fileName: "", link: "", driveLabel: "", vendorName: "" });
+      lines.push({ ok: false, skipped: null, failed: `ใบที่ ${index + 1} ดาวน์โหลดไม่สำเร็จ`, draftNo: "", amount: 0, branchCode: null, accountHint: "", workspaceKey: input.route.workspaceKey, folderPath: "", fileName: "", link: "", driveLabel: "", vendorName: "" });
       continue;
     }
     const ref = item.ocr?.transRef?.trim() || "";
     if (ref) {
       const prior = seenRefs.has(ref) ? "ในชุดนี้" : await existingDraft(ref);
       if (prior) {
-        lines.push({ ok: false, skipped: `ข้ามสลิปซ้ำ ${ref} (${prior})`, failed: null, draftNo: "", amount: item.ocr?.amount ?? 0, branchCode: null, accountHint: compactAccountHint(item.ocr?.senderAccount), folderPath: "", fileName: "", link: "", driveLabel: "", vendorName: "" });
+        lines.push({ ok: false, skipped: `ข้ามสลิปซ้ำ ${ref} (${prior})`, failed: null, draftNo: "", amount: item.ocr?.amount ?? 0, branchCode: null, accountHint: compactAccountHint(item.ocr?.senderAccount), workspaceKey: input.route.workspaceKey, folderPath: "", fileName: "", link: "", driveLabel: "", vendorName: "" });
         seenRefs.add(ref);
         continue;
       }
@@ -886,7 +937,6 @@ async function buildBatchDrafts(input: {
       entityIds.set(resolved.entityCode, String((rowsOf(entity.data)[0] as { id?: string } | undefined)?.id ?? "") || null);
     }
     const legalEntityId = entityIds.get(resolved.entityCode) ?? null;
-    const draftNo = await nextHoldingDocumentNo(resolved.workspaceKey, "SLIP", transferDate, legalEntityId);
     const rawName = buildSlipDriveFileName(driveConfig, {
       transferDateIso: transferDate,
       transferTime: item.ocr?.transferTime ?? null,
@@ -896,6 +946,135 @@ async function buildBatchDrafts(input: {
       ext: extFromMime(item.mimeType),
     });
     const fileName = disambiguateBatchFileName(usedNames, `${resolved.entityCode}|${resolved.branchCode || ""}|${transferDate.slice(0, 7)}`, rawName);
+    const alloc = await allocateUniqueSlipDraftNo(resolved.workspaceKey, transferDate, legalEntityId);
+    let draftNo = alloc.draftNo;
+    let id = "";
+    let savedDraft = false;
+    let insertError = "";
+    const insertAdmin = createClient() as unknown as {
+      schema: (name: "holding") => {
+        from: (table: "line_payment_slip_drafts") => {
+          insert: (row: Record<string, unknown>) => {
+            select: (columns: string) => {
+              maybeSingle: () => Promise<{ data: { id?: string; draft_no?: string } | null; error: { code?: string; message?: string } | null }>;
+            };
+          };
+        };
+      };
+    };
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      const inserted = await insertAdmin.schema("holding").from("line_payment_slip_drafts").insert({
+        draft_no: draftNo,
+        channel_code: input.channelCode,
+        workspace_key: resolved.workspaceKey,
+        legal_entity_id: legalEntityId,
+        entity_code: resolved.entityCode,
+        target_doc_kind: input.route.targetDocKind,
+        branch_code: resolved.branchCode,
+        source_group_id: input.groupId,
+        sender_line_user_id: input.userId,
+        raw_command_text: input.route.rawCommandText || "#โอนจ่าย",
+        vendor_hint: labelHint,
+        matched_contact_id: vendor.id,
+        matched_vendor_name: vendor.name,
+        transfer_date: transferDate,
+        transfer_time: item.ocr?.transferTime ?? null,
+        slip_amount: amount,
+        trans_ref: item.ocr?.transRef ?? null,
+        sender_bank: item.ocr?.senderBank ? item.ocr.senderBank.slice(0, 80) : null,
+        payee_name: item.ocr?.payeeName ?? null,
+        payee_account: item.ocr?.payeeAccount ?? null,
+        slip_memo: item.ocr?.memo ?? null,
+        notes: resolved.note || null,
+        paid_from_bank_account_id: resolved.paidFromBankAccountId,
+        slip_storage_bucket: BUCKET,
+        slip_storage_paths: [item.path],
+        slip_image_urls: [item.url],
+        drive_sync_status: "PENDING_CONFIG",
+        drive_file_id: null,
+        drive_file_url: null,
+        drive_file_name: fileName,
+        drive_folder_path: null,
+        drive_last_error: null,
+        status: "DRAFT_PENDING_BILL",
+      }).select("id, draft_no").maybeSingle();
+      if (!inserted.error) {
+        id = String(inserted.data?.id ?? "");
+        draftNo = String(inserted.data?.draft_no ?? draftNo);
+        savedDraft = true;
+        break;
+      }
+      insertError = inserted.error.message || "บันทึกร่างไม่สำเร็จ";
+      const duplicate = inserted.error.code === "23505" || /line_payment_slip_drafts_draft_no_key|duplicate key/i.test(insertError);
+      if (!duplicate) break;
+      if (ref) {
+        const prior = await existingDraft(ref);
+        if (prior) {
+          lines.push({ ok: false, skipped: `ข้ามสลิปซ้ำ ${ref} (${prior})`, failed: null, draftNo: "", amount, branchCode: resolved.branchCode, accountHint: resolved.accountHint, workspaceKey: resolved.workspaceKey, folderPath: "", fileName: "", link: "", driveLabel: "", vendorName: vendor.name || "" });
+          savedDraft = false;
+          insertError = "";
+          break;
+        }
+      }
+      if (attempt === 5) {
+        draftNo = `${alloc.prefix}-${alloc.yymm}-${String(alloc.seq).padStart(4, "0")}-${String(Date.now()).slice(-3)}`;
+        const last = await insertAdmin.schema("holding").from("line_payment_slip_drafts").insert({
+          draft_no: draftNo,
+          channel_code: input.channelCode,
+          workspace_key: resolved.workspaceKey,
+          legal_entity_id: legalEntityId,
+          entity_code: resolved.entityCode,
+          target_doc_kind: input.route.targetDocKind,
+          branch_code: resolved.branchCode,
+          source_group_id: input.groupId,
+          sender_line_user_id: input.userId,
+          raw_command_text: input.route.rawCommandText || "#โอนจ่าย",
+          vendor_hint: labelHint,
+          matched_contact_id: vendor.id,
+          matched_vendor_name: vendor.name,
+          transfer_date: transferDate,
+          transfer_time: item.ocr?.transferTime ?? null,
+          slip_amount: amount,
+          trans_ref: item.ocr?.transRef ?? null,
+          sender_bank: item.ocr?.senderBank ? item.ocr.senderBank.slice(0, 80) : null,
+          payee_name: item.ocr?.payeeName ?? null,
+          payee_account: item.ocr?.payeeAccount ?? null,
+          slip_memo: item.ocr?.memo ?? null,
+          notes: resolved.note || null,
+          paid_from_bank_account_id: resolved.paidFromBankAccountId,
+          slip_storage_bucket: BUCKET,
+          slip_storage_paths: [item.path],
+          slip_image_urls: [item.url],
+          drive_sync_status: "PENDING_CONFIG",
+          drive_file_id: null,
+          drive_file_url: null,
+          drive_file_name: fileName,
+          drive_folder_path: null,
+          drive_last_error: null,
+          status: "DRAFT_PENDING_BILL",
+        }).select("id, draft_no").maybeSingle();
+        if (!last.error) {
+          id = String(last.data?.id ?? "");
+          draftNo = String(last.data?.draft_no ?? draftNo);
+          savedDraft = true;
+        } else {
+          insertError = last.error.message || insertError;
+        }
+        break;
+      }
+      alloc.seq += 1;
+      draftNo = `${alloc.prefix}-${alloc.yymm}-${String(alloc.seq).padStart(4, "0")}`;
+    }
+    if (!savedDraft) {
+      if (insertError) {
+        lines.push({ ok: false, skipped: null, failed: `${draftNo}: ${insertError}`, draftNo, amount, branchCode: resolved.branchCode, accountHint: resolved.accountHint, workspaceKey: resolved.workspaceKey, folderPath: "", fileName, link: "", driveLabel: "", vendorName: vendor.name || "" });
+      }
+      continue;
+    }
+    if (!id) {
+      const saved = await schemaAdmin().schema("holding").from("line_payment_slip_drafts").select("id, draft_no").eq("draft_no", draftNo).limit(1);
+      id = String((rowsOf(saved.data)[0] as { id?: string } | undefined)?.id ?? "");
+    }
     const drive = await archiveSlipToGoogleDrive({
       buffer: item.buffer,
       mimeType: item.mimeType,
@@ -905,47 +1084,17 @@ async function buildBatchDrafts(input: {
       branchCode: resolved.branchCode,
       transferDateIso: transferDate,
     });
-    const inserted = await schemaAdmin().schema("holding").from("line_payment_slip_drafts").insert({
-      draft_no: draftNo,
-      channel_code: input.channelCode,
-      workspace_key: resolved.workspaceKey,
-      legal_entity_id: legalEntityId,
-      entity_code: resolved.entityCode,
-      target_doc_kind: input.route.targetDocKind,
-      branch_code: resolved.branchCode,
-      source_group_id: input.groupId,
-      sender_line_user_id: input.userId,
-      raw_command_text: input.route.rawCommandText || "#โอนจ่าย",
-      vendor_hint: labelHint,
-      matched_contact_id: vendor.id,
-      matched_vendor_name: vendor.name,
-      transfer_date: transferDate,
-      transfer_time: item.ocr?.transferTime ?? null,
-      slip_amount: amount,
-      trans_ref: item.ocr?.transRef ?? null,
-      sender_bank: item.ocr?.senderBank ? item.ocr.senderBank.slice(0, 80) : null,
-      payee_name: item.ocr?.payeeName ?? null,
-      payee_account: item.ocr?.payeeAccount ?? null,
-      slip_memo: item.ocr?.memo ?? null,
-      notes: resolved.note || null,
-      paid_from_bank_account_id: resolved.paidFromBankAccountId,
-      slip_storage_bucket: BUCKET,
-      slip_storage_paths: [item.path],
-      slip_image_urls: [item.url],
-      drive_sync_status: drive.status,
-      drive_file_id: drive.fileId,
-      drive_file_url: drive.fileUrl,
-      drive_file_name: drive.finalFileName || fileName,
-      drive_folder_path: drive.folderPath,
-      drive_last_error: drive.error,
-      status: "DRAFT_PENDING_BILL",
-    });
-    if (inserted.error) {
-      lines.push({ ok: false, skipped: null, failed: `${draftNo}: ${inserted.error.message || "บันทึกร่างไม่สำเร็จ"}`, draftNo, amount, branchCode: resolved.branchCode, accountHint: resolved.accountHint, folderPath: drive.folderPath, fileName: drive.finalFileName || fileName, link: "", driveLabel: "", vendorName: vendor.name || "" });
-      continue;
+    if (id) {
+      await schemaAdmin().schema("holding").from("line_payment_slip_drafts").update({
+        drive_sync_status: drive.status,
+        drive_file_id: drive.fileId,
+        drive_file_url: drive.fileUrl,
+        drive_file_name: drive.finalFileName || fileName,
+        drive_folder_path: drive.folderPath,
+        drive_last_error: drive.error,
+        updated_at: new Date().toISOString(),
+      }).eq("id", id);
     }
-    const saved = await schemaAdmin().schema("holding").from("line_payment_slip_drafts").select("id, draft_no").eq("draft_no", draftNo).limit(1);
-    const id = String((rowsOf(saved.data)[0] as { id?: string } | undefined)?.id ?? "");
     const base = resolveCanonicalProductionBaseUrl() || "https://supthavee-erp.vercel.app";
     const linkRoute = { ...input.route, workspaceKey: resolved.workspaceKey };
     lines.push({
@@ -956,6 +1105,7 @@ async function buildBatchDrafts(input: {
       amount,
       branchCode: resolved.branchCode,
       accountHint: resolved.accountHint,
+      workspaceKey: resolved.workspaceKey,
       folderPath: drive.folderPath,
       fileName: drive.finalFileName || fileName,
       link: primaryDraftLink(base, id, linkRoute),
@@ -968,7 +1118,7 @@ async function buildBatchDrafts(input: {
   if (messageIds.length === 1) {
     const only = lines[0];
     if (only?.ok) {
-      const bank = bankCaption(only.branchCode, only.accountHint);
+      const bank = bankCaption(only.branchCode, only.accountHint, only.workspaceKey);
       const extra = only.link.includes("/purchases/manual-receipt")
         ? `\nOCR: ${only.link.replace("/purchases/manual-receipt", "/dashboard/procurement/goods-receipt")}`
         : "";
@@ -986,7 +1136,7 @@ async function buildBatchDrafts(input: {
     const mark = SLIP_MARKS[index] || `${index + 1}.`;
     if (line.skipped) return `${mark} ${line.skipped}`;
     if (!line.ok) return `${mark} ${line.failed || "ไม่สำเร็จ"}`;
-    const bank = bankCaption(line.branchCode, line.accountHint);
+    const bank = bankCaption(line.branchCode, line.accountHint, line.workspaceKey);
     return `${mark} ${line.draftNo}${bank ? ` · ${bank}` : ""} · ${baht(line.amount)} บ.\n☁️ ${[line.folderPath, line.fileName].filter(Boolean).join(" / ")}${line.link ? `\n🔗 ${line.link}` : ""}`;
   }).join("\n");
   return reply(input.token, input.replyToken, `📦 สรุปนำเข้าสลิปชุด ${messageIds.length} ใบ (สำเร็จ ${savedLines.length} ใบ · ยอดรวม ${baht(sum)} บาท)\n${body}`);
