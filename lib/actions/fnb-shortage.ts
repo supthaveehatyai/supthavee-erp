@@ -644,7 +644,7 @@ export async function toggleConeTempCupSubstitutionAction(input: { branchCode: s
         item_id: text(item?.id) || null,
         target_code: "IC",
         target_name_th: "โคนกรอบไอศกรีม",
-        shortage_reason: "OUT_OF_STOCK",
+        shortage_reason: "OUT_OF_BRANCH_STOCK",
         note: "[SUBSTITUTE_TEMP_CUP] โคนหมดคลังชั่วคราว — ขายไอศกรีมต่อโดยตักใส่แก้วสำรอง (งดตัดสต็อกโคนชั่วคราว)",
         status: "SHORTAGE_ACTIVE",
         reported_at: new Date().toISOString(),
