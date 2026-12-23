@@ -122,9 +122,11 @@ export async function handleSystemLineCommand(input: {
   }
   const custom = commands.find((row) => row.is_active !== false && matches(row, parsed.verb));
   if (custom && String(custom.audience_scope ?? "") === "INTERNAL_ONLY" && !auth.ok) return { status: "SKIPPED", error: null };
-  if (custom?.system_handler_code === "SLIP_TO_DRAFT" || (!custom && false)) {
-    const verb = /ค่าใช้จ่าย/i.test(String(custom?.command_key ?? "")) ? "จ่ายค่าใช้จ่าย" : "โอนจ่าย";
-    return executeSlipToDraftCommand({ ...input, text: `#${verb} ${parsed.rest}`.trim(), quotedMessageId: input.quotedMessageId ?? null });
+  if (custom?.system_handler_code === "SLIP_TO_DRAFT") {
+    const text = parseSlipCommand(input.text)
+      ? input.text
+      : (/ค่าใช้จ่าย/i.test(input.text) ? `#จ่ายค่าใช้จ่าย ${parsed.rest}` : `#โอนจ่าย ${parsed.rest}`).trim();
+    return executeSlipToDraftCommand({ ...input, text, quotedMessageId: input.quotedMessageId ?? null });
   }
   if (custom?.system_handler_code === "BANK_QR" || (!custom && BANK_VERBS.test(parsed.verb))) {
     const workspace = (["supthavee", "fnb", "agri", "prop", "holding"].includes(input.workspaceKey) ? input.workspaceKey : "holding") as WorkspaceKey;

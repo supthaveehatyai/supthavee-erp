@@ -14,7 +14,7 @@ import { runSystemTransferSlipOcr } from "@/lib/system/server/ocr-presets";
 
 const BUCKET = "procurement_bills";
 const BRANCHES = ["LC-HDY", "LC-PSU", "CT-KLN", "CT-BNP", "CT-NMM"] as const;
-const SLIP_VERBS = /^(โอนจ่าย|จ่ายซัพ|สลิปจ่าย|จ่ายค่าใช้จ่าย|สลิปค่าใช้จ่าย)$/i;
+const SLIP_VERBS = /^(โอนจ่าย|ชำระค่าสินค้า|ชำระค่าบริการ|จ่ายซัพ|สลิปจ่าย|จ่ายค่าใช้จ่าย|สลิปค่าใช้จ่าย)$/i;
 
 export type SystemLineOutcome = {
   status: "REPLIED_OK" | "SKIPPED" | "FAILED";
@@ -60,10 +60,10 @@ function alive(row: BufferRow, now: number): boolean {
 }
 
 export function parseSlipCommand(text: string): { verb: string; rest: string; targetDocKind: "PURCHASE" | "EXPENSE" } | null {
-  const match = text.trim().match(/^#(โอนจ่าย|จ่ายซัพ|สลิปจ่าย|จ่ายค่าใช้จ่าย|สลิปค่าใช้จ่าย)(?:\s+([\s\S]*))?$/i);
+  const match = text.trim().match(/^#(โอนจ่าย|ชำระค่าสินค้า|ชำระค่าบริการ|จ่ายซัพ|สลิปจ่าย|จ่ายค่าใช้จ่าย|สลิปค่าใช้จ่าย)(?:\s+([\s\S]*))?$/i);
   if (!match || !SLIP_VERBS.test(match[1] || "")) return null;
   const verb = match[1];
-  return { verb, rest: (match[2] ?? "").trim(), targetDocKind: /ค่าใช้จ่าย/i.test(verb) ? "EXPENSE" : "PURCHASE" };
+  return { verb, rest: (match[2] ?? "").trim(), targetDocKind: /^(จ่ายค่าใช้จ่าย|สลิปค่าใช้จ่าย)$/i.test(verb) ? "EXPENSE" : "PURCHASE" };
 }
 
 function parkedCommand(route: SlipRoute): string {
@@ -102,7 +102,7 @@ function routeFromParked(raw: string | null | undefined, fallbackWorkspace: stri
   };
 }
 
-export function routeSlipTarget(rest: string, groupDefault: string | null, channelWorkspace: string): Omit<SlipRoute, "targetDocKind" | "rawCommandText"> {
+export function routeSlipTarget(rest: string, groupDefault: string | null, channelWorkspace: string, defaultBranchCode?: string | null): Omit<SlipRoute, "targetDocKind" | "rawCommandText"> {
   const raw = rest.trim();
   const upper = raw.toUpperCase();
   const branch = BRANCHES.find((code) => upper === code || upper.startsWith(`${code} `));
@@ -117,16 +117,36 @@ export function routeSlipTarget(rest: string, groupDefault: string | null, chann
       explicitBranch: true,
     };
   }
-  const fnbWord = /^(ร้านน้ำ|fnb|lucky|ชาทร)(?:\s+([\s\S]*))?$/i.exec(raw);
+  const thaiBranches: { pattern: RegExp; branchCode: string }[] = [
+    { pattern: /^(สาขาหาดใหญ่|ลัคกี้หาดใหญ่|lucky\s*hdy)(?:\s+([\s\S]*))?$/i, branchCode: "LC-HDY" },
+    { pattern: /^(สาขามอ|สาขา\s*ม\.อ\.|ลัคกี้มอ|สาขา\s*psu|psu)(?:\s+([\s\S]*))?$/i, branchCode: "LC-PSU" },
+    { pattern: /^(สาขาคลองแงะ|คลองแงะ|ชาทรคลองแงะ)(?:\s+([\s\S]*))?$/i, branchCode: "CT-KLN" },
+    { pattern: /^(สาขาบ้านพรุ|บ้านพรุ|ชาทรบ้านพรุ)(?:\s+([\s\S]*))?$/i, branchCode: "CT-BNP" },
+    { pattern: /^(สาขานาหม่อม|นาหม่อม|ชาทรนาหม่อม)(?:\s+([\s\S]*))?$/i, branchCode: "CT-NMM" },
+  ];
+  for (const item of thaiBranches) {
+    const hit = item.pattern.exec(raw);
+    if (!hit) continue;
+    return {
+      workspaceKey: "fnb",
+      entityCode: "JASMINE_PLUS",
+      entityFolder: "บริษัท จัสมิน พลัส จำกัด",
+      branchCode: item.branchCode,
+      vendorHint: (hit[2] ?? "").trim(),
+      explicitWorkspace: true,
+      explicitBranch: true,
+    };
+  }
+  const fnbWord = /^(ร้านน้ำ|fnb|จัสมิน|บจก\.?\s*จัสมิน(?:\s*พลัส)?|jasmine(?:\s*plus)?|lucky(?:\s*cup)?|ชาทร(?:ตะโหมด)?)(?:\s+([\s\S]*))?$/i.exec(raw);
   if (fnbWord) {
     return {
       workspaceKey: "fnb",
       entityCode: "JASMINE_PLUS",
       entityFolder: "บริษัท จัสมิน พลัส จำกัด",
-      branchCode: null,
+      branchCode: defaultBranchCode || null,
       vendorHint: (fnbWord[2] ?? "").trim(),
       explicitWorkspace: true,
-      explicitBranch: false,
+      explicitBranch: Boolean(defaultBranchCode),
     };
   }
   const prop = /^(บ้านเช่า|prop)(?:\s+([\s\S]*))?$/i.exec(raw);
@@ -167,7 +187,7 @@ export function routeSlipTarget(rest: string, groupDefault: string | null, chann
   }
   const workspaceKey = (groupDefault || channelWorkspace || "supthavee").trim() || "supthavee";
   if (workspaceKey === "fnb") {
-    return { workspaceKey, entityCode: "JASMINE_PLUS", entityFolder: "บริษัท จัสมิน พลัส จำกัด", branchCode: null, vendorHint: raw, explicitWorkspace: false, explicitBranch: false };
+    return { workspaceKey, entityCode: "JASMINE_PLUS", entityFolder: "บริษัท จัสมิน พลัส จำกัด", branchCode: defaultBranchCode || null, vendorHint: raw, explicitWorkspace: false, explicitBranch: Boolean(defaultBranchCode) };
   }
   if (workspaceKey === "prop" || workspaceKey === "agri") {
     return { workspaceKey, entityCode: "LIMWONWIWAT", entityFolder: "บริษัท ลิ่มวรวิวัฒน์ จำกัด", branchCode: null, vendorHint: raw, explicitWorkspace: false, explicitBranch: false };
@@ -183,16 +203,16 @@ export function routeSlipTarget(rest: string, groupDefault: string | null, chann
   };
 }
 
-async function groupAuthorized(groupId: string | null, channelCode?: string): Promise<{ ok: boolean; allowSlip: boolean; workspace: string | null; slipClosed: boolean }> {
-  if (!groupId) return { ok: false, allowSlip: false, workspace: null, slipClosed: false };
+async function groupAuthorized(groupId: string | null, channelCode?: string): Promise<{ ok: boolean; allowSlip: boolean; workspace: string | null; slipClosed: boolean; branchCode: string | null }> {
+  if (!groupId) return { ok: false, allowSlip: false, workspace: null, slipClosed: false, branchCode: null };
   const loaded = await schemaAdmin()
     .schema("holding")
     .from("line_group_routings")
-    .select("group_id, channel_code, is_internal_authorized, allow_slip_to_draft, default_workspace_key")
+    .select("group_id, channel_code, is_internal_authorized, allow_slip_to_draft, default_workspace_key, default_branch_code")
     .eq("group_id", groupId)
     .order("is_internal_authorized", { ascending: false })
     .limit(10);
-  const rows = rowsOf(loaded.data) as (BufferRow & { channel_code?: string; is_internal_authorized?: boolean; allow_slip_to_draft?: boolean; default_workspace_key?: string })[];
+  const rows = rowsOf(loaded.data) as (BufferRow & { channel_code?: string; is_internal_authorized?: boolean; allow_slip_to_draft?: boolean; default_workspace_key?: string; default_branch_code?: string | null })[];
   const wanted = channelCode?.trim() || "";
   const row = (wanted ? rows.find((item) => String(item.channel_code ?? "") === wanted) : undefined)
     ?? rows.find((item) => item.is_internal_authorized === true)
@@ -203,30 +223,69 @@ async function groupAuthorized(groupId: string | null, channelCode?: string): Pr
     allowSlip: ok && row?.allow_slip_to_draft !== false,
     workspace: row?.default_workspace_key ? String(row.default_workspace_key) : null,
     slipClosed: row != null && row.allow_slip_to_draft === false,
+    branchCode: row?.default_branch_code ? String(row.default_branch_code).trim() || null : null,
   };
 }
 
-async function userAuthorized(userId: string | null): Promise<boolean> {
-  if (!userId) return false;
+async function userAuthorized(userId: string | null, channelCode?: string): Promise<{ ok: boolean; workspace: string | null; branchCode: string | null }> {
+  if (!userId) return { ok: false, workspace: null, branchCode: null };
   const owner = (await loadLineOaAccountUid()).trim();
-  if (owner && owner === userId) return true;
+  if (owner && owner === userId) return { ok: true, workspace: null, branchCode: null };
   const liff = await schemaAdmin()
     .schema("holding")
     .from("liff_user_registrations")
-    .select("line_user_id, is_active, approval_status")
+    .select("line_user_id, channel_code, is_active, approval_status, assigned_workspace, branch_code")
     .eq("line_user_id", userId)
-    .limit(5);
-  if (rowsOf(liff.data).some((row) => {
-    const item = row as BufferRow & { is_active?: boolean; approval_status?: string };
-    return item.is_active !== false && String(item.approval_status ?? "") === "APPROVED";
-  })) return true;
+    .limit(20);
+  const approved = (rowsOf(liff.data) as (BufferRow & { channel_code?: string; is_active?: boolean; approval_status?: string; branch_code?: string | null })[])
+    .filter((row) => row.is_active !== false && String(row.approval_status ?? "") === "APPROVED")
+    .sort((left, right) => Number(String(right.channel_code ?? "") === String(channelCode ?? "")) - Number(String(left.channel_code ?? "") === String(channelCode ?? "")));
+  if (approved[0]) return { ok: true, workspace: null, branchCode: approved[0].branch_code ? String(approved[0].branch_code).trim() || null : null };
   const staff = await schemaAdmin()
     .schema("fnb")
     .from("employees")
-    .select("line_user_id, employment_status")
+    .select("line_user_id, employment_status, is_active, primary_branch_code")
     .eq("line_user_id", userId)
-    .limit(3);
-  return rowsOf(staff.data).some((row) => String((row as { employment_status?: string }).employment_status ?? "") === "ACTIVE");
+    .limit(5);
+  const employee = (rowsOf(staff.data) as { employment_status?: string; is_active?: boolean; primary_branch_code?: string | null }[])
+    .find((row) => String(row.employment_status ?? "") === "ACTIVE" && row.is_active !== false);
+  if (employee) return { ok: true, workspace: channelCode?.startsWith("FNB_") ? "fnb" : null, branchCode: employee.primary_branch_code ? String(employee.primary_branch_code).trim() || null : null };
+  return { ok: false, workspace: null, branchCode: null };
+}
+
+async function capturePendingDirectUserForApproval(channelCode: string, userId: string | null, token: string, rawCommand: string): Promise<void> {
+  if (!userId || !channelCode) return;
+  if (!/^#(โอนจ่าย|ชำระค่าสินค้า|ชำระค่าบริการ)(?:\s|$)/i.test(rawCommand.trim())) return;
+  try {
+    const existing = await schemaAdmin()
+      .schema("holding")
+      .from("liff_user_registrations")
+      .select("id")
+      .eq("line_user_id", userId)
+      .eq("channel_code", channelCode)
+      .limit(1);
+    if (rowsOf(existing.data).length > 0) return;
+    let displayName = userId.slice(0, 12);
+    try {
+      const profile = await fetch(`https://api.line.me/v2/bot/profile/${encodeURIComponent(userId)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const body = profile.ok ? await profile.json() as { displayName?: string } : null;
+      if (body?.displayName?.trim()) displayName = body.displayName.trim();
+    } catch {
+      /* keep the short user id */
+    }
+    await schemaAdmin().schema("holding").from("liff_user_registrations").insert({
+      line_user_id: userId,
+      channel_code: channelCode,
+      display_name: displayName,
+      approval_status: "PENDING",
+      is_active: true,
+      requested_note: rawCommand.trim().slice(0, 180),
+    });
+  } catch {
+    /* silent capture must not reply in chat */
+  }
 }
 
 async function bootstrapOwnerGroup(groupId: string | null, userId: string | null, channelCode: string): Promise<boolean> {
@@ -257,18 +316,19 @@ export async function isAuthorizedInternalLineSource(input: {
   channelCode?: string;
   allowBootstrap?: boolean;
   requireSlipPermission?: boolean;
-}): Promise<{ ok: boolean; workspace: string | null }> {
+}): Promise<{ ok: boolean; workspace: string | null; branchCode?: string | null }> {
   const group = await groupAuthorized(input.groupId, input.channelCode);
   const slipBlocked = Boolean(input.requireSlipPermission && input.groupId && group.slipClosed);
-  if (slipBlocked) return { ok: false, workspace: group.workspace };
-  if (group.ok && (!input.requireSlipPermission || group.allowSlip)) return { ok: true, workspace: group.workspace };
+  if (slipBlocked) return { ok: false, workspace: group.workspace, branchCode: group.branchCode };
+  if (group.ok && (!input.requireSlipPermission || group.allowSlip)) return { ok: true, workspace: group.workspace, branchCode: group.branchCode };
   if (input.allowBootstrap && (await bootstrapOwnerGroup(input.groupId, input.userId, input.channelCode || "SUPTHAVEE_MAIN"))) {
     const again = await groupAuthorized(input.groupId, input.channelCode);
-    if (input.requireSlipPermission && input.groupId && again.slipClosed) return { ok: false, workspace: again.workspace };
-    return { ok: again.ok && (!input.requireSlipPermission || again.allowSlip), workspace: again.workspace };
+    if (input.requireSlipPermission && input.groupId && again.slipClosed) return { ok: false, workspace: again.workspace, branchCode: again.branchCode };
+    return { ok: again.ok && (!input.requireSlipPermission || again.allowSlip), workspace: again.workspace, branchCode: again.branchCode };
   }
-  if (await userAuthorized(input.userId)) return { ok: true, workspace: group.workspace };
-  return { ok: false, workspace: group.workspace };
+  const user = await userAuthorized(input.userId, input.channelCode);
+  if (user.ok) return { ok: true, workspace: user.workspace, branchCode: user.branchCode };
+  return { ok: false, workspace: group.workspace, branchCode: group.branchCode };
 }
 
 async function reply(token: string, replyToken: string, text: string): Promise<SystemLineOutcome> {
@@ -512,6 +572,7 @@ function cleanMemoLabel(memo: string, workspaceKey?: string): string {
     ? /LC-HDY|LC-PSU|CT-KLN|CT-BNP|CT-NMM/gi
     : /LC-HDY|LC-PSU|CT-KLN|CT-BNP|CT-NMM|หาดใหญ่|เพชรเกษม|ทุ่งรี|โรงช้าง|คลองแงะ|บ้านพรุ|นาหม่อม|\bPSU\b|00001|00002/gi;
   return memo
+    .replace(/^(ชำระค่าสินค้า|ชำระค่าบริการ|โอนจ่าย)\s*/i, "")
     .replace(branchWords, "")
     .replace(/\b20\d{2}[-_/]?\d{2}(?:[-_/]?\d{2})?\b/g, "")
     .replace(/\s+/g, " ")
@@ -743,6 +804,7 @@ async function fillBranchFallback(resolved: ResolvedSender, ocr: TransferSlipOcr
 
 function slipLabel(route: SlipRoute, ocr: TransferSlipOcr | null, vendorName: string | null, index: number, total: number, workspaceKey?: string): string {
   const hints = route.vendorHint.split(/[,\n]/).map((item) => item.trim()).filter(Boolean);
+  if (total === 1 && hints.length >= 1 && hints[0]) return route.vendorHint.trim();
   if (hints.length === total && hints[index]) return hints[index];
   const sharedHint = hints.length === 1 ? hints[0] : "";
   const memoClean = cleanMemoLabel(ocr?.memo || "", workspaceKey || route.workspaceKey);
@@ -763,8 +825,8 @@ function disambiguateBatchFileName(used: Map<string, number>, folderKey: string,
 
 function primaryDraftLink(base: string, id: string, route: SlipRoute): string {
   if (!id) return "";
-  if (route.targetDocKind === "EXPENSE") return `${base}/expenses/create?tab=ocr&slip_draft=${id}`;
   if (route.workspaceKey === "fnb") return `${base}/fnb/procurement?slip_draft=${id}`;
+  if (route.targetDocKind === "EXPENSE") return `${base}/expenses/create?tab=ocr&slip_draft=${id}`;
   return `${base}/purchases/manual-receipt?slip_draft=${id}`;
 }
 
@@ -910,7 +972,12 @@ async function buildBatchDrafts(input: {
       const extra = only.link.includes("/purchases/manual-receipt")
         ? `\nOCR: ${only.link.replace("/purchases/manual-receipt", "/dashboard/procurement/goods-receipt")}`
         : "";
-      return reply(input.token, input.replyToken, `📝 ร่าง ${only.draftNo}\nคู่ค้า: ${only.vendorName || "ยังไม่จับคู่"}\nยอด: ${baht(only.amount)} บาท${bank ? `\n🏦 บัญชีโอน: ${bank}` : ""}\n${only.driveLabel}\n☁️ Google Drive: ${[only.folderPath, only.fileName].filter(Boolean).join(" / ")}${only.link ? `\n🔗 ${only.link}` : ""}${extra}`);
+      const draftId = only.link.match(/slip_draft=([^&\s]+)/)?.[1] || "";
+      const replyBase = resolveCanonicalProductionBaseUrl() || "https://supthavee-erp.vercel.app";
+      const service = input.route.workspaceKey === "supthavee" && String(input.route.rawCommandText || "").trim().startsWith("#ชำระค่าบริการ") && draftId
+        ? `\nบันทึกค่าบริการ/ค่าใช้จ่าย: ${replyBase}/expenses/create?tab=ocr&slip_draft=${draftId}`
+        : "";
+      return reply(input.token, input.replyToken, `📝 ร่าง ${only.draftNo}\nคู่ค้า: ${only.vendorName || "ยังไม่จับคู่"}\nยอด: ${baht(only.amount)} บาท${bank ? `\n🏦 บัญชีโอน: ${bank}` : ""}\n${only.driveLabel}\n☁️ Google Drive: ${[only.folderPath, only.fileName].filter(Boolean).join(" / ")}${only.link ? `\n🔗 ${only.link}` : ""}${extra}${service}`);
     }
     return reply(input.token, input.replyToken, only?.skipped || only?.failed || "บันทึกร่างสลิปไม่สำเร็จ");
   }
@@ -944,9 +1011,12 @@ export async function executeSlipToDraftCommand(input: {
     allowBootstrap: true,
     requireSlipPermission: true,
   });
-  if (!auth.ok) return { status: "SKIPPED", error: null };
+  if (!auth.ok) {
+    if (!input.groupId) await capturePendingDirectUserForApproval(input.channelCode, input.userId, input.token, input.text);
+    return { status: "SKIPPED", error: null };
+  }
   const route: SlipRoute = {
-    ...routeSlipTarget(parsed.rest, auth.workspace, input.workspaceKey),
+    ...routeSlipTarget(parsed.rest, auth.workspace, input.workspaceKey, auth.branchCode),
     targetDocKind: parsed.targetDocKind,
     rawCommandText: input.text.trim() || "#โอนจ่าย",
   };
@@ -966,7 +1036,11 @@ export async function executeSlipToDraftCommand(input: {
     });
   }
   const now = Date.now();
-  const images = pickImages(await listBuffers(input.channelCode, scope, "IMAGE_WAITING_CMD"), input.userId, now);
+  let images = pickImages(await listBuffers(input.channelCode, scope, "IMAGE_WAITING_CMD"), input.userId, now);
+  if (images.length === 0) {
+    await sleep(500);
+    images = pickImages(await listBuffers(input.channelCode, scope, "IMAGE_WAITING_CMD"), input.userId, Date.now());
+  }
   if (images.length === 0) {
     await schemaAdmin().schema("holding").from("line_pending_media_buffers").insert({
       channel_code: input.channelCode,

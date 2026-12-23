@@ -103,7 +103,7 @@ export async function POST(
         eventType: event.type,
         lineUserId: event.source?.userId ?? "",
         messageText: text,
-        replyToken: event.replyToken ?? null,
+        replyToken: event.type === "message" && text.startsWith("#") ? null : (event.replyToken ?? null),
         origin: new URL(request.url).origin,
       });
       if (captured.replied) replyStatus = "REPLIED_ONBOARD";
