@@ -223,7 +223,7 @@ export async function resolveShortageAfterRestock(input: {
   actorName: string;
 }): Promise<void> {
   const db = schemaAdmin().schema("fnb");
-  const listed = await db.from("branch_daily_shortages").select("id,target_key,target_code,item_id,target_name_th,status").eq("branch_code", input.branchCode).eq("business_date", input.workDate).limit(40);
+  const listed = await db.from("branch_daily_shortages").select("id,target_key,target_code,item_id,target_name_th,status").eq("branch_code", input.branchCode).lte("business_date", input.workDate).limit(200);
   const key = input.targetKey.toUpperCase();
   const open = asRows(listed.data).filter((row) => text(row.status) !== "RESTOCKED_RESOLVED" && (text(row.target_code).toUpperCase() === key || text(row.target_key) === input.targetKey || (input.itemId && text(row.item_id) === input.itemId)));
   if (open.length === 0) return;
@@ -608,5 +608,65 @@ export async function sendStockAndExpiryLineAlertNowAction(input: { brandCode: s
     return result({ ok: sent.ok, sentBranches: sent.sentBranches, sentMgmt: sent.sentMgmt }, sent.ok ? null : sent.error || "ส่งแจ้งเตือนสต็อกไม่สำเร็จ");
   } catch (error) {
     return caught(empty, error, "ส่งแจ้งเตือนสต็อกไม่สำเร็จ");
+  }
+}
+
+export async function getConeTempCupSubstitutionStatusAction(branchCode: string, workDate: string): Promise<FnbActionResult<{ active: boolean; sinceDate: string; note: string }>> {
+  const blank = { active: false, sinceDate: "", note: "" };
+  try {
+    const access = await requireFnbStoreOperationAccess(branchCode);
+    if (!access.ok) return result(blank, access.error);
+    const listed = await schemaAdmin().schema("fnb").from("branch_daily_shortages").select("business_date,note,status,target_code").eq("branch_code", branchCode).eq("status", "SHORTAGE_ACTIVE").lte("business_date", workDate).in("target_code", ["IC", "CONE"]).limit(80);
+    const rows = asRows(listed.data).filter((row) => text(row.note).includes("[SUBSTITUTE_TEMP_CUP]")).sort((left, right) => text(left.business_date).localeCompare(text(right.business_date)));
+    const row = rows[0];
+    if (!row) return result(blank);
+    return result({ active: true, sinceDate: text(row.business_date), note: text(row.note) });
+  } catch (error) {
+    return caught(blank, error, "อ่านสถานะโคนหมดชั่วคราวไม่สำเร็จ");
+  }
+}
+
+export async function toggleConeTempCupSubstitutionAction(input: { branchCode: string; brandCode: string; workDate: string; active: boolean; actorSource: string }): Promise<FnbActionResult<{ ok: boolean; active: boolean }>> {
+  const blank = { ok: false, active: false };
+  try {
+    const access = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!access.ok) return result(blank, access.error);
+    const db = schemaAdmin().schema("fnb");
+    if (input.active) {
+      const item = asRows((await db.from("items").select("id,short_code,name_th").eq("short_code", "IC").eq("is_active", true).limit(1)).data)[0]
+        || asRows((await db.from("items").select("id,short_code,name_th").eq("short_code", "CONE").eq("is_active", true).limit(1)).data)[0];
+      const saved = await db.from("branch_daily_shortages").upsert({
+        brand_code: input.brandCode,
+        branch_code: input.branchCode,
+        business_date: input.workDate || todayBangkok(),
+        source_section: "CAT1_FRESH_FRUIT",
+        target_key: "IC",
+        item_id: text(item?.id) || null,
+        target_code: "IC",
+        target_name_th: "โคนกรอบไอศกรีม",
+        shortage_reason: "OUT_OF_STOCK",
+        note: "[SUBSTITUTE_TEMP_CUP] โคนหมดคลังชั่วคราว — ขายไอศกรีมต่อโดยตักใส่แก้วสำรอง (งดตัดสต็อกโคนชั่วคราว)",
+        status: "SHORTAGE_ACTIVE",
+        reported_at: new Date().toISOString(),
+        resolved_at: null,
+        resolved_by_name: null,
+        reported_by_user_id: access.userId,
+        reported_by_name: access.displayActorName,
+      }, { onConflict: "branch_code,business_date,target_key" });
+      if (saved.error) return fail(blank, saved.error, "เปิดโหมดตักใส่แก้วสำรองไม่สำเร็จ");
+      return result({ ok: true, active: true });
+    }
+    const listed = await db.from("branch_daily_shortages").select("id,target_code,status").eq("branch_code", input.branchCode).eq("status", "SHORTAGE_ACTIVE").in("target_code", ["IC", "CONE"]).limit(80);
+    for (const row of asRows(listed.data)) {
+      const updated = await db.from("branch_daily_shortages").update({
+        status: "RESTOCKED_RESOLVED",
+        resolved_at: new Date().toISOString(),
+        resolved_by_name: access.displayActorName,
+      }).eq("id", text(row.id));
+      if (updated.error) return fail(blank, updated.error, "ปิดโหมดตักใส่แก้วสำรองไม่สำเร็จ");
+    }
+    return result({ ok: true, active: false });
+  } catch (error) {
+    return caught(blank, error, "สลับโหมดโคนหมดชั่วคราวไม่สำเร็จ");
   }
 }

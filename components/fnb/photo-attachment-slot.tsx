@@ -32,6 +32,7 @@ export function PhotoAttachmentSlot(props: {
   const inputRef = useRef<HTMLInputElement>(null);
   const [zoom, setZoom] = useState("");
   const [busy, setBusy] = useState(false);
+  const [rotatingUrl, setRotatingUrl] = useState("");
   const [broken, setBroken] = useState<Record<string, boolean>>({});
   const count = props.shots.length;
   const buttonLabel = count === 0 ? "📎 แนบรูป" : props.multiple ? "➕ เพิ่มรูป" : "🔄 เปลี่ยนรูป";
@@ -66,6 +67,57 @@ export function PhotoAttachmentSlot(props: {
     props.onChange(props.shots.filter((item) => item.url !== shot.url));
   }
 
+  async function loadShotBitmap(src: string): Promise<{ width: number; height: number; draw: CanvasImageSource; close?: () => void }> {
+    try {
+      const response = await fetch(src);
+      const blob = await response.blob();
+      const bitmap = await createImageBitmap(blob);
+      return { width: bitmap.width, height: bitmap.height, draw: bitmap, close: () => bitmap.close() };
+    } catch {
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const next = new Image();
+        next.crossOrigin = "anonymous";
+        next.onload = () => resolve(next);
+        next.onerror = () => reject(new Error("โหลดรูปไม่สำเร็จ"));
+        next.src = src;
+      });
+      return { width: image.naturalWidth || image.width, height: image.naturalHeight || image.height, draw: image };
+    }
+  }
+
+  async function rotateShot90(shot: FnbPhotoShot) {
+    const src = shot.previewUrl || shot.url;
+    if (!src || rotatingUrl) return;
+    setRotatingUrl(shot.url);
+    try {
+      const loaded = await loadShotBitmap(src);
+      const canvas = document.createElement("canvas");
+      canvas.width = loaded.height;
+      canvas.height = loaded.width;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("หมุนรูปไม่สำเร็จ");
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate(Math.PI / 2);
+      ctx.drawImage(loaded.draw, -loaded.width / 2, -loaded.height / 2);
+      loaded.close?.();
+      const blob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((next) => (next ? resolve(next) : reject(new Error("แปลงรูปไม่สำเร็จ"))), "image/jpeg", 0.92);
+      });
+      const rotatedFile = new File([blob], "slip-rotated.jpg", { type: "image/jpeg" });
+      const uploaded = await uploadSlip(rotatedFile, props.branchCode);
+      props.onChange(props.shots.map((item) => (item.url === shot.url ? uploaded : item)));
+      void fetch("/api/fnb/delete-draft-photo", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ photoUrl: shot.url, branchCode: props.branchCode }),
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "หมุนรูปไม่สำเร็จ");
+    } finally {
+      setRotatingUrl("");
+    }
+  }
+
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
@@ -90,11 +142,14 @@ export function PhotoAttachmentSlot(props: {
             );
           }
           return (
-            <div key={shot.url} className="relative">
+            <div key={shot.url} className="relative flex flex-col items-center gap-1">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={displayUrl} alt={props.label} loading="lazy" decoding="async" className="h-20 w-20 rounded-lg border border-slate-200 bg-slate-100 object-contain p-0.5" onClick={() => setZoom(displayUrl)} onError={() => setBroken((current) => ({ ...current, [shot.url]: true }))} />
+              <img src={displayUrl} alt={props.label} loading="lazy" decoding="async" className="h-24 w-24 rounded-lg border border-slate-200 bg-slate-100 object-contain p-0.5" onClick={() => setZoom(displayUrl)} onError={() => setBroken((current) => ({ ...current, [shot.url]: true }))} />
               {props.editable ? (
-                <button type="button" className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-red-600 text-xs font-bold text-white shadow" onClick={() => { void remove(shot); }}>✕</button>
+                <>
+                  <button type="button" className="absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-red-600 text-xs font-bold text-white shadow" onClick={() => { void remove(shot); }}>✕</button>
+                  <button type="button" className="rounded-md border px-2 py-1 text-[11px] font-semibold disabled:opacity-60" disabled={busy || rotatingUrl !== ""} onClick={() => { void rotateShot90(shot); }}>{rotatingUrl === shot.url ? "กำลังหมุน..." : "↻ หมุน 90°"}</button>
+                </>
               ) : null}
             </div>
           );

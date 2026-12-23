@@ -31,6 +31,8 @@ const MENU_PROMPT = [
   "categorySubtotals มาจากบรรทัด ยอดรวม(...) ทุกหมวด ห้ามใส่บรรทัดยอดรวมลงใน lines",
   "ท้ายสลิปแยก 3 ค่า: productQtyReported คือจำนวนสินค้ารวม, toppingQtyReported คือจำนวนท็อปปิ้งรวม, totalAmountReported คือยอดรวมสินค้า",
   "ตั้ง isFullDaySlip=true เมื่อหัวสลิปเริ่มตั้งแต่ 00:00",
+  "สำคัญมาก: ตัวเลขจำนวน (qtySold) และจำนวนเงิน (salesAmount) ของแต่ละรายการ ต้องอ่านจากแนวบรรทัดขวาของเลขข้อนั้นๆ (1., 2., 3...) เท่านั้น หากรายการใดมียอดเงิน 0.00 (เช่น ของแถม) ต้องใส่ salesAmount: 0 ให้ตรงข้อ ห้ามขยับเอาตัวเลขจากบรรทัด ยอดรวม(...) ขึ้นมาสวมทับรายการสินค้าเด็ดขาด และตรวจทานว่าผลรวม qtySold ของเมนูในแต่ละหมวดตรงกับ reportedQty ของบรรทัด ยอดรวม(...) ประจำหมวดนั้น",
+  "หากหัวสลิปพิมพ์คำว่า 'รายงานยอดขายสินค้าตามช่วงเวลา' หรือมีเวลาเริ่มต้นที่ไม่ใช่ 00:00 (เช่น 11:33:00) ต้องตั้ง isFullDaySlip=false เสมอ ตั้ง isFullDaySlip=true เฉพาะเมื่อเป็นใบ 'รายงานยอดขายสินค้า' แบบสะสมทั้งวันหรือเริ่ม 00:00 เท่านั้น",
   "ถ้าภาพเป็นรายงานสรุปหมวดอย่างเดียวไม่มีชื่อเครื่องดื่มรายตัว ให้ตั้ง isCategoryOnlyWarning=true และ lines เป็น []",
   "หากบนสลิปมีวันที่พิมพ์รูปแบบ YYYY-MM-DD เช่น 2026-12-09 ให้ใส่ slipDate เป็นวันนั้น หากไม่พบให้ใส่ \"\"",
 ].join("\n");
@@ -127,14 +129,29 @@ async function mediaPartsFromUrl(url: string): Promise<{ inlineData: { mimeType:
   if (url.startsWith("data:image/")) {
     const match = url.match(/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i);
     if (!match?.[1] || !match[2]) return [];
-    return [{ inlineData: { mimeType: match[1], data: match[2].replace(/\s/g, "") } }];
+    let buffer = Buffer.from(match[2].replace(/\s/g, ""), "base64");
+    let mime = match[1];
+    try {
+      const sharpMod = await import("sharp");
+      const sharpFn = sharpMod.default ?? (sharpMod as unknown as typeof import("sharp"));
+      buffer = await sharpFn(buffer, { failOn: "none" }).rotate().jpeg({ quality: 90 }).toBuffer();
+      mime = "image/jpeg";
+    } catch { /* fallback raw buffer */ }
+    return [{ inlineData: { mimeType: mime, data: buffer.toString("base64") } }];
   }
   const loaded = await bytesFromUrl(url);
   if (!loaded) return [];
   const pdf = loaded.mime === "application/pdf" || loaded.buffer.subarray(0, 4).toString("ascii") === "%PDF";
   if (!pdf) {
-    const mime = loaded.mime.startsWith("image/") ? loaded.mime : "image/jpeg";
-    return [{ inlineData: { mimeType: mime, data: loaded.buffer.toString("base64") } }];
+    let buffer = loaded.buffer;
+    let mime = loaded.mime.startsWith("image/") ? loaded.mime : "image/jpeg";
+    try {
+      const sharpMod = await import("sharp");
+      const sharpFn = sharpMod.default ?? (sharpMod as unknown as typeof import("sharp"));
+      buffer = await sharpFn(loaded.buffer, { failOn: "none" }).rotate().jpeg({ quality: 90 }).toBuffer();
+      mime = "image/jpeg";
+    } catch { /* fallback raw buffer */ }
+    return [{ inlineData: { mimeType: mime, data: buffer.toString("base64") } }];
   }
   const { extractScannedPdfPages } = await import("@/lib/fnb/pdf-raster-extract");
   const pages = await extractScannedPdfPages(loaded.buffer);

@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
 import { UnifiedCountRow } from "@/components/fnb/unified-count-row";
 import { listClosingShowcaseAction, saveClosingCabinetBatchAction, saveClosingShowcaseItemAction } from "@/lib/actions/fnb-closing-showcase";
+import { getConeTempCupSubstitutionStatusAction, toggleConeTempCupSubstitutionAction } from "@/lib/actions/fnb-shortage";
 import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { hhmm } from "@/components/fnb/section-confirm-card";
@@ -66,6 +67,8 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
   const [revising, setRevising] = useState(false);
   const [reviseReason, setReviseReason] = useState("");
+  const [coneSub, setConeSub] = useState({ active: false, sinceDate: "", note: "" });
+  const [coneBusy, setConeBusy] = useState(false);
   const [askRevise, setAskRevise] = useState(false);
   const timers = useRef<Record<string, number>>({});
   const editingIds = useRef<Set<string>>(new Set());
@@ -116,6 +119,11 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
 
   const afternoonSubmitted = Boolean(live.snapshot?.closings.some((row) => row.shiftType === "AFTERNOON"));
   useEffect(() => { load(); }, [props.branch, props.workDate, props.actorSource, props.brandLock, afternoonSubmitted]);
+  useEffect(() => {
+    void getConeTempCupSubstitutionStatusAction(props.branch, props.workDate).then((loaded) => {
+      if (loaded.data) setConeSub(loaded.data);
+    });
+  }, [props.branch, props.workDate]);
 
   const groups = board?.groups ?? [];
 
@@ -304,6 +312,32 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
           <>
             <p className="text-xs font-semibold text-slate-700">จำนวนที่เหลือจริงในตู้</p>
             <UnifiedCountRow name={item.name} code={item.code} imageUrl={item.imageUrl} unit={item.unitLabel} hint={item.code === "CONE" || item.name.includes("โคน") ? "🍦 นับจำนวนโคนดีที่พร้อมขายเป็นรายโคน" : undefined} value={qty[item.itemId] ?? ""} mark={mark} onChange={(value) => remember(item, value)} />
+            {item.code === "IC" || item.code === "CONE" || item.name.includes("โคนกรอบ") ? (
+              <div className="space-y-2">
+                {coneSub.active ? (
+                  <>
+                    <p className="rounded-md bg-sky-100 px-2 py-2 text-xs font-semibold text-sky-950">🍨 เปิดโหมดตักใส่แก้วสำรองชั่วคราวอยู่ — ระบบตัดเฉพาะเนื้อไอศกรีม งดหักสต็อกโคนจนกว่าโคนใหม่จะเข้าคลัง</p>
+                    <button type="button" className="w-full rounded-md bg-emerald-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-60" disabled={coneBusy} onClick={() => {
+                      setConeBusy(true);
+                      void toggleConeTempCupSubstitutionAction({ branchCode: props.branch, brandCode: props.brandLock, workDate: props.workDate, active: false, actorSource: props.actorSource }).then((saved) => {
+                        setConeBusy(false);
+                        if (saved.error || !saved.data.ok) toast.error(saved.error || "ปิดโหมดแก้วสำรองไม่สำเร็จ");
+                        else { setConeSub({ active: false, sinceDate: "", note: "" }); toast.success("กลับมาตัดสต็อกโคนตามปกติแล้ว"); }
+                      });
+                    }}>[ ✅ มีโคนเข้าคลังแล้ว · กลับมาตัดโคนปกติ ]</button>
+                  </>
+                ) : (
+                  <button type="button" className="w-full rounded-md bg-sky-700 px-3 py-2 text-xs font-semibold text-white disabled:opacity-60" disabled={coneBusy} onClick={() => {
+                    setConeBusy(true);
+                    void toggleConeTempCupSubstitutionAction({ branchCode: props.branch, brandCode: props.brandLock, workDate: props.workDate, active: true, actorSource: props.actorSource }).then((saved) => {
+                      setConeBusy(false);
+                      if (saved.error || !saved.data.ok) toast.error(saved.error || "เปิดโหมดแก้วสำรองไม่สำเร็จ");
+                      else { setConeSub({ active: true, sinceDate: props.workDate, note: "" }); toast.success("เปิดโหมดตักใส่แก้วสำรองชั่วคราวแล้ว"); }
+                    });
+                  }}>🍨 โคนหมดคลัง · ขายใส่แก้วสำรองชั่วคราว</button>
+                )}
+              </div>
+            ) : null}
           </>
         )}
         <button type="button" className="rounded-md border border-red-200 px-2 py-1 text-xs font-semibold text-red-800" onClick={() => setRemoveItem(item)}>🚫 แจ้งไม่มีสินค้านี้ / เลิกขาย</button>

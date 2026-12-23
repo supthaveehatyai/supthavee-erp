@@ -4,6 +4,7 @@ import { callFnbRpc } from "@/lib/fnb/rpc";
 import { verifyShiftWriteAccess } from "@/lib/fnb/shift-guard";
 import { syncClosingPosSoldQtyAction } from "@/lib/actions/fnb-closing-showcase";
 import { signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
+import { isConeTempCupActive } from "@/lib/fnb/pos-sold";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
@@ -202,6 +203,17 @@ export async function loadMorningShiftFiguresAction(branchCode: string, workDate
 
 type ShiftLine = { key: string; label: string; menuIdR: string | null; menuIdL: string | null; itemId: string | null; qtyR: number; qtyL: number; categoryCode?: string; categoryName?: string };
 
+async function readEmployeePin(employeeId: string): Promise<{ pin: string; name: string } | null> {
+  const employee = asRows((await schemaAdmin().schema("fnb").from("employees").select("id,nickname,full_name_th,user_id,employment_status,is_active").eq("id", employeeId).limit(1)).data)[0];
+  if (!employee || text(employee.employment_status) !== "ACTIVE" || employee.is_active === false) return null;
+  const userId = text(employee.user_id);
+  if (!userId) return null;
+  const profile = await schemaAdmin().from("user_profiles").select("pin_code").eq("id", userId).maybeSingle();
+  const pin = text((profile.data as { pin_code?: string } | null)?.pin_code);
+  if (!pin) return null;
+  return { pin, name: text(employee.nickname) || text(employee.full_name_th) };
+}
+
 export async function savePosShiftDraftAction(input: { branchCode: string; workDate: string; shiftType: "MORNING" | "AFTERNOON"; staffName: string; makerEmployeeId?: string; periodScope: "SHIFT_ONLY" | "FULL_DAY"; menuPeriodScope?: "SHIFT_ONLY" | "FULL_DAY"; orders: string; gross: string; free: string; instant: string; online: string; gap: string; net: string; cash: string; qr: string; lineman: string; grab: string; webapp: string; reason: string; footer: string; actualDrawer: string; depositChannel: string; lines: { key: string; qtyR: number; qtyL: number }[]; ocrLines: FnbPosMenuSlipLine[]; photos: { pos: string[]; menu: string[]; lineman: string[]; grab: string[]; seven: string[] }; fullDayPosPhotos: string[]; fullDayMenuPhotos: string[] }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const access = await requireFnbStoreOperationAccess(input.branchCode);
@@ -359,6 +371,9 @@ export async function submitPosShiftAction(input: {
   openingFloat?: number;
   actualDrawer?: number;
   depositChannel?: string;
+  makerPin?: string;
+  coWorkerCheckerEmployeeId?: string;
+  coWorkerPin?: string;
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const workDate = input.workDate || todayBangkok();
@@ -409,6 +424,17 @@ export async function submitPosShiftAction(input: {
     const reopenEdit = ["DRAFT", "RETURNED_FOR_EDIT", "REJECTED_NEEDS_FIX"].includes(priorStatus);
     const maker = input.makerEmployeeId ? asRows((await db.from("employees").select("id,nickname,full_name_th").eq("id", input.makerEmployeeId).limit(1)).data)[0] : null;
     const resolvedStaffName = text(maker?.nickname) || text(maker?.full_name_th) || input.staffName || access.displayActorName;
+    const pairPin = Boolean(input.coWorkerCheckerEmployeeId && input.coWorkerPin);
+    let checkerName = "";
+    if (pairPin) {
+      if (input.coWorkerCheckerEmployeeId === input.makerEmployeeId) return result({ ok: false }, "ผู้ตรวจทานต้องเป็นคนละคนกับผู้คีย์");
+      const checker = await readEmployeePin(input.coWorkerCheckerEmployeeId || "");
+      if (!checker || !/^\d{6}$/.test(input.coWorkerPin || "") || checker.pin !== input.coWorkerPin) return result({ ok: false }, "รหัส PIN คู่กะผู้ตรวจทานไม่ถูกต้อง");
+      checkerName = checker.name;
+    } else if (input.supervisorOverride !== true) {
+      const makerPin = await readEmployeePin(input.makerEmployeeId);
+      if (!makerPin || !/^\d{6}$/.test(input.makerPin || "") || makerPin.pin !== input.makerPin) return result({ ok: false }, "กรุณากรอกรหัส PIN 6 หลักของผู้คีย์เพื่อยืนยันความถูกต้องของรายการขายตามสลิป");
+    }
     const mappedDepositChannel = input.shiftType === "MORNING"
       ? "HOLD_FOR_AFTERNOON"
       : input.depositChannel === "SAFE_OVERNIGHT" || input.depositChannel === "PENDING_NEXT_DAY_DEPOSIT"
@@ -461,17 +487,11 @@ export async function submitPosShiftAction(input: {
     const id = text(rpcBody.shift_closing_id) || preExistingId || text(asRows(existingAfter.data)[0]?.id);
     if (!id) return result({ ok: false }, "ยังไม่พบแถวปิดกะหลังบันทึก");
     const rawMenuScope = input.menuPeriodScope || input.periodScope;
-    let effectiveMenuScope: "SHIFT_ONLY" | "FULL_DAY" = rawMenuScope === "FULL_DAY" ? "FULL_DAY" : "SHIFT_ONLY";
+    const effectiveMenuScope: "SHIFT_ONLY" | "FULL_DAY" = rawMenuScope === "FULL_DAY" ? "FULL_DAY" : "SHIFT_ONLY";
     const priceRows = await db.from("menus").select("id,retail_price,linked_item_id").eq("brand_code", input.brandCode || "").eq("is_active", true).limit(800);
     const priceOf = new Map(asRows(priceRows.data).map((row) => [text(row.id), num(row.retail_price)]));
     const linkedOf = new Map(asRows(priceRows.data).map((row) => [text(row.id), text(row.linked_item_id)]));
     const scanned = (input.ocrLines || []).filter((line) => line.qtySold > 0);
-    const submittedMenuAmount = scanned.length > 0
-      ? scanned.reduce((sum, line) => sum + (Number(line.salesAmount) || 0), 0)
-      : lines.reduce((sum, line) => sum + line.qtyR * (priceOf.get(line.menuIdR || "") || 0) + line.qtyL * (priceOf.get(line.menuIdL || "") || 0), 0);
-    if (input.shiftType === "AFTERNOON" && morningPack?.hasMorning && (morningPack.morningMenus?.length ?? 0) > 0) {
-      if (rawMenuScope === "FULL_DAY" || (morningPack.gross > 200 && gross > 200 && submittedMenuAmount >= (morningPack.gross + gross) * 0.82)) effectiveMenuScope = "FULL_DAY";
-    }
     const catalogAlreadyNet = Boolean(morning) && input.lines.some((line) => {
       const prior = morning?.lines.find((item) => item.key === line.key);
       return (prior?.qtyR || 0) > 0 || (prior?.qtyL || 0) > 0;
@@ -577,7 +597,7 @@ export async function submitPosShiftAction(input: {
       full_day_menu_slip_urls: input.fullDayMenuPhotos || [],
       pos_slip_footer_total_qty: input.footerQty,
       keyed_menu_total_qty: menuKeyed,
-      full_day_raw_snapshot_json: { raw: { ...input, lines: input.lines.filter((line) => line.qtyR > 0 || line.qtyL > 0) }, lines },
+      full_day_raw_snapshot_json: { raw: { ...input, makerPin: undefined, coWorkerPin: undefined, lines: input.lines.filter((line) => line.qtyR > 0 || line.qtyL > 0) }, lines },
       maker_employee_id: input.makerEmployeeId || null,
       maker_name: resolvedStaffName,
       maker_submitted_at: new Date().toISOString(),
@@ -596,6 +616,21 @@ export async function submitPosShiftAction(input: {
     }
     const synced = await syncClosingPosSoldQtyAction(input.branchCode, workDate);
     if (synced) return result({ ok: false }, synced);
+    if (pairPin) {
+      const verified = await db.from("shift_closings").update({
+        verification_status: "VERIFIED_BY_CO_WORKER",
+        checker_employee_id: input.coWorkerCheckerEmployeeId,
+        checker_name: checkerName,
+        checker_method: "SAME_DEVICE_PIN",
+        checker_verified_at: new Date().toISOString(),
+      }).eq("id", id);
+      if (verified.error) return fail({ ok: false }, verified.error, "ยืนยันด้วย PIN คู่กะไม่สำเร็จ");
+      const stockError = await deductApprovedShift(id, checkerName);
+      if (stockError) return result({ ok: false }, stockError);
+    } else if (input.mode === "PENDING_MANAGER_SOLO") {
+      const stockError = await deductApprovedShift(id, resolvedStaffName);
+      if (stockError) return result({ ok: false }, stockError);
+    }
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกปิดกะไม่สำเร็จ");
@@ -872,39 +907,39 @@ async function deductApprovedShift(closingId: string, actorName: string): Promis
   const db = schemaAdmin().schema("fnb");
   const sales = await db.from("shift_menu_sales").select("id,menu_id,item_id,linked_item_id,raw_menu_name,cup_size,qty_sold,sales_amount,morning_subtracted_qty,bom_deducted_at").eq("shift_closing_id", closingId).limit(500);
   const salesFallback = sales.error ? await db.from("shift_menu_sales").select("id,menu_id,item_id,linked_item_id,qty_sold,bom_deducted_at").eq("shift_closing_id", closingId).limit(500) : null;
-  const closing = await db.from("shift_closings").select("id,branch_code,work_date,shift_type,gross_sales,slip_period_scope").eq("id", closingId).limit(1);
+  const closing = await db.from("shift_closings").select("id,branch_code,work_date,shift_type,gross_sales,slip_period_scope,full_day_raw_snapshot_json").eq("id", closingId).limit(1);
   const row = asRows(closing.data)[0];
   if (sales.error && salesFallback?.error) return sales.error.message || "อ่านรายการเมนูขายไม่สำเร็จ";
   let saleRows = asRows(sales.error ? salesFallback?.data : sales.data);
   const subtracted = saleRows.reduce((sum, item) => sum + num(item.morning_subtracted_qty), 0);
   if (!sales.error && text(row?.shift_type) === "AFTERNOON" && subtracted === 0 && saleRows.length > 0) {
-    const morningClosing = await db.from("shift_closings").select("gross_sales").eq("branch_code", text(row?.branch_code)).eq("work_date", text(row?.work_date)).eq("shift_type", "MORNING").limit(1);
-    const morningGross = num(asRows(morningClosing.data)[0]?.gross_sales);
-    const afternoonGross = num(row?.gross_sales);
-    const morningSales = await db.from("shift_menu_sales").select("menu_id,item_id,linked_item_id,raw_menu_name,cup_size,qty_sold,is_bom_deducted").eq("branch_code", text(row?.branch_code)).eq("work_date", text(row?.work_date)).eq("shift_type", "MORNING").limit(500);
-    const morningRows = asRows(morningSales.data);
-    const afternoonAmount = saleRows.reduce((sum, item) => sum + num(item.sales_amount), 0);
-    if (morningRows.some((item) => item.is_bom_deducted === true) && afternoonAmount >= (morningGross + afternoonGross) * 0.82) {
-      const adjusted = subtractMorningMenus(saleRows.map((item) => ({
-        menuId: text(item.menu_id) || null,
-        itemId: text(item.item_id) || null,
-        linkedItemId: text(item.linked_item_id) || null,
-        rawMenuName: text(item.raw_menu_name),
-        cupSize: text(item.cup_size),
-        qty: num(item.qty_sold),
-        salesAmount: num(item.sales_amount),
-      })), morningRows.map((item) => ({
-        menuId: text(item.menu_id) || null,
-        itemId: text(item.item_id) || null,
-        linkedItemId: text(item.linked_item_id) || null,
-        rawMenuName: text(item.raw_menu_name),
-        cupSize: text(item.cup_size),
-        qtySold: num(item.qty_sold),
-      })));
-      for (let index = 0; index < saleRows.length; index += 1) {
-        const next = adjusted[index];
-        await db.from("shift_menu_sales").update({ full_day_slip_qty: next.fullQty, morning_subtracted_qty: next.taken, qty_sold: next.netQty, sales_amount: next.salesAmount }).eq("id", text(saleRows[index].id));
-        saleRows[index] = { ...saleRows[index], qty_sold: next.netQty, sales_amount: next.salesAmount, morning_subtracted_qty: next.taken };
+    const snap = row?.full_day_raw_snapshot_json && typeof row.full_day_raw_snapshot_json === "object" ? row.full_day_raw_snapshot_json as Record<string, unknown> : {};
+    const raw = snap.raw && typeof snap.raw === "object" ? snap.raw as Record<string, unknown> : snap;
+    if (text(raw.menuPeriodScope) === "FULL_DAY") {
+      const morningSales = await db.from("shift_menu_sales").select("menu_id,item_id,linked_item_id,raw_menu_name,cup_size,qty_sold,is_bom_deducted").eq("branch_code", text(row?.branch_code)).eq("work_date", text(row?.work_date)).eq("shift_type", "MORNING").limit(500);
+      const morningRows = asRows(morningSales.data);
+      if (morningRows.length > 0) {
+        const adjusted = subtractMorningMenus(saleRows.map((item) => ({
+          menuId: text(item.menu_id) || null,
+          itemId: text(item.item_id) || null,
+          linkedItemId: text(item.linked_item_id) || null,
+          rawMenuName: text(item.raw_menu_name),
+          cupSize: text(item.cup_size),
+          qty: num(item.qty_sold),
+          salesAmount: num(item.sales_amount),
+        })), morningRows.map((item) => ({
+          menuId: text(item.menu_id) || null,
+          itemId: text(item.item_id) || null,
+          linkedItemId: text(item.linked_item_id) || null,
+          rawMenuName: text(item.raw_menu_name),
+          cupSize: text(item.cup_size),
+          qtySold: num(item.qty_sold),
+        })));
+        for (let index = 0; index < saleRows.length; index += 1) {
+          const next = adjusted[index];
+          await db.from("shift_menu_sales").update({ full_day_slip_qty: next.fullQty, morning_subtracted_qty: next.taken, qty_sold: next.netQty, sales_amount: next.salesAmount }).eq("id", text(saleRows[index].id));
+          saleRows[index] = { ...saleRows[index], qty_sold: next.netQty, sales_amount: next.salesAmount, morning_subtracted_qty: next.taken };
+        }
       }
     }
   }
@@ -919,10 +954,13 @@ async function deductApprovedShift(closingId: string, actorName: string): Promis
   const bomRows = asRows(bom?.data).filter((item) => menuIds.includes(text(item.menu_id)) && !pending.has(text(item.menu_id)));
   const fallbackIds = [...new Set(ready.map((sale) => text(sale.linked_item_id) || text(sale.item_id)).filter(Boolean))];
   const deductItemIds = [...new Set([...bomRows.map((item) => text(item.item_id)), ...fallbackIds].filter(Boolean))];
-  const recipeItems = deductItemIds.length > 0 ? await db.from("items").select("id,recipe_per_count_uom,is_catch_weight_produce").in("id", deductItemIds).limit(800) : null;
+  const recipeItems = deductItemIds.length > 0 ? await db.from("items").select("id,recipe_per_count_uom,is_catch_weight_produce,short_code").in("id", deductItemIds).limit(800) : null;
   const recipePerCountOf = new Map(asRows(recipeItems?.data).map((item) => [text(item.id), num(item.recipe_per_count_uom)]));
   const catchWeightIds = new Set(asRows(recipeItems?.data).filter((item) => item.is_catch_weight_produce === true).map((item) => text(item.id)));
   const branchCode = text(row?.branch_code);
+  const coneSubActive = await isConeTempCupActive(branchCode, text(row?.work_date));
+  const coneItemIds = new Set(asRows(recipeItems?.data).filter((item) => ["IC", "CONE", "SLEEVE-ICECREAM"].includes(text(item.short_code).toUpperCase())).map((item) => text(item.id)));
+  const skipCone = (itemId: string) => coneSubActive && coneItemIds.has(itemId);
   const frontLocationCode = await frontSaleLocation(branchCode);
   const movements: { branch_code: string; item_id: string; tx_date: string; tx_type: string; qty_delta: number; ref_table: string; ref_id: string; notes: string; actor_name: string }[] = [];
   for (const sale of ready) {
@@ -933,14 +971,14 @@ async function deductApprovedShift(closingId: string, actorName: string): Promis
       const menuBom = bomRows.filter((item) => text(item.menu_id) === text(sale.menu_id));
       const parts = menuBom.filter((item) => !["UTILITY", "PREP_BASE"].includes(text(item.component_type).toUpperCase()) && text(item.item_id));
       for (const part of parts) {
-        if (catchWeightIds.has(text(part.item_id))) continue;
+        if (catchWeightIds.has(text(part.item_id)) || skipCone(text(part.item_id))) continue;
         movements.push({ branch_code: branchCode, item_id: text(part.item_id), tx_date: text(row?.work_date), tx_type: "POS_SALE_OUT", qty_delta: -num(part.usage_qty) * qty, ref_table: "shift_closings", ref_id: closingId, notes: note, actor_name: actorName });
       }
       const fallbackItemId = text(sale.linked_item_id) || text(sale.item_id);
-      if (menuBom.length === 0 && fallbackItemId && qty > 0 && !catchWeightIds.has(fallbackItemId)) {
+      if (menuBom.length === 0 && fallbackItemId && qty > 0 && !catchWeightIds.has(fallbackItemId) && !skipCone(fallbackItemId)) {
         movements.push({ branch_code: branchCode, item_id: fallbackItemId, tx_date: text(row?.work_date), tx_type: "POS_SALE_OUT", qty_delta: -qty * Math.max(recipePerCountOf.get(fallbackItemId) || 1, 1), ref_table: "shift_closings", ref_id: closingId, notes: note, actor_name: actorName });
       }
-    } else if (text(sale.item_id) && qty > 0 && !catchWeightIds.has(text(sale.item_id))) {
+    } else if (text(sale.item_id) && qty > 0 && !catchWeightIds.has(text(sale.item_id)) && !skipCone(text(sale.item_id))) {
       movements.push({ branch_code: branchCode, item_id: text(sale.item_id), tx_date: text(row?.work_date), tx_type: "POS_SALE_OUT", qty_delta: -qty, ref_table: "shift_closings", ref_id: closingId, notes: note, actor_name: actorName });
     }
   }

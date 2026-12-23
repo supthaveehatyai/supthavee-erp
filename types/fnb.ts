@@ -1210,6 +1210,12 @@ export type FnbInspectorShrinkRow = {
   missing: boolean;
   boxPar?: boolean;
   reasonNote?: string;
+  shortCode?: string;
+  subStockBoxes?: number | null;
+  frontOpenGrams?: number | null;
+  rawExpected?: number;
+  coneSubQty?: number;
+  isPuffPairSold?: boolean;
 };
 
 export type FnbInspectorVoidRow = {

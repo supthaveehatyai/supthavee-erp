@@ -2,7 +2,7 @@
 
 import { loadEodWasteBreakdown } from "@/lib/fnb/eod-waste-server";
 import { signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
-import { posSoldQtyByItem } from "@/lib/fnb/pos-sold";
+import { posSoldDetailsByItem } from "@/lib/fnb/pos-sold";
 import { equipmentReadingLine, headWarning, isSyrupHead, photoIdentity, readingsFromCalibration, standardEquipmentHeads } from "@/lib/fnb/equipment-heads";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
@@ -636,7 +636,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       at: text(row.checked_at),
     })).filter((row) => row.url.startsWith("http"));
     const displayCats = new Set(["BAKERY_FROZEN", "ICE_CREAM", "MERCHANDISE", "CONE"]);
-    const shrinkMap = new Map<string, { item: string; uom: string; group: "BAKERY" | "ICE" | "MERCH"; family: string; walkOrder: number; opening: number; replenished: number; sold: number; wasted: number; counted: number; hasCount: boolean; fromSheet: boolean; boxPar: boolean; reasonNote: string }>();
+    const shrinkMap = new Map<string, { item: string; shortCode: string; uom: string; group: "BAKERY" | "ICE" | "MERCH"; family: string; walkOrder: number; opening: number; replenished: number; sold: number; wasted: number; counted: number; hasCount: boolean; fromSheet: boolean; boxPar: boolean; reasonNote: string; subStockBoxes: number | null; frontOpenGrams: number | null; coneSubQty: number; isPuffPairSold: boolean }>();
     function shrinkGroup(category: string, subgroup: string): "BAKERY" | "ICE" | "MERCH" {
       if (category === "ICE_CREAM" || category === "CONE" || subgroup.includes("ไอศกรีม") || subgroup.includes("โคน")) return "ICE";
       if (category === "MERCHANDISE") return "MERCH";
@@ -645,7 +645,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     function shrinkRow(itemId: string) {
       const meta = itemMeta.get(itemId);
       if (!meta || !displayCats.has(meta.category)) return null;
-      const current = shrinkMap.get(itemId) ?? { item: meta.name, uom: meta.boxPar ? "กล่อง" : meta.uom, group: shrinkGroup(meta.category, meta.subgroup), family: resolveDisplayFamily({ category: meta.category, subGroup: meta.subgroup, shortCode: meta.code }), walkOrder: meta.walk, opening: 0, replenished: 0, sold: 0, wasted: 0, counted: 0, hasCount: false, fromSheet: false, boxPar: meta.boxPar, reasonNote: "" };
+      const current = shrinkMap.get(itemId) ?? { item: meta.name, shortCode: meta.code, uom: meta.boxPar ? "กล่อง" : meta.uom, group: shrinkGroup(meta.category, meta.subgroup), family: resolveDisplayFamily({ category: meta.category, subGroup: meta.subgroup, shortCode: meta.code }), walkOrder: meta.walk, opening: 0, replenished: 0, sold: 0, wasted: 0, counted: 0, hasCount: false, fromSheet: false, boxPar: meta.boxPar, reasonNote: "", subStockBoxes: null, frontOpenGrams: null, coneSubQty: 0, isPuffPairSold: /^BK-PUFF/i.test(meta.code) || /แป้งพัฟ|พัฟครีมชีส|พัฟถั่วแดง|พัฟสตรอ/i.test(meta.name) };
       shrinkMap.set(itemId, current);
       return current;
     }
@@ -663,7 +663,10 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
         if (num(row.replenished_in_qty) > 0 || num(row.waste_qty) > 0) bucket.fromSheet = true;
       }
     }
-    for (const row of asRows(transfers.data).filter((item) => text(item.branch_code) === focus && !text(item.notes).startsWith("CANCELLED|"))) {
+    const locations = await db.from("storage_locations").select("location_code,zone_type").eq("branch_code", focus).eq("is_active", true).limit(20);
+    const frontLocCode = text(asRows(locations.data).find((item) => text(item.zone_type) === "FRONT_DISPLAY")?.location_code);
+    const subLocCode = text(asRows(locations.data).find((item) => text(item.zone_type) === "SUB_STOCK")?.location_code);
+    for (const row of asRows(transfers.data).filter((item) => text(item.branch_code) === focus && text(item.to_location_code) === frontLocCode && !text(item.notes).startsWith("CANCELLED|") && !text(item.notes).startsWith("[AUTO_SYNC]") && !text(item.notes).startsWith("[AUTO_BAR_ROLLOVER]"))) {
       const bucket = shrinkRow(text(row.item_id));
       if (bucket && !bucket.fromSheet) bucket.replenished += num(row.qty_in_count_uom);
     }
@@ -672,22 +675,58 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const bucket = source ? shrinkRow(text(source.item_id)) : null;
       if (bucket && !bucket.fromSheet) bucket.wasted += row.qty;
     }
-    const shelfToday = await db.from("daily_shelf_checks").select("item_id,actual_closing_front_qty,variance_reason_code,variance_note,recount_attempts,counted_by_name").eq("branch_code", focus).eq("check_date", workDate).limit(500);
+    const shelfToday = await db.from("daily_shelf_checks").select("item_id,actual_closing_front_qty,back_qty,variance_reason_code,variance_note,recount_attempts,counted_by_name").eq("branch_code", focus).eq("check_date", workDate).limit(500);
     for (const row of asRows(shelfToday.data)) {
       if (row.actual_closing_front_qty == null || row.actual_closing_front_qty === "") continue;
       const bucket = shrinkRow(text(row.item_id));
       if (!bucket) continue;
       bucket.counted = num(row.actual_closing_front_qty);
       bucket.hasCount = true;
+      if (bucket.boxPar && row.back_qty != null && row.back_qty !== "") bucket.subStockBoxes = num(row.back_qty);
       const reasonCode = text(row.variance_reason_code);
       const reasonLabel = reasonCode === "FORGOT_MIDDAY_RESTOCK_LOG" ? "ลืมกดลงเบิกเติมตู้ระหว่างวัน" : reasonCode === "FORGOT_WASTE_LOG" ? "ลืมแจ้งตัดของเสีย" : reasonCode === "REMADE_OR_SAMPLE" ? "ทำผิด/ชิมเทสต์" : reasonCode === "CONE_BROKEN" ? "โคนแตกหัก/บิ่นในหลอด" : reasonCode === "UNEXPLAINED_SHRINKAGE" ? "คลาดเคลื่อนจริง รอตรวจสอบ" : "";
       bucket.reasonNote = [reasonLabel, text(row.variance_note)].filter(Boolean).join(" · ");
       if (bucket.reasonNote) anomalies.push({ branchCode: focus, kind: "ส่วนต่างปิดร้าน", detail: `${bucket.item}: ${bucket.reasonNote}` });
     }
-    const soldFromPos = await posSoldQtyByItem(focus, workDate);
-    for (const [itemId, qty] of soldFromPos) {
+    const soldPack = await posSoldDetailsByItem(focus, workDate);
+    for (const [itemId, qty] of soldPack.sold) {
       const bucket = shrinkMap.get(itemId);
-      if (bucket) bucket.sold = qty;
+      if (!bucket) continue;
+      bucket.sold = Math.round(qty * 100) / 100;
+      if (soldPack.coneSubActive && (bucket.shortCode === "IC" || bucket.shortCode === "CONE" || bucket.shortCode === "SLEEVE-ICECREAM")) {
+        bucket.coneSubQty = soldPack.substitutedConeQty;
+        bucket.sold = 0;
+      }
+    }
+    if (soldPack.coneSubActive) {
+      for (const bucket of shrinkMap.values()) {
+        if (bucket.shortCode === "IC" || bucket.shortCode === "CONE" || bucket.shortCode === "SLEEVE-ICECREAM") {
+          bucket.coneSubQty = soldPack.substitutedConeQty;
+          bucket.sold = 0;
+        }
+      }
+    }
+    const aggregated = await callFnbRpc("get_branch_stock_balances_aggregated", { p_branch_codes: [focus], p_item_ids: null });
+    const balanceBody = aggregated.data && typeof aggregated.data === "object" ? aggregated.data as Record<string, unknown> : {};
+    const balanceRows = !aggregated.error && balanceBody.ok !== false
+      ? asRows(Array.isArray(balanceBody.rows) ? balanceBody.rows : Array.isArray(aggregated.data) ? aggregated.data : [])
+      : asRows((await db.from("stock_ledger").select("item_id,location_code,qty_delta").eq("branch_code", focus).limit(8000)).data);
+    const fromRpc = !aggregated.error && balanceBody.ok !== false;
+    const frontGrams = new Map<string, number>();
+    for (const row of balanceRows) {
+      if (!frontLocCode || text(row.location_code) !== frontLocCode) continue;
+      const itemId = text(row.item_id);
+      frontGrams.set(itemId, (frontGrams.get(itemId) ?? 0) + (fromRpc ? num(row.recipe_qty) : num(row.qty_delta)));
+    }
+    for (const [itemId, bucket] of shrinkMap) {
+      if (bucket.boxPar && frontGrams.has(itemId)) bucket.frontOpenGrams = frontGrams.get(itemId) ?? null;
+    }
+    if (subLocCode) {
+      const subCounts = await db.from("zone_stock_counts").select("item_id,counted_qty").eq("branch_code", focus).eq("location_code", subLocCode).eq("count_date", workDate).eq("count_stage", "CLOSING").limit(500);
+      for (const row of asRows(subCounts.data)) {
+        const bucket = shrinkMap.get(text(row.item_id));
+        if (bucket?.boxPar && bucket.subStockBoxes == null) bucket.subStockBoxes = num(row.counted_qty);
+      }
     }
     for (const section of [sec4, sec5]) {
       const raw = recordOf(section?.payload_json).overnight_variances;
@@ -700,10 +739,12 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     }
     const shrinkage = [...shrinkMap.values()].map((row) => {
       const brought = row.opening + row.replenished;
-      const expectedSold = row.boxPar ? 0 : row.sold;
-      const expected = Math.max(0, brought - row.wasted - expectedSold);
+      const sold = Math.round(row.sold * 100) / 100;
+      const expectedSold = row.boxPar ? 0 : sold;
+      const rawExpected = Math.round((brought - row.wasted - expectedSold) * 100) / 100;
+      const expected = Math.max(0, rawExpected);
       const missing = row.boxPar ? false : row.hasCount && row.counted + 0.001 < expected;
-      return { family: row.family, item: row.item, uom: row.uom, group: row.group, walkOrder: row.walkOrder, opening: row.opening, replenished: row.replenished, sold: row.sold, wasted: row.wasted, expected, counted: row.hasCount ? row.counted : null, missing, boxPar: row.boxPar, reasonNote: row.reasonNote };
+      return { family: row.family, item: row.item, shortCode: row.shortCode, uom: row.uom, group: row.group, walkOrder: row.walkOrder, opening: row.opening, replenished: row.replenished, sold, wasted: row.wasted, expected, rawExpected, counted: row.hasCount ? row.counted : null, missing, boxPar: row.boxPar, reasonNote: row.reasonNote, subStockBoxes: row.subStockBoxes, frontOpenGrams: row.frontOpenGrams, coneSubQty: row.coneSubQty, isPuffPairSold: row.isPuffPairSold };
     }).sort((left, right) => compareDisplayFamily({ family: left.family, walk: left.walkOrder, name: left.item }, { family: right.family, walk: right.walkOrder, name: right.item })).map(({ family, ...row }) => row);
     const closingSpotTotal = asRows(cleaningSpots.data).filter((row) => text(row.branch_code) === focus && text(row.stage_code) === "CLOSING").length;
     const closingSpotDone = asRows(cleaningLogs.data).filter((row) => text(row.branch_code) === focus && text(row.stage_code) === "CLOSING").length;
