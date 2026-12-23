@@ -48,6 +48,24 @@ function defaultSplitSlot(storeSlot: StoreSlot, hasSubStock: boolean): SplitSlot
   return hasSubStock ? "SUB_STOCK" : "WAREHOUSE";
 }
 
+function sampleWeigh(line: { pieces: string; sampleCount?: string; sampleGrams?: string; grams: string; gramUnit: "g" | "kg" }, avg: number) {
+  const pieceCount = Math.trunc(Number(line.pieces) || 0);
+  const sampleN = Math.max(1, Math.trunc(Number(line.sampleCount) || 5));
+  const rawSampleG = Number(line.sampleGrams) > 0 ? Number(line.sampleGrams) : (Number(line.grams) > 0 ? (line.gramUnit === "kg" ? Number(line.grams) * 1000 : Number(line.grams)) : 0);
+  let avgGramsPerPiece = avg;
+  let totalGrams = pieceCount * avg;
+  if (rawSampleG > 0 && pieceCount > 0) {
+    if (line.sampleCount === "ALL") {
+      avgGramsPerPiece = rawSampleG / pieceCount;
+      totalGrams = Math.round(rawSampleG * 10) / 10;
+    } else {
+      avgGramsPerPiece = rawSampleG / sampleN;
+      totalGrams = Math.round(pieceCount * avgGramsPerPiece * 10) / 10;
+    }
+  }
+  return { pieceCount, sampleN, rawSampleG, avgGramsPerPiece, totalGrams };
+}
+
 function branchPay(branches: FnbBranchOption[], banks: FnbBankChoice[], branchCode: string) {
   const branch = branches.find((item) => item.branch_code === branchCode);
   const bank = banks.find((item) => item.id === branch?.default_bank_account_id) || banks.find((item) => item.branch_code === branchCode);
@@ -281,7 +299,7 @@ export function ManualReceive({
   slipDraft?: LinePaymentSlipDraftRow | null;
   bankAccounts?: FnbBankChoice[];
 }) {
-  const blankLine = { item_id: items[0]?.id ?? "", qty: "", uom: items[0]?.default_purchase_uom ?? "", mode: "WEIGHT" as "WEIGHT" | "PIECE", pieces: "", grams: "", gramUnit: "kg" as "g" | "kg", lots: [] as ExpiryLotDraft[], storeSlot: "BACKROOM" as StoreSlot, split: false, splitQty: "", splitSlot: "WAREHOUSE" as SplitSlot, slotTouched: false };
+  const blankLine = { item_id: items[0]?.id ?? "", qty: "", uom: items[0]?.default_purchase_uom ?? "", mode: "PIECE" as "WEIGHT" | "PIECE", pieces: "", grams: "", gramUnit: (items[0]?.is_catch_weight_produce === true ? "g" : "kg") as "g" | "kg", sampleCount: "5", sampleGrams: "", lots: [] as ExpiryLotDraft[], storeSlot: "BACKROOM" as StoreSlot, split: false, splitQty: "", splitSlot: "WAREHOUSE" as SplitSlot, slotTouched: false };
   const [lines, setLines] = useState([blankLine]);
   const [receiveBranch, setReceiveBranch] = useState(branchCode || branches[0]?.branch_code || "");
   const [query, setQuery] = useState("");
@@ -302,7 +320,7 @@ export function ManualReceive({
       if (current.length !== 1) return current;
       const line = current[0];
       if (line.qty || visible.some((item) => item.id === line.item_id)) return current;
-      return [{ ...line, item_id: next.id, uom: next.default_purchase_uom || line.uom }];
+      return [{ ...line, item_id: next.id, uom: next.default_purchase_uom || line.uom, ...(next.is_catch_weight_produce === true ? { mode: "PIECE" as const, sampleCount: line.sampleCount || "5", gramUnit: "g" as const } : {}) }];
     });
   }, [query, visibleKey]);
   useEffect(() => {
@@ -315,7 +333,7 @@ export function ManualReceive({
     if (draft.lines) {
       try {
         const parsed = JSON.parse(draft.lines) as typeof lines;
-        if (Array.isArray(parsed) && parsed.length > 0) setLines(parsed);
+        if (Array.isArray(parsed) && parsed.length > 0) setLines(parsed.map((row) => ({ ...blankLine, ...row, sampleCount: row.sampleCount || "5", sampleGrams: row.sampleGrams || "" })));
       } catch { /* keep the blank line */ }
     }
   }, [receiveBranch, draftDay]);
@@ -357,10 +375,19 @@ export function ManualReceive({
         toast.error(`นับจำนวน${produceProfile(item).label}จริงในล็อตนี้`);
         return;
       }
+      const weightMissing = lines.find((line) => {
+        const item = items.find((row) => row.id === line.item_id);
+        return item?.is_catch_weight_produce === true && line.mode === "WEIGHT" && Number(line.qty) <= 0;
+      });
+      if (weightMissing) {
+        toast.error("กรอกจำนวนลัง/กก. หรือสลับปุ่มด้านบนเป็น 'นับรายลูก + สุ่มชั่งตัวอย่าง'");
+        return;
+      }
       form.set("lines_json", JSON.stringify(lines.map((line) => {
         const item = items.find((row) => row.id === line.item_id);
         const profile = produceProfile(item);
         const typedGrams = Number(line.grams) > 0 ? (line.gramUnit === "kg" ? Number(line.grams) * 1000 : Number(line.grams)) : 0;
+        const weighed = sampleWeigh(line, profile.avg);
         return {
           item_id: line.item_id,
           raw_desc: item ? `${item.short_code} ${item.name_th}` : "",
@@ -370,7 +397,7 @@ export function ManualReceive({
           unit_price: 0,
           receive_mode: profile.enabled ? line.mode : "",
           actual_piece_count: profile.enabled ? Math.trunc(Number(line.pieces) || 0) : 0,
-          weight_grams: profile.enabled ? typedGrams : 0,
+          weight_grams: profile.enabled && line.mode === "PIECE" ? weighed.totalGrams : (profile.enabled ? typedGrams : 0),
           store_slot: line.storeSlot || "BACKROOM",
           split_slot: line.split ? line.splitSlot : "",
           split_qty: line.split ? Number(line.splitQty) || 0 : 0,
@@ -436,22 +463,28 @@ export function ManualReceive({
       {lines.map((line, index) => {
         const item = items.find((row) => row.id === line.item_id);
         const profile = produceProfile(item);
-        const pieceCount = Math.trunc(Number(line.pieces) || 0);
-        const typedGrams = Number(line.grams) > 0 ? (line.gramUnit === "kg" ? Number(line.grams) * 1000 : Number(line.grams)) : 0;
+        const weighed = sampleWeigh(line, profile.avg);
+        const pieceCount = weighed.pieceCount;
+        const sampleN = weighed.sampleN;
+        const rawSampleG = weighed.rawSampleG;
         const totalGrams = !profile.enabled ? 0 : line.mode === "PIECE"
-          ? (typedGrams > 0 ? typedGrams : pieceCount * profile.avg)
+          ? weighed.totalGrams
           : (line.uom === "กก." || line.uom.toLowerCase() === "kg" ? (Number(line.qty) || 0) * 1000 : (Number(line.qty) || 0) * (item?.recipe_per_purchase_uom || 1000));
         const choices = visible.some((row) => row.id === line.item_id) ? visible : items.filter((row) => row.id === line.item_id).concat(visible);
         const hasSubStock = zones.some((zone) => zone.zoneType === "SUB_STOCK");
         const splitChoices = (["SUB_STOCK", "BACKROOM", "WAREHOUSE"] as SplitSlot[]).filter((slot) => slot !== line.storeSlot && zones.some((zone) => zone.zoneType === slot));
         return (
           <div key={index} className="space-y-2 rounded-lg bg-slate-50 p-3">
-            <select className={field} value={line.item_id} onChange={(event) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, item_id: event.target.value, uom: items.find((candidate) => candidate.id === event.target.value)?.default_purchase_uom ?? row.uom } : row))}>{choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.short_code} {choice.name_th}</option>)}</select>
+            <select className={field} value={line.item_id} onChange={(event) => setLines((current) => current.map((row, rowIndex) => {
+              if (rowIndex !== index) return row;
+              const nextItem = items.find((candidate) => candidate.id === event.target.value);
+              return { ...row, item_id: event.target.value, uom: nextItem?.default_purchase_uom ?? row.uom, ...(nextItem?.is_catch_weight_produce === true ? { mode: "PIECE" as const, sampleCount: row.sampleCount || "5", gramUnit: "g" as const } : {}) };
+            }))}>{choices.map((choice) => <option key={choice.id} value={choice.id}>{choice.short_code} {choice.name_th}</option>)}</select>
             {profile.enabled ? (
               <div className="space-y-2">
                 <div className="flex flex-wrap gap-2 text-sm">
-                  <button type="button" className={`rounded-full px-3 py-1 ${line.mode === "WEIGHT" ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, mode: "WEIGHT" } : row))}>ซื้อยกลัง / ชั่งกิโลกรัม</button>
-                  <button type="button" className={`rounded-full px-3 py-1 ${line.mode === "PIECE" ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, mode: "PIECE" } : row))}>ซื้อปลีกเป็นราย{profile.label}</button>
+                  <button type="button" className={`rounded-full px-3 py-2 ${line.mode === "PIECE" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, mode: "PIECE", sampleCount: row.sampleCount || "5", gramUnit: "g" } : row))}>🔢 นับรายลูก + สุ่มชั่งตัวอย่าง (ตาชั่งบาร์ ≤ 3 กก.)</button>
+                  <button type="button" className={`rounded-full px-3 py-2 ${line.mode === "WEIGHT" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, mode: "WEIGHT" } : row))}>📦 ซื้อยกลัง / ทราบน้ำหนัก กก. ตามบิล</button>
                 </div>
                 {line.mode === "WEIGHT" ? (
                   <div className="flex flex-wrap items-end gap-2">
@@ -463,16 +496,28 @@ export function ManualReceive({
                     </label>
                   </div>
                 ) : (
-                  <div className="flex flex-wrap items-end gap-2">
-                    <label className="text-sm">จำนวน{profile.label}
+                  <div className="space-y-2">
+                    <label className="block text-sm">🔢 จำนวน{profile.label}ที่รับเข้าทั้งหมด *
                       <span className="mt-1 flex items-center gap-2"><FnbQtyInput className="h-10 w-24" min={1} value={line.pieces} onChange={(value) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, pieces: value } : row))} /><strong>{profile.label}</strong></span>
                     </label>
-                    <label className="text-sm">น้ำหนักรวมถ้าชั่งกิโล (ไม่บังคับ)
-                      <span className="mt-1 flex items-center gap-2"><FnbQtyInput allowDecimal value={line.grams} onChange={(value) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, grams: value } : row))} /><select className="h-10 rounded-md border px-2 text-sm" value={line.gramUnit} onChange={(event) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, gramUnit: event.target.value === "g" ? "g" : "kg" } : row))}><option value="kg">กก.</option><option value="g">g</option></select></span>
-                    </label>
+                    <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+                      <p className="text-sm font-semibold">⚖️ สุ่มชั่งตัวอย่างบนตาชั่งดิจิทัลหน้าบาร์ (กด Tare ตัดน้ำหนักภาชนะก่อนชั่ง)</p>
+                      <div className="flex flex-wrap gap-2 text-sm">
+                        <button type="button" className={`rounded-full px-3 py-2 ${line.sampleCount === "5" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, sampleCount: "5" } : row))}>สุ่มชั่ง 5 {profile.label} (แนะนำ)</button>
+                        <button type="button" className={`rounded-full px-3 py-2 ${line.sampleCount === "3" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, sampleCount: "3" } : row))}>สุ่มชั่ง 3 {profile.label}</button>
+                        <button type="button" className={`rounded-full px-3 py-2 ${line.sampleCount === "1" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, sampleCount: "1" } : row))}>สุ่มชั่ง 1 {profile.label}</button>
+                        <button type="button" className={`rounded-full px-3 py-2 ${line.sampleCount === "ALL" ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, sampleCount: "ALL" } : row))}>ชั่งรวมทั้งถุง</button>
+                      </div>
+                      <label className="block text-sm">น้ำหนักที่ชั่งได้จาก {line.sampleCount === "ALL" ? `ทั้งหมด ${pieceCount || 0}` : `${sampleN}`} {profile.label} (หน่วย: กรัม g — เว้นว่างได้ถ้าไม่มีตาชั่ง)
+                        <span className="mt-1 flex items-center gap-2"><FnbQtyInput allowDecimal value={line.sampleGrams} unit="g" onChange={(value) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, sampleGrams: value, gramUnit: "g" } : row))} /></span>
+                      </label>
+                    </div>
+                    {pieceCount > 0 && rawSampleG > 0 ? <p className="text-sm font-semibold text-emerald-800">✅ เฉลี่ยลูกละ {(totalGrams / pieceCount).toFixed(1)} g/{profile.label} ➡️ คิดเป็นน้ำหนักรับเข้ารวม {pieceCount} {profile.label} = {Math.round(totalGrams).toLocaleString("th-TH")} g ({(totalGrams / 1000).toFixed(2)} กก.)</p> : null}
+                    {pieceCount > 0 && rawSampleG <= 0 ? <p className="text-sm text-slate-700">ℹ️ ไม่ได้ระบุน้ำหนักชั่ง — ระบบใช้ค่าเฉลี่ยมาตรฐาน {profile.avg} g/{profile.label} (รวม {(pieceCount * profile.avg / 1000).toFixed(2)} กก.)</p> : null}
+                    {rawSampleG > 3200 ? <p className="rounded-md bg-yellow-50 px-2 py-1 text-sm text-yellow-950">💡 น้ำหนักที่กรอกเกิน 3,000 g กรุณาเช็กว่ากรอกเป็นหน่วยกรัม (g) ถูกต้องแล้ว</p> : null}
+                    {pieceCount > 0 && rawSampleG > 0 && (totalGrams / pieceCount < 55 || totalGrams / pieceCount > 220) ? <p className="rounded-md bg-yellow-50 px-2 py-1 text-sm text-yellow-950">💡 น้ำหนักเฉลี่ย {(totalGrams / pieceCount).toFixed(0)} g/{profile.label} ต่างจากขนาดปกติ (60–200 g) กรุณาเช็กว่ากด Tare ตัดน้ำหนักภาชนะแล้ว และเลือกจำนวนลูกที่สุ่มชั่งตรงกัน</p> : null}
                   </div>
                 )}
-                {pieceCount > 0 ? <p className="text-sm text-amber-900">เฉลี่ยล็อตนี้: {(totalGrams / pieceCount).toFixed(1)} g/{profile.label}</p> : null}
               </div>
             ) : (
               <div className="grid gap-2 md:grid-cols-2">
@@ -494,16 +539,16 @@ export function ManualReceive({
                     {splitChoices.map((slot) => <button key={slot} type="button" className={`rounded-full px-3 py-1 ${line.splitSlot === slot ? "bg-slate-900 text-white" : "bg-white ring-1"}`} onClick={() => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, splitSlot: slot, slotTouched: true } : row))}>{slot === "SUB_STOCK" ? "🧊 ใต้เคาน์เตอร์" : slot === "WAREHOUSE" ? "🏢 ชั้น 2 / โกดัง" : "📦 หลังร้าน"}</button>)}
                   </div>
                   <label className="flex items-center gap-2">จำนวนที่แบ่งไปอีกจุด <FnbQtyInput value={line.splitQty} onChange={(value) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, splitQty: value } : row))} /></label>
-                  <p className="font-semibold text-slate-800">เก็บที่ {storeSlotLabel(line.storeSlot)} {Math.max(0, (profile.enabled && line.mode === "PIECE" ? pieceCount : Number(line.qty) || 0) - (Number(line.splitQty) || 0))} {profile.enabled && line.mode === "PIECE" ? profile.label : (line.uom || item?.count_uom || "หน่วย")} + แบ่งเก็บที่ {storeSlotLabel(line.splitSlot)} {Number(line.splitQty) || 0} {profile.enabled && line.mode === "PIECE" ? profile.label : (line.uom || item?.count_uom || "หน่วย")}</p>
+                  <p className="font-semibold text-slate-800">เก็บที่ {storeSlotLabel(line.storeSlot)} {Math.max(0, (profile.enabled ? pieceCount : Number(line.qty) || 0) - (Number(line.splitQty) || 0))} {profile.enabled ? profile.label : (line.uom || item?.count_uom || "หน่วย")} + แบ่งเก็บที่ {storeSlotLabel(line.splitSlot)} {Number(line.splitQty) || 0} {profile.enabled ? profile.label : (line.uom || item?.count_uom || "หน่วย")}</p>
                 </div>
               ) : null}
             </div>
             {item?.requires_expiry_tracking ? (
               <MfdExpiryLotEditor
                 lots={line.lots}
-                countUom={profile.enabled && line.mode === "PIECE" ? profile.label : (line.uom || item.count_uom || "ชิ้น")}
+                countUom={profile.enabled ? profile.label : (line.uom || item.count_uom || "ชิ้น")}
                 allowDecimal={item.allow_decimal_count_qty}
-                expectedQty={profile.enabled && line.mode === "PIECE" ? pieceCount : Number(line.qty) || 0}
+                expectedQty={profile.enabled ? pieceCount : Number(line.qty) || 0}
                 defaults={{ mode: item.default_date_stamp_mode, shelfLifeValue: item.shelf_life_value, shelfLifeUnit: item.shelf_life_unit }}
                 onChange={(lots) => setLines((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, lots } : row))}
               />

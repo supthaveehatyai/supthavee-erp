@@ -228,10 +228,13 @@ async function stampCatchWeightReceipt(grNo: string, stamps: { item_id: string; 
       }).eq("id", text(line.id));
       if (updated.error) return "บันทึกจำนวนผลจริงไม่สำเร็จ";
     }
-    const entry = ledger.find((row) => text(row.item_id) === stamp.item_id && row.piece_qty_delta == null && !usedLedger.has(text(row.id)) && Math.abs(num(row.qty_delta) - stamp.grams) < 0.05);
+    const entry = ledger.find((row) => text(row.item_id) === stamp.item_id && (row.piece_qty_delta == null || Math.abs(num(row.piece_qty_delta)) < 0.0001) && !usedLedger.has(text(row.id)) && Math.abs(num(row.qty_delta) - stamp.grams) < 1);
     if (entry) {
       usedLedger.add(text(entry.id));
-      const updated = await db.from("stock_ledger").update({ piece_qty_delta: stamp.pieces }).eq("id", text(entry.id));
+      const updated = await db.from("stock_ledger").update({
+        piece_qty_delta: stamp.pieces,
+        notes: `รับเข้าคลัง ${stamp.pieces} ลูก (${(stamp.grams / 1000).toFixed(2)} กก. · เฉลี่ย ${Math.round(stamp.avg)} g/ลูก · ${grNo})`,
+      }).eq("id", text(entry.id));
       if (updated.error) return "บันทึกจำนวนผลจริงไม่สำเร็จ";
     }
   }
@@ -294,7 +297,7 @@ async function stampReceiptExpiryLots(grNo: string, branch: string, staff: strin
   const header = await db.from("goods_receipts").select("id").eq("gr_no", grNo).maybeSingle();
   const grId = text((header.data as { id?: string } | null)?.id);
   const grLines = grId ? asRows((await db.from("goods_receipt_lines").select("id,item_id,received_qty").eq("gr_id", grId).order("id", { ascending: true }).limit(200)).data) : [];
-  const catalog = new Map(asRows((await db.from("items").select("id,count_uom,default_purchase_uom,carton_uom_label,packs_per_carton,recipe_per_count_uom,recipe_per_purchase_uom").eq("is_active", true).limit(800)).data).map((row) => [text(row.id), row]));
+  const catalog = new Map(asRows((await db.from("items").select("id,count_uom,default_purchase_uom,carton_uom_label,packs_per_carton,recipe_per_count_uom,recipe_per_purchase_uom,is_catch_weight_produce,piece_uom_label").eq("is_active", true).limit(800)).data).map((row) => [text(row.id), row]));
   const used = new Set<string>();
   for (const placedLine of placed) {
     const line = placedLine.line;
@@ -311,13 +314,17 @@ async function stampReceiptExpiryLots(grNo: string, branch: string, staff: strin
       return [{ mode, mfg, unit, value: Math.trunc(Number(lot.shelf_life_value) || 0), expiry, qty }];
     });
     if (lots.length === 0) continue;
-    const measure = countMultiplier(catalog.get(line.item_id), line.received_uom);
+    const item = catalog.get(line.item_id);
+    const catchWeight = item?.is_catch_weight_produce === true;
+    const measure = catchWeight
+      ? { factor: 1, countUom: text(item?.piece_uom_label) || "ลูก" }
+      : countMultiplier(item, line.received_uom);
     const grLine = grLines.find((row) => text(row.item_id) === line.item_id && !used.has(text(row.id)));
     if (grLine) {
       used.add(text(grLine.id));
       const first = lots[0];
       const specified = lots.reduce((sum, lot) => sum + lot.qty, 0);
-      const receivedQty = num(grLine.received_qty) || placedLine.total;
+      const receivedQty = catchWeight ? (Number(line.actual_piece_count) || placedLine.total) : (num(grLine.received_qty) || placedLine.total);
       const complete = specified + 0.0001 >= receivedQty;
       await db.from("goods_receipt_lines").update({
         date_stamp_mode: first.mode,
@@ -360,7 +367,7 @@ async function applyReceiptStoreSplits(grNo: string, branch: string, fallback: s
   const header = await db.from("goods_receipts").select("id").eq("gr_no", grNo).maybeSingle();
   const grId = text((header.data as { id?: string } | null)?.id);
   const placed = await Promise.all(lines.map(async (line) => {
-    const total = Number(line.received_qty) || 0;
+    const total = Number(line.actual_piece_count) > 0 ? Math.trunc(Number(line.actual_piece_count)) : (Number(line.received_qty) || 0);
     const split = Number(line.split_qty) || 0;
     const main = (await locationForSlot(branch, text(line.store_slot) || "BACKROOM")) || fallback;
     const other = split > 0 && split < total && text(line.split_slot) ? await locationForSlot(branch, text(line.split_slot)) : "";
@@ -758,6 +765,13 @@ export async function confirmHqGoodsReceiptAction(input: {
     const posted = await db.from("stock_ledger").select("id,item_id,qty_delta,unit_cost_ex_vat,total_cost_ex_vat,ref_table").eq("ref_id", input.gr_id).limit(200);
     if (posted.error) return fail({ ok: false, mismatch }, posted.error, "ตรวจสต็อกไม่สำเร็จ");
     const postedRows = asRows(posted.data).filter((row) => !text(row.ref_table) || text(row.ref_table) === "goods_receipts");
+    const pieceRows = asRows((await db.from("goods_receipt_lines").select("item_id,actual_piece_count").eq("gr_id", input.gr_id).limit(200)).data);
+    const pieceCountByItem = new Map<string, number>();
+    for (const row of pieceRows) {
+      const itemId = text(row.item_id);
+      if (!itemId) continue;
+      pieceCountByItem.set(itemId, (pieceCountByItem.get(itemId) ?? 0) + Math.trunc(num(row.actual_piece_count)));
+    }
     const itemIds = [...new Set(priced.map((line) => line.item_id).filter(Boolean))];
     const onHandByItem = new Map<string, number>();
     if (itemIds.length > 0) {
@@ -814,6 +828,7 @@ export async function confirmHqGoodsReceiptAction(input: {
         tx_date: todayBangkok(),
         tx_type: "GR_IN",
         qty_delta: line.total_recipe_qty,
+        piece_qty_delta: pieceCountByItem.get(line.item_id) || 0,
         unit_cost_ex_vat: unit,
         total_cost_ex_vat: line.net,
         ref_table: "goods_receipts",
