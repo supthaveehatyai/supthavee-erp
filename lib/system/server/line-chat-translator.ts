@@ -1,20 +1,22 @@
 import "server-only";
 
-import { resolveGeminiApiKeys } from "@/lib/ai/gemini-client";
+import { cleanGeminiModelId, discoverLiveOcrModels, GEMINI_FALLBACK_POOL, resolveGeminiApiKeys } from "@/lib/ai/gemini-client";
+import { isRetiredOcrModel, parseModelCascadeOrder } from "@/lib/ai/ocr-quota";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { loadLineOaAccountUid, replyLineMessages } from "@/lib/line/line-oa";
 import { createClient } from "@/lib/supabase/server-admin";
 import type { SystemLineOutcome } from "@/lib/system/server/line-slip-to-draft";
 
 const SKIPPED: SystemLineOutcome = { status: "SKIPPED", error: null };
-const DEADLINE_MS = 4200;
-const MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"] as const;
-const POSITIVE_TTL_MS = 15_000;
-const NEGATIVE_TTL_MS = 30_000;
+const AI_TOTAL_BUDGET_MS = 12_000;
+const PER_MODEL_TIMEOUT_MS = 4_500;
+const POSITIVE_TTL_MS = 5_000;
+const NEGATIVE_TTL_MS = 10_000;
 const GLOSSARY_TTL_MS = 5 * 60 * 1000;
-const SETTINGS_TTL_MS = 5 * 60 * 1000;
+const SNAPSHOT_TTL_MS = 2 * 60 * 1000;
 const CONTEXT_TTL_MS = 20 * 60 * 1000;
-const MODEL_COOLDOWN_MS = 60_000;
+const KEY_MODEL_COOLDOWN_MS = 60_000;
+const DEAD_MODEL_TTL_MS = 30 * 60 * 1000;
 
 type GroupTranslateRouting = {
   channel_code: string;
@@ -40,13 +42,24 @@ type TranslateJson = {
   translated?: string;
 };
 
+type TranslateAiSnapshot = {
+  configuredModels: string[];
+  preferredActiveModel: string;
+  extraKeys: string[];
+};
+
+type TranslateFail = { ok: false; diag: string; shortHint: string };
+type TranslateOk = { ok: true; shouldReply: boolean; targetLang: "th" | "zh-CN"; translated: string };
+
 const groupRoutingCache = new Map<string, { data: GroupTranslateRouting | null; expiresAt: number }>();
 const processedEventCache = new Set<string>();
 const rollingRoomContext = new Map<string, Array<{ at: number; text: string }>>();
-const modelCooldownUntil = new Map<string, number>();
+const deadModels = new Set<string>();
+const deadModelUntil = new Map<string, number>();
+const keyModelCooldownUntil = new Map<string, number>();
 let glossaryCache: { data: GlossaryTerm[]; expiresAt: number } | null = null;
-let settingsKeyCache: { keys: string[]; expiresAt: number } | null = null;
-let stickyModel: string = MODELS[0];
+let snapshotCache: { data: TranslateAiSnapshot; expiresAt: number } | null = null;
+let stickyModel = "";
 
 function rowsOf(data: unknown): Record<string, unknown>[] {
   return Array.isArray(data) ? (data as Record<string, unknown>[]) : [];
@@ -308,36 +321,73 @@ function pickGlossary(terms: GlossaryTerm[], brandScope: string, source: string)
   return picked;
 }
 
-async function loadSettingsKeys(): Promise<string[]> {
-  if (settingsKeyCache && settingsKeyCache.expiresAt > Date.now()) return settingsKeyCache.keys;
-  const keys: string[] = [];
+function paramText(value: unknown): string {
+  if (typeof value === "string") return value.trim().replace(/^"|"$/g, "");
+  if (value == null) return "";
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
   try {
-    const loaded = await createClient().from("system_settings").select("*").eq("id", 1).maybeSingle();
-    const row = (loaded.data ?? null) as Record<string, unknown> | null;
-    if (row) {
-      for (const [name, value] of Object.entries(row)) {
-        if (!/gemini|google_api|generative/i.test(name)) continue;
-        const text = typeof value === "string" ? value.trim() : "";
-        if (text.length > 20) keys.push(text);
-      }
-    }
+    const parsed = typeof value === "string" ? JSON.parse(value) as unknown : value;
+    if (typeof parsed === "string") return parsed.trim().replace(/^"|"$/g, "");
   } catch {
-    /* read-only fallback */
+    /* keep raw */
   }
-  settingsKeyCache = { keys, expiresAt: Date.now() + SETTINGS_TTL_MS };
-  return keys;
+  return String(value).trim().replace(/^"|"$/g, "");
 }
 
-async function resolveTranslateKeys(): Promise<string[]> {
+function pushUnique(list: string[], value: string): void {
+  const text = value.trim();
+  if (!text || list.includes(text)) return;
+  list.push(text);
+}
+
+function usableModel(raw: unknown): string {
+  const id = cleanGeminiModelId(raw);
+  return id && !isRetiredOcrModel(id) ? id : "";
+}
+
+async function loadTranslateAiSnapshot(): Promise<TranslateAiSnapshot> {
+  if (snapshotCache && snapshotCache.expiresAt > Date.now()) return snapshotCache.data;
+  const configuredModels: string[] = [];
+  const extraKeys: string[] = [];
+  let preferredActiveModel = "";
+  try {
+    const admin = createClient();
+    const [settings, parameters] = await Promise.all([
+      admin.from("system_settings").select("*").eq("id", 1).maybeSingle(),
+      admin.from("system_parameters").select("param_key, param_value").limit(50),
+    ]);
+    const row = (settings.data ?? null) as Record<string, unknown> | null;
+    if (row) {
+      for (const id of parseModelCascadeOrder(row.ocr_fallback_models) ?? []) pushUnique(configuredModels, usableModel(id));
+      for (const raw of [row.ocr_primary_model, row.ocr_fallback_model]) pushUnique(configuredModels, usableModel(raw));
+      for (const [name, value] of Object.entries(row)) {
+        const text = typeof value === "string" ? value.trim() : "";
+        if (text.length <= 25 && !/^AIza/.test(text)) continue;
+        if (/gemini|google_api|generative/i.test(name) || /^AIza/.test(text)) {
+          if (text.length > 25) pushUnique(extraKeys, text);
+        }
+      }
+    }
+    for (const item of Array.isArray(parameters.data) ? parameters.data : []) {
+      const key = String((item as { param_key?: string }).param_key ?? "");
+      const value = paramText((item as { param_value?: unknown }).param_value);
+      if (key === "GEMINI_MODEL_VERSION") preferredActiveModel = usableModel(value);
+      if (/^AIza[0-9A-Za-z_-]{25,}$/.test(value)) pushUnique(extraKeys, value);
+    }
+  } catch {
+    /* read-only snapshot */
+  }
+  const data = { configuredModels: configuredModels.filter(Boolean), preferredActiveModel, extraKeys };
+  snapshotCache = { data, expiresAt: Date.now() + SNAPSHOT_TTL_MS };
+  return data;
+}
+
+function resolveTranslateKeys(snapshot: TranslateAiSnapshot): string[] {
   const keys: string[] = [];
   const dedicated = process.env.GEMINI_TRANSLATE_API_KEY?.trim() ?? "";
   if (dedicated.length > 20) keys.push(dedicated);
-  for (const key of resolveGeminiApiKeys()) {
-    if (!keys.includes(key)) keys.push(key);
-  }
-  for (const key of await loadSettingsKeys()) {
-    if (!keys.includes(key)) keys.push(key);
-  }
+  for (const key of resolveGeminiApiKeys()) pushUnique(keys, key);
+  for (const key of snapshot.extraKeys) pushUnique(keys, key);
   return keys;
 }
 
@@ -345,30 +395,55 @@ function remainingMs(deadline: number): number {
   return Math.max(0, deadline - Date.now());
 }
 
-function extractJson(text: string): TranslateJson | null {
-  const trimmed = text.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+function keyModelId(apiKey: string, model: string): string {
+  return `${apiKey.slice(-8)}::${model}`;
+}
+
+function modelIsDead(model: string): boolean {
+  const until = deadModelUntil.get(model) ?? 0;
+  if (until > Date.now()) return true;
+  if (until) {
+    deadModelUntil.delete(model);
+    deadModels.delete(model);
+  }
+  return deadModels.has(model);
+}
+
+function extractTranslationPayload(rawText: string, expectedTargetLang: "th" | "zh-CN", isBilingualCheck: boolean): TranslateJson | null {
+  const stripped = rawText.trim().replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim();
   try {
-    return JSON.parse(trimmed) as TranslateJson;
+    return JSON.parse(stripped) as TranslateJson;
   } catch {
-    const start = trimmed.indexOf("{");
-    const end = trimmed.lastIndexOf("}");
-    if (start < 0 || end <= start) return null;
-    try {
-      return JSON.parse(trimmed.slice(start, end + 1)) as TranslateJson;
-    } catch {
-      return null;
+    /* scan later */
+  }
+  for (let end = stripped.lastIndexOf("}"); end >= 0; end = stripped.lastIndexOf("}", end - 1)) {
+    for (let start = stripped.lastIndexOf("{", end); start >= 0; start = stripped.lastIndexOf("{", start - 1)) {
+      const slice = stripped.slice(start, end + 1);
+      if (!/"translated"|"shouldReply"/.test(slice)) continue;
+      try {
+        return JSON.parse(slice) as TranslateJson;
+      } catch {
+        /* try a wider or earlier object */
+      }
     }
   }
+  if (!isBilingualCheck && !stripped.includes("{") && stripped.length > 0 && stripped.length <= 2000) {
+    const hasTarget = expectedTargetLang === "th"
+      ? /[\u0E00-\u0E7F]/.test(stripped)
+      : /[\u3400-\u9FFF\uF900-\uFAFF]/.test(stripped);
+    if (hasTarget) return { shouldReply: true, targetLang: expectedTargetLang, translated: stripped };
+  }
+  return null;
 }
 
 async function callGemini(model: string, apiKey: string, prompt: string, deadline: number, plain: boolean): Promise<{ status: number; text: string }> {
-  const left = remainingMs(deadline);
-  if (left < 200) return { status: 0, text: "" };
-  const generationConfig = plain
-    ? { temperature: 0.1, maxOutputTokens: 512 }
+  const left = Math.min(PER_MODEL_TIMEOUT_MS, remainingMs(deadline));
+  if (left < 200) return { status: 0, text: "timeout" };
+  const usePlain = plain || /^gemma-/i.test(model);
+  const generationConfig = usePlain
+    ? { temperature: 0.1 }
     : {
         temperature: 0.1,
-        maxOutputTokens: 512,
         responseMimeType: "application/json",
         ...(/^gemini-2\.5-flash/i.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
       };
@@ -385,14 +460,45 @@ async function callGemini(model: string, apiKey: string, prompt: string, deadlin
     },
   );
   const raw = await response.text();
-  if (!response.ok) return { status: response.status, text: raw.slice(0, 400) };
+  if (!response.ok) return { status: response.status, text: raw.slice(0, 800) };
   try {
-    const body = JSON.parse(raw) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-    const text = body.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("") ?? "";
+    const body = JSON.parse(raw) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }> };
+    const parts = body.candidates?.[0]?.content?.parts ?? [];
+    const nonThought = parts.filter((part) => !part.thought);
+    const activeParts = nonThought.length > 0 ? nonThought : parts;
+    const text = activeParts.map((part) => part.text || "").join("").trim();
     return { status: 200, text };
   } catch {
     return { status: 200, text: raw };
   }
+}
+
+function failHint(attempts: string[], keys: number, timedOut: boolean): string {
+  if (keys === 0) return "ไม่พบ API Key";
+  if (timedOut) return "เชื่อมต่อ AI เกินเวลา (Timeout)";
+  if (attempts.some((item) => item.endsWith(":429"))) return "โควตา Gemini เต็มชั่วคราว (429)";
+  const last = attempts[attempts.length - 1] || "";
+  const status = last.split(":")[1] || "";
+  return status ? `AI ตอบรหัส ${status}` : "ยังไม่มีโมเดลที่แปลสำเร็จ";
+}
+
+function failResult(keys: number, attempts: string[], timedOut: boolean): TranslateFail {
+  return {
+    ok: false,
+    diag: `[TRANSLATE_FAIL] keys=${keys} tried=${attempts.slice(0, 8).join(",") || "none"}`,
+    shortHint: failHint(attempts, keys, timedOut),
+  };
+}
+
+async function buildModelRing(apiKey: string, snapshot: TranslateAiSnapshot): Promise<string[]> {
+  const live = await discoverLiveOcrModels(apiKey);
+  const ring: string[] = [];
+  for (const raw of [stickyModel, snapshot.preferredActiveModel, ...snapshot.configuredModels, ...GEMINI_FALLBACK_POOL, ...live.geminiModels, ...live.visionReserveModels]) {
+    const model = usableModel(raw);
+    if (!model || modelIsDead(model)) continue;
+    pushUnique(ring, model);
+  }
+  return live.fetchedOk ? ring.filter((model) => live.allIds.has(model)) : ring;
 }
 
 function roomContext(chatId: string): string {
@@ -414,13 +520,17 @@ async function translateText(input: {
   brandScope: string;
   contextNote: string | null;
   chatId: string | null;
-}): Promise<{ ok: true; shouldReply: boolean; targetLang: "th" | "zh-CN"; translated: string } | { ok: false }> {
-  const deadline = Date.now() + DEADLINE_MS;
+}): Promise<TranslateOk | TranslateFail> {
   const thCount = (input.text.match(/[\u0E00-\u0E7F]/g) ?? []).length;
   const zhCount = (input.text.match(/[\u3400-\u9FFF\uF900-\uFAFF]/g) ?? []).length;
   const targetLang: "th" | "zh-CN" = zhCount > thCount ? "th" : "zh-CN";
   const bilingual = thCount >= 8 && zhCount >= 5;
-  const glossary = pickGlossary(await loadGlossary().catch(() => []), input.brandScope, input.text);
+  const [glossaryTerms, snapshot] = await Promise.all([
+    loadGlossary().catch(() => [] as GlossaryTerm[]),
+    loadTranslateAiSnapshot(),
+  ]);
+  const deadline = Date.now() + AI_TOTAL_BUDGET_MS;
+  const glossary = pickGlossary(glossaryTerms, input.brandScope, input.text);
   const glossaryLines = glossary.map((term) => `${term.term_zh} = ${term.term_th}`).join("\n");
   const context = input.chatId ? roomContext(input.chatId) : "";
   const prompt = [
@@ -436,40 +546,62 @@ async function translateText(input: {
     context ? `Recent room context for typo correction only:\n${context}` : "",
     `Source:\n${input.text}`,
   ].filter(Boolean).join("\n");
-  const keys = await resolveTranslateKeys();
-  if (keys.length === 0) {
-    console.warn("[line-chat-translator] missing Gemini key");
-    return { ok: false };
-  }
-  const order = [stickyModel, ...MODELS.filter((model) => model !== stickyModel)];
-  for (const model of order) {
-    if ((modelCooldownUntil.get(model) ?? 0) > Date.now()) continue;
-    for (const apiKey of keys) {
-      if (remainingMs(deadline) < 200) {
-        console.warn("[line-chat-translator] deadline exceeded");
-        return { ok: false };
+  const keys = resolveTranslateKeys(snapshot);
+  const attempts: string[] = [];
+  if (keys.length === 0) return failResult(0, attempts, false);
+  let timedOut = false;
+  for (const apiKey of keys) {
+    const ring = await buildModelRing(apiKey, snapshot);
+    for (const model of ring) {
+      if ((keyModelCooldownUntil.get(keyModelId(apiKey, model)) ?? 0) > Date.now()) continue;
+      if (remainingMs(deadline) < 400) {
+        timedOut = true;
+        return failResult(keys.length, attempts, true);
       }
       try {
-        let result = await callGemini(model, apiKey, prompt, deadline, false);
-        if (result.status === 400) result = await callGemini(model, apiKey, prompt, deadline, true);
-        if (result.status === 429 || result.status === 404 || result.status === 503) {
-          modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
+        const startPlain = /^gemma-/i.test(model);
+        let result = await callGemini(model, apiKey, prompt, deadline, startPlain);
+        if (result.status === 400 && /API_KEY_INVALID|API key not valid/i.test(result.text)) {
+          attempts.push(`${model}:400`);
           break;
         }
-        if (result.status !== 200) continue;
-        const parsed = extractJson(result.text);
-        if (!parsed) continue;
+        if (result.status === 400 && !startPlain && /responseMimeType|thinking|config/i.test(result.text)) {
+          result = await callGemini(model, apiKey, prompt, deadline, true);
+        }
+        if (result.status === 404) {
+          deadModels.add(model);
+          deadModelUntil.set(model, Date.now() + DEAD_MODEL_TTL_MS);
+          attempts.push(`${model}:404`);
+          continue;
+        }
+        if (result.status === 429 || result.status === 503) {
+          keyModelCooldownUntil.set(keyModelId(apiKey, model), Date.now() + KEY_MODEL_COOLDOWN_MS);
+          attempts.push(`${model}:${result.status}`);
+          continue;
+        }
+        if (result.status !== 200) {
+          attempts.push(`${model}:${result.status || "timeout"}`);
+          if (result.status === 0) timedOut = true;
+          continue;
+        }
+        const parsed = extractTranslationPayload(result.text, targetLang, bilingual);
+        if (!parsed) {
+          attempts.push(`${model}:parse`);
+          continue;
+        }
         stickyModel = model;
         const translated = String(parsed.translated ?? "").trim();
         const lang = parsed.targetLang === "zh-CN" || parsed.targetLang === "th" ? parsed.targetLang : targetLang;
         return { ok: true, shouldReply: parsed.shouldReply !== false && Boolean(translated), targetLang: lang, translated };
       } catch (error) {
-        console.warn("[line-chat-translator]", error instanceof Error ? error.message : "translate failed");
+        const message = error instanceof Error ? error.message : "translate failed";
+        attempts.push(`${model}:${/abort|timeout/i.test(message) ? "timeout" : "error"}`);
+        if (/abort|timeout/i.test(message)) timedOut = true;
+        console.warn("[line-chat-translator]", message);
       }
     }
   }
-  console.warn("[line-chat-translator] all models failed or quota exhausted");
-  return { ok: false };
+  return failResult(keys.length, attempts, timedOut);
 }
 
 function stripForDetect(text: string, mentionees?: Array<{ index?: number; length?: number; isSelf?: boolean }> | null): string {
@@ -521,7 +653,11 @@ export async function handleLineTranslateCommand(input: {
         return replyTranslate(input.token, input.replyToken, "แชทส่วนตัวใช้ #แปล <ข้อความ> เพื่อแปลเฉพาะประโยคได้", input.quoteToken, true);
       }
       const translated = await translateText({ text: arg, brandScope: "ALL", contextNote: null, chatId: null });
-      if (!translated.ok || !translated.shouldReply) {
+      if (!translated.ok) {
+        const replied = await replyTranslate(input.token, input.replyToken, `แปลข้อความไม่สำเร็จในขณะนี้ (${translated.shortHint})`, input.quoteToken, true);
+        return replied.status === "REPLIED_OK" ? { status: "REPLIED_OK", error: translated.diag } : replied;
+      }
+      if (!translated.shouldReply) {
         return replyTranslate(input.token, input.replyToken, "แปลข้อความไม่สำเร็จในขณะนี้ กรุณาลองใหม่ภายหลัง", input.quoteToken, true);
       }
       const flag = translated.targetLang === "th" ? "🇹🇭" : "🇨🇳";
@@ -589,10 +725,12 @@ export async function handleLineTranslateCommand(input: {
       if (routing?.allow_chat_translate === true) {
         const state = routing.auto_translate_enabled ? "🟢 เปิดอัตโนมัติ" : "⏸️ พักชั่วคราว";
         const who = routing.translate_toggled_by_name ? `\nสลับล่าสุดโดย ${routing.translate_toggled_by_name}` : "";
+        const snapshot = await loadTranslateAiSnapshot();
+        const keys = resolveTranslateKeys(snapshot);
         return replyTranslate(
           input.token,
           input.replyToken,
-          `สถานะแปลภาษา: ${state}\nคลังศัพท์: ${routing.translate_brand_scope || "ALL"}${who}`,
+          `สถานะแปลภาษา: ${state}\nคลังศัพท์: ${routing.translate_brand_scope || "ALL"}${who}\nAI พร้อมใช้: ${stickyModel || snapshot.preferredActiveModel || "auto"} · คีย์ ${keys.length} ชุด`,
           input.quoteToken,
           true,
         );
@@ -615,7 +753,11 @@ export async function handleLineTranslateCommand(input: {
       contextNote: routing.translate_context_note,
       chatId,
     });
-    if (!translated.ok || !translated.shouldReply) {
+    if (!translated.ok) {
+      const replied = await replyTranslate(input.token, input.replyToken, `แปลข้อความไม่สำเร็จในขณะนี้ (${translated.shortHint})`, input.quoteToken, true);
+      return replied.status === "REPLIED_OK" ? { status: "REPLIED_OK", error: translated.diag } : replied;
+    }
+    if (!translated.shouldReply) {
       return replyTranslate(input.token, input.replyToken, "แปลข้อความไม่สำเร็จในขณะนี้ กรุณาลองใหม่ภายหลัง", input.quoteToken, true);
     }
     const flag = translated.targetLang === "th" ? "🇹🇭" : "🇨🇳";
@@ -659,7 +801,10 @@ export async function tryAutoTranslateLineGroupMessage(input: {
       contextNote: routing.translate_context_note,
       chatId,
     });
-    if (!translated.ok) return SKIPPED;
+    if (!translated.ok) {
+      console.warn("[line-chat-translator]", translated.diag);
+      return { status: "FAILED", error: translated.diag };
+    }
     if (!translated.shouldReply) {
       rememberEvent(input.webhookEventId);
       rememberEvent(input.messageId);
