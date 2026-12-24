@@ -301,14 +301,24 @@ async function stampReceiptExpiryLots(grNo: string, branch: string, staff: strin
   const used = new Set<string>();
   for (const placedLine of placed) {
     const line = placedLine.line;
-    const lots = (line.expiry_lots ?? []).flatMap((lot) => {
+    const sourceLots = [...(line.expiry_lots ?? [])];
+    if (sourceLots.length === 1 && (Number(sourceLots[0].qty) || 0) <= 0) {
+      const mode = dateStampMode(sourceLots[0].entry_mode);
+      const unit = shelfLifeUnit(sourceLots[0].shelf_life_unit);
+      const mfg = parseChinese8DigitDate(sourceLots[0].mfg_date || "") || "";
+      const expiry = mode === "MFD"
+        ? ((mfg ? calcExpiryDateFromMfg(mfg, Number(sourceLots[0].shelf_life_value) || 0, unit) : null) || parseChinese8DigitDate(sourceLots[0].expiry_date || ""))
+        : parseChinese8DigitDate(sourceLots[0].expiry_date || "");
+      if (expiry && placedLine.total > 0) sourceLots[0] = { ...sourceLots[0], qty: placedLine.total };
+    }
+    const lots = sourceLots.flatMap((lot) => {
       const qty = Number(lot.qty) || 0;
       if (qty <= 0) return [];
       const mode = dateStampMode(lot.entry_mode);
       const unit = shelfLifeUnit(lot.shelf_life_unit);
       const mfg = parseChinese8DigitDate(lot.mfg_date || "") || "";
       const expiry = mode === "MFD"
-        ? calcExpiryDateFromMfg(mfg, Number(lot.shelf_life_value) || 0, unit)
+        ? ((mfg ? calcExpiryDateFromMfg(mfg, Number(lot.shelf_life_value) || 0, unit) : null) || parseChinese8DigitDate(lot.expiry_date || ""))
         : parseChinese8DigitDate(lot.expiry_date || "");
       if (!expiry) return [];
       return [{ mode, mfg, unit, value: Math.trunc(Number(lot.shelf_life_value) || 0), expiry, qty }];
@@ -650,6 +660,32 @@ export async function saveExpiryLotsAction(input: {
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกล็อตไม่สำเร็จ");
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
     if (body.ok === false) return result({ ok: false }, text(body.error) || "บันทึกล็อตไม่สำเร็จ");
+    const db = schemaAdmin().schema("fnb");
+    const line = asRows((await db.from("goods_receipt_lines").select("gr_id,item_id,received_uom,target_location_code").eq("id", input.gr_line_id).limit(1)).data)[0];
+    const header = line ? asRows((await db.from("goods_receipts").select("receiving_branch_code,target_location_code,received_date").eq("id", text(line.gr_id)).limit(1)).data)[0] : undefined;
+    const item = line ? asRows((await db.from("items").select("id,count_uom,default_purchase_uom,carton_uom_label,packs_per_carton,recipe_per_count_uom,recipe_per_purchase_uom,is_catch_weight_produce,piece_uom_label").eq("id", text(line.item_id)).limit(1)).data)[0] : undefined;
+    const branch = text(header?.receiving_branch_code) || text(input.branch_code);
+    const location = text(line?.target_location_code) || text(header?.target_location_code);
+    const workDate = text(header?.received_date) || todayBangkok();
+    const catchWeight = item?.is_catch_weight_produce === true;
+    const measure = catchWeight
+      ? { factor: 1, countUom: text(item?.piece_uom_label) || "ลูก" }
+      : countMultiplier(item, text(line?.received_uom));
+    if (branch && location && line) {
+      for (const lot of input.lots) {
+        const qty = Number(lot.pack_qty) || 0;
+        const expiry = parseChinese8DigitDate(lot.expiry_date || "") || "";
+        if (qty <= 0 || !expiry) continue;
+        const mfg = parseChinese8DigitDate(lot.mfg_date || "") || "";
+        await upsertExpiryLot(branch, location, text(line.item_id), measure.countUom, actor.actor.name, workDate, {
+          mode: mfg ? "MFD" : "EXP",
+          mfg,
+          unit: "MONTHS",
+          value: Math.trunc(Number(lot.shelf_life_months) || 0),
+          expiry,
+        }, qty * measure.factor);
+      }
+    }
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกล็อตไม่สำเร็จ");

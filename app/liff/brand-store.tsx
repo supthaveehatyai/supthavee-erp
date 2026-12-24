@@ -102,7 +102,7 @@ export function BrandStore({
             {tab === "receive" && showGoodsReceipt ? <><button type="button" className="mb-3 rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setItemProposal(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button><ManualReceive branches={branches} items={items} brandLock={brand} revealCost={false} actorSource="liff" branchCode={lock.branchCode} onSwitchToInternalMove={() => setTab("stock")} onViewStock={() => setTab("stock")} /></> : null}
             {itemProposal ? <StoreItemProposalModal brand={brand} branch={lock.branchCode} onClose={() => setItemProposal(false)} /> : null}
             {tab === "lots" && showGoodsReceipt ? <ExpiryPanel pending={pendingLots} lots={lots} brandLock={brand} actorSource="liff" /> : null}
-            {tab === "count" ? <LiffStockCount brand={brand} branches={branches} branchCode={lock.branchCode} actorName={actorName} /> : null}
+            {tab === "count" ? <LiffStockCount brand={brand} branches={branches} branchCode={lock.branchCode} actorName={actorName} onSwitchToReceive={showGoodsReceipt ? () => setTab("receive") : undefined} /> : null}
             {tab === "sales" && showMenuSales ? <BranchMenuSales branches={branches} branchCode={lock.branchCode} /> : null}
             {tab === "reimburse" ? <ReimburseBox brand={brand} brandLock={brand} branch={lock.branchCode} workDate={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date())} staffName={actorName} actorSource="liff" /> : null}
             {tab === "loan" ? (() => {
@@ -162,9 +162,9 @@ function LiffRecipeBook(props: { brand: FnbBrandCode; branch: string }) {
   );
 }
 
-function LiffStockCount(props: { brand: FnbBrandCode; branches: FnbBranchOption[]; branchCode: string; actorName: string }) {
+function LiffStockCount(props: { brand: FnbBrandCode; branches: FnbBranchOption[]; branchCode: string; actorName: string; onSwitchToReceive?: () => void }) {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
-  return <ZoneCountDesk branch={props.branchCode} workDate={today} brand={props.brand} staffName={props.actorName} stage="CYCLE_COUNT" actorSource="liff" />;
+  return <ZoneCountDesk branch={props.branchCode} workDate={today} brand={props.brand} staffName={props.actorName} stage="CYCLE_COUNT" actorSource="liff" onSwitchToReceive={props.onSwitchToReceive} />;
 }
 
 function LineBrowserTip() {

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { emptyExpiryLot, MfdExpiryLotEditor, resolvedExpiry, type ExpiryLotDraft } from "@/components/fnb/mfd-expiry-lot-editor";
+import { emptyExpiryLot, MfdExpiryLotEditor, resolvedExpiry, resolvedMfgDate, type ExpiryLotDraft } from "@/components/fnb/mfd-expiry-lot-editor";
 import { UomLadderModal } from "@/components/fnb/uom-ladder-modal";
 import { fileToWebp, blockWindowFileDrop } from "@/lib/fnb/client-webp";
 import { FnbApprovalBanner } from "@/app/fnb/approvals/fnb-approvals-workspace";
@@ -42,7 +42,7 @@ function clockOf(value: string) {
   return new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" }).format(date);
 }
 
-export function ZoneCountDesk(props: { branch: string; workDate: string; brand: string; staffName: string; stage: string; admin?: boolean; actorSource?: "desktop" | "liff"; onDataChanged?: () => void }) {
+export function ZoneCountDesk(props: { branch: string; workDate: string; brand: string; staffName: string; stage: string; admin?: boolean; actorSource?: "desktop" | "liff"; onDataChanged?: () => void; onSwitchToReceive?: () => void }) {
   const [desk, setDesk] = useState<Desk>({ zones: [], items: [], conversions: [], saved: [], todayMoves: [], existingLots: [] });
   const [itemProposal, setItemProposal] = useState(false);
   const [zone, setZone] = useState("");
@@ -191,10 +191,16 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
     const recorded = savedRecord(itemId);
     if (recorded && recorded.lots.length > 0) return recorded.lots as ExpiryLotDraft[];
     const raw = typeof window === "undefined" ? "" : window.localStorage.getItem(lotsKey(props.branch, props.workDate, zone, itemId)) || "";
+    const existing = (desk.existingLots ?? []).filter((lot) => lot.zone === zone && lot.itemId === itemId);
     if (raw) {
-      try { return JSON.parse(raw) as ExpiryLotDraft[]; } catch { /* ใช้ล็อตคงเหลือในคลังแทน */ }
+      try {
+        const drafted = JSON.parse(raw) as ExpiryLotDraft[];
+        const draftEmpty = drafted.every((lot) => Number(lot.qty) <= 0);
+        const dbHasQty = existing.some((lot) => Number(lot.qty) > 0);
+        if (!(draftEmpty && dbHasQty)) return drafted;
+      } catch { /* ใช้ล็อตคงเหลือในคลังแทน */ }
     }
-    return (desk.existingLots ?? []).filter((lot) => lot.zone === zone && lot.itemId === itemId).map((lot) => ({
+    return existing.map((lot) => ({
       entry_mode: lot.entry_mode === "MFD" ? "MFD" as const : "EXP" as const,
       mfg_date: lot.mfg_date,
       stamp_raw: (lot.entry_mode === "MFD" ? lot.mfg_date : lot.expiry_date).replace(/-/g, ""),
@@ -231,6 +237,31 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
       if (!confirmed) return;
     }
     if (usesBaseUnit && typeof window !== "undefined") window.localStorage.removeItem(openKey(props.branch, props.workDate, zone, itemId));
+    const sealedTotal = Math.floor(total + 0.0001);
+    const rawLots = lotsOf(itemId);
+    const touchedLots = rawLots.filter((lot) => Boolean(lot.mfg_date || lot.stamp_raw || lot.expiry_date) || Number(lot.qty) > 0);
+    if (touchedLots.some((lot) => !resolvedExpiry(lot))) {
+      toast.error("วันที่ผลิต/วันหมดอายุของล็อตยังไม่สมบูรณ์ กรุณาตรวจสอบวันที่ให้ขึ้นแถบคำนวณวันหมดอายุก่อนบันทึก");
+      return;
+    }
+    let readyLots = touchedLots;
+    if (readyLots.length === 1 && resolvedExpiry(readyLots[0]) && Number(readyLots[0].qty) <= 0 && sealedTotal > 0) {
+      readyLots = [{ ...readyLots[0], qty: String(sealedTotal) }];
+    }
+    if (readyLots.length > 1 && readyLots.some((lot) => Boolean(lot.mfg_date || lot.stamp_raw || lot.expiry_date) && Number(lot.qty) <= 0)) {
+      toast.error("กรุณาระบุจำนวนในแต่ละล็อตวันหมดอายุให้มากกว่า 0 หรือกดลบล็อตแถวที่ว่างออก");
+      return;
+    }
+    if (sealedTotal === 0 && Number(openOf(itemId)) <= 0 && (desk.existingLots ?? []).some((lot) => lot.zone === zone && lot.itemId === itemId && Number(lot.qty) > 0)) {
+      const confirmed = window.confirm("คลังนี้มีล็อตวันหมดอายุบันทึกอยู่ในระบบ การบันทึกยอดนับเป็น 0 จะล้างยอดและล็อตวันหมดอายุของคลังนี้ออก ยืนยันว่าของในคลังนี้หมดเกลี้ยง (0) จริงใช่หรือไม่?");
+      if (!confirmed) return;
+    }
+    const hasTodayCount = Boolean(savedRecord(itemId));
+    const hasZoneLots = (desk.existingLots ?? []).some((lot) => lot.zone === zone && lot.itemId === itemId);
+    if (!isFrontSubUnitCount(item, zone, currentZone) && !hasTodayCount && !hasZoneLots && ((item.packsPerCarton >= 2 && sealedTotal >= item.packsPerCarton) || sealedTotal >= 10)) {
+      const confirmed = window.confirm("คุณกำลังปรับเพิ่มสต็อกจำนวนมากผ่านหน้า 'นับสต็อก'\n• หากเป็นของที่มาส่งใหม่จากร้านค้า/ซัพพลายเออร์ แนะนำให้กด 'ยกเลิก' แล้วไปบันทึกที่เมนู '🚛 รับของมาส่งใหม่' เพื่อออกใบรับของชนบิลบัญชี\n• กด 'ตกลง' หากเป็นการตรวจนับเช็กสต็อกเดิมที่มีอยู่แล้วในคลังจริง");
+      if (!confirmed) return;
+    }
     const saved = await saveZoneItemCountAction({
       branchCode: props.branch,
       countDate: props.workDate,
@@ -238,11 +269,17 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
       itemId,
       rows: entry.map((row) => ({ qty: Number(row.qty) || 0, label: row.shortLabel || row.label.split("(")[0]?.trim() || row.label, multiplier: row.multiplier, isBaseUnit: row.isBaseUnit === true })),
       openWeight: usesBaseUnit ? 0 : (currentZone?.allowOpen && item.category === "RAW_MATERIAL" && (item.recipeUom === "g" || item.recipeUom === "ml") && !item.catchWeight ? Number(openOf(itemId)) || 0 : 0),
-      lotPacks: lotsOf(itemId).reduce((sum, lot) => sum + (Number(lot.qty) || 0), 0),
-      lots: lotsOf(itemId).map((lot) => ({ entry_mode: lot.entry_mode, mfg_date: lot.mfg_date, shelf_life_value: lot.shelf_life_value, shelf_life_unit: lot.shelf_life_unit, expiry_date: resolvedExpiry(lot) || "", qty: lot.qty })),
+      lotPacks: readyLots.reduce((sum, lot) => sum + (Number(lot.qty) || 0), 0),
+      lots: readyLots.map((lot) => ({ entry_mode: lot.entry_mode, mfg_date: resolvedMfgDate(lot) || "", shelf_life_value: lot.shelf_life_value, shelf_life_unit: lot.shelf_life_unit, expiry_date: resolvedExpiry(lot) || "", qty: lot.qty })),
       stage: props.stage,
     });
     if (saved.error || !saved.data.ok) { toast.error(saved.error || "บันทึกไม่สำเร็จ"); return; }
+    window.localStorage.removeItem(lotsKey(props.branch, props.workDate, zone, itemId));
+    setLots((current) => {
+      const next = { ...current };
+      delete next[cellKey(itemId)];
+      return next;
+    });
     const clock = new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" }).format(new Date(saved.data.at));
     setSavedAt((current) => ({ ...current, [`${zone}:${itemId}`]: clock }));
     toast.success(`บันทึก ${item.code} แล้ว`);
@@ -264,6 +301,10 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
   return (
     <section className="space-y-3">
       <FnbApprovalBanner brand={props.brand} />
+      <article className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+        <p>💡 หน้านี้สำหรับ &quot;ตรวจนับเช็กยอดคงเหลือจริงในคลัง&quot; · หากมีสินค้ามาส่งใหม่จากซัพพลายเออร์ กรุณาบันทึกที่เมนูรับของเข้าเพื่อออกใบรับของชนบิลบัญชี</p>
+        {props.onSwitchToReceive ? <button type="button" className="mt-2 rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm font-semibold text-white" onClick={() => props.onSwitchToReceive?.()}>[ 🚛 ไปหน้ารับของมาส่งใหม่ ]</button> : null}
+      </article>
       <button type="button" className="rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setItemProposal(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button>
       {itemProposal ? <StoreItemProposalModal brand={props.brand} branch={props.branch} onClose={() => setItemProposal(false)} /> : null}
       <WarehouseToBackroomButton branch={props.branch} brand={props.brand} actorSource={props.actorSource || "desktop"} items={desk.items.map((item) => ({ id: item.id, code: item.code, name: item.name, uom: item.countUom, packsPerCarton: item.packsPerCarton, cartonLabel: item.cartonUomLabel }))} onMoved={releaseMoved} />
@@ -341,7 +382,7 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
                   <p className="rounded-md bg-sky-50 px-2 py-1 text-sm text-sky-950">รวมยอดในคลังนี้: {countBar(item, entry)}</p>
                   {desk.todayMoves.some((move) => move.itemCode === item.code) || pulled[`${zone}:${item.id}`] ? <p className="rounded-md bg-emerald-50 px-2 py-1 text-sm text-emerald-900">📦 อัปเดตยอดย้ายคลังทั้งต้นทางและปลายทางแล้ว</p> : null}
                   {item.tracksExpiry ? <button type="button" className="flex w-full items-center justify-between rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-left text-sm font-semibold text-amber-950" onClick={() => setLotOpen((current) => ({ ...current, [cellKey(item.id)]: !current[cellKey(item.id)] }))}>📅 วันหมดอายุล็อตในคลังนี้ (ระบุแล้ว {Math.round(lotQty * 100) / 100}/{Math.round(total * 100) / 100} {item.countUom}) {lotOpen[cellKey(item.id)] ? "⌃" : "⌄"}</button> : null}
-                  {item.tracksExpiry && lotOpen[cellKey(item.id)] ? <MfdExpiryLotEditor lots={lotsOf(item.id).length ? lotsOf(item.id) : [emptyExpiryLot()]} countUom={item.countUom} expectedQty={total} onChange={(next) => { setLots((current) => ({ ...current, [cellKey(item.id)]: next })); window.localStorage.setItem(lotsKey(props.branch, props.workDate, zone, item.id), JSON.stringify(next)); }} /> : null}
+                  {item.tracksExpiry && lotOpen[cellKey(item.id)] ? <MfdExpiryLotEditor lots={lotsOf(item.id).length ? lotsOf(item.id) : [emptyExpiryLot({ mode: item.defaultDateStampMode, shelfLifeValue: item.shelfLifeValue, shelfLifeUnit: item.shelfLifeUnit, initialQty: sealedTotal > 0 ? sealedTotal : undefined, packsPerCarton: item.packsPerCarton })]} countUom={item.countUom} expectedQty={total} packsPerCarton={isFrontSubUnitCount(item, zone, currentZone) ? 0 : item.packsPerCarton} allowDecimal={item.allowDecimal} defaults={{ mode: item.defaultDateStampMode, shelfLifeValue: item.shelfLifeValue, shelfLifeUnit: item.shelfLifeUnit }} onChange={(next) => { setLots((current) => ({ ...current, [cellKey(item.id)]: next })); window.localStorage.setItem(lotsKey(props.branch, props.workDate, zone, item.id), JSON.stringify(next)); }} /> : null}
                   {item.tracksExpiry && sealedTotal > 0 && lotQty < sealedTotal ? <p className="text-sm font-semibold text-red-700">🔴 ข้อมูลวันหมดอายุยังไม่ครบ</p> : null}
                   <div className="flex gap-2">
                     <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => { void save(item.id); }}>{`💾 บันทึก (${(currentZone?.name || zone).replace(/^\d+\.\s*/, "")})`}</button>

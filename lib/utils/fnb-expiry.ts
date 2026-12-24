@@ -22,23 +22,40 @@ export function shelfLifeLabel(value: number, unit: string | null | undefined): 
   return `${amount} เดือน`;
 }
 
-export function parseChinese8DigitDate(raw: string): string | null {
-  const compact = raw.trim().replace(/[./]/g, "-");
-  const eight = compact.match(/^(\d{4})(\d{2})(\d{2})$/);
-  const dashed = compact.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  const hit = eight || dashed;
-  if (!hit) return null;
-  const year = Number(hit[1]);
-  const month = Number(hit[2]);
-  const day = Number(hit[3]);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-  const probe = new Date(Date.UTC(year, month - 1, day));
-  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return null;
-  return `${hit[1]}-${hit[2]}-${hit[3]}`;
-}
-
 function isoDate(year: number, month: number, day: number): string {
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+export function parseChinese8DigitDate(raw: string): string | null {
+  const text = raw.trim();
+  if (!text) return null;
+  const compact = text.replace(/[./]/g, "-");
+  const eight = compact.match(/^(\d{4})(\d{2})(\d{2})$/);
+  const ymd = compact.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  const dmy = compact.match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/);
+  let year = 0;
+  let month = 0;
+  let day = 0;
+  if (eight) {
+    year = Number(eight[1]);
+    month = Number(eight[2]);
+    day = Number(eight[3]);
+  } else if (ymd) {
+    year = Number(ymd[1]);
+    month = Number(ymd[2]);
+    day = Number(ymd[3]);
+  } else if (dmy) {
+    day = Number(dmy[1]);
+    month = Number(dmy[2]);
+    year = Number(dmy[3]);
+  } else {
+    return null;
+  }
+  if (year >= 2400) year -= 543;
+  if (year < 1990 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return null;
+  return isoDate(year, month, day);
 }
 
 export function calcExpiryDateFromMfg(mfgDateStr: string, value: number, unit: ShelfLifeUnit): string | null {

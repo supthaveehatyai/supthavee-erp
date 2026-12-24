@@ -46,7 +46,7 @@ function discreteCountSummary(rows: { qty: number; label: string; multiplier: nu
 
 export async function listZoneCountDeskAction(branchCode: string, countDate: string): Promise<FnbActionResult<{
   zones: { code: string; name: string; allowOpen: boolean; preferCarton: boolean; mapped: string }[];
-  items: { id: string; code: string; name: string; category: string; image: string; countUom: string; recipeUom: string; recipePer: number; baseUomLabel: string; tracksExpiry: boolean; locked: boolean; walk: number; catchWeight: boolean; packsPerCarton: number; cartonUomLabel: string }[];
+  items: { id: string; code: string; name: string; category: string; image: string; countUom: string; recipeUom: string; recipePer: number; baseUomLabel: string; tracksExpiry: boolean; locked: boolean; walk: number; catchWeight: boolean; packsPerCarton: number; cartonUomLabel: string; defaultDateStampMode: string; shelfLifeValue: number; shelfLifeUnit: string; allowDecimal: boolean }[];
   conversions: { id: string; itemId: string; label: string; shortName: string; multiplier: number; zones: string[]; pending: boolean }[];
   saved: { itemId: string; zone: string; summary: string; total: number; at: string; rows: { qty: number; label: string; multiplier: number; isBaseUnit: boolean }[]; openWeight: number; lots: { entry_mode: string; mfg_date: string; stamp_raw: string; shelf_life_value: string; shelf_life_unit: string; expiry_date: string; qty: string }[]; auditStatus: string; auditedBy: string; auditedAt: string }[];
   todayMoves: { id: string; transferNo: string; itemCode: string; itemName: string; fromZoneName: string; toZoneName: string; qty: number; uom: string; staffName: string; at: string }[];
@@ -61,7 +61,7 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
     const brand = text((branch.data as { brand_code?: string } | null)?.brand_code);
     const [zones, items, conversions, saved, lotRows, moves, places] = await Promise.all([
       db.from("branch_storage_zones").select("zone_code,zone_name_th,allow_open_pack_weight,prefer_carton_input,mapped_location_code,sort_order,is_active").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
-      db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,base_uom_label,requires_expiry_tracking,recipe_per_count_uom,recipe_per_purchase_uom,default_purchase_uom,has_carton_uom,packs_per_carton,carton_uom_label,is_uom_locked,is_active,brand_scope,display_walk_order,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,display_sub_group").eq("brand_scope", brand).eq("is_active", true).order("display_walk_order", { ascending: true }).limit(800),
+      db.from("items").select("id,short_code,name_th,item_category,image_url,image_urls,count_uom,recipe_uom,base_uom_label,requires_expiry_tracking,recipe_per_count_uom,recipe_per_purchase_uom,default_purchase_uom,has_carton_uom,packs_per_carton,carton_uom_label,is_uom_locked,is_active,brand_scope,display_walk_order,is_catch_weight_produce,piece_uom_label,avg_gross_grams_per_piece,display_sub_group,default_date_stamp_mode,shelf_life_value,shelf_life_months,shelf_life_unit,allow_decimal_count_qty").eq("brand_scope", brand).eq("is_active", true).order("display_walk_order", { ascending: true }).limit(800),
       db.from("item_uom_conversions").select("id,item_id,uom_label,unit_short_name,multiplier_to_count_uom,default_zone_codes,is_active,approval_status").eq("is_active", true).limit(2000),
       db.from("zone_stock_counts").select("id,item_id,zone_code,location_code,count_stage,uom_breakdown_json,open_pack_weight_g,total_full_packs_qty,breakdown_summary_text,counted_at,counted_by_name,audit_status,audited_by_name,audited_at").eq("branch_code", branchCode).eq("count_date", countDate).limit(800),
       db.from("zone_stock_count_lots").select("zone_count_id,input_mode,mfg_date,shelf_life_value,shelf_life_unit,expiry_date,lot_pack_qty").limit(2000),
@@ -143,6 +143,10 @@ export async function listZoneCountDeskAction(branchCode: string, countDate: str
         catchWeight: row.is_catch_weight_produce === true,
         packsPerCarton: row.is_catch_weight_produce === true ? 0 : cartonPacks(row),
         cartonUomLabel: text(row.carton_uom_label) || text(row.default_purchase_uom) || "ลัง",
+        defaultDateStampMode: text(row.default_date_stamp_mode) || "MFD",
+        shelfLifeValue: num(row.shelf_life_value) || num(row.shelf_life_months) || 12,
+        shelfLifeUnit: text(row.shelf_life_unit) || "MONTHS",
+        allowDecimal: row.is_catch_weight_produce === true ? false : row.allow_decimal_count_qty === true,
       })),
       conversions: asRows(conversions.data).filter((row) => {
         if (!itemIds.has(text(row.item_id))) return false;

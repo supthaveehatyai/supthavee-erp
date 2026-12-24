@@ -19,7 +19,7 @@ import { formatJasmineBranchTaxHeader } from "@/lib/system/pure/fnb-branch-tax-p
 import { VendorClaimPanel, WriteOffButton } from "@/components/fnb/write-off-panel";
 import { branchForBrand } from "@/lib/fnb/brand-branch";
 import { itemMatches } from "@/lib/fnb/item-search";
-import { emptyExpiryLot, MfdExpiryLotEditor, resolvedExpiry, type ExpiryLotDraft } from "@/components/fnb/mfd-expiry-lot-editor";
+import { emptyExpiryLot, MfdExpiryLotEditor, resolvedExpiry, resolvedMfgDate, type ExpiryLotDraft } from "@/components/fnb/mfd-expiry-lot-editor";
 import { clearSectionDraft, readSectionDraft, writeSectionDraft } from "@/lib/fnb/instant-client";
 import { formatFnbDateTH, produceProfile } from "@/lib/utils/fnb-format";
 import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
@@ -383,7 +383,22 @@ export function ManualReceive({
         toast.error("กรอกจำนวนลัง/กก. หรือสลับปุ่มด้านบนเป็น 'นับรายลูก + สุ่มชั่งตัวอย่าง'");
         return;
       }
-      form.set("lines_json", JSON.stringify(lines.map((line) => {
+      const badLot = lines.find((line) => line.lots.some((lot) => Boolean(lot.mfg_date || lot.stamp_raw || lot.expiry_date) && !resolvedExpiry(lot)));
+      if (badLot) {
+        toast.error("กรุณาตรวจสอบวันที่ผลิต/วันหมดอายุของล็อตให้ถูกต้องก่อนบันทึกรับของ");
+        return;
+      }
+      const readyLines = lines.map((line) => {
+        const item = items.find((row) => row.id === line.item_id);
+        const profile = produceProfile(item);
+        const received = profile.enabled && line.mode === "PIECE" ? Math.trunc(Number(line.pieces) || 0) : Number(line.qty) || 0;
+        const dated = line.lots.filter((lot) => resolvedExpiry(lot));
+        if (dated.length === 1 && Number(dated[0].qty) <= 0 && received > 0) {
+          return { ...line, lots: line.lots.map((lot) => lot === dated[0] ? { ...lot, qty: String(received) } : lot) };
+        }
+        return line;
+      });
+      form.set("lines_json", JSON.stringify(readyLines.map((line) => {
         const item = items.find((row) => row.id === line.item_id);
         const profile = produceProfile(item);
         const typedGrams = Number(line.grams) > 0 ? (line.gramUnit === "kg" ? Number(line.grams) * 1000 : Number(line.grams)) : 0;
@@ -403,10 +418,10 @@ export function ManualReceive({
           split_qty: line.split ? Number(line.splitQty) || 0 : 0,
           expiry_lots: line.lots.map((lot) => ({
             entry_mode: lot.entry_mode,
-            mfg_date: lot.mfg_date,
+            mfg_date: resolvedMfgDate(lot) || lot.mfg_date || "",
             shelf_life_value: Number(lot.shelf_life_value) || 0,
             shelf_life_unit: lot.shelf_life_unit,
-            expiry_date: resolvedExpiry(lot) || lot.expiry_date,
+            expiry_date: resolvedExpiry(lot) || lot.expiry_date || "",
             qty: Number(lot.qty) || 0,
           })),
         };

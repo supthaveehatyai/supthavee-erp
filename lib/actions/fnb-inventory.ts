@@ -511,13 +511,15 @@ export async function getFnbItemStockCardAction(input: {
         return Boolean(countedOn) && countedOn >= receivedOn;
       });
     };
-    const grLots: FnbStockCardLot[] = warehouseLots.length > 0 ? [] : grRows.flatMap((row) => {
+    const placesWithWarehouseLots = new Set(warehouseLots.map((lot) => lot.location_code));
+    const grLots: FnbStockCardLot[] = grRows.flatMap((row) => {
       if (text(row.lot_status) && text(row.lot_status) !== "ACTIVE") return [];
       if (num(row.remaining_pack_qty) <= 0) return [];
       const expiry = text(row.expiry_date).slice(0, 10);
       const lineId = text(row.gr_line_id);
       const receiptId = text(row.gr_id) || lineReceipt.get(lineId) || "";
       const place = linePlace.get(lineId) || receiptPlace.get(receiptId) || backroom;
+      if (placesWithWarehouseLots.has(place)) return [];
       if (!expiry || !place || knownExpiry.has(`${place}|${expiry}`)) return [];
       if (input.location_code && input.location_code !== "ALL" && place !== input.location_code) return [];
       if (zoneBalances.ok && (zoneRecipeQty.get(place) ?? 0) <= 0) return [];
@@ -1176,6 +1178,31 @@ export async function saveWarehouseExpiryLotsOnlyAction(input: { branchCode: str
         updated_at: new Date().toISOString(),
       })));
       if (inserted.error) return fail(blank, inserted.error, "บันทึกวันหมดอายุไม่สำเร็จ");
+    }
+    const todayCount = asRows((await db.from("zone_stock_counts").select("id,total_full_packs_qty").eq("branch_code", input.branchCode).eq("location_code", input.locationCode).eq("item_id", input.itemId).eq("count_date", todayBangkok()).limit(5)).data)[0];
+    const countId = text(todayCount?.id);
+    if (countId) {
+      const specified = lots.reduce((sum, lot) => sum + (Number(lot.qty) || 0), 0);
+      const total = num(todayCount?.total_full_packs_qty);
+      const missing = Math.max(0, Math.round((total - specified) * 1000) / 1000);
+      await db.from("zone_stock_counts").update({
+        lot_specified_packs_qty: specified,
+        missing_lot_packs_qty: missing,
+        has_incomplete_expiry_lots: missing > 0.0001,
+      }).eq("id", countId);
+      await db.from("zone_stock_count_lots").delete().eq("zone_count_id", countId);
+      if (lots.length > 0) {
+        await db.from("zone_stock_count_lots").insert(lots.map((lot) => ({
+          zone_count_id: countId,
+          input_mode: lot.entry_mode || "EXP",
+          mfg_date: lot.mfg_date || null,
+          shelf_life_value: Number(lot.shelf_life_value) || null,
+          shelf_life_unit: lot.shelf_life_unit || null,
+          expiry_date: lot.expiry_date,
+          lot_pack_qty: Number(lot.qty) || 0,
+          total_lot_packs_qty: Number(lot.qty) || 0,
+        })));
+      }
     }
     return result({ ok: true });
   } catch (error) {

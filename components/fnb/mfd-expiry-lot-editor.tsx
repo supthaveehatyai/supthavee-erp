@@ -28,7 +28,11 @@ export function emptyExpiryLot(input?: {
   mode?: string | null;
   shelfLifeValue?: number | null;
   shelfLifeUnit?: string | null;
+  initialQty?: number;
+  packsPerCarton?: number;
 }): ExpiryLotDraft {
+  const qty = Number(input?.initialQty) || 0;
+  const packs = Number(input?.packsPerCarton) || 0;
   return {
     entry_mode: dateStampMode(input?.mode),
     mfg_date: "",
@@ -36,13 +40,23 @@ export function emptyExpiryLot(input?: {
     shelf_life_value: String(input?.shelfLifeValue && input.shelfLifeValue > 0 ? input.shelfLifeValue : 12),
     shelf_life_unit: shelfLifeUnit(input?.shelfLifeUnit),
     expiry_date: "",
-    qty: "",
+    qty: qty > 0 ? String(qty) : "",
+    ...(qty > 0 && packs > 1 ? {
+      carton_qty: String(Math.floor(qty / packs)),
+      loose_qty: String(Math.round((qty % packs) * 100) / 100),
+    } : {}),
   };
 }
 
+export function resolvedMfgDate(lot: ExpiryLotDraft): string | null {
+  if (lot.entry_mode !== "MFD") return null;
+  return parseChinese8DigitDate(lot.mfg_date) || parseChinese8DigitDate(lot.stamp_raw);
+}
+
 export function resolvedExpiry(lot: ExpiryLotDraft): string | null {
-  if (lot.entry_mode === "EXP") return parseChinese8DigitDate(lot.expiry_date);
-  return calcExpiryDateFromMfg(lot.mfg_date, Number(lot.shelf_life_value), lot.shelf_life_unit);
+  if (lot.entry_mode === "EXP") return parseChinese8DigitDate(lot.expiry_date) || parseChinese8DigitDate(lot.stamp_raw);
+  const mfg = resolvedMfgDate(lot);
+  return mfg ? calcExpiryDateFromMfg(mfg, Number(lot.shelf_life_value), lot.shelf_life_unit) : null;
 }
 
 function ExpiryBadge({ iso }: { iso: string | null }) {
@@ -63,7 +77,23 @@ export function MfdExpiryLotEditor(props: {
 }) {
   const sum = props.lots.reduce((total, lot) => total + (Number(lot.qty) || 0), 0);
   function patch(index: number, next: Partial<ExpiryLotDraft>) {
-    props.onChange(props.lots.map((lot, lotIndex) => (lotIndex === index ? { ...lot, ...next } : lot)));
+    props.onChange(props.lots.map((lot, lotIndex) => {
+      if (lotIndex !== index) return lot;
+      const merged = { ...lot, ...next };
+      const expected = props.expectedQty || 0;
+      if (index === 0 && props.lots.length === 1 && resolvedExpiry(merged) && (!merged.qty || Number(merged.qty) <= 0) && expected > 0) {
+        const packs = props.packsPerCarton || 0;
+        return {
+          ...merged,
+          qty: String(expected),
+          ...(packs > 1 ? {
+            carton_qty: String(Math.floor(expected / packs)),
+            loose_qty: String(Math.round((expected % packs) * 100) / 100),
+          } : {}),
+        };
+      }
+      return merged;
+    }));
   }
   return (
     <div className="space-y-2">
@@ -80,7 +110,7 @@ export function MfdExpiryLotEditor(props: {
               <div className="grid gap-2 md:grid-cols-3">
                 <label className="text-xs">วันที่ผลิต (MFD)
                   <input className="mt-1 h-10 w-full rounded-md border px-2 text-sm" type="date" value={lot.mfg_date} onChange={(event) => patch(index, { mfg_date: event.target.value, stamp_raw: event.target.value })} />
-                  <input className="mt-1 h-9 w-full rounded-md border px-2 text-sm" placeholder="20260515" value={lot.stamp_raw} onChange={(event) => {
+                  <input className="mt-1 h-9 w-full rounded-md border px-2 text-sm" placeholder="เช่น 20261021 หรือ 21/10/2569" value={lot.stamp_raw} onChange={(event) => {
                     const raw = event.target.value;
                     const parsed = parseChinese8DigitDate(raw);
                     patch(index, { stamp_raw: raw, mfg_date: parsed || lot.mfg_date });
