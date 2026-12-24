@@ -6,7 +6,11 @@ import { Check, ChevronsUpDown, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { createBrand } from "@/lib/actions/master";
 import { cn } from "@/lib/utils";
-import { normalizeSkuPart } from "./product-sku";
+import {
+  BRAND_CODE_LENGTH,
+  BRAND_CODE_PATTERN,
+  normalizeSkuPart,
+} from "./product-sku";
 import {
   Command,
   CommandGroup,
@@ -42,7 +46,7 @@ const fieldClass =
 const labelClass = "mb-1.5 block text-xs font-semibold text-slate-700";
 
 function normalizeBrandCode(value: string): string {
-  return normalizeSkuPart(value).replace(/[^A-Z0-9]/g, "").slice(0, 10);
+  return normalizeSkuPart(value).replace(/[^A-Z0-9]/g, "").slice(0, BRAND_CODE_LENGTH);
 }
 
 function matchesSearch(brand: Brand, query: string): boolean {
@@ -125,6 +129,10 @@ export default function BrandCombobox({
     }
     if (!brandCode) {
       setCreateError("กรุณากรอกรหัสแบรนด์เป็นภาษาอังกฤษหรือตัวเลข");
+      return;
+    }
+    if (!BRAND_CODE_PATTERN.test(brandCode)) {
+      setCreateError("รหัสแบรนด์ต้องเป็นภาษาอังกฤษพิมพ์ใหญ่หรือตัวเลข 4 ตัวอักษรพอดี (เช่น WARX, YSBY)");
       return;
     }
 
@@ -246,7 +254,7 @@ export default function BrandCombobox({
 
             <label className="block">
               <span className={labelClass}>
-                รหัสแบรนด์ (ใช้ต่อใน SKU){" "}
+                รหัสแบรนด์ (4 ตัวอักษร — ใช้ต่อใน SKU){" "}
                 <span className="text-red-500">*</span>
               </span>
               <input
@@ -261,10 +269,19 @@ export default function BrandCombobox({
                     void saveBrand();
                   }
                 }}
-                placeholder="เช่น PTM"
-                maxLength={10}
-                className={`${fieldClass} font-mono uppercase`}
+                placeholder="เช่น WARX, YSBY"
+                maxLength={BRAND_CODE_LENGTH}
+                className={`${fieldClass} font-mono uppercase tracking-widest`}
               />
+              <p
+                className={`mt-1 text-[11px] ${
+                  newBrandCode.length > 0 && newBrandCode.length < BRAND_CODE_LENGTH
+                    ? "font-medium text-red-600"
+                    : "text-slate-400"
+                }`}
+              >
+                บังคับตัวพิมพ์ใหญ่ภาษาอังกฤษหรือตัวเลข 4 ตัวอักษรพอดี (ปัจจุบัน {newBrandCode.length}/4)
+              </p>
             </label>
 
             {createError && (

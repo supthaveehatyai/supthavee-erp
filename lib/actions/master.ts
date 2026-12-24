@@ -108,6 +108,7 @@ export type MasterVendorDetail = {
 };
 
 const POSTGRES_UNIQUE_VIOLATION = "23505";
+const BRAND_CODE_PATTERN = /^[A-Z0-9]{4}$/;
 
 /** PostgREST FK-embed rows come back as an object OR a 1-item array depending on the relationship — normalize to one object. */
 function unwrapEmbeddedRow<T>(value: T | T[] | null | undefined): T | null {
@@ -776,13 +777,16 @@ export async function createBrand(
   input: CreateBrandInput,
 ): Promise<CreateBrandResult> {
   const brandName = input.brand_name?.trim() ?? "";
-  const brandCode = normalizeCode(input.brand_code ?? "", 10);
+  const brandCode = normalizeCode(input.brand_code ?? "", 4);
 
   if (!brandName) {
     return { data: null, error: "กรุณากรอกชื่อแบรนด์" };
   }
   if (!brandCode) {
     return { data: null, error: "กรุณากรอกรหัสแบรนด์เป็นภาษาอังกฤษหรือตัวเลข" };
+  }
+  if (!BRAND_CODE_PATTERN.test(brandCode)) {
+    return { data: null, error: "รหัสแบรนด์ต้องเป็นภาษาอังกฤษพิมพ์ใหญ่หรือตัวเลข 4 ตัวอักษรพอดี (เช่น WARX, YSBY)" };
   }
 
   try {

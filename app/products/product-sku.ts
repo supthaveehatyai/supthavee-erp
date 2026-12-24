@@ -15,6 +15,13 @@ export const SIZE_CODE_LENGTH = 2;
 export const SIZE_CODE_SKU_REGEX = /^[A-Z0-9]{2}$/;
 /** Brand segment used in SKU when product_models.is_service (no brand). */
 export const SERVICE_SKU_BRAND_CODE = "SVC";
+/** Master brand_code standard: exactly 4 chars of A-Z / 0-9. */
+export const BRAND_CODE_LENGTH = 4;
+export const BRAND_CODE_PATTERN = /^[A-Z0-9]{4}$/;
+
+export function isValidBrandCode(value: string): boolean {
+  return BRAND_CODE_PATTERN.test(value.trim().toUpperCase());
+}
 
 export function normalizeSkuPart(value: string): string {
   return value

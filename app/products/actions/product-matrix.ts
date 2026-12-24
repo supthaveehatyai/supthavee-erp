@@ -6,6 +6,8 @@ import { revalidatePath } from "next/cache";
 import {
   isValidModelCode,
   MODEL_CODE_LENGTH,
+  normalizeSkuPart,
+  SERVICE_SKU_BRAND_CODE,
   SIZE_CODE_SKU_REGEX,
 } from "@/app/products/product-sku";
 import {
@@ -767,6 +769,72 @@ function formDataText(formData: FormData, key: string): string {
   return "";
 }
 
+function chunkIds(ids: string[], size = 80): string[][] {
+  const chunks: string[][] = [];
+  for (let index = 0; index < ids.length; index += size) {
+    chunks.push(ids.slice(index, index + size));
+  }
+  return chunks;
+}
+
+function rewriteSkuForBrandCategory(
+  sku: string,
+  oldBrandPrefix: string,
+  newBrandPrefix: string,
+  oldCatCode: string,
+  newCatCode: string,
+  modCode: string,
+): string {
+  const raw = sku.trim();
+  const upper = raw.toUpperCase();
+  const oldPrefix = `${oldBrandPrefix}${oldCatCode}${modCode}`;
+  const newPrefix = `${newBrandPrefix}${newCatCode}${modCode}`;
+  if (oldPrefix && upper.startsWith(oldPrefix.toUpperCase())) {
+    return `${newPrefix}${raw.slice(oldPrefix.length)}`;
+  }
+  const idx = modCode ? upper.indexOf(modCode.toUpperCase()) : -1;
+  if (idx >= 2) {
+    return `${newBrandPrefix}${newCatCode}${raw.slice(idx)}`;
+  }
+  return raw;
+}
+
+export async function getProductModelReferenceSummary(modelId: string): Promise<{
+  ok: boolean;
+  docCount: number;
+  ledgerCount: number;
+}> {
+  const id = modelId?.trim() ?? "";
+  if (!id) return { ok: false, docCount: 0, ledgerCount: 0 };
+
+  const supabase = createSupabaseServerClient();
+  const products = await fetchAllPages<{ id: string }>((from, to) =>
+    supabase.from("products").select("id").eq("model_id", id).range(from, to),
+  );
+  if (products.error) return { ok: false, docCount: 0, ledgerCount: 0 };
+
+  const productIds = products.data.map((row) => String(row.id ?? "").trim()).filter(Boolean);
+  if (productIds.length === 0) return { ok: true, docCount: 0, ledgerCount: 0 };
+
+  let docCount = 0;
+  let ledgerCount = 0;
+  for (const chunk of chunkIds(productIds)) {
+    const docs = await fetchAllPages<{ id: string }>((from, to) =>
+      supabase.from("document_items").select("id").in("product_id", chunk).range(from, to),
+    );
+    if (docs.error) return { ok: false, docCount: 0, ledgerCount: 0 };
+    docCount += docs.data.length;
+
+    const ledger = await fetchAllPages<{ id: string }>((from, to) =>
+      supabase.from("inventory_ledger").select("id").in("product_id", chunk).range(from, to),
+    );
+    if (ledger.error) return { ok: false, docCount: 0, ledgerCount: 0 };
+    ledgerCount += ledger.data.length;
+  }
+
+  return { ok: true, docCount, ledgerCount };
+}
+
 function parseSizePricesFromFormData(
   formData: FormData,
 ): UpdateProductModelSizePrice[] | { error: string } {
@@ -872,6 +940,11 @@ export async function updateProductModel(
     }
 
     const input = parsed.data;
+    const brandIdRaw = formDataText(formData, "brandId") || formDataText(formData, "brand_id");
+    const categoryIdRaw = formDataText(formData, "categoryId") || formDataText(formData, "category_id");
+    const syncSkuCode =
+      formDataText(formData, "syncSkuCode") === "true" ||
+      formDataText(formData, "syncCategoryToSku") === "true";
     const baseName = input.name;
     const shortName = input.shortName?.trim() || baseName;
     const taxType = normalizeTaxType(input.taxType);
@@ -905,7 +978,7 @@ export async function updateProductModel(
 
     const { data: modelRow, error: modelLookupError } = await supabaseAdmin
       .from("product_models")
-      .select("id")
+      .select("id, model_code, brand_id, category_id, is_service")
       .eq("id", input.modelId)
       .maybeSingle();
 
@@ -914,6 +987,153 @@ export async function updateProductModel(
     }
     if (!modelRow) {
       return { ok: false, error: "ไม่พบรุ่นสินค้า (product_models)" };
+    }
+
+    let oldBrandCode = "";
+    if (modelRow.brand_id) {
+      const { data: oldBrand, error: oldBrandError } = await supabaseAdmin
+        .from("mst_brands")
+        .select("id, brand_code, brand_name")
+        .eq("id", modelRow.brand_id)
+        .maybeSingle();
+      if (oldBrandError) return { ok: false, error: oldBrandError.message };
+      oldBrandCode = String(oldBrand?.brand_code ?? "").trim();
+    }
+
+    let oldCategoryCode = "";
+    if (modelRow.category_id) {
+      const { data: oldCategory, error: oldCategoryError } = await supabaseAdmin
+        .from("mst_categories")
+        .select("id, category_code, category_name, parent_id")
+        .eq("id", modelRow.category_id)
+        .maybeSingle();
+      if (oldCategoryError) return { ok: false, error: oldCategoryError.message };
+      oldCategoryCode = String(oldCategory?.category_code ?? "").trim();
+    }
+
+    let newBrand: { id: string; brand_code: string; brand_name: string } | null = null;
+    if (!input.isService && brandIdRaw) {
+      const { data: brandRow, error: brandError } = await supabaseAdmin
+        .from("mst_brands")
+        .select("id, brand_code, brand_name")
+        .eq("id", brandIdRaw)
+        .maybeSingle();
+      if (brandError) return { ok: false, error: brandError.message };
+      if (!brandRow) return { ok: false, error: "ไม่พบแบรนด์ที่เลือกจาก Master Data" };
+      newBrand = {
+        id: String(brandRow.id),
+        brand_code: String(brandRow.brand_code ?? "").trim(),
+        brand_name: String(brandRow.brand_name ?? "").trim(),
+      };
+    }
+
+    let newCategory: {
+      id: string;
+      category_code: string;
+      category_name: string;
+      parent_id: string | null;
+    } | null = null;
+    if (categoryIdRaw) {
+      const { data: categoryRow, error: categoryError } = await supabaseAdmin
+        .from("mst_categories")
+        .select("id, category_code, category_name, parent_id")
+        .eq("id", categoryIdRaw)
+        .maybeSingle();
+      if (categoryError) return { ok: false, error: categoryError.message };
+      if (!categoryRow || categoryRow.parent_id == null) {
+        return { ok: false, error: "กรุณาเลือกหมวดหมู่ย่อยที่ถูกต้องจาก Master Data" };
+      }
+      newCategory = {
+        id: String(categoryRow.id),
+        category_code: String(categoryRow.category_code ?? "").trim(),
+        category_name: String(categoryRow.category_name ?? "").trim(),
+        parent_id: String(categoryRow.parent_id),
+      };
+    }
+
+    const brandChanged =
+      !input.isService &&
+      Boolean(brandIdRaw) &&
+      brandIdRaw !== String(modelRow.brand_id ?? "");
+    const categoryChanged =
+      Boolean(categoryIdRaw) &&
+      categoryIdRaw !== String(modelRow.category_id ?? "");
+
+    const skuPage = await fetchAllPages<{
+      id: string;
+      sku: string | null;
+      barcode: string | null;
+      color: string | null;
+      size: string | null;
+    }>((from, to) =>
+      supabaseAdmin
+        .from("products")
+        .select("id, sku, barcode, color, size")
+        .eq("model_id", input.modelId)
+        .range(from, to),
+    );
+    if (skuPage.error) {
+      return { ok: false, error: skuPage.error.message };
+    }
+    const skuRows = skuPage.data;
+
+    const nextSkuById = new Map<string, string>();
+    if ((brandChanged || categoryChanged) && syncSkuCode) {
+      const oldBrandPrefix = normalizeSkuPart(
+        modelRow.is_service ? SERVICE_SKU_BRAND_CODE : oldBrandCode || "",
+      );
+      const newBrandPrefix = normalizeSkuPart(
+        input.isService
+          ? SERVICE_SKU_BRAND_CODE
+          : newBrand?.brand_code || oldBrandCode || "",
+      );
+      const oldCatCode = normalizeSkuPart(oldCategoryCode || "");
+      const newCatCode = normalizeSkuPart(
+        newCategory?.category_code || oldCategoryCode || "",
+      );
+      const modCode = normalizeSkuPart(String(modelRow.model_code ?? ""));
+      const changedNextSkus: string[] = [];
+      const seenNext = new Set<string>();
+      const modelProductIds = new Set(skuRows.map((row) => String(row.id)));
+
+      for (const row of skuRows) {
+        const oldSku = String(row.sku ?? "").trim();
+        const nextSku = rewriteSkuForBrandCategory(
+          oldSku,
+          oldBrandPrefix,
+          newBrandPrefix,
+          oldCatCode,
+          newCatCode,
+          modCode,
+        );
+        nextSkuById.set(String(row.id), nextSku);
+        if (nextSku && nextSku !== oldSku) {
+          if (seenNext.has(nextSku.toUpperCase())) {
+            return { ok: false, error: `รหัส SKU ใหม่ซ้ำกันในรุ่นนี้: ${nextSku}` };
+          }
+          seenNext.add(nextSku.toUpperCase());
+          changedNextSkus.push(nextSku);
+        }
+      }
+
+      if (changedNextSkus.length > 0) {
+        for (const chunk of chunkIds(changedNextSkus)) {
+          const { data: collisions, error: collisionError } = await supabaseAdmin
+            .from("products")
+            .select("id, sku")
+            .in("sku", chunk);
+          if (collisionError) return { ok: false, error: collisionError.message };
+          const clash = (collisions ?? []).find(
+            (row) => !modelProductIds.has(String(row.id)),
+          );
+          if (clash) {
+            return {
+              ok: false,
+              error: `รหัส SKU ซ้ำกับสินค้าอื่นในระบบ: ${String(clash.sku ?? "")}`,
+            };
+          }
+        }
+      }
     }
 
     const { error: modelUpdateError } = await supabaseAdmin
@@ -934,6 +1154,8 @@ export async function updateProductModel(
         base_uom_id: baseUomId,
         purchasing_uom_id: purchasingUomId,
         uom_conversion_factor: conversionFactor,
+        brand_id: input.isService ? null : (newBrand?.id ?? modelRow.brand_id),
+        ...(newCategory ? { category_id: newCategory.id } : {}),
       })
       .eq("id", input.modelId);
 
@@ -1067,16 +1289,7 @@ export async function updateProductModel(
       };
     });
 
-    const { data: skuRows, error: skuError } = await supabaseAdmin
-      .from("products")
-      .select("id, color, size")
-      .eq("model_id", input.modelId);
-
-    if (skuError) {
-      return { ok: false, error: skuError.message };
-    }
-
-    const products = skuRows ?? [];
+    const products = skuRows;
     if (products.length === 0) {
       revalidatePath("/products");
       return {
@@ -1097,14 +1310,30 @@ export async function updateProductModel(
       const colorPart = product.color ? ` สี${product.color}` : "";
       const sizePart = sizeRaw ? ` ไซส์ ${sizeRaw}` : "";
 
+      const oldSku = String(product.sku ?? "").trim();
+      const nextSku = nextSkuById.get(String(product.id)) ?? oldSku;
+      const oldBarcode = String(product.barcode ?? "").trim();
+
       return {
         id: product.id as string,
+        oldSku,
+        nextSku,
         payload: {
           name: `${baseName}${colorPart}${sizePart}`,
           short_name: shortName,
           description: baseName,
           gender: input.gender,
           tax_type: taxType,
+          ...(newCategory ? { category: newCategory.category_name } : {}),
+          ...((brandChanged || categoryChanged) &&
+          syncSkuCode &&
+          nextSku &&
+          nextSku !== oldSku
+            ? {
+                sku: nextSku,
+                ...(oldBarcode === oldSku ? { barcode: nextSku } : {}),
+              }
+            : {}),
           ...(matched
             ? {
                 ...persistEnteredCost(matched.costPrice, taxType),
@@ -1129,6 +1358,35 @@ export async function updateProductModel(
         modelId: input.modelId,
         error: `อัปเดต SKU ไม่สำเร็จ: ${firstError.message}`,
       };
+    }
+
+    if ((brandChanged || categoryChanged) && syncSkuCode) {
+      for (const row of updates) {
+        if (!row.nextSku || row.nextSku === row.oldSku) continue;
+        const mappingUpdate = await supabaseAdmin
+          .from("vendor_product_mapping")
+          .update({ vendor_sku: row.nextSku })
+          .eq("internal_product_id", row.id)
+          .eq("vendor_sku", row.oldSku);
+        if (mappingUpdate.error) {
+          return {
+            ok: false,
+            modelId: input.modelId,
+            error: `ซิงก์รหัสผู้ขายไม่สำเร็จ: ${mappingUpdate.error.message}`,
+          };
+        }
+        const salesUpdate = await supabaseAdmin
+          .from("sales_item_mappings")
+          .update({ sku: row.nextSku, updated_at: new Date().toISOString() })
+          .eq("product_id", row.id);
+        if (salesUpdate.error) {
+          return {
+            ok: false,
+            modelId: input.modelId,
+            error: `ซิงก์รหัสขายไม่สำเร็จ: ${salesUpdate.error.message}`,
+          };
+        }
+      }
     }
 
     const pricedCount = products.filter((product) => {

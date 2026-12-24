@@ -14,6 +14,7 @@ import {
 } from "@/components/products/ProductModelPreviewSheet";
 import {
   getBrands,
+  getCategories,
   getGenders,
   getGlobalSizes,
   getMasterDataForMatrix,
@@ -47,6 +48,7 @@ import {
   findProductModelByCode,
   generateSkusFromModel,
   getProductModelById,
+  getProductModelReferenceSummary,
   insertDraftProductModel,
   listLoadableProductModels,
   overwriteDraftProductModel,
@@ -188,6 +190,13 @@ type BatchEditForm = {
   purchasingUomId: string;
   /** product_models.uom_conversion_factor */
   uomConversionFactor: string;
+  brandId: string;
+  originalBrandId: string;
+  categoryId: string;
+  originalCategoryId: string;
+  syncSkuCode: boolean;
+  refDocCount: number;
+  refLedgerCount: number;
   prices: Record<string, SizePrice>;
 };
 
@@ -831,6 +840,28 @@ function buildGroupedProducts(
     .sort((left, right) =>
       left.title.localeCompare(right.title, "th", { sensitivity: "base" }),
     );
+}
+
+function rewriteSkuForBrandCategory(
+  sku: string,
+  oldBrandPrefix: string,
+  newBrandPrefix: string,
+  oldCatCode: string,
+  newCatCode: string,
+  modCode: string,
+): string {
+  const raw = sku.trim();
+  const upper = raw.toUpperCase();
+  const oldPrefix = `${oldBrandPrefix}${oldCatCode}${modCode}`;
+  const newPrefix = `${newBrandPrefix}${newCatCode}${modCode}`;
+  if (oldPrefix && upper.startsWith(oldPrefix.toUpperCase())) {
+    return `${newPrefix}${raw.slice(oldPrefix.length)}`;
+  }
+  const idx = modCode ? upper.indexOf(modCode.toUpperCase()) : -1;
+  if (idx >= 2) {
+    return `${newBrandPrefix}${newCatCode}${raw.slice(idx)}`;
+  }
+  return raw;
 }
 
 function resolveBrandFromSku(
@@ -2632,9 +2663,17 @@ export default function ProductsClient() {
         let genders = masterData.genders;
         let vendors = masterData.vendors;
         let uoms = masterData.uoms;
+        let brands = masterData.brands;
+        let categories = masterData.categories;
 
-        if (genders.length === 0 || vendors.length === 0 || uoms.length === 0) {
-          const [gendersResult, vendorsResult, uomsResult] = await Promise.all([
+        if (
+          genders.length === 0 ||
+          vendors.length === 0 ||
+          uoms.length === 0 ||
+          brands.length === 0 ||
+          categories.length === 0
+        ) {
+          const [gendersResult, vendorsResult, uomsResult, brandsResult, categoriesResult] = await Promise.all([
             genders.length === 0
               ? getGenders()
               : Promise.resolve({ data: genders, error: null }),
@@ -2644,6 +2683,12 @@ export default function ProductsClient() {
             uoms.length === 0
               ? getUoms()
               : Promise.resolve({ data: uoms, error: null }),
+            brands.length === 0
+              ? getBrands()
+              : Promise.resolve({ data: brands, error: null }),
+            categories.length === 0
+              ? getCategories()
+              : Promise.resolve({ data: categories, error: null }),
           ]);
 
           if (gendersResult.error) {
@@ -2655,15 +2700,25 @@ export default function ProductsClient() {
           if (uomsResult.error) {
             throw new Error(uomsResult.error);
           }
+          if (brandsResult.error) {
+            throw new Error(brandsResult.error);
+          }
+          if (categoriesResult.error) {
+            throw new Error(categoriesResult.error);
+          }
 
           genders = gendersResult.data;
           vendors = vendorsResult.data;
           uoms = uomsResult.data;
+          brands = brandsResult.data;
+          categories = categoriesResult.data;
           setMasterData((current) => ({
             ...current,
             genders,
             vendors,
             uoms,
+            brands,
+            categories,
           }));
         }
 
@@ -2681,6 +2736,11 @@ export default function ProductsClient() {
         let baseUomId = "";
         let purchasingUomId = "";
         let uomConversionFactor = "1";
+        let brandId = getGroupBrand(group)?.id ?? "";
+        let categoryId =
+          categories.find((item) => item.category_name === group.category)?.id ?? "";
+        let refDocCount = 0;
+        let refLedgerCount = 0;
         const modelId =
           group.modelId ??
           group.products.find((item) => item.model_id)?.model_id ??
@@ -2693,6 +2753,13 @@ export default function ProductsClient() {
           }
 
           vendorId = modelResult.existing?.vendor_id ?? "";
+          brandId = modelResult.existing?.brand_id ?? brandId;
+          categoryId = modelResult.existing?.category_id ?? categoryId;
+          const refs = await getProductModelReferenceSummary(modelId);
+          if (refs.ok) {
+            refDocCount = refs.docCount;
+            refLedgerCount = refs.ledgerCount;
+          }
           modelCode = String(modelResult.existing?.model_code ?? "").trim();
           imageUrl = String(modelResult.existing?.image_url ?? "")
             .trim()
@@ -2736,6 +2803,13 @@ export default function ProductsClient() {
           baseUomId,
           purchasingUomId,
           uomConversionFactor,
+          brandId,
+          originalBrandId: brandId,
+          categoryId,
+          originalCategoryId: categoryId,
+          syncSkuCode: refLedgerCount === 0,
+          refDocCount,
+          refLedgerCount,
           prices,
         });
         setEditError("");
@@ -2785,6 +2859,15 @@ export default function ProductsClient() {
 
     if (!editForm.description.trim()) {
       setEditError("กรุณากรอกชื่อสินค้า (คำอธิบายรุ่น)");
+      return;
+    }
+
+    if (!editForm.isService && !editForm.brandId.trim()) {
+      setEditError("กรุณาเลือกแบรนด์ (Brand)");
+      return;
+    }
+    if (!editForm.categoryId.trim()) {
+      setEditError("กรุณาเลือกหมวดหมู่ (Category)");
       return;
     }
 
@@ -2861,6 +2944,19 @@ export default function ProductsClient() {
       return;
     }
 
+    if (!editForm.isService && !editForm.brandId.trim()) {
+      setEditError("กรุณาเลือกแบรนด์ (Brand)");
+      setIsEditSaving(false);
+      setIsEditConfirmOpen(false);
+      return;
+    }
+    if (!editForm.categoryId.trim()) {
+      setEditError("กรุณาเลือกหมวดหมู่ (Category)");
+      setIsEditSaving(false);
+      setIsEditConfirmOpen(false);
+      return;
+    }
+
     const modelId =
       editTarget.modelId ??
       editTarget.products.find((item) => item.model_id)?.model_id ??
@@ -2920,6 +3016,9 @@ export default function ProductsClient() {
         : "1",
     );
     formData.set("sizePrices", JSON.stringify(sizePrices));
+    formData.set("brandId", editForm.isService ? "" : editForm.brandId.trim());
+    formData.set("categoryId", editForm.categoryId.trim());
+    formData.set("syncSkuCode", editForm.syncSkuCode ? "true" : "false");
 
     const result = await updateProductModel(formData);
     if (!result.ok) {
@@ -4989,6 +5088,92 @@ export default function ProductsClient() {
                       placeholder="เช่น Portman 6401"
                     />
                   </label>
+                  {!editForm.isService ? (
+                    <div className="relative block">
+                      <span className={labelClass}>
+                        แบรนด์ (Brand) <span className="text-red-500">*</span>
+                      </span>
+                      <BrandCombobox
+                        required
+                        disabled={isEditSaving}
+                        brands={masterData.brands}
+                        value={editForm.brandId}
+                        onChange={(brandId) =>
+                          setEditForm((current) =>
+                            current ? { ...current, brandId } : current,
+                          )
+                        }
+                        onBrandsChange={(brands) =>
+                          setMasterData((current) => ({
+                            ...current,
+                            brands,
+                          }))
+                        }
+                      />
+                    </div>
+                  ) : null}
+                  <div className="relative block">
+                    <span className={labelClass}>
+                      หมวดหมู่ (Category) <span className="text-red-500">*</span>
+                    </span>
+                    <CategoryCombobox
+                      required
+                      disabled={isEditSaving}
+                      categories={masterData.categories}
+                      value={editForm.categoryId}
+                      onChange={(categoryId) =>
+                        setEditForm((current) =>
+                          current ? { ...current, categoryId } : current,
+                        )
+                      }
+                      onCategoriesChange={(categories) =>
+                        setMasterData((current) => ({
+                          ...current,
+                          categories,
+                        }))
+                      }
+                    />
+                  </div>
+                  {(!editForm.isService &&
+                    editForm.brandId !== editForm.originalBrandId) ||
+                  editForm.categoryId !== editForm.originalCategoryId ? (
+                    <div className="sm:col-span-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-950">
+                      <p className="font-semibold">เปลี่ยนแบรนด์หรือหมวดหมู่แล้ว — เลือกวิธีจัดการรหัส SKU</p>
+                      <label className="mt-2 flex items-start gap-2">
+                        <input
+                          type="radio"
+                          name="syncSkuCode"
+                          checked={editForm.syncSkuCode}
+                          disabled={isEditSaving}
+                          onChange={() =>
+                            setEditForm((current) =>
+                              current ? { ...current, syncSkuCode: true } : current,
+                            )
+                          }
+                        />
+                        <span>เปลี่ยนแบรนด์/หมวดหมู่ พร้อมปรับรหัส SKU ให้ตรงรหัสใหม่ด้วย</span>
+                      </label>
+                      <label className="mt-2 flex items-start gap-2">
+                        <input
+                          type="radio"
+                          name="syncSkuCode"
+                          checked={!editForm.syncSkuCode}
+                          disabled={isEditSaving}
+                          onChange={() =>
+                            setEditForm((current) =>
+                              current ? { ...current, syncSkuCode: false } : current,
+                            )
+                          }
+                        />
+                        <span>เปลี่ยนเฉพาะแบรนด์/หมวดหมู่ แต่คงรหัส SKU เดิมไว้ (เหมาะสำหรับสินค้าที่ติดสติกเกอร์บาร์โค้ดเข้าคลังไปแล้ว)</span>
+                      </label>
+                      {editForm.refDocCount > 0 || editForm.refLedgerCount > 0 ? (
+                        <p className="mt-2 text-[11px] text-sky-800">
+                          มีเอกสารอ้างอิง {editForm.refDocCount} รายการ และรายการสต็อก {editForm.refLedgerCount} รายการที่ผูกกับรุ่นนี้
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
                   {editForm.isRawMaterial ? (
                     <div className="block">
                       <span className={labelClass}>เพศ</span>
@@ -5287,10 +5472,53 @@ export default function ProductsClient() {
                         const sizePart = product.size
                           ? ` ไซส์ ${product.size}`
                           : "";
+                        const brandOrCategoryChanged =
+                          (!editForm.isService &&
+                            editForm.brandId !== editForm.originalBrandId) ||
+                          editForm.categoryId !== editForm.originalCategoryId;
+                        const oldBrand = masterData.brands.find(
+                          (item) => item.id === editForm.originalBrandId,
+                        );
+                        const nextBrand = masterData.brands.find(
+                          (item) => item.id === editForm.brandId,
+                        );
+                        const oldCategory = masterData.categories.find(
+                          (item) => item.id === editForm.originalCategoryId,
+                        );
+                        const nextCategory = masterData.categories.find(
+                          (item) => item.id === editForm.categoryId,
+                        );
+                        const previewSku =
+                          brandOrCategoryChanged && editForm.syncSkuCode
+                            ? rewriteSkuForBrandCategory(
+                                product.sku,
+                                normalizeSkuPart(
+                                  editForm.isService
+                                    ? SERVICE_SKU_BRAND_CODE
+                                    : oldBrand?.brand_code || "",
+                                ),
+                                normalizeSkuPart(
+                                  editForm.isService
+                                    ? SERVICE_SKU_BRAND_CODE
+                                    : nextBrand?.brand_code ||
+                                      oldBrand?.brand_code ||
+                                      "",
+                                ),
+                                normalizeSkuPart(oldCategory?.category_code || ""),
+                                normalizeSkuPart(
+                                  nextCategory?.category_code ||
+                                    oldCategory?.category_code ||
+                                    "",
+                                ),
+                                normalizeSkuPart(editForm.modelCode),
+                              )
+                            : product.sku;
                         return (
                           <tr key={product.id}>
                             <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-blue-700">
-                              {product.sku}
+                              {previewSku !== product.sku
+                                ? `${product.sku} → ${previewSku}`
+                                : product.sku}
                             </td>
                             <td className="px-4 py-3 text-xs text-slate-700">
                               {`${editForm.description.trim()}${colorPart}${sizePart}`}
