@@ -19,6 +19,7 @@ import {
 import type { GetProductModelPreviewResult } from "@/types/product-preview";
 import type {
   ExistingProductModel,
+  GenerateSkuRow,
   GenerateSkusInput,
   GenerateSkusResult,
   LoadableProductModel,
@@ -614,6 +615,9 @@ export async function generateSkusFromModel(
     color_id: toNullableUuid(row.colorId ?? ""),
     brand_color_code: row.brandColorCode?.trim() || null,
     brand_color_name: row.brandColorName?.trim() || null,
+    color_family_override: row.colorFamilyOverride?.trim() || null,
+    color_family_th_override: row.colorFamilyThOverride?.trim() || null,
+    swatch_hex: row.swatchHex?.trim() || null,
     base_uom: baseUomLabel,
     ...persistEnteredCost(row.costPrice, normalizeTaxType(row.taxType)),
     retail_price: row.retailPrice,
@@ -694,12 +698,54 @@ export async function generateSkusFromModel(
     return { ok: false, modelId, error: activeError.message };
   }
 
+  const brandId = toNullableUuid(input.model.brandId ?? "");
+  if (brandId) {
+    const dictionaryError = await upsertBrandColorDictionary(supabase, brandId, input.skus);
+    if (dictionaryError) {
+      return { ok: false, modelId, error: dictionaryError };
+    }
+  }
+
   return {
     ok: true,
     modelId,
     inserted: insertedCount,
     skipped,
   };
+}
+
+async function upsertBrandColorDictionary(
+  supabase: ReturnType<typeof createSupabaseServerClient>,
+  brandId: string,
+  skus: GenerateSkuRow[],
+): Promise<string | null> {
+  const rows = [];
+  const seen = new Set<string>();
+  for (const row of skus) {
+    const rawBrandColorCode = row.brandColorCode?.trim().toUpperCase() || "";
+    const brandColorCode = /^\d{1,2}$/.test(rawBrandColorCode)
+      ? rawBrandColorCode.padStart(2, "0")
+      : rawBrandColorCode;
+    if (!brandColorCode || seen.has(brandColorCode)) continue;
+    seen.add(brandColorCode);
+    const skuColorSegment = skuColorCode(row.sku);
+    rows.push({
+      brand_id: brandId,
+      brand_color_code: brandColorCode,
+      brand_color_name: row.brandColorName?.trim() || null,
+      sku_mode: /^C\d{2}$/.test(skuColorSegment) ? "NUMBERED_SLOT" : "MASTER_3CHAR",
+      master_color_id: toNullableUuid(row.colorId ?? ""),
+      color_family: row.colorFamilyOverride?.trim() || "OTHER",
+      color_family_th: row.colorFamilyThOverride?.trim() || "หลากสี/อื่นๆ",
+      swatch_hex: row.swatchHex?.trim() || null,
+      updated_at: new Date().toISOString(),
+    });
+  }
+  if (rows.length === 0) return null;
+  const { error } = await supabase
+    .from("brand_color_dictionary")
+    .upsert(rows, { onConflict: "brand_id,brand_color_code" });
+  return error?.message ?? null;
 }
 
 /**
@@ -797,6 +843,9 @@ type ColorAliasInput = {
   brandColorCode?: string | null;
   brandColorName?: string | null;
   displayColor?: string | null;
+  colorFamilyOverride?: string | null;
+  colorFamilyThOverride?: string | null;
+  swatchHex?: string | null;
 };
 
 function parseColorAliases(raw: string): ColorAliasInput[] {
@@ -811,6 +860,11 @@ function parseColorAliases(raw: string): ColorAliasInput[] {
         brandColorCode: item.brandColorCode != null ? String(item.brandColorCode).trim() : "",
         brandColorName: item.brandColorName != null ? String(item.brandColorName).trim() : "",
         displayColor: item.displayColor != null ? String(item.displayColor).trim() : "",
+        colorFamilyOverride:
+          item.colorFamilyOverride != null ? String(item.colorFamilyOverride).trim() : "",
+        colorFamilyThOverride:
+          item.colorFamilyThOverride != null ? String(item.colorFamilyThOverride).trim() : "",
+        swatchHex: item.swatchHex != null ? String(item.swatchHex).trim() : "",
       };
     });
   } catch {
@@ -832,6 +886,9 @@ export async function getProductModelColorAliases(modelId: string): Promise<{
     color_id: string | null;
     brand_color_code: string | null;
     brand_color_name: string | null;
+    color_family_override: string | null;
+    color_family_th_override: string | null;
+    swatch_hex: string | null;
   }[];
   error?: string;
 }> {
@@ -845,10 +902,15 @@ export async function getProductModelColorAliases(modelId: string): Promise<{
     color_id: string | null;
     brand_color_code: string | null;
     brand_color_name: string | null;
+    color_family_override: string | null;
+    color_family_th_override: string | null;
+    swatch_hex: string | null;
   }>((from, to) =>
     supabase
       .from("products")
-      .select("id, sku, color, color_id, brand_color_code, brand_color_name")
+      .select(
+        "id, sku, color, color_id, brand_color_code, brand_color_name, color_family_override, color_family_th_override, swatch_hex",
+      )
       .eq("model_id", id)
       .range(from, to),
   );
@@ -1165,11 +1227,16 @@ export async function updateProductModel(
       color_id: string | null;
       brand_color_code: string | null;
       brand_color_name: string | null;
+      color_family_override: string | null;
+      color_family_th_override: string | null;
+      swatch_hex: string | null;
       size: string | null;
     }>((from, to) =>
       supabaseAdmin
         .from("products")
-        .select("id, sku, barcode, color, color_id, brand_color_code, brand_color_name, size")
+        .select(
+          "id, sku, barcode, color, color_id, brand_color_code, brand_color_name, color_family_override, color_family_th_override, swatch_hex, size",
+        )
         .eq("model_id", input.modelId)
         .range(from, to),
     );
@@ -1461,6 +1528,9 @@ export async function updateProductModel(
                 color: displayColor,
                 brand_color_code: alias.brandColorCode?.trim() || null,
                 brand_color_name: alias.brandColorName?.trim() || null,
+                color_family_override: alias.colorFamilyOverride?.trim() || null,
+                color_family_th_override: alias.colorFamilyThOverride?.trim() || null,
+                swatch_hex: alias.swatchHex?.trim() || null,
                 ...(alias.colorId ? { color_id: toNullableUuid(alias.colorId) } : {}),
               }
             : {}),
@@ -1498,6 +1568,50 @@ export async function updateProductModel(
         modelId: input.modelId,
         error: `อัปเดต SKU ไม่สำเร็จ: ${firstError.message}`,
       };
+    }
+
+    const dictionaryBrandId = toNullableUuid(
+      brandIdRaw || String(modelRow.brand_id ?? ""),
+    );
+    if (dictionaryBrandId && colorAliases.length > 0) {
+      const dictionaryRows: GenerateSkuRow[] = colorAliases
+        .filter((alias) => alias.brandColorCode?.trim())
+        .map((alias) => {
+          const matchedProduct = products.find((product) => {
+            const productColorId = String(product.color_id ?? "").trim();
+            const aliasId = String(alias.colorId ?? "").trim();
+            if (aliasId && productColorId && aliasId === productColorId) return true;
+            return skuColorCode(String(product.sku ?? "")) === (aliasCodeById.get(aliasId) ?? "");
+          });
+          return {
+            sku: String(matchedProduct?.sku ?? ""),
+            name: "",
+            shortName: "",
+            description: "",
+            category: null,
+            color: alias.displayColor ?? "",
+            size: "",
+            gender: "",
+            taxType: "INC_VAT",
+            costPrice: 0,
+            retailPrice: 0,
+            wholesalePrice: 0,
+            colorId: alias.colorId,
+            brandColorCode: alias.brandColorCode,
+            brandColorName: alias.brandColorName,
+            colorFamilyOverride: alias.colorFamilyOverride,
+            colorFamilyThOverride: alias.colorFamilyThOverride,
+            swatchHex: alias.swatchHex,
+          };
+        });
+      const dictionaryError = await upsertBrandColorDictionary(
+        supabaseAdmin,
+        dictionaryBrandId,
+        dictionaryRows,
+      );
+      if (dictionaryError) {
+        return { ok: false, modelId: input.modelId, error: dictionaryError };
+      }
     }
 
     if ((brandChanged || categoryChanged) && syncSkuCode) {

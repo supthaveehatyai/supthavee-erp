@@ -98,6 +98,74 @@ export type GenerateSkuRow = {
   colorId?: string | null;
   brandColorCode?: string | null;
   brandColorName?: string | null;
+  colorFamilyOverride?: string | null;
+  colorFamilyThOverride?: string | null;
+  swatchHex?: string | null;
+};
+
+export type ColorFamilyCode =
+  | "WHITE"
+  | "BLACK"
+  | "GREY"
+  | "NAVY"
+  | "BLUE"
+  | "SKY"
+  | "RED"
+  | "PINK"
+  | "ORANGE"
+  | "YELLOW"
+  | "GREEN"
+  | "PURPLE"
+  | "BROWN"
+  | "OTHER";
+
+export type NumberedColorSlot = {
+  id: string;
+  slot_code: string; // "C01".."C99"
+  number_two: string; // "01".."99"
+};
+
+export type BrandColorMemoryEntry = {
+  brand_color_code: string;
+  brand_color_name: string | null;
+  sku_mode: "MASTER_3CHAR" | "NUMBERED_SLOT";
+  master_color_id: string | null;
+  color_family: ColorFamilyCode;
+  color_family_th: string;
+  swatch_hex: string | null;
+};
+
+export type ExtractedCatalogColorRow = {
+  brandColorCode: string;
+  brandColorName: string;
+  colorFamily: ColorFamilyCode;
+  colorFamilyTh: string;
+  swatchHex: string;
+  suggestedMasterColorId: string | null;
+  suggestedMasterColorCode: string | null;
+  numberedSlotId: string | null;
+  numberedSlotCode: string | null;
+  isCloseShadeWarning: boolean;
+  memoryStatus: "NONE" | "MATCHED" | "CONFLICT";
+  memoryNote: string;
+};
+
+export type ExtractCatalogAiResult = {
+  ok: boolean;
+  error?: string;
+  matchedBrandId?: string | null;
+  brandNameHint?: string;
+  brandModelCode?: string;
+  suggestedModelCode6?: string;
+  productTitle?: string;
+  categoryIdHint?: string | null;
+  genderHint?: string;
+  fabricSpec?: string;
+  webTitle?: string;
+  webDescription?: string;
+  isNumberedColorChart: boolean;
+  colors: ExtractedCatalogColorRow[];
+  sizes: { sizeLabel: string; retailPrice: number }[];
 };
 
 export type GenerateSkusInput = {

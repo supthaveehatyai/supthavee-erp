@@ -244,11 +244,24 @@ export type GetColorsResult = { data: MasterColor[]; error: string | null };
 export async function getColors(): Promise<GetColorsResult> {
   try {
     const supabaseAdmin = createSupabaseAdminClient();
-    const { data, error } = await supabaseAdmin
+    const colorSelect =
+      "id, color_code, color_name, color_family, color_family_th, hex_code, hex_secondary, is_two_tone";
+    let { data, error } = await supabaseAdmin
       .from("mst_colors")
-      .select("id, color_code, color_name, color_family, color_family_th, hex_code, hex_secondary, is_two_tone")
+      .select(colorSelect)
       .eq("is_active", true)
+      .eq("is_system_slot", false)
       .order("color_name");
+
+    if (error && /is_system_slot/i.test(error.message)) {
+      const fallback = await supabaseAdmin
+        .from("mst_colors")
+        .select(colorSelect)
+        .eq("is_active", true)
+        .order("color_name");
+      data = fallback.data;
+      error = fallback.error;
+    }
 
     if (error) return { data: [], error: error.message };
 
@@ -261,6 +274,39 @@ export async function getColors(): Promise<GetColorsResult> {
     return { data: sorted, error: null };
   } catch (err) {
     const message = err instanceof Error ? err.message : "โหลดรายการสีไม่สำเร็จ";
+    return { data: [], error: message };
+  }
+}
+
+export async function getNumberedColorSlots(): Promise<{
+  data: { id: string; slot_code: string; number_two: string }[];
+  error: string | null;
+}> {
+  try {
+    const supabaseAdmin = createSupabaseAdminClient();
+    const page = await fetchAllPages<{ id: string; color_code: string }>((from, to) =>
+      supabaseAdmin
+        .from("mst_colors")
+        .select("id, color_code")
+        .eq("is_system_slot", true)
+        .eq("is_active", true)
+        .order("color_code", { ascending: true })
+        .range(from, to),
+    );
+    if (page.error) return { data: [], error: page.error.message };
+    const data = page.data
+      .map((row) => {
+        const slot_code = String(row.color_code ?? "").trim().toUpperCase();
+        return {
+          id: String(row.id),
+          slot_code,
+          number_two: slot_code.slice(1),
+        };
+      })
+      .filter((row) => /^C\d{2}$/.test(row.slot_code));
+    return { data, error: null };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "โหลดช่องเบอร์สีไม่สำเร็จ";
     return { data: [], error: message };
   }
 }

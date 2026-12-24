@@ -411,17 +411,28 @@ export async function getCatalogFilterMetadataAction(): Promise<CatalogFilterMet
         .select("id, category_code, category_name")
         .eq("is_active", true)
         .order("category_code"),
-      looseAdmin()
+      supabase
         .from("mst_colors")
-        .select("color_family, color_family_th, hex_code, is_active")
+        .select("color_family, color_family_th, hex_code, is_active, is_system_slot")
         .eq("is_active", true),
     ]);
+
+    let colorRows: unknown[] = colorsResult.data ?? [];
+    let colorsError = colorsResult.error;
+    if (colorsError && /is_system_slot/i.test(colorsError.message)) {
+      const fallback = await supabase
+        .from("mst_colors")
+        .select("color_family, color_family_th, hex_code, is_active")
+        .eq("is_active", true);
+      colorRows = fallback.data ?? [];
+      colorsError = fallback.error;
+    }
 
     if (categoriesResult.error) {
       return { categories: [], families: [], error: categoriesResult.error.message };
     }
-    if (colorsResult.error) {
-      return { categories: [], families: [], error: colorsResult.error.message };
+    if (colorsError) {
+      return { categories: [], families: [], error: colorsError.message };
     }
 
     const categories: CatalogCategoryOption[] = (categoriesResult.data ?? []).map(
@@ -433,9 +444,10 @@ export async function getCatalogFilterMetadataAction(): Promise<CatalogFilterMet
     );
 
     const families = new Map<string, ColorFamilyOption>();
-    for (const entry of colorsResult.data ?? []) {
+    for (const entry of colorRows) {
       const row = asRecord(entry);
       if (!row) continue;
+      if (row.is_system_slot === true) continue;
       const code = textOrNull(row.color_family);
       const label = textOrNull(row.color_family_th);
       if (!code || !label) continue;
