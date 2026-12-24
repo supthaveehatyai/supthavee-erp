@@ -117,6 +117,8 @@ export async function saveDocumentProcurementBills(input: {
   documentId: string;
   docHeaderId?: string | null;
   bills: ProcurementBillSet;
+  append?: boolean;
+  extraNote?: string | null;
 }): Promise<SaveProcurementBillsResult> {
   try {
     const owner = await requireSessionUserId();
@@ -136,9 +138,28 @@ export async function saveDocumentProcurementBills(input: {
     if (readError) return { success: false, error: readError.message };
     if (!row) return { success: false, error: "ไม่พบเอกสารสำหรับผูกไฟล์บิล" };
 
-    const notes = mergeBillNotes(row.notes, {
-      attachment_urls: incoming.map((item) => item.url),
-      attachments: incoming,
+    const priorParsed = splitBillNotes(row.notes);
+    let notesSource = row.notes;
+    let attachments = incoming;
+    if (input.append === true) {
+      const seen = new Set<string>();
+      attachments = [];
+      for (const item of [...priorParsed.bills.attachments, ...incoming]) {
+        const url = item.url?.trim();
+        if (!url || seen.has(url)) continue;
+        seen.add(url);
+        attachments.push(item);
+      }
+      const extra = input.extraNote?.trim();
+      const visible = extra
+        ? (priorParsed.notes ? `${priorParsed.notes}\n${extra}` : extra)
+        : priorParsed.notes;
+      notesSource = visible;
+    }
+
+    const notes = mergeBillNotes(notesSource, {
+      attachment_urls: attachments.map((item) => item.url),
+      attachments,
     });
     const saved = splitBillNotes(notes).bills;
     const firstUrl = saved.attachment_urls[0] ?? null;

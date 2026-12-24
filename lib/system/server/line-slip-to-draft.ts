@@ -848,25 +848,55 @@ async function fillBranchFallback(resolved: ResolvedSender, ocr: TransferSlipOcr
   return { ...resolved, branchCode, paidFromBankAccountId, note };
 }
 
+function foldVendorLabel(value: string): string {
+  return value.replace(/\s+/g, "").replace(/\./g, "").replace(/^(ชำระค่าสินค้า|ชำระค่าบริการ|โอนจ่าย|ร้าน)/, "").toLowerCase();
+}
+
 function slipLabel(route: SlipRoute, ocr: TransferSlipOcr | null, vendorName: string | null, index: number, total: number, workspaceKey?: string): string {
   const hints = route.vendorHint.split(/[,\n]/).map((item) => item.trim()).filter(Boolean);
   if (total === 1 && hints.length >= 1 && hints[0]) return route.vendorHint.trim();
   if (hints.length === total && hints[index]) return hints[index];
   const sharedHint = hints.length === 1 ? hints[0] : "";
   const memoClean = cleanMemoLabel(ocr?.memo || "", workspaceKey || route.workspaceKey);
-  if (sharedHint && memoClean) return memoClean.toLowerCase().includes(sharedHint.toLowerCase()) ? memoClean : `${sharedHint}_${memoClean}`;
+  if (sharedHint && memoClean) {
+    const hintFold = foldVendorLabel(sharedHint);
+    const memoFold = foldVendorLabel(memoClean);
+    if (hintFold && memoFold && (hintFold.includes(memoFold) || memoFold.includes(hintFold))) {
+      return hintFold.length >= memoFold.length ? sharedHint : memoClean;
+    }
+    return memoClean.toLowerCase().includes(sharedHint.toLowerCase()) ? memoClean : `${sharedHint}_${memoClean}`;
+  }
   return memoClean || sharedHint || vendorName || ocr?.payeeName || "รายการ";
 }
 
-function disambiguateBatchFileName(used: Map<string, number>, folderKey: string, fileName: string): string {
-  const key = `${folderKey}|${fileName}`;
-  const seen = used.get(key) ?? 0;
-  used.set(key, seen + 1);
-  if (seen === 0) return fileName;
+function amountFileSuffix(amount: number): string {
+  const rounded = Math.round((Number(amount) || 0) * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+function disambiguateBatchFileName(used: Map<string, Set<string>>, folderKey: string, fileName: string, amount: number): string {
+  const names = used.get(folderKey) ?? new Set<string>();
+  used.set(folderKey, names);
+  if (!names.has(fileName)) {
+    names.add(fileName);
+    return fileName;
+  }
   const dot = fileName.lastIndexOf(".");
   const base = dot > 0 ? fileName.slice(0, dot) : fileName;
   const ext = dot > 0 ? fileName.slice(dot) : "";
-  return `${base}_${seen + 1}${ext}`;
+  const withAmount = `${base}_${amountFileSuffix(amount)}${ext}`;
+  if (!names.has(withAmount)) {
+    names.add(withAmount);
+    return withAmount;
+  }
+  let seq = 2;
+  let candidate = `${base}_${amountFileSuffix(amount)}_${seq}${ext}`;
+  while (names.has(candidate)) {
+    seq += 1;
+    candidate = `${base}_${amountFileSuffix(amount)}_${seq}${ext}`;
+  }
+  names.add(candidate);
+  return candidate;
 }
 
 function primaryDraftLink(base: string, id: string, route: SlipRoute): string {
@@ -908,7 +938,23 @@ async function buildBatchDrafts(input: {
   });
   if (prepared.every((item) => !item)) return reply(input.token, input.replyToken, "รับรูปสลิปไม่สำเร็จ กรุณาส่งรูปอีกครั้งครับ");
   const seenRefs = new Set<string>();
-  const usedNames = new Map<string, number>();
+  const usedNames = new Map<string, Set<string>>();
+  const existingNames = await schemaAdmin()
+    .schema("holding")
+    .from("line_payment_slip_drafts")
+    .select("entity_code,branch_code,transfer_date,drive_file_name")
+    .neq("status", "CANCELLED")
+    .order("created_at", { ascending: false })
+    .limit(200);
+  for (const row of rowsOf(existingNames.data)) {
+    const rec = row as { entity_code?: string | null; branch_code?: string | null; transfer_date?: string | null; drive_file_name?: string | null };
+    const fileName = String(rec.drive_file_name ?? "").trim();
+    if (!fileName) continue;
+    const folderKey = `${String(rec.entity_code ?? "")}|${String(rec.branch_code ?? "")}|${String(rec.transfer_date ?? "").slice(0, 7)}`;
+    const names = usedNames.get(folderKey) ?? new Set<string>();
+    names.add(fileName);
+    usedNames.set(folderKey, names);
+  }
   const entityIds = new Map<string, string | null>();
   const lines: BatchLine[] = [];
   for (let index = 0; index < prepared.length; index += 1) {
@@ -945,7 +991,7 @@ async function buildBatchDrafts(input: {
       transRef: item.ocr?.transRef ?? null,
       ext: extFromMime(item.mimeType),
     });
-    const fileName = disambiguateBatchFileName(usedNames, `${resolved.entityCode}|${resolved.branchCode || ""}|${transferDate.slice(0, 7)}`, rawName);
+    const fileName = disambiguateBatchFileName(usedNames, `${resolved.entityCode}|${resolved.branchCode || ""}|${transferDate.slice(0, 7)}`, rawName, amount);
     const alloc = await allocateUniqueSlipDraftNo(resolved.workspaceKey, transferDate, legalEntityId);
     let draftNo = alloc.draftNo;
     let id = "";

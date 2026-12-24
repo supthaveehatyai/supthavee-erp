@@ -103,16 +103,17 @@ function draftOf(value: unknown): LinePaymentSlipDraftRow | null {
   };
 }
 
-async function attachDraftSlips(draft: LinePaymentSlipDraftRow, documentId: string): Promise<string | null> {
+async function attachDraftSlips(draft: LinePaymentSlipDraftRow, documentId: string, extraNote?: string | null): Promise<string | null> {
   const attachments = (draft.slip_storage_paths.length > 0 ? draft.slip_storage_paths : draft.slip_image_urls).map((path, index) => {
     const url = path.startsWith("http")
       ? path
       : schemaAdmin().storage.from(BUCKET).getPublicUrl(path).data.publicUrl || draft.slip_image_urls[index] || path;
+    const meta = slipFileMeta(path || url);
     return {
-      name: `สลิปโอน-${index + 1}.jpg`,
+      name: `สลิปโอน-${draft.draft_no}-${index + 1}.${meta.ext}`,
       path: url,
       url,
-      type: "image/jpeg",
+      type: meta.mimeType,
       size: 0,
       uploaded_at: new Date().toISOString(),
     };
@@ -122,8 +123,42 @@ async function attachDraftSlips(draft: LinePaymentSlipDraftRow, documentId: stri
     documentId,
     docHeaderId: documentId,
     bills: { attachment_urls: attachments.map((item) => item.url), attachments },
+    append: true,
+    extraNote,
   });
   return saved.success ? null : saved.error;
+}
+
+function uniqueKeepOrder(values: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of values) {
+    const item = text(value);
+    if (!item || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
+}
+
+function draftPublicUrls(draft: LinePaymentSlipDraftRow): string[] {
+  return uniqueKeepOrder((draft.slip_storage_paths.length > 0 ? draft.slip_storage_paths : draft.slip_image_urls).map((path, index) => {
+    if (path.startsWith("http")) return path;
+    return schemaAdmin().storage.from(BUCKET).getPublicUrl(path).data.publicUrl || draft.slip_image_urls[index] || path;
+  }));
+}
+
+function slipNoteTag(draft: LinePaymentSlipDraftRow): string {
+  return `แนบสลิปโอนเพิ่ม ${draft.draft_no} ยอด ${Number(draft.slip_amount || 0).toFixed(2)} บาท อ้างอิง ${draft.trans_ref || "—"}`;
+}
+
+function vendorScore(name: string, hint: string): number {
+  const left = name.toLowerCase();
+  const right = hint.toLowerCase();
+  if (!left || !right) return 0;
+  if (left === right) return 3;
+  if (left.includes(right) || right.includes(left)) return 2;
+  return 0;
 }
 
 export async function listLineOaCommandsAction(channelCode: string): Promise<{ data: LineOaCommandRow[]; error: string | null }> {
@@ -541,5 +576,221 @@ export async function cancelLineSlipDraftAction(draftId: string): Promise<{ erro
     status: "CANCELLED",
     updated_at: new Date().toISOString(),
   }).eq("id", draftId);
+  return { error: saved.error?.message || null };
+}
+
+export async function mergeLinePaymentSlipDraftsAction(input: {
+  draftIds: string[];
+}): Promise<{ data: LinePaymentSlipDraftRow | null; error: string | null }> {
+  const owner = await requireSessionUserId();
+  if (!owner.ok) return { data: null, error: owner.error };
+  const draftIds = uniqueKeepOrder(input.draftIds || []);
+  if (draftIds.length < 2) return { data: null, error: "เลือกสลิปอย่างน้อย 2 ใบเพื่อรวมเป็นร่างเดียว" };
+  const loaded = await schemaAdmin()
+    .schema("holding")
+    .from("line_payment_slip_drafts")
+    .select(DRAFT_COLUMNS)
+    .in("id", draftIds)
+    .eq("status", "DRAFT_PENDING_BILL")
+    .limit(20);
+  if (loaded.error) return { data: null, error: loaded.error.message || "โหลดร่างสลิปไม่สำเร็จ" };
+  const rows = (Array.isArray(loaded.data) ? loaded.data : []).map(draftOf).filter((row): row is LinePaymentSlipDraftRow => Boolean(row));
+  if (rows.length < 2) return { data: null, error: "พบร่างสลิปที่รวมได้ไม่ครบ 2 ใบ" };
+  const workspace = rows[0]?.workspace_key;
+  if (!workspace || rows.some((row) => row.workspace_key !== workspace)) return { data: null, error: "รวมได้เฉพาะสลิปในธุรกิจเดียวกัน" };
+  const ordered = [...rows].sort((left, right) => {
+    const date = text(left.transfer_date).localeCompare(text(right.transfer_date));
+    if (date !== 0) return date;
+    const time = text(left.transfer_time).localeCompare(text(right.transfer_time));
+    if (time !== 0) return time;
+    return text(left.created_at).localeCompare(text(right.created_at));
+  });
+  const primary = ordered[0];
+  const others = ordered.slice(1);
+  if (!primary) return { data: null, error: "ไม่พบร่างสลิปหลัก" };
+  const paths = uniqueKeepOrder(ordered.flatMap((row) => row.slip_storage_paths));
+  const urls = uniqueKeepOrder(ordered.flatMap((row) => row.slip_image_urls));
+  const amount = Math.round(ordered.reduce((sum, row) => sum + Number(row.slip_amount || 0), 0) * 100) / 100;
+  const summary = ordered.map((row) => `${row.draft_no} ${Number(row.slip_amount || 0).toFixed(2)} บาท อ้างอิง ${row.trans_ref || "—"}`).join(" · ");
+  const notes = [text(primary.notes), `รวม ${ordered.length} สลิป: ${summary}`].filter(Boolean).join("\n");
+  const saved = await schemaAdmin().schema("holding").from("line_payment_slip_drafts").update({
+    slip_storage_paths: paths,
+    slip_image_urls: urls,
+    slip_amount: amount,
+    notes,
+    updated_at: new Date().toISOString(),
+  }).eq("id", primary.id);
+  if (saved.error) return { data: null, error: saved.error.message || "รวมร่างสลิปไม่สำเร็จ" };
+  for (const row of others) {
+    const closed = await schemaAdmin().schema("holding").from("line_payment_slip_drafts").update({
+      status: "COMPLETED",
+      linked_doc_no: `MERGED:${primary.draft_no}`,
+      notes: [text(row.notes), `รวมเข้ากับร่าง ${primary.draft_no}`].filter(Boolean).join("\n"),
+      updated_at: new Date().toISOString(),
+    }).eq("id", row.id);
+    if (closed.error) return { data: null, error: closed.error.message || "ปิดร่างสลิปรองไม่สำเร็จ" };
+  }
+  const refreshed = await getLinePaymentSlipDraftByIdAction(primary.id);
+  return { data: refreshed.data, error: refreshed.error };
+}
+
+export async function searchExistingDocumentsForSlipAppendAction(input: {
+  workspace: "supthavee" | "fnb";
+  brand?: "LUCKY_CUP" | "CHATORN";
+  query?: string;
+  vendorHint?: string;
+}): Promise<{
+  data: {
+    targetKind: "SUPTHAVEE_DOC" | "SUPTHAVEE_EXPENSE" | "FNB_GR";
+    id: string;
+    docNo: string;
+    kindBadge: string;
+    vendorName: string;
+    amount: number;
+    docDate: string;
+  }[];
+  error: string | null;
+}> {
+  const owner = await requireSessionUserId();
+  if (!owner.ok) return { data: [], error: owner.error };
+  type Hit = {
+    targetKind: "SUPTHAVEE_DOC" | "SUPTHAVEE_EXPENSE" | "FNB_GR";
+    id: string;
+    docNo: string;
+    kindBadge: string;
+    vendorName: string;
+    amount: number;
+    docDate: string;
+  };
+  const hits: Hit[] = [];
+  if (input.workspace === "supthavee") {
+    const docs = await schemaAdmin().from("documents").select("*").order("created_at", { ascending: false }).limit(80);
+    if (docs.error) return { data: [], error: docs.error.message || "ค้นหาเอกสารซื้อไม่สำเร็จ" };
+    const docRows = Array.isArray(docs.data) ? docs.data as Record<string, unknown>[] : [];
+    const contactIds = uniqueKeepOrder(docRows.map((row) => text(row.contact_id)));
+    const contacts = contactIds.length > 0
+      ? await schemaAdmin().from("contacts").select("id,company_name,nickname").in("id", contactIds).limit(80)
+      : { data: [], error: null };
+    const contactName = new Map((Array.isArray(contacts.data) ? contacts.data as Record<string, unknown>[] : []).map((row) => [text(row.id), text(row.company_name) || text(row.nickname)]));
+    const purchaseTypes = new Set(["PO", "REC", "PURCHASE", "PCN", "GR", "AP_TAX", "AP_INV", "AP_CASH", "AP_CN", "TB"]);
+    for (const row of docRows) {
+      const docNo = text(row.doc_no);
+      const docType = text(row.doc_type);
+      if (!purchaseTypes.has(docType) && !/^(PO-|REC-|GR-|BILL-|AP-|AP_)/.test(docNo)) continue;
+      hits.push({
+        targetKind: "SUPTHAVEE_DOC",
+        id: text(row.id),
+        docNo,
+        kindBadge: "เอกสารซื้อ",
+        vendorName: contactName.get(text(row.contact_id)) || text(row.one_time_customer_name) || text(row.ecommerce_buyer_name),
+        amount: Number(row.grand_total ?? row.total_amount) || 0,
+        docDate: text(row.doc_date).slice(0, 10),
+      });
+    }
+    const expenses = await schemaAdmin().from("expenses").select("*").order("created_at", { ascending: false }).limit(60);
+    if (expenses.error) return { data: [], error: expenses.error.message || "ค้นหาค่าใช้จ่ายไม่สำเร็จ" };
+    for (const row of Array.isArray(expenses.data) ? expenses.data as Record<string, unknown>[] : []) {
+      hits.push({
+        targetKind: "SUPTHAVEE_EXPENSE",
+        id: text(row.id),
+        docNo: text(row.doc_no) || text(row.expense_no) || text(row.document_no),
+        kindBadge: "ค่าใช้จ่าย OPEX",
+        vendorName: text(row.vendor_name),
+        amount: Number(row.grand_total ?? (Number(row.net_amount || 0) + Number(row.vat_amount || 0))) || 0,
+        docDate: (text(row.doc_date) || text(row.expense_date)).slice(0, 10),
+      });
+    }
+  } else {
+    const receipts = await schemaAdmin().schema("fnb").from("goods_receipts").select("*").order("created_at", { ascending: false }).limit(60);
+    if (receipts.error) return { data: [], error: receipts.error.message || "ค้นหาใบรับของไม่สำเร็จ" };
+    const prefix = input.brand === "CHATORN" ? "CT-" : input.brand === "LUCKY_CUP" ? "LC-" : "";
+    for (const row of Array.isArray(receipts.data) ? receipts.data as Record<string, unknown>[] : []) {
+      const branch = text(row.receiving_branch_code);
+      if (prefix && !branch.startsWith(prefix)) continue;
+      hits.push({
+        targetKind: "FNB_GR",
+        id: text(row.id),
+        docNo: text(row.gr_no),
+        kindBadge: `ใบรับของ ${branch}`,
+        vendorName: text(row.vendor_name),
+        amount: Number(row.grand_total) || 0,
+        docDate: text(row.received_date).slice(0, 10),
+      });
+    }
+  }
+  const query = text(input.query).toLowerCase();
+  const hint = text(input.vendorHint);
+  const filtered = query
+    ? hits.filter((row) => `${row.docNo} ${row.vendorName} ${row.amount}`.toLowerCase().includes(query))
+    : [...hits].sort((left, right) => vendorScore(right.vendorName, hint) - vendorScore(left.vendorName, hint));
+  return { data: filtered.slice(0, 25), error: null };
+}
+
+export async function appendSlipDraftToExistingRecordAction(input: {
+  draftId: string;
+  targetKind: "SUPTHAVEE_DOC" | "SUPTHAVEE_EXPENSE" | "FNB_GR";
+  targetId: string;
+  docNo: string;
+}): Promise<{ error: string | null }> {
+  const owner = await requireSessionUserId();
+  if (!owner.ok) return { error: owner.error };
+  const loaded = await getLinePaymentSlipDraftByIdAction(input.draftId);
+  if (!loaded.data) return { error: loaded.error || "ไม่พบร่างสลิป" };
+  const draft = loaded.data;
+  const slipUrls = draftPublicUrls(draft);
+  const noteTag = slipNoteTag(draft);
+  if (input.targetKind === "SUPTHAVEE_DOC") {
+    const attached = await attachDraftSlips(draft, input.targetId, noteTag);
+    if (attached) return { error: attached };
+    const saved = await schemaAdmin().schema("holding").from("line_payment_slip_drafts").update({
+      status: "COMPLETED",
+      linked_document_id: DOCUMENT_UUID.test(input.targetId) ? input.targetId : null,
+      linked_doc_no: input.docNo,
+      updated_at: new Date().toISOString(),
+    }).eq("id", draft.id);
+    return { error: saved.error?.message || null };
+  }
+  if (input.targetKind === "SUPTHAVEE_EXPENSE") {
+    const found = await schemaAdmin().from("expenses").select("*").eq("id", input.targetId).maybeSingle();
+    if (found.error) return { error: found.error.message || "อ่านค่าใช้จ่ายไม่สำเร็จ" };
+    const expRow = found.data && typeof found.data === "object" ? found.data as Record<string, unknown> : null;
+    if (!expRow) return { error: "ไม่พบค่าใช้จ่ายที่เลือก" };
+    const keys = new Set(Object.keys(expRow));
+    const updatePayload: Record<string, unknown> = {};
+    const slipText = slipUrls.join("\n");
+    if (keys.has("notes")) updatePayload.notes = [text(expRow.notes), noteTag, slipText].filter(Boolean).join("\n");
+    if (keys.has("description")) updatePayload.description = [text(expRow.description), noteTag, slipText].filter(Boolean).join("\n");
+    if (keys.has("attachment_urls") && Array.isArray(expRow.attachment_urls)) {
+      updatePayload.attachment_urls = uniqueKeepOrder([...(expRow.attachment_urls as unknown[]).map((item) => text(item)), ...slipUrls]);
+    }
+    if (keys.has("receipt_url") && !text(expRow.receipt_url) && slipUrls[0]) updatePayload.receipt_url = slipUrls[0];
+    if (Object.keys(updatePayload).length > 0) {
+      const updated = await schemaAdmin().from("expenses").update(updatePayload).eq("id", input.targetId);
+      if (updated.error) return { error: updated.error.message || "แนบสลิปเข้าค่าใช้จ่ายไม่สำเร็จ" };
+    }
+    const saved = await schemaAdmin().schema("holding").from("line_payment_slip_drafts").update({
+      status: "COMPLETED",
+      linked_document_id: null,
+      linked_doc_no: input.docNo,
+      updated_at: new Date().toISOString(),
+    }).eq("id", draft.id);
+    return { error: saved.error?.message || null };
+  }
+  const found = await schemaAdmin().schema("fnb").from("goods_receipts").select("id,gr_no,delivery_photo_urls,notes").eq("id", input.targetId).maybeSingle();
+  if (found.error) return { error: found.error.message || "อ่านใบรับของไม่สำเร็จ" };
+  const grRow = found.data && typeof found.data === "object" ? found.data as Record<string, unknown> : null;
+  if (!grRow) return { error: "ไม่พบใบรับของที่เลือก" };
+  const photos = uniqueKeepOrder([...(Array.isArray(grRow.delivery_photo_urls) ? grRow.delivery_photo_urls.map((item) => text(item)) : []), ...slipUrls]);
+  const updated = await schemaAdmin().schema("fnb").from("goods_receipts").update({
+    delivery_photo_urls: photos,
+    notes: [text(grRow.notes), noteTag].filter(Boolean).join("\n"),
+  }).eq("id", input.targetId);
+  if (updated.error) return { error: updated.error.message || "แนบสลิปเข้าใบรับของไม่สำเร็จ" };
+  const saved = await schemaAdmin().schema("holding").from("line_payment_slip_drafts").update({
+    status: "COMPLETED",
+    linked_document_id: null,
+    linked_doc_no: input.docNo,
+    updated_at: new Date().toISOString(),
+  }).eq("id", draft.id);
   return { error: saved.error?.message || null };
 }
