@@ -214,7 +214,7 @@ async function readEmployeePin(employeeId: string): Promise<{ pin: string; name:
   return { pin, name: text(employee.nickname) || text(employee.full_name_th) };
 }
 
-export async function savePosShiftDraftAction(input: { branchCode: string; workDate: string; shiftType: "MORNING" | "AFTERNOON"; staffName: string; makerEmployeeId?: string; periodScope: "SHIFT_ONLY" | "FULL_DAY"; menuPeriodScope?: "SHIFT_ONLY" | "FULL_DAY"; orders: string; gross: string; free: string; instant: string; online: string; gap: string; net: string; cash: string; qr: string; lineman: string; grab: string; webapp: string; reason: string; footer: string; actualDrawer: string; depositChannel: string; lines: { key: string; qtyR: number; qtyL: number }[]; ocrLines: FnbPosMenuSlipLine[]; photos: { pos: string[]; menu: string[]; lineman: string[]; grab: string[]; seven: string[] }; fullDayPosPhotos: string[]; fullDayMenuPhotos: string[] }): Promise<FnbActionResult<{ ok: boolean }>> {
+export async function savePosShiftDraftAction(input: { branchCode: string; workDate: string; shiftType: "MORNING" | "AFTERNOON"; staffName: string; makerEmployeeId?: string; periodScope: "SHIFT_ONLY" | "FULL_DAY"; menuPeriodScope?: "SHIFT_ONLY" | "FULL_DAY"; orders: string; gross: string; free: string; instant: string; online: string; gap: string; net: string; cash: string; qr: string; lineman: string; grab: string; webapp: string; reason: string; footer: string; menuChecksumOverrideReason?: string; actualDrawer: string; depositChannel: string; lines: { key: string; qtyR: number; qtyL: number }[]; ocrLines: FnbPosMenuSlipLine[]; photos: { pos: string[]; menu: string[]; lineman: string[]; grab: string[]; seven: string[] }; fullDayPosPhotos: string[]; fullDayMenuPhotos: string[] }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
@@ -278,6 +278,7 @@ export async function savePosShiftDraftAction(input: { branchCode: string; workD
           webapp: amount(input.webapp),
           cashReason: input.reason,
           footerQty: amount(input.footer),
+          menuChecksumOverrideReason: text(input.menuChecksumOverrideReason),
           actualDrawer: input.actualDrawer.trim() === "" ? "" : amount(input.actualDrawer),
           depositChannel: input.depositChannel,
           periodScope: input.periodScope,
@@ -360,6 +361,7 @@ export async function submitPosShiftAction(input: {
   supervisorOverride?: boolean;
   cashReason: string;
   footerQty: number;
+  menuChecksumOverrideReason?: string;
   lines: ShiftLine[];
   photos: { pos: string[]; menu: string[]; lineman: string[]; grab: string[]; seven: string[] };
   fullDayPosPhotos?: string[];
@@ -597,7 +599,7 @@ export async function submitPosShiftAction(input: {
       full_day_menu_slip_urls: input.fullDayMenuPhotos || [],
       pos_slip_footer_total_qty: input.footerQty,
       keyed_menu_total_qty: menuKeyed,
-      full_day_raw_snapshot_json: { raw: { ...input, makerPin: undefined, coWorkerPin: undefined, lines: input.lines.filter((line) => line.qtyR > 0 || line.qtyL > 0) }, lines },
+      full_day_raw_snapshot_json: { raw: { ...input, makerPin: undefined, coWorkerPin: undefined, menuChecksumOverrideReason: text(input.menuChecksumOverrideReason), lines: input.lines.filter((line) => line.qtyR > 0 || line.qtyL > 0) }, lines },
       maker_employee_id: input.makerEmployeeId || null,
       maker_name: resolvedStaffName,
       maker_submitted_at: new Date().toISOString(),
@@ -703,7 +705,7 @@ function savedSlipLines(value: unknown): FnbPosMenuSlipLine[] {
   });
 }
 
-export async function loadCurrentShiftDeskAction(branchCode: string, workDate: string, shiftType: string): Promise<FnbActionResult<{ id: string; status: string; makerName: string; makerEmployeeId: string; checkerName: string; checkerMethod: string; net: number; keyed: number; footer: number; photos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[]; lineman: { url: string; previewUrl: string }[]; grab: { url: string; previewUrl: string }[]; seven: { url: string; previewUrl: string }[] }; fullDayPhotos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[] }; supplemental: { slot: string; url: string; previewUrl: string; reason: string; addedBy: string; addedAt: string }[]; draft: { periodScope: "SHIFT_ONLY" | "FULL_DAY"; menuPeriodScope?: "SHIFT_ONLY" | "FULL_DAY"; orders: string; gross: string; free: string; instant: string; online: string; gap: string; net: string; cash: string; qr: string; lineman: string; grab: string; webapp: string; reason: string; footer: string; actualDrawer: string; depositChannel: string; lines: { key: string; qtyR: number; qtyL: number }[]; ocrLines: FnbPosMenuSlipLine[] } | null; submittedSummary: ShiftDeskSummary | null } | null>> {
+export async function loadCurrentShiftDeskAction(branchCode: string, workDate: string, shiftType: string): Promise<FnbActionResult<{ id: string; status: string; makerName: string; makerEmployeeId: string; checkerName: string; checkerMethod: string; net: number; keyed: number; footer: number; photos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[]; lineman: { url: string; previewUrl: string }[]; grab: { url: string; previewUrl: string }[]; seven: { url: string; previewUrl: string }[] }; fullDayPhotos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[] }; supplemental: { slot: string; url: string; previewUrl: string; reason: string; addedBy: string; addedAt: string }[]; draft: { periodScope: "SHIFT_ONLY" | "FULL_DAY"; menuPeriodScope?: "SHIFT_ONLY" | "FULL_DAY"; orders: string; gross: string; free: string; instant: string; online: string; gap: string; net: string; cash: string; qr: string; lineman: string; grab: string; webapp: string; reason: string; footer: string; menuChecksumOverrideReason?: string; actualDrawer: string; depositChannel: string; lines: { key: string; qtyR: number; qtyL: number }[]; ocrLines: FnbPosMenuSlipLine[] } | null; submittedSummary: ShiftDeskSummary | null } | null>> {
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result(null, access.error);
@@ -737,6 +739,7 @@ export async function loadCurrentShiftDeskAction(branchCode: string, workDate: s
       webapp: show(raw.webapp),
       reason: text(raw.cashReason),
       footer: show(raw.footerQty),
+      menuChecksumOverrideReason: text(raw.menuChecksumOverrideReason),
       actualDrawer: show(raw.actualDrawer),
       depositChannel: text(raw.depositChannel),
       lines: rawLines.map((line) => {

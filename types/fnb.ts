@@ -1531,6 +1531,9 @@ export type FnbPosFinancialSlip = {
   linemanAmount: number;
   grabfoodAmount: number;
   webAppAmount: number;
+  freeBillDiscount?: number;
+  netSalesReported?: number;
+  printTime?: string;
 };
 
 export type FnbPosMenuSlipLine = {

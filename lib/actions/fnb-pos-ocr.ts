@@ -10,10 +10,12 @@ import type { FnbActionResult, FnbFullDaySlipAudit, FnbPosFinancialSlip, FnbPosM
 
 const FINANCIAL_PROMPT = [
   "อ่านสลิปความร้อน Lucky Cup รายงานยอดขายตามช่วงเวลา หรือรายงานยอดขาย แล้วตอบ JSON เท่านั้น",
-  "คีย์: windowDateText, windowStart, windowEnd, isFullDayCumulative, orderCount, grossSales, discountTotal, promoCouponDiscount, deliveryPriceDiffDiscount, storeManualDiscount, cashAmount, thaiQrAmount, linemanAmount, grabfoodAmount, webAppAmount",
+  "คีย์: windowDateText, windowStart, windowEnd, isFullDayCumulative, orderCount, grossSales, discountTotal, promoCouponDiscount, deliveryPriceDiffDiscount, storeManualDiscount, cashAmount, thaiQrAmount, linemanAmount, grabfoodAmount, webAppAmount, freeBillDiscount, netSalesReported, printTime",
   "จับคู่ป้าย: 1. Cash=cashAmount, 2. THAI QR=thaiQrAmount, 3. LINEMAN=linemanAmount, 4. GRABFOOD=grabfoodAmount, 5. Web & App=webAppAmount",
   "จำนวนออเดอร์รวม=orderCount, ยอดขายรวม(หักบิลยกเลิก)=grossSales, ยอดรวมส่วนลดทั้งหมด=discountTotal",
   "ส่วนลดคูปองหรือโปรโมชั่นสมาชิก=promoCouponDiscount, ส่วนต่างราคาเดลิเวอรี=deliveryPriceDiffDiscount, ส่วนลดหน้าร้านอื่นๆ=storeManualDiscount",
+  "ฟรีทั้งบิล=freeBillDiscount, ยอดขายสุทธิ หรือ ยอดรวมที่รับจริง=netSalesReported, เวลาที่พิมพ์ท้ายสลิป (เช่น 12:29:47 หรือ 20:02:14)=printTime",
+  "ตัวเลขส่วนลดทุกช่อง (discountTotal, freeBillDiscount, promoCouponDiscount, deliveryPriceDiffDiscount, storeManualDiscount) ให้ตอบเป็นค่าบวกเสมอ (ตัดเครื่องหมายลบข้างหน้าออก)",
   "เวลาเริ่มต้น=windowStart, เวลาสิ้นสุด=windowEnd, ข้อความช่วงเวลาบนหัวสลิป=windowDateText",
   "ตั้ง isFullDayCumulative=true เมื่อเวลาเริ่มต้นขึ้นต้นด้วย 00:00:00 หรือหัวสลิปคือรายงานยอดขายแบบสะสมทั้งวัน",
   "ไม่พบตัวเลขให้ใส่ 0 และข้อความว่าง",
@@ -39,10 +41,12 @@ const MENU_PROMPT = [
 
 const WONGNAI_FINANCIAL_PROMPT = [
   "อ่านใบสรุปปิดกะหรือรายงานยอดขายรายวันจากเครื่อง Wongnai POS (FoodStory) แล้วตอบ JSON เท่านั้น",
-  "คีย์: windowDateText, windowStart, windowEnd, isFullDayCumulative, orderCount, grossSales, discountTotal, promoCouponDiscount, deliveryPriceDiffDiscount, storeManualDiscount, cashAmount, thaiQrAmount, linemanAmount, grabfoodAmount, webAppAmount, slipDate",
+  "คีย์: windowDateText, windowStart, windowEnd, isFullDayCumulative, orderCount, grossSales, discountTotal, promoCouponDiscount, deliveryPriceDiffDiscount, storeManualDiscount, cashAmount, thaiQrAmount, linemanAmount, grabfoodAmount, webAppAmount, slipDate, freeBillDiscount, netSalesReported, printTime",
   "จำนวนบิล หรือจำนวนใบเสร็จ หรือ Orders หรือ Bills = orderCount",
   "ยอดขายรวมก่อนหักส่วนลด หรือ Gross Sales หรือ Sub Total = grossSales หากสลิปพิมพ์เฉพาะยอดสุทธิหลังลด ให้ใช้ยอดสุทธิบวกส่วนลด",
   "ส่วนลดรวม หรือ Discount หรือ โปรโมชั่น = discountTotal",
+  "ฟรีทั้งบิล=freeBillDiscount, ยอดขายสุทธิ หรือ ยอดรวมที่รับจริง=netSalesReported, เวลาที่พิมพ์ท้ายสลิป (เช่น 12:29:47 หรือ 20:02:14)=printTime",
+  "ตัวเลขส่วนลดทุกช่อง (discountTotal, freeBillDiscount, promoCouponDiscount, deliveryPriceDiffDiscount, storeManualDiscount) ให้ตอบเป็นค่าบวกเสมอ (ตัดเครื่องหมายลบข้างหน้าออก)",
   "เงินสด หรือ Cash = cashAmount",
   "โอนเงิน หรือ QR PromptPay หรือ Thai QR หรือ K+ หรือ Mae Manee หรือ SCB = thaiQrAmount",
   "LINE MAN = linemanAmount",
@@ -443,26 +447,35 @@ async function readSlip(input: { imageUrls: string[]; slipKind: "FINANCIAL_SUMMA
   });
   const body = jsonObject(generated.text);
   const slipDate = slipDateOf(body);
-  const windowDateText = text(body.windowDateText) || text(body.windowStart);
-  const hasMorningToEveningSpan = /\b0?[6-9]:\d{2}|\b1[01]:\d{2}/.test(windowDateText) && /\b1[6-9]:\d{2}|\b2[0-3]:\d{2}/.test(windowDateText);
-  const fullDay = body.isFullDaySlip === true || body.isFullDayCumulative === true || windowDateText.includes("00:00") || hasMorningToEveningSpan;
+  const windowStart = text(body.windowStart);
+  const windowDateText = text(body.windowDateText) || windowStart;
+  const startSource = windowStart || windowDateText;
+  const startHit = startSource.match(/\b(\d{1,2}):(\d{2})/) || windowDateText.match(/\b(\d{1,2}):(\d{2})/);
+  const startMinutes = startHit ? Number(startHit[1]) * 60 + Number(startHit[2]) : null;
+  const lateStart = startMinutes != null && startMinutes >= 9 * 60 + 30;
+  const startPart = windowStart || windowDateText.split(/[-–—]|ถึง/)[0] || windowDateText;
+  const endPart = text(body.windowEnd) || windowDateText.split(/[-–—]|ถึง/)[1] || windowDateText;
+  const hasMorningToEveningSpan = /\b0?[0-7]:\d{2}|\b08:[0-2]\d/.test(startPart) && /\b1[7-9]:\d{2}|\b2[0-3]:\d{2}/.test(endPart);
+  const fullDay = lateStart ? false : (body.isFullDaySlip === true || body.isFullDayCumulative === true || windowDateText.includes("00:00") || hasMorningToEveningSpan);
   if (input.slipKind === "FINANCIAL_SUMMARY") {
-    const windowStart = text(body.windowStart);
     const financial: FnbPosFinancialSlip = {
       windowStart,
       windowEnd: text(body.windowEnd),
-      isFullDayCumulative: fullDay || windowStart.startsWith("00:00"),
+      isFullDayCumulative: lateStart ? false : (fullDay || windowStart.startsWith("00:00")),
       orderCount: num(body.orderCount),
       grossSales: num(body.grossSales),
-      discountTotal: num(body.discountTotal),
-      promoCouponDiscount: num(body.promoCouponDiscount),
-      deliveryPriceDiffDiscount: num(body.deliveryPriceDiffDiscount),
-      storeManualDiscount: num(body.storeManualDiscount),
+      discountTotal: Math.abs(num(body.discountTotal)),
+      promoCouponDiscount: Math.abs(num(body.promoCouponDiscount)),
+      deliveryPriceDiffDiscount: Math.abs(num(body.deliveryPriceDiffDiscount)),
+      storeManualDiscount: Math.abs(num(body.storeManualDiscount)),
       cashAmount: num(body.cashAmount),
       thaiQrAmount: num(body.thaiQrAmount),
       linemanAmount: num(body.linemanAmount),
       grabfoodAmount: num(body.grabfoodAmount),
       webAppAmount: num(body.webAppAmount),
+      freeBillDiscount: Math.abs(num(body.freeBillDiscount)),
+      netSalesReported: Math.max(0, num(body.netSalesReported)),
+      printTime: text(body.printTime),
     };
     return { ...blank, financial, windowDateText, isFullDaySlip: financial.isFullDayCumulative, slipDate };
   }
@@ -746,7 +759,8 @@ export async function runFullDaySlipAuditSpotCheckAction(input: { branchCode: st
       webapp: moneyDiff(num(financial?.financial?.webAppAmount), num(morning?.webapp_amount) + num(afternoon.webapp_amount)),
     };
     const postedQty = posted.reduce((sum, row) => sum + num(row.qty_sold), 0);
-    const productQtyDiff = menus ? Math.round(num(menus.productQtyReported) - postedQty) : 0;
+    const expectedSlipQty = (menus?.lines || []).reduce((sum, line) => sum + line.qtySold, 0) || num(menus?.productQtyReported);
+    const productQtyDiff = menus ? Math.round(expectedSlipQty - postedQty) : 0;
     const postedByKey = new Map<string, { name: string; size: string; qty: number }>();
     for (const row of posted) {
       const size = text(row.cup_size) || "R";
@@ -757,7 +771,6 @@ export async function runFullDaySlipAuditSpotCheckAction(input: { branchCode: st
     }
     const slipByKey = new Map<string, { name: string; size: string; qty: number }>();
     for (const line of menus?.lines || []) {
-      if (line.isToppingAddon) continue;
       const size = line.cupSize || wantedSize(line);
       const key = `${foldName(line.rawMenuName, true)}|${size}`;
       const current = slipByKey.get(key) || { name: line.matchedName || line.rawMenuName, size, qty: 0 };

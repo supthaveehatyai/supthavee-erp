@@ -27,6 +27,32 @@ const photoSlots = [
 
 const emptyShots = { pos: [] as FnbPhotoShot[], menu: [] as FnbPhotoShot[], lineman: [] as FnbPhotoShot[], grab: [] as FnbPhotoShot[], seven: [] as FnbPhotoShot[] };
 
+function sumAllQty(lines: FnbPosMenuSlipLine[]) {
+  return lines.reduce((sum, line) => sum + line.qtySold, 0);
+}
+
+function sumNonToppingQty(lines: FnbPosMenuSlipLine[]) {
+  return lines.filter((line) => !line.isToppingAddon).reduce((sum, line) => sum + line.qtySold, 0);
+}
+
+function isSlipQtyMatched(lines: FnbPosMenuSlipLine[], footerQty: number, reportedToppingQty: number) {
+  if (footerQty <= 0) return false;
+  const all = sumAllQty(lines);
+  const non = sumNonToppingQty(lines);
+  return all === footerQty || non === footerQty || (reportedToppingQty > 0 && all === footerQty + reportedToppingQty);
+}
+
+function windowStartMinutes(raw: string): number | null {
+  const hit = raw.match(/\b(\d{1,2}):(\d{2})/);
+  if (!hit) return null;
+  return Number(hit[1]) * 60 + Number(hit[2]);
+}
+
+function printHourOf(raw?: string): number | null {
+  const hit = (raw || "").match(/\b(\d{1,2}):(\d{2})/);
+  return hit ? Number(hit[1]) : null;
+}
+
 export function PosShiftDesk(props: { branch: string; workDate: string; brand: string; shiftType: "MORNING" | "AFTERNOON"; staffName: string; actorSource?: "desktop" | "liff"; cashFloat?: number }) {
   const [catalog, setCatalog] = useState<Catalog>({ categories: [], rows: [] });
   const [morning, setMorning] = useState<Awaited<ReturnType<typeof loadMorningShiftFiguresAction>>["data"] | null>(null);
@@ -45,6 +71,8 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const [reviewMode, setReviewMode] = useState<"slip" | "catalog">("catalog");
   const [slipWarn, setSlipWarn] = useState(false);
   const [toppingQty, setToppingQty] = useState(0);
+  const [checksumOverride, setChecksumOverride] = useState(false);
+  const [checksumOverrideReason, setChecksumOverrideReason] = useState("");
   const [scanning, setScanning] = useState<"" | "money" | "menu">("");
   const [scanSeconds, setScanSeconds] = useState(0);
   const [slipDateWarn, setSlipDateWarn] = useState("");
@@ -103,6 +131,9 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       setOcrLines(draft.ocrLines);
       setReviewMode("slip");
     }
+    const overrideReason = draft.menuChecksumOverrideReason || "";
+    setChecksumOverrideReason(overrideReason);
+    setChecksumOverride(overrideReason.trim().length >= 4);
   }
   useEffect(() => blockWindowFileDrop(), []);
   useEffect(() => {
@@ -114,6 +145,8 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       if (!loaded.data?.draft) {
         setScope(props.shiftType === "AFTERNOON" ? "FULL_DAY" : "SHIFT_ONLY");
         setMenuScope(props.shiftType === "AFTERNOON" ? "FULL_DAY" : "SHIFT_ONLY");
+        setChecksumOverride(false);
+        setChecksumOverrideReason("");
       }
       setHydrated(true);
     });
@@ -246,9 +279,16 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       const row = extracted.data.financial;
       if (extracted.error || !row) { toast.error(extracted.error || "อ่านยอดเงินไม่สำเร็จ"); return; }
       noteSlipDate(extracted.data.slipDate);
-      setSlipWarn(props.shiftType === "MORNING" && (extracted.data.isFullDaySlip || row.isFullDayCumulative));
-      const net = Math.round((row.grossSales - row.discountTotal) * 100) / 100;
-      setMoney((current) => ({ ...current, orders: String(row.orderCount || ""), gross: String(row.grossSales || ""), free: "", instant: String(row.storeManualDiscount || ""), online: String(row.promoCouponDiscount || ""), gap: String(row.deliveryPriceDiffDiscount || ""), net: String(net || ""), cash: String(row.cashAmount || ""), qr: String(row.thaiQrAmount || ""), lineman: String(row.linemanAmount || ""), grab: String(row.grabfoodAmount || ""), webapp: String(row.webAppAmount || "") }));
+      const printHour = printHourOf(row.printTime);
+      setSlipWarn(props.shiftType === "MORNING" && printHour != null && printHour >= 17);
+      if (props.shiftType === "AFTERNOON") setScope(row.isFullDayCumulative ? "FULL_DAY" : "SHIFT_ONLY");
+      const freeAmt = Math.abs(row.freeBillDiscount || 0);
+      const instantAmt = Math.abs(row.storeManualDiscount || 0);
+      const onlineAmt = Math.abs(row.promoCouponDiscount || 0);
+      const gapAmt = Math.abs(row.deliveryPriceDiffDiscount || 0);
+      const discTotal = Math.abs(row.discountTotal || 0);
+      const net = row.netSalesReported && row.netSalesReported > 0 ? row.netSalesReported : Math.round((row.grossSales - discTotal) * 100) / 100;
+      setMoney((current) => ({ ...current, orders: String(row.orderCount || ""), gross: String(row.grossSales || ""), free: String(freeAmt || ""), instant: String(instantAmt || ""), online: String(onlineAmt || ""), gap: String(gapAmt || ""), net: String(net || ""), cash: String(row.cashAmount || ""), qr: String(row.thaiQrAmount || ""), lineman: String(row.linemanAmount || ""), grab: String(row.grabfoodAmount || ""), webapp: String(row.webAppAmount || "") }));
       toast.success("อ่านยอดเงินประจำกะจากรูปสลิปแล้ว");
     } catch (error) {
       if (scanCancelRef.current !== token) return;
@@ -272,8 +312,12 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       setToppingQty(extracted.data.toppingQtyReported);
       if (extracted.data.productQtyReported > 0) setMoney((current) => ({ ...current, footer: String(extracted.data.productQtyReported) }));
       setReviewMode("slip");
-      if (props.shiftType === "AFTERNOON" && morning?.hasMorning) {
-        const slipAmt = extracted.data.totalAmountReported || extracted.data.lines.filter((line) => !line.isToppingAddon).reduce((sum, line) => sum + line.salesAmount, 0);
+      const menuStart = windowStartMinutes(extracted.data.windowDateText || "");
+      if (props.shiftType === "AFTERNOON" && menuStart != null && menuStart >= 9 * 60 + 30 && extracted.data.isFullDaySlip === false) {
+        setMenuScope("SHIFT_ONLY");
+        toast.success("อ่านรายการขายเมนูประจำกะแล้ว");
+      } else if (props.shiftType === "AFTERNOON" && morning?.hasMorning) {
+        const slipAmt = extracted.data.totalAmountReported || extracted.data.lines.reduce((sum, line) => sum + line.salesAmount, 0);
         const aftGross = scope === "FULL_DAY" ? Math.max(0, number(money.gross) - (morning.gross || 0)) : number(money.gross);
         const fullGap = Math.abs(slipAmt - (morning.gross + aftGross));
         const shiftGap = Math.abs(slipAmt - aftGross);
@@ -315,10 +359,11 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         document.querySelector("[data-slip-unmapped='1']")?.scrollIntoView({ behavior: "smooth", block: "center" });
         return;
       }
-      const sumProductQty = ocrLines.filter((line) => !line.isToppingAddon).reduce((sum, line) => sum + line.qtySold, 0);
-      if (number(money.footer) <= 0 || sumProductQty !== number(money.footer)) {
-        toast.error("จำนวนสินค้ารวมในตารางยังไม่ตรงกับช่องจำนวนสินค้ารวมท้ายสลิป กรุณาตรวจแก้รายการที่คลาดเคลื่อน เช่น ลบแถวยอดรวมที่เลื่อนเกินมา หรือเพิ่มเมนูที่ขาด จนกว่าจำนวนรวมจะตรงกับท้ายสลิปเป๊ะ");
-        return;
+      if (!isSlipQtyMatched(ocrLines, number(money.footer), toppingQty)) {
+        if (!checksumOverride || checksumOverrideReason.trim().length < 4) {
+          toast.error("จำนวนสินค้ารวมในตารางยังไม่ตรงกับท้ายสลิป กรุณาตรวจแก้รายการ/เลขท้ายสลิป หรือติ๊กยืนยันพร้อมระบุสาเหตุในกรอบสีเหลืองท้ายตารางก่อนกดส่ง");
+          return;
+        }
       }
     }
     if (pinPath === "PAIR") {
@@ -362,6 +407,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       clientShiftSlot: live.shiftSlot,
       supervisorOverride: live.assistArmed,
       footerQty: number(money.footer),
+      menuChecksumOverrideReason: !isSlipQtyMatched(ocrLines, number(money.footer), toppingQty) && checksumOverride ? checksumOverrideReason.trim() : undefined,
       lines: catalog.rows.flatMap((row) => {
         const qtyR = number(qty[row.key]?.r || "");
         const qtyL = number(qty[row.key]?.l || "");
@@ -415,6 +461,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       webapp: money.webapp,
       reason: money.reason,
       footer: money.footer,
+      menuChecksumOverrideReason: checksumOverride ? checksumOverrideReason.trim() : "",
       actualDrawer: drawer,
       depositChannel: deposit,
       lines: catalog.rows.flatMap((row) => {
@@ -438,7 +485,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
     fullMenu: fullDayMenu.map((shot) => shot.url),
     ocr: ocrLines.map((line) => `${line.rawMenuName}|${line.qtySold}|${line.menuId || ""}`),
   });
-  const formStamp = JSON.stringify({ money, qty, drawer, deposit, scope, menuScope, makerId });
+  const formStamp = JSON.stringify({ money, qty, drawer, deposit, scope, menuScope, makerId, checksumOverride, checksumOverrideReason });
   useEffect(() => {
     if (!hydrated || !photoEditable) return;
     if (!draftBoot.current) { draftBoot.current = true; return; }
@@ -615,7 +662,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         ) : null}
         <Money label="จำนวนสินค้ารวม (แก้ว/ชิ้น)" value={money.footer} onChange={(value) => setMoney({ ...money, footer: value })} />
         <p className="text-sm text-slate-700">จำนวนท็อปปิ้งรวมท้ายสลิป {toppingQty || ocrLines.filter((line) => line.isToppingAddon).reduce((sum, line) => sum + line.qtySold, 0)} ชิ้น</p>
-        {reviewMode === "slip" ? <SlipReview brand={props.brand} branch={props.branch} lines={ocrLines} subtotals={subtotals} catalog={catalog} footerQty={number(money.footer)} morningMenus={props.shiftType === "AFTERNOON" && menuScope === "FULL_DAY" ? (morning?.morningMenus ?? []) : []} onChange={setOcrLines} /> : null}
+        {reviewMode === "slip" ? <SlipReview brand={props.brand} branch={props.branch} lines={ocrLines} subtotals={subtotals} catalog={catalog} footerQty={number(money.footer)} toppingQty={toppingQty} checksumOverride={checksumOverride} checksumOverrideReason={checksumOverrideReason} onFooterQtyChange={(val) => setMoney((cur) => ({ ...cur, footer: val }))} onChecksumOverrideChange={setChecksumOverride} onChecksumOverrideReasonChange={setChecksumOverrideReason} onSwitchToCatalog={() => setReviewMode("catalog")} morningMenus={props.shiftType === "AFTERNOON" && menuScope === "FULL_DAY" ? (morning?.morningMenus ?? []) : []} onChange={setOcrLines} /> : null}
         {reviewMode === "catalog" ? <>
       <div className="flex flex-wrap items-center gap-2">
         <input className="h-10 min-w-0 flex-1 rounded-md border px-3 text-base" placeholder="🔍 ค้นหาด่วน (พิมพ์ชื่อเมนูหรือรหัสย่อ)" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -816,7 +863,7 @@ function previewMenuNets(lines: FnbPosMenuSlipLine[], morningMenus: { menuId: st
   });
 }
 
-function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSlipLine[]; subtotals: FnbPosCategorySubtotal[]; catalog: Catalog; footerQty: number; morningMenus?: { menuId: string | null; itemId: string | null; linkedItemId: string | null; rawMenuName: string; cupSize: string; qtySold: number; salesAmount: number }[]; onChange: Dispatch<SetStateAction<FnbPosMenuSlipLine[]>> }) {
+function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSlipLine[]; subtotals: FnbPosCategorySubtotal[]; catalog: Catalog; footerQty: number; toppingQty?: number; checksumOverride?: boolean; checksumOverrideReason?: string; onFooterQtyChange?: (val: string) => void; onChecksumOverrideChange?: (value: boolean) => void; onChecksumOverrideReasonChange?: (value: string) => void; onSwitchToCatalog?: () => void; morningMenus?: { menuId: string | null; itemId: string | null; linkedItemId: string | null; rawMenuName: string; cupSize: string; qtySold: number; salesAmount: number }[]; onChange: Dispatch<SetStateAction<FnbPosMenuSlipLine[]>> }) {
   const [addKey, setAddKey] = useState("");
   const [addSize, setAddSize] = useState("R");
   const [addQty, setAddQty] = useState("1");
@@ -915,7 +962,11 @@ function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSli
     );
   }
   const matchedCount = props.lines.filter((line) => line.matchTier === "EXACT" || line.matchTier === "ALIAS").length;
-  const sumProductQty = props.lines.filter((line) => !line.isToppingAddon).reduce((sum, line) => sum + line.qtySold, 0);
+  const allQty = sumAllQty(props.lines);
+  const nonToppingQty = sumNonToppingQty(props.lines);
+  const qtyMatched = isSlipQtyMatched(props.lines, props.footerQty, props.toppingQty || 0);
+  const shownQty = allQty === props.footerQty ? allQty : (nonToppingQty === props.footerQty ? nonToppingQty : allQty);
+  const toppingNote = allQty !== nonToppingQty ? ` (เครื่องดื่ม/ขนม ${nonToppingQty} + ท็อปปิ้ง ${allQty - nonToppingQty})` : "";
   const morningMenus = props.morningMenus ?? [];
   const nets = morningMenus.length > 0 ? previewMenuNets(props.lines, morningMenus) : [];
   const fullPieces = nets.reduce((sum, row) => sum + row.full, 0);
@@ -1047,7 +1098,18 @@ function SlipReview(props: { brand: string; branch: string; lines: FnbPosMenuSli
           }}>เพิ่มลงตาราง</button>
         </div>
       </div>
-      <p className={`rounded-lg px-3 py-2 text-sm font-semibold ${props.footerQty > 0 && sumProductQty === props.footerQty ? "bg-emerald-50 text-emerald-900" : "bg-red-50 text-red-900"}`}>จำนวนสินค้ารวมในตาราง {sumProductQty} · ช่องจำนวนสินค้ารวมท้ายสลิป {props.footerQty} ชิ้น{props.footerQty > 0 && sumProductQty === props.footerQty ? " ✅ ตรงท้ายสลิปเป๊ะ" : " ⚠️ ยังไม่ตรงท้ายสลิป"} · รวมสินค้าที่จับคู่แล้ว {matchedCount}/{props.lines.length} รายการ{nets.length > 0 ? ` · สลิปทั้งวัน ${fullPieces} ชิ้น − หักกะเช้า ${morningPieces} ชิ้น = ตัดสต็อกสุทธิกะบ่าย ${netPieces} ชิ้น` : ""}</p>
+      <p className={`rounded-lg px-3 py-2 text-sm font-semibold ${qtyMatched ? "bg-emerald-50 text-emerald-900" : "bg-red-50 text-red-900"}`}>{shownQty} / {props.footerQty} ชิ้น{qtyMatched ? " ✅ ตรงท้ายสลิปเป๊ะ" : " ⚠️ ยังไม่ตรงท้ายสลิป"}{toppingNote} · รวมสินค้าที่จับคู่แล้ว {matchedCount}/{props.lines.length} รายการ{nets.length > 0 ? ` · สลิปทั้งวัน ${fullPieces} ชิ้น − หักกะเช้า ${morningPieces} ชิ้น = ตัดสต็อกสุทธิกะบ่าย ${netPieces} ชิ้น` : ""}</p>
+      {props.lines.length > 0 && !qtyMatched ? (
+        <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+          <label className="block">ตรวจแก้เลขจำนวนสินค้ารวมท้ายสลิป (กรณี AI อ่านเลขท้ายกระดาษผิด): <input className="mt-1 h-10 w-24 rounded-md border px-2 text-base" type="text" inputMode="numeric" value={props.footerQty > 0 ? String(props.footerQty) : ""} onChange={(event) => props.onFooterQtyChange?.(event.target.value)} /> ชิ้น</label>
+          <button type="button" className="rounded-md border border-amber-400 bg-white px-3 py-2 text-sm font-semibold" onClick={() => props.onSwitchToCatalog?.()}>[ สลับไปคีย์จากหมวดหมู่เอง ]</button>
+          <label className="flex items-start gap-2">
+            <input className="mt-1" type="checkbox" checked={props.checksumOverride === true} onChange={(event) => props.onChecksumOverrideChange?.(event.target.checked)} />
+            <span>☑️ ตรวจทานรายการในตารางตรงตามกระดาษสลิปจริงครบทุกข้อแล้ว (ขอยืนยันส่งยอดพร้อมระบุสาเหตุให้ผู้บริหารตรวจสอบ)</span>
+          </label>
+          {props.checksumOverride ? <label className="block">สาเหตุที่จำนวนรวมต่างจากท้ายสลิป (อย่างน้อย 4 ตัวอักษร) *<input className="mt-1 h-10 w-full rounded-md border px-2 text-base" placeholder="สลิปพับท้ายบิลจาง ตรวจรายเมนูครบแล้ว" value={props.checksumOverrideReason || ""} onChange={(event) => props.onChecksumOverrideReasonChange?.(event.target.value)} /></label> : null}
+        </div>
+      ) : null}
     </div>
   );
 }
