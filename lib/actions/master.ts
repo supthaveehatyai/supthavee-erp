@@ -86,6 +86,11 @@ export type MasterColor = {
   id: string;
   color_code: string;
   color_name: string;
+  color_family?: string | null;
+  color_family_th?: string | null;
+  hex_code?: string | null;
+  hex_secondary?: string | null;
+  is_two_tone?: boolean;
 };
 
 export type MasterSize = {
@@ -241,7 +246,7 @@ export async function getColors(): Promise<GetColorsResult> {
     const supabaseAdmin = createSupabaseAdminClient();
     const { data, error } = await supabaseAdmin
       .from("mst_colors")
-      .select("id, color_code, color_name")
+      .select("id, color_code, color_name, color_family, color_family_th, hex_code, hex_secondary, is_two_tone")
       .eq("is_active", true)
       .order("color_name");
 

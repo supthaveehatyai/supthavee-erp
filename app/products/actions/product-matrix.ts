@@ -134,11 +134,24 @@ function buildDraftPayload(input: SaveDraftModelInput) {
       ? toNullableUuid(input.purchasingUomId ?? "")
       : null,
     uom_conversion_factor: uomConversionFactor,
+    brand_model_code: input.brandModelCode?.trim() || null,
+    internal_search_keywords: input.internalSearchKeywords?.trim() || null,
+    web_title: input.webTitle?.trim() || null,
+    web_slug: normalizeWebSlug(input.webSlug),
+    web_description: input.webDescription?.trim() || null,
+    fabric_spec: input.fabricSpec?.trim() || null,
+    is_published_on_web: Boolean(input.isPublishedOnWeb),
   };
 }
 
+function normalizeWebSlug(value: string | null | undefined): string | null {
+  const raw = String(value ?? "").trim().toLowerCase();
+  if (!raw) return null;
+  return raw.replace(/[^a-z0-9ก-๙]+/g, "-").replace(/^-+|-+$/g, "") || null;
+}
+
 const EXISTING_MODEL_SELECT =
-  "id, model_code, name, short_name, gender, tax_type, status, vendor_id, brand_id, category_id, size_pricing_config, image_url, is_service, is_raw_material, is_manufactured, base_uom_id, purchasing_uom_id, uom_conversion_factor";
+  "id, model_code, name, short_name, gender, tax_type, status, vendor_id, brand_id, category_id, size_pricing_config, image_url, is_service, is_raw_material, is_manufactured, base_uom_id, purchasing_uom_id, uom_conversion_factor, brand_model_code, internal_search_keywords, web_title, web_slug, web_description, fabric_spec, is_published_on_web";
 
 const PRODUCT_ASSETS_BUCKET = "product_assets";
 const MAX_PRODUCT_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -374,6 +387,13 @@ export async function listLoadableProductModels(): Promise<{
         record.uom_conversion_factor == null
           ? null
           : Number(record.uom_conversion_factor),
+      brand_model_code: record.brand_model_code ?? null,
+      internal_search_keywords: record.internal_search_keywords ?? null,
+      web_title: record.web_title ?? null,
+      web_slug: record.web_slug ?? null,
+      web_description: record.web_description ?? null,
+      fabric_spec: record.fabric_spec ?? null,
+      is_published_on_web: record.is_published_on_web === true,
       brand_code: brand?.brand_code ?? null,
       brand_name: brand?.brand_name ?? null,
       category_code: category?.category_code ?? null,
@@ -591,6 +611,9 @@ export async function generateSkusFromModel(
     size: row.size,
     gender: row.gender,
     tax_type: normalizeTaxType(row.taxType),
+    color_id: toNullableUuid(row.colorId ?? ""),
+    brand_color_code: row.brandColorCode?.trim() || null,
+    brand_color_name: row.brandColorName?.trim() || null,
     base_uom: baseUomLabel,
     ...persistEnteredCost(row.costPrice, normalizeTaxType(row.taxType)),
     retail_price: row.retailPrice,
@@ -769,6 +792,70 @@ function formDataText(formData: FormData, key: string): string {
   return "";
 }
 
+type ColorAliasInput = {
+  colorId?: string | null;
+  brandColorCode?: string | null;
+  brandColorName?: string | null;
+  displayColor?: string | null;
+};
+
+function parseColorAliases(raw: string): ColorAliasInput[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map((row) => {
+      const item = row as Record<string, unknown>;
+      return {
+        colorId: item.colorId != null ? String(item.colorId).trim() : "",
+        brandColorCode: item.brandColorCode != null ? String(item.brandColorCode).trim() : "",
+        brandColorName: item.brandColorName != null ? String(item.brandColorName).trim() : "",
+        displayColor: item.displayColor != null ? String(item.displayColor).trim() : "",
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+function skuColorCode(sku: string): string {
+  const upper = sku.trim().toUpperCase();
+  return upper.length >= 5 ? upper.slice(-5, -2) : "";
+}
+
+export async function getProductModelColorAliases(modelId: string): Promise<{
+  ok: boolean;
+  rows: {
+    id: string;
+    sku: string;
+    color: string | null;
+    color_id: string | null;
+    brand_color_code: string | null;
+    brand_color_name: string | null;
+  }[];
+  error?: string;
+}> {
+  const id = modelId?.trim() ?? "";
+  if (!id) return { ok: false, rows: [], error: "ไม่พบรหัสรุ่นสินค้า" };
+  const supabase = createSupabaseServerClient();
+  const page = await fetchAllPages<{
+    id: string;
+    sku: string;
+    color: string | null;
+    color_id: string | null;
+    brand_color_code: string | null;
+    brand_color_name: string | null;
+  }>((from, to) =>
+    supabase
+      .from("products")
+      .select("id, sku, color, color_id, brand_color_code, brand_color_name")
+      .eq("model_id", id)
+      .range(from, to),
+  );
+  if (page.error) return { ok: false, rows: [], error: page.error.message };
+  return { ok: true, rows: page.data };
+}
+
 function chunkIds(ids: string[], size = 80): string[][] {
   const chunks: string[][] = [];
   for (let index = 0; index < ids.length; index += size) {
@@ -945,6 +1032,17 @@ export async function updateProductModel(
     const syncSkuCode =
       formDataText(formData, "syncSkuCode") === "true" ||
       formDataText(formData, "syncCategoryToSku") === "true";
+    const brandModelCode = formDataText(formData, "brand_model_code") || formDataText(formData, "brandModelCode");
+    const internalSearchKeywords =
+      formDataText(formData, "internal_search_keywords") || formDataText(formData, "internalSearchKeywords");
+    const webTitle = formDataText(formData, "web_title") || formDataText(formData, "webTitle");
+    const webSlug = formDataText(formData, "web_slug") || formDataText(formData, "webSlug");
+    const webDescription = formDataText(formData, "web_description") || formDataText(formData, "webDescription");
+    const fabricSpec = formDataText(formData, "fabric_spec") || formDataText(formData, "fabricSpec");
+    const isPublishedOnWeb =
+      formDataText(formData, "is_published_on_web") === "true" ||
+      formDataText(formData, "isPublishedOnWeb") === "true";
+    const colorAliases = parseColorAliases(formDataText(formData, "colorAliases"));
     const baseName = input.name;
     const shortName = input.shortName?.trim() || baseName;
     const taxType = normalizeTaxType(input.taxType);
@@ -1064,11 +1162,14 @@ export async function updateProductModel(
       sku: string | null;
       barcode: string | null;
       color: string | null;
+      color_id: string | null;
+      brand_color_code: string | null;
+      brand_color_name: string | null;
       size: string | null;
     }>((from, to) =>
       supabaseAdmin
         .from("products")
-        .select("id, sku, barcode, color, size")
+        .select("id, sku, barcode, color, color_id, brand_color_code, brand_color_name, size")
         .eq("model_id", input.modelId)
         .range(from, to),
     );
@@ -1156,6 +1257,13 @@ export async function updateProductModel(
         uom_conversion_factor: conversionFactor,
         brand_id: input.isService ? null : (newBrand?.id ?? modelRow.brand_id),
         ...(newCategory ? { category_id: newCategory.id } : {}),
+        brand_model_code: brandModelCode || null,
+        internal_search_keywords: internalSearchKeywords || null,
+        web_title: webTitle || null,
+        web_slug: normalizeWebSlug(webSlug),
+        web_description: webDescription || null,
+        fabric_spec: fabricSpec || null,
+        is_published_on_web: isPublishedOnWeb,
       })
       .eq("id", input.modelId);
 
@@ -1299,6 +1407,21 @@ export async function updateProductModel(
       };
     }
 
+    const aliasColorIds = [...new Set(colorAliases.map((item) => String(item.colorId ?? "").trim()).filter(Boolean))];
+    const aliasCodeById = new Map<string, string>();
+    if (aliasColorIds.length > 0) {
+      const { data: aliasColors, error: aliasColorError } = await supabaseAdmin
+        .from("mst_colors")
+        .select("id, color_code")
+        .in("id", aliasColorIds);
+      if (aliasColorError) {
+        return { ok: false, error: aliasColorError.message };
+      }
+      for (const row of aliasColors ?? []) {
+        aliasCodeById.set(String(row.id), String(row.color_code ?? "").trim().toUpperCase());
+      }
+    }
+
     const updates = products.map((product) => {
       const sizeRaw = String(product.size ?? "").trim();
       const sizeUpper = sizeRaw.toUpperCase();
@@ -1307,7 +1430,16 @@ export async function updateProductModel(
           entry.matchKeys.has(sizeRaw) || entry.matchKeys.has(sizeUpper),
       );
 
-      const colorPart = product.color ? ` สี${product.color}` : "";
+      const productColorId = String(product.color_id ?? "").trim();
+      const productSkuColor = skuColorCode(String(product.sku ?? ""));
+      const alias = colorAliases.find((item) => {
+        const aliasId = String(item.colorId ?? "").trim();
+        if (aliasId && productColorId && aliasId === productColorId) return true;
+        const aliasCode = aliasCodeById.get(aliasId) ?? "";
+        return Boolean(aliasCode && productSkuColor && aliasCode === productSkuColor);
+      });
+      const displayColor = alias?.displayColor?.trim() || String(product.color ?? "").trim();
+      const colorPart = displayColor ? ` สี${displayColor}` : "";
       const sizePart = sizeRaw ? ` ไซส์ ${sizeRaw}` : "";
 
       const oldSku = String(product.sku ?? "").trim();
@@ -1324,6 +1456,14 @@ export async function updateProductModel(
           description: baseName,
           gender: input.gender,
           tax_type: taxType,
+          ...(alias
+            ? {
+                color: displayColor,
+                brand_color_code: alias.brandColorCode?.trim() || null,
+                brand_color_name: alias.brandColorName?.trim() || null,
+                ...(alias.colorId ? { color_id: toNullableUuid(alias.colorId) } : {}),
+              }
+            : {}),
           ...(newCategory ? { category: newCategory.category_name } : {}),
           ...((brandChanged || categoryChanged) &&
           syncSkuCode &&

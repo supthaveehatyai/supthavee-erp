@@ -15,6 +15,7 @@ import {
 import {
   getBrands,
   getCategories,
+  getColors,
   getGenders,
   getGlobalSizes,
   getMasterDataForMatrix,
@@ -48,6 +49,7 @@ import {
   findProductModelByCode,
   generateSkusFromModel,
   getProductModelById,
+  getProductModelColorAliases,
   getProductModelReferenceSummary,
   insertDraftProductModel,
   listLoadableProductModels,
@@ -197,6 +199,14 @@ type BatchEditForm = {
   syncSkuCode: boolean;
   refDocCount: number;
   refLedgerCount: number;
+  brandModelCode: string;
+  internalSearchKeywords: string;
+  webTitle: string;
+  webSlug: string;
+  webDescription: string;
+  fabricSpec: string;
+  isPublishedOnWeb: boolean;
+  colorAliases: Record<string, { brandCode: string; brandName: string; colorId: string; masterName: string; colorCode: string }>;
   prices: Record<string, SizePrice>;
 };
 
@@ -262,6 +272,13 @@ type MatrixForm = {
   purchasingUomId: string;
   /** product_models.uom_conversion_factor — string for controlled input */
   uomConversionFactor: string;
+  brandModelCode: string;
+  internalSearchKeywords: string;
+  webTitle: string;
+  webSlug: string;
+  webDescription: string;
+  fabricSpec: string;
+  isPublishedOnWeb: boolean;
   colorIds: string[];
   sizeIds: string[];
 };
@@ -596,9 +613,34 @@ function createEmptyForm(vendorId = ""): MatrixForm {
     baseUomId: "",
     purchasingUomId: "",
     uomConversionFactor: "1",
+    brandModelCode: "",
+    internalSearchKeywords: "",
+    webTitle: "",
+    webSlug: "",
+    webDescription: "",
+    fabricSpec: "",
+    isPublishedOnWeb: false,
     colorIds: [],
     sizeIds: [],
   };
+}
+
+function buildCatalogDisplayColor(
+  masterColorName: string,
+  brandColorCode?: string,
+  brandColorName?: string,
+): string {
+  const bCode = (brandColorCode ?? "").trim().toUpperCase();
+  const bName = (brandColorName ?? "").trim();
+  if (bName && bCode) return `${bName}-${bCode}`;
+  if (bName) return bName;
+  if (bCode) return bCode;
+  return masterColorName;
+}
+
+function skuColorCode(sku: string): string {
+  const upper = sku.trim().toUpperCase();
+  return upper.length >= 5 ? upper.slice(-5, -2) : "";
 }
 
 function findPcsUomId(uoms: MasterUom[]): string {
@@ -1072,6 +1114,10 @@ export default function ProductsClient() {
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const [form, setForm] = useState<MatrixForm>(createEmptyForm);
+  const [colorAliases, setColorAliases] = useState<
+    Record<string, { brandCode: string; brandName: string }>
+  >({});
+  const [pimOpen, setPimOpen] = useState(false);
   const [masterData, setMasterData] = useState<MasterData>(emptyMasterData);
   const [sizes, setSizes] = useState<Size[]>([]);
   const [isMasterLoading, setIsMasterLoading] = useState(false);
@@ -1395,11 +1441,17 @@ export default function ProductsClient() {
           sizeCode: size.size_code,
         });
         const pricing = sizePricingById.get(size.id);
+        const alias = colorAliases[color.id];
+        const displayColor = buildCatalogDisplayColor(
+          color.color_name,
+          alias?.brandCode,
+          alias?.brandName,
+        );
 
         return {
           key: `${color.id}-${size.id}`,
           sku,
-          fullName: `${baseProductName} สี${color.color_name} ไซส์ ${size.size_label}`,
+          fullName: `${baseProductName} สี${displayColor} ไซส์ ${size.size_label}`,
           color,
           size,
           prices: {
@@ -1423,6 +1475,7 @@ export default function ProductsClient() {
     selectedGender,
     sizePricingById,
     sizes,
+    colorAliases,
   ]);
 
   // Auto-fill short_name from category; product_name from category + model_code
@@ -1512,6 +1565,7 @@ export default function ProductsClient() {
     return products.filter((product) => {
       const vendor = vendorByProductId[product.id];
       const brand = resolveBrandFromSku(product.sku, listBrands);
+      const model = loadableModels.find((item) => item.id === product.model_id);
       return [
         product.sku,
         product.name,
@@ -1524,9 +1578,13 @@ export default function ProductsClient() {
         vendor?.company_name,
         brand?.brand_name,
         brand?.brand_code,
+        model?.brand_model_code,
+        model?.internal_search_keywords,
+        model?.web_title,
+        model?.model_code,
       ].some((value) => value?.toLocaleLowerCase("th").includes(keyword));
     });
-  }, [products, search, vendorByProductId, listBrands]);
+  }, [products, search, vendorByProductId, listBrands, loadableModels]);
 
   const sizeSortIndex = useMemo(
     () => buildSizeSortIndex(sizeSortCatalog),
@@ -1867,9 +1925,17 @@ export default function ProductsClient() {
           ? Number(model.uom_conversion_factor)
           : 1,
       ),
+      brandModelCode: model.brand_model_code ?? "",
+      internalSearchKeywords: model.internal_search_keywords ?? "",
+      webTitle: model.web_title ?? "",
+      webSlug: model.web_slug ?? "",
+      webDescription: model.web_description ?? "",
+      fabricSpec: model.fabric_spec ?? "",
+      isPublishedOnWeb: model.is_published_on_web === true,
       colorIds: [],
       sizeIds: [],
     }));
+    setColorAliases({});
 
     if (model.is_manufactured === true) {
       setForm((current) => ({ ...current, vendorId: "" }));
@@ -2267,6 +2333,13 @@ export default function ProductsClient() {
       baseUomId: identity.data.base_uom_id,
       purchasingUomId: identity.data.purchasing_uom_id,
       uomConversionFactor: identity.data.uom_conversion_factor,
+      brandModelCode: form.brandModelCode,
+      internalSearchKeywords: form.internalSearchKeywords,
+      webTitle: form.webTitle,
+      webSlug: form.webSlug,
+      webDescription: form.webDescription,
+      fabricSpec: form.fabricSpec,
+      isPublishedOnWeb: form.isPublishedOnWeb,
     };
 
     setIsDraftSaving(true);
@@ -2415,21 +2488,39 @@ export default function ProductsClient() {
         baseUomId: identity.data.base_uom_id,
         purchasingUomId: identity.data.purchasing_uom_id,
         uomConversionFactor: identity.data.uom_conversion_factor,
+        brandModelCode: form.brandModelCode,
+        internalSearchKeywords: form.internalSearchKeywords,
+        webTitle: form.webTitle,
+        webSlug: form.webSlug,
+        webDescription: form.webDescription,
+        fabricSpec: form.fabricSpec,
+        isPublishedOnWeb: form.isPublishedOnWeb,
       },
-      skus: previewRows.map((row) => ({
+      skus: previewRows.map((row) => {
+        const alias = colorAliases[row.color.id];
+        const displayColor = buildCatalogDisplayColor(
+          row.color.color_name,
+          alias?.brandCode,
+          alias?.brandName,
+        );
+        return {
         sku: row.sku,
         name: row.fullName,
         shortName: identity.data.short_name || shortName,
         description: identity.data.name,
         category: selectedCategory.category_name,
-        color: row.color.color_name,
+        color: displayColor,
         size: row.size.size_label,
+        colorId: row.color.id,
+        brandColorCode: alias?.brandCode?.trim() || null,
+        brandColorName: alias?.brandName?.trim() || null,
         gender: identity.data.gender,
         taxType: safeTaxType,
         costPrice: toPrice(row.prices.cost),
         retailPrice: toPrice(row.prices.retail),
         wholesalePrice: toPrice(row.prices.wholesale),
-      })),
+        };
+      }),
     });
 
     if (!result.ok) {
@@ -2665,15 +2756,17 @@ export default function ProductsClient() {
         let uoms = masterData.uoms;
         let brands = masterData.brands;
         let categories = masterData.categories;
+        let colors = masterData.colors;
 
         if (
           genders.length === 0 ||
           vendors.length === 0 ||
           uoms.length === 0 ||
           brands.length === 0 ||
-          categories.length === 0
+          categories.length === 0 ||
+          colors.length === 0
         ) {
-          const [gendersResult, vendorsResult, uomsResult, brandsResult, categoriesResult] = await Promise.all([
+          const [gendersResult, vendorsResult, uomsResult, brandsResult, categoriesResult, colorsResult] = await Promise.all([
             genders.length === 0
               ? getGenders()
               : Promise.resolve({ data: genders, error: null }),
@@ -2689,6 +2782,9 @@ export default function ProductsClient() {
             categories.length === 0
               ? getCategories()
               : Promise.resolve({ data: categories, error: null }),
+            colors.length === 0
+              ? getColors()
+              : Promise.resolve({ data: colors, error: null }),
           ]);
 
           if (gendersResult.error) {
@@ -2706,12 +2802,16 @@ export default function ProductsClient() {
           if (categoriesResult.error) {
             throw new Error(categoriesResult.error);
           }
+          if (colorsResult.error) {
+            throw new Error(colorsResult.error);
+          }
 
           genders = gendersResult.data;
           vendors = vendorsResult.data;
           uoms = uomsResult.data;
           brands = brandsResult.data;
           categories = categoriesResult.data;
+          colors = colorsResult.data;
           setMasterData((current) => ({
             ...current,
             genders,
@@ -2719,6 +2819,7 @@ export default function ProductsClient() {
             uoms,
             brands,
             categories,
+            colors,
           }));
         }
 
@@ -2741,6 +2842,14 @@ export default function ProductsClient() {
           categories.find((item) => item.category_name === group.category)?.id ?? "";
         let refDocCount = 0;
         let refLedgerCount = 0;
+        let brandModelCode = "";
+        let internalSearchKeywords = "";
+        let webTitle = "";
+        let webSlug = "";
+        let webDescription = "";
+        let fabricSpec = "";
+        let isPublishedOnWeb = false;
+        let editColorAliases: BatchEditForm["colorAliases"] = {};
         const modelId =
           group.modelId ??
           group.products.find((item) => item.model_id)?.model_id ??
@@ -2759,6 +2868,32 @@ export default function ProductsClient() {
           if (refs.ok) {
             refDocCount = refs.docCount;
             refLedgerCount = refs.ledgerCount;
+          }
+          brandModelCode = modelResult.existing?.brand_model_code ?? "";
+          internalSearchKeywords = modelResult.existing?.internal_search_keywords ?? "";
+          webTitle = modelResult.existing?.web_title ?? "";
+          webSlug = modelResult.existing?.web_slug ?? "";
+          webDescription = modelResult.existing?.web_description ?? "";
+          fabricSpec = modelResult.existing?.fabric_spec ?? "";
+          isPublishedOnWeb = modelResult.existing?.is_published_on_web === true;
+          const aliasResult = await getProductModelColorAliases(modelId);
+          const aliasRows = aliasResult.ok ? aliasResult.rows : [];
+          for (const product of group.products) {
+            const aliasRow = aliasRows.find((row) => row.id === product.id);
+            const colorCode = skuColorCode(product.sku);
+            const master =
+              colors.find((item) => item.id === aliasRow?.color_id) ??
+              colors.find((item) => item.color_code.trim().toUpperCase() === colorCode) ??
+              colors.find((item) => item.color_name === product.color);
+            const key = master?.id || colorCode || product.color || product.id;
+            if (editColorAliases[key]) continue;
+            editColorAliases[key] = {
+              brandCode: aliasRow?.brand_color_code ?? "",
+              brandName: aliasRow?.brand_color_name ?? "",
+              colorId: master?.id ?? aliasRow?.color_id ?? "",
+              masterName: master?.color_name ?? product.color ?? "",
+              colorCode: master?.color_code ?? colorCode,
+            };
           }
           modelCode = String(modelResult.existing?.model_code ?? "").trim();
           imageUrl = String(modelResult.existing?.image_url ?? "")
@@ -2810,6 +2945,14 @@ export default function ProductsClient() {
           syncSkuCode: refLedgerCount === 0,
           refDocCount,
           refLedgerCount,
+          brandModelCode,
+          internalSearchKeywords,
+          webTitle,
+          webSlug,
+          webDescription,
+          fabricSpec,
+          isPublishedOnWeb,
+          colorAliases: editColorAliases,
           prices,
         });
         setEditError("");
@@ -3019,6 +3162,24 @@ export default function ProductsClient() {
     formData.set("brandId", editForm.isService ? "" : editForm.brandId.trim());
     formData.set("categoryId", editForm.categoryId.trim());
     formData.set("syncSkuCode", editForm.syncSkuCode ? "true" : "false");
+    formData.set("brand_model_code", editForm.brandModelCode.trim());
+    formData.set("internal_search_keywords", editForm.internalSearchKeywords.trim());
+    formData.set("web_title", editForm.webTitle.trim());
+    formData.set("web_slug", editForm.webSlug.trim());
+    formData.set("web_description", editForm.webDescription.trim());
+    formData.set("fabric_spec", editForm.fabricSpec.trim());
+    formData.set("is_published_on_web", editForm.isPublishedOnWeb ? "true" : "false");
+    formData.set(
+      "colorAliases",
+      JSON.stringify(
+        Object.values(editForm.colorAliases).map((alias) => ({
+          colorId: alias.colorId,
+          brandColorCode: alias.brandCode,
+          brandColorName: alias.brandName,
+          displayColor: buildCatalogDisplayColor(alias.masterName, alias.brandCode, alias.brandName),
+        })),
+      ),
+    );
 
     const result = await updateProductModel(formData);
     if (!result.ok) {
@@ -3152,7 +3313,7 @@ export default function ProductsClient() {
               type="search"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="ค้นหา SKU, ชื่อรุ่น, สี, ไซส์..."
+              placeholder="ค้นหา SKU, ชื่อรุ่น, รหัสแบรนด์, คำค้นภายใน..."
               className={`${fieldClass} h-9 bg-slate-50 pl-9 text-xs focus:bg-white`}
             />
           </label>
@@ -4008,6 +4169,80 @@ export default function ProductsClient() {
                     </label>
                   </div>
 
+                  <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70">
+                    <button
+                      type="button"
+                      className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-slate-800"
+                      onClick={() => setPimOpen((value) => !value)}
+                    >
+                      <span>🌐 รหัสอ้างอิงแบรนด์ คำค้นภายใน & ข้อมูลหน้าเว็บไซต์ (PIM — ไม่บังคับ)</span>
+                      <span>{pimOpen ? "▴" : "▾"}</span>
+                    </button>
+                    {pimOpen ? (
+                      <div className="grid gap-3 border-t border-slate-200 px-4 py-3 sm:grid-cols-2">
+                        <label className="block">
+                          <span className={labelClass}>รหัสรุ่นทางการของแบรนด์</span>
+                          <input
+                            value={form.brandModelCode}
+                            onChange={(event) => updateForm("brandModelCode", event.target.value)}
+                            placeholder="เช่น WA-212PLACL30, CDL-23, IMA3 005"
+                            className={fieldClass}
+                          />
+                        </label>
+                        <label className="block">
+                          <span className={labelClass}>คำค้นภายในสำหรับพนักงาน</span>
+                          <input
+                            value={form.internalSearchKeywords}
+                            onChange={(event) => updateForm("internalSearchKeywords", event.target.value)}
+                            placeholder="เช่น เสื้อคนงาน, เสื้อแจก (ลูกค้าไม่เห็นคำนี้)"
+                            className={fieldClass}
+                          />
+                        </label>
+                        <label className="block">
+                          <span className={labelClass}>ชื่อสินค้าสำหรับแสดงหน้าเว็บไซต์</span>
+                          <input
+                            value={form.webTitle}
+                            onChange={(event) => updateForm("webTitle", event.target.value)}
+                            className={fieldClass}
+                          />
+                        </label>
+                        <label className="block">
+                          <span className={labelClass}>สเปกเนื้อผ้า</span>
+                          <input
+                            value={form.fabricSpec}
+                            onChange={(event) => updateForm("fabricSpec", event.target.value)}
+                            className={fieldClass}
+                          />
+                        </label>
+                        <label className="block">
+                          <span className={labelClass}>URL Slug</span>
+                          <input
+                            value={form.webSlug}
+                            onChange={(event) => updateForm("webSlug", event.target.value)}
+                            className={fieldClass}
+                          />
+                        </label>
+                        <label className="flex items-center gap-2 pt-6 text-xs font-semibold text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={form.isPublishedOnWeb}
+                            onChange={(event) => updateForm("isPublishedOnWeb", event.target.checked)}
+                          />
+                          เปิดแสดงบนเว็บไซต์ขายสินค้า (isPublishedOnWeb)
+                        </label>
+                        <label className="block sm:col-span-2">
+                          <span className={labelClass}>คำอธิบายหน้าเว็บ</span>
+                          <textarea
+                            value={form.webDescription}
+                            onChange={(event) => updateForm("webDescription", event.target.value)}
+                            rows={3}
+                            className={`${fieldClass} h-auto py-2`}
+                          />
+                        </label>
+                      </div>
+                    ) : null}
+                  </div>
+
                   <div className="mt-5 flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
                     <div className="text-xs text-slate-500">
                       {draftModelId ? (
@@ -4078,6 +4313,89 @@ export default function ProductsClient() {
                       <p className="mt-1.5 text-[11px] text-slate-400">
                         รหัสสีใหม่ต้องเป็นตัวอักษรอังกฤษ 3 ตัวพอดี (เช่น BLK, RED)
                       </p>
+                      {form.colorIds.length > 0 ? (
+                        <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200">
+                          <p className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold text-slate-700">
+                            🏷️ ป้ายรหัส/ชื่อสีตามแคตตาล็อกเจ้าของแบรนด์ (Style #2 — เว้นว่างได้ถ้าใช้ชื่อแม่สีปกติ)
+                          </p>
+                          <table className="w-full min-w-[640px] text-left">
+                            <thead className="bg-white">
+                              <tr>
+                                <th className="px-3 py-2 text-[10px] font-semibold text-slate-500">แม่สีมาตรฐาน</th>
+                                <th className="px-3 py-2 text-[10px] font-semibold text-slate-500">รหัสสีแบรนด์</th>
+                                <th className="px-3 py-2 text-[10px] font-semibold text-slate-500">ชื่อสีตามแคตตาล็อก</th>
+                                <th className="px-3 py-2 text-[10px] font-semibold text-slate-500">ชื่อที่แสดงบนบิล</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {masterData.colors
+                                .filter((color) => form.colorIds.includes(color.id))
+                                .map((color) => {
+                                  const alias = colorAliases[color.id] ?? { brandCode: "", brandName: "" };
+                                  const displayColor = buildCatalogDisplayColor(
+                                    color.color_name,
+                                    alias.brandCode,
+                                    alias.brandName,
+                                  );
+                                  return (
+                                    <tr key={color.id}>
+                                      <td className="px-3 py-2 text-xs text-slate-700">
+                                        <span className="inline-flex items-center gap-1.5">
+                                          <span
+                                            className="inline-block size-3.5 rounded-full border border-black/15"
+                                            style={
+                                              color.hex_secondary
+                                                ? {
+                                                    background: `linear-gradient(135deg, ${color.hex_code || "#CBD5E1"} 50%, ${color.hex_secondary} 50%)`,
+                                                  }
+                                                : { background: color.hex_code || "#CBD5E1" }
+                                            }
+                                          />
+                                          {color.color_name} ({color.color_code})
+                                        </span>
+                                      </td>
+                                      <td className="px-3 py-2">
+                                        <input
+                                          value={alias.brandCode}
+                                          onChange={(event) =>
+                                            setColorAliases((current) => ({
+                                              ...current,
+                                              [color.id]: {
+                                                brandCode: event.target.value.toUpperCase(),
+                                                brandName: current[color.id]?.brandName ?? "",
+                                              },
+                                            }))
+                                          }
+                                          placeholder="เช่น OO, MN, RO"
+                                          className={`${fieldClass} h-8 font-mono text-xs`}
+                                        />
+                                      </td>
+                                      <td className="px-3 py-2">
+                                        <input
+                                          value={alias.brandName}
+                                          onChange={(event) =>
+                                            setColorAliases((current) => ({
+                                              ...current,
+                                              [color.id]: {
+                                                brandCode: current[color.id]?.brandCode ?? "",
+                                                brandName: event.target.value,
+                                              },
+                                            }))
+                                          }
+                                          placeholder="เช่น มิดเนอร์เรลเรด"
+                                          className={`${fieldClass} h-8 text-xs`}
+                                        />
+                                      </td>
+                                      <td className="px-3 py-2 text-xs font-semibold text-blue-700">
+                                        สี{displayColor}
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : null}
                     </div>
 
                     <div>
@@ -4685,7 +5003,11 @@ export default function ProductsClient() {
                                 {row.fullName}
                               </td>
                               <td className="px-4 py-3 text-xs text-slate-600">
-                                {row.color.color_name}
+                                {buildCatalogDisplayColor(
+                                  row.color.color_name,
+                                  colorAliases[row.color.id]?.brandCode,
+                                  colorAliases[row.color.id]?.brandName,
+                                )}
                               </td>
                               <td className="px-4 py-3 text-xs text-slate-600">
                                 {row.size.size_label}
@@ -5174,6 +5496,182 @@ export default function ProductsClient() {
                       ) : null}
                     </div>
                   ) : null}
+                  <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                    <p className="mb-2 text-xs font-semibold text-slate-800">
+                      รหัสรุ่นทางการแบรนด์ คำค้นภายใน (เช่น เสื้อคนงาน) & ข้อมูลหน้าเว็บไซต์ (PIM)
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block">
+                        <span className={labelClass}>รหัสรุ่นทางการของแบรนด์</span>
+                        <input
+                          value={editForm.brandModelCode}
+                          onChange={(event) =>
+                            setEditForm((current) =>
+                              current ? { ...current, brandModelCode: event.target.value } : current,
+                            )
+                          }
+                          placeholder="เช่น WA-212PLACL30, CDL-23, IMA3 005"
+                          className={fieldClass}
+                        />
+                      </label>
+                      <label className="block">
+                        <span className={labelClass}>คำค้นภายในสำหรับพนักงาน</span>
+                        <input
+                          value={editForm.internalSearchKeywords}
+                          onChange={(event) =>
+                            setEditForm((current) =>
+                              current ? { ...current, internalSearchKeywords: event.target.value } : current,
+                            )
+                          }
+                          placeholder="เช่น เสื้อคนงาน, เสื้อแจก (ลูกค้าไม่เห็นคำนี้)"
+                          className={fieldClass}
+                        />
+                      </label>
+                      <label className="block">
+                        <span className={labelClass}>ชื่อสินค้าสำหรับแสดงหน้าเว็บไซต์</span>
+                        <input
+                          value={editForm.webTitle}
+                          onChange={(event) =>
+                            setEditForm((current) =>
+                              current ? { ...current, webTitle: event.target.value } : current,
+                            )
+                          }
+                          className={fieldClass}
+                        />
+                      </label>
+                      <label className="block">
+                        <span className={labelClass}>สเปกเนื้อผ้า</span>
+                        <input
+                          value={editForm.fabricSpec}
+                          onChange={(event) =>
+                            setEditForm((current) =>
+                              current ? { ...current, fabricSpec: event.target.value } : current,
+                            )
+                          }
+                          className={fieldClass}
+                        />
+                      </label>
+                      <label className="block">
+                        <span className={labelClass}>URL Slug</span>
+                        <input
+                          value={editForm.webSlug}
+                          onChange={(event) =>
+                            setEditForm((current) =>
+                              current ? { ...current, webSlug: event.target.value } : current,
+                            )
+                          }
+                          className={fieldClass}
+                        />
+                      </label>
+                      <label className="flex items-center gap-2 pt-6 text-xs font-semibold text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={editForm.isPublishedOnWeb}
+                          onChange={(event) =>
+                            setEditForm((current) =>
+                              current ? { ...current, isPublishedOnWeb: event.target.checked } : current,
+                            )
+                          }
+                        />
+                        เปิดแสดงบนเว็บไซต์ขายสินค้า
+                      </label>
+                      <label className="block sm:col-span-2">
+                        <span className={labelClass}>คำอธิบายหน้าเว็บ</span>
+                        <textarea
+                          value={editForm.webDescription}
+                          onChange={(event) =>
+                            setEditForm((current) =>
+                              current ? { ...current, webDescription: event.target.value } : current,
+                            )
+                          }
+                          rows={3}
+                          className={`${fieldClass} h-auto py-2`}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                  {Object.keys(editForm.colorAliases).length > 0 ? (
+                    <div className="sm:col-span-2 overflow-x-auto rounded-xl border border-slate-200">
+                      <p className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold text-slate-700">
+                        ป้ายรหัส/ชื่อสีตามแคตตาล็อกแบรนด์ของรุ่นนี้
+                      </p>
+                      <table className="w-full min-w-[640px] text-left">
+                        <thead>
+                          <tr>
+                            <th className="px-3 py-2 text-[10px] font-semibold text-slate-500">แม่สีมาตรฐาน</th>
+                            <th className="px-3 py-2 text-[10px] font-semibold text-slate-500">รหัสสีแบรนด์</th>
+                            <th className="px-3 py-2 text-[10px] font-semibold text-slate-500">ชื่อสีตามแคตตาล็อก</th>
+                            <th className="px-3 py-2 text-[10px] font-semibold text-slate-500">ชื่อที่แสดงบนบิล</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {Object.entries(editForm.colorAliases).map(([key, alias]) => {
+                            const displayColor = buildCatalogDisplayColor(
+                              alias.masterName,
+                              alias.brandCode,
+                              alias.brandName,
+                            );
+                            return (
+                              <tr key={key}>
+                                <td className="px-3 py-2 text-xs text-slate-700">
+                                  {alias.masterName} ({alias.colorCode || "—"})
+                                </td>
+                                <td className="px-3 py-2">
+                                  <input
+                                    value={alias.brandCode}
+                                    onChange={(event) =>
+                                      setEditForm((current) =>
+                                        current
+                                          ? {
+                                              ...current,
+                                              colorAliases: {
+                                                ...current.colorAliases,
+                                                [key]: {
+                                                  ...alias,
+                                                  brandCode: event.target.value.toUpperCase(),
+                                                },
+                                              },
+                                            }
+                                          : current,
+                                      )
+                                    }
+                                    placeholder="เช่น OO, MN, RO"
+                                    className={`${fieldClass} h-8 font-mono text-xs`}
+                                  />
+                                </td>
+                                <td className="px-3 py-2">
+                                  <input
+                                    value={alias.brandName}
+                                    onChange={(event) =>
+                                      setEditForm((current) =>
+                                        current
+                                          ? {
+                                              ...current,
+                                              colorAliases: {
+                                                ...current.colorAliases,
+                                                [key]: {
+                                                  ...alias,
+                                                  brandName: event.target.value,
+                                                },
+                                              },
+                                            }
+                                          : current,
+                                      )
+                                    }
+                                    placeholder="เช่น มิดเนอร์เรลเรด"
+                                    className={`${fieldClass} h-8 text-xs`}
+                                  />
+                                </td>
+                                <td className="px-3 py-2 text-xs font-semibold text-blue-700">
+                                  สี{displayColor}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : null}
                   {editForm.isRawMaterial ? (
                     <div className="block">
                       <span className={labelClass}>เพศ</span>
@@ -5466,8 +5964,19 @@ export default function ProductsClient() {
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {editTarget.products.map((product) => {
-                        const colorPart = product.color
-                          ? ` สี${product.color}`
+                        const colorCode = skuColorCode(product.sku);
+                        const alias =
+                          Object.values(editForm.colorAliases).find(
+                            (item) => item.colorCode === colorCode,
+                          ) ??
+                          Object.values(editForm.colorAliases).find(
+                            (item) => item.masterName === product.color,
+                          );
+                        const displayColor = alias
+                          ? buildCatalogDisplayColor(alias.masterName, alias.brandCode, alias.brandName)
+                          : product.color;
+                        const colorPart = displayColor
+                          ? ` สี${displayColor}`
                           : "";
                         const sizePart = product.size
                           ? ` ไซส์ ${product.size}`
@@ -5524,7 +6033,7 @@ export default function ProductsClient() {
                               {`${editForm.description.trim()}${colorPart}${sizePart}`}
                             </td>
                             <td className="px-4 py-3 text-xs text-slate-600">
-                              {product.color || "—"} / {product.size || "—"}
+                              {displayColor || "—"} / {product.size || "—"}
                             </td>
                           </tr>
                         );

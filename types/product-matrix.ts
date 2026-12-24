@@ -31,6 +31,13 @@ export type SaveDraftModelInput = {
   purchasingUomId?: string | null;
   /** 1 purchasing UoM = N base UoM (เช่น 1 ม้วน = 50 เมตร) */
   uomConversionFactor?: number | null;
+  brandModelCode?: string | null;
+  internalSearchKeywords?: string | null;
+  webTitle?: string | null;
+  webSlug?: string | null;
+  webDescription?: string | null;
+  fabricSpec?: string | null;
+  isPublishedOnWeb?: boolean;
 };
 
 export type ExistingProductModel = {
@@ -52,6 +59,13 @@ export type ExistingProductModel = {
   base_uom_id: string | null;
   purchasing_uom_id: string | null;
   uom_conversion_factor: number | null;
+  brand_model_code?: string | null;
+  internal_search_keywords?: string | null;
+  web_title?: string | null;
+  web_slug?: string | null;
+  web_description?: string | null;
+  fabric_spec?: string | null;
+  is_published_on_web?: boolean;
 };
 
 export type UploadProductModelImageResult = {
@@ -81,6 +95,9 @@ export type GenerateSkuRow = {
   costPrice: number;
   retailPrice: number;
   wholesalePrice: number;
+  colorId?: string | null;
+  brandColorCode?: string | null;
+  brandColorName?: string | null;
 };
 
 export type GenerateSkusInput = {

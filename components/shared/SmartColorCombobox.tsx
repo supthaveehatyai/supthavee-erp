@@ -34,6 +34,11 @@ export type SmartColor = {
   id: string;
   color_code: string;
   color_name: string;
+  color_family?: string | null;
+  color_family_th?: string | null;
+  hex_code?: string | null;
+  hex_secondary?: string | null;
+  is_two_tone?: boolean;
 };
 
 export { COLOR_CODE_LENGTH, COLOR_CODE_ERROR_MESSAGE, COLOR_CODE_REGEX };
@@ -55,12 +60,35 @@ export function isValidColorCode(value: string): boolean {
   return COLOR_CODE_REGEX.test(value);
 }
 
-/** Thai display name only — no Latin letters. */
+/** Thai display name only — no Latin letters. Slash is allowed for two-tone names. */
 export function isValidThaiColorName(value: string): boolean {
   const name = value.trim();
   if (!name) return false;
   if (/[A-Za-z]/.test(name)) return false;
+  if (!/^[\u0E00-\u0E7F0-9\s/]+$/.test(name)) return false;
   return /[\u0E00-\u0E7F]/.test(name);
+}
+
+function ColorSwatchDot({
+  hexCode,
+  hexSecondary,
+}: {
+  hexCode?: string | null;
+  hexSecondary?: string | null;
+}) {
+  const primary = (hexCode ?? "").trim() || "#CBD5E1";
+  const secondary = (hexSecondary ?? "").trim();
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-block size-3.5 shrink-0 rounded-full border border-black/15"
+      style={
+        secondary
+          ? { background: `linear-gradient(135deg, ${primary} 50%, ${secondary} 50%)` }
+          : { background: primary }
+      }
+    />
+  );
 }
 
 export function formatColorOption(
@@ -278,6 +306,9 @@ export default function SmartColorCombobox({
           </div>
 
           <div className="space-y-4 p-5">
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-950">
+              กติกาทะเบียนสีมาตรฐาน: ห้ามนำชื่อสีเฉพาะรุ่นของแบรนด์ (เช่น มิดเนอร์เรลเรด) หรือรหัสย่อ (เช่น OO, CC, MN) มาเพิ่มที่นี่ — ให้เลือกโทนแม่สีที่ใกล้เคียงจากรายการ แล้วระบุรหัส/ชื่อสีของแบรนด์ในตารางป้ายสีแคตตาล็อกด้านล่างแทน (สำหรับสีทูโทนให้พิมพ์รูปแบบ สีพื้น/สีขลิบ เช่น ดำ/ชมพู)
+            </div>
             <div>
               <Label htmlFor="smart-color-name">
                 ชื่อสี (ภาษาไทย) <span className="text-red-500">*</span>
@@ -438,6 +469,7 @@ export default function SmartColorCombobox({
                         >
                           {checked && <Check className="size-3" />}
                         </span>
+                        <ColorSwatchDot hexCode={color.hex_code} hexSecondary={color.hex_secondary} />
                         <span className="flex-1 truncate">
                           {formatColorOption(color)}
                         </span>
@@ -453,7 +485,7 @@ export default function SmartColorCombobox({
                     className="text-blue-700"
                   >
                     <Plus className="size-4" />
-                    เพิ่มสีใหม่
+                    + เพิ่มแม่สีมาตรฐานกลาง (เฉพาะโทนสีหลัก)
                     {search.trim() ? ` “${search.trim()}”` : ""}
                   </CommandItem>
                 </CommandGroup>
@@ -471,6 +503,7 @@ export default function SmartColorCombobox({
                   key={color.id}
                   className="inline-flex items-center gap-1.5 rounded-full border border-blue-100 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700"
                 >
+                  <ColorSwatchDot hexCode={color.hex_code} hexSecondary={color.hex_secondary} />
                   {formatColorOption(color)}
                   <button
                     type="button"

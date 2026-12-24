@@ -113,6 +113,30 @@ export async function searchProductModels(
       .ilike("model_code", pattern)
       .order("model_code", { ascending: true })
       .limit(10);
+    let brandCodeQuery = supabase
+      .from("product_models")
+      .select(MODEL_SEARCH_SELECT)
+      .ilike("brand_model_code", pattern)
+      .order("brand_model_code", { ascending: true })
+      .limit(10);
+    let catalogQuery = supabase
+      .from("product_models")
+      .select(MODEL_SEARCH_SELECT)
+      .ilike("catalog_name", pattern)
+      .order("catalog_name", { ascending: true })
+      .limit(10);
+    let webTitleQuery = supabase
+      .from("product_models")
+      .select(MODEL_SEARCH_SELECT)
+      .ilike("web_title", pattern)
+      .order("web_title", { ascending: true })
+      .limit(10);
+    let keywordQuery = supabase
+      .from("product_models")
+      .select(MODEL_SEARCH_SELECT)
+      .ilike("internal_search_keywords", pattern)
+      .order("name", { ascending: true })
+      .limit(10);
 
     if (manufacturedOnly) {
       nameQuery = nameQuery
@@ -123,9 +147,29 @@ export async function searchProductModels(
         .eq("is_manufactured", true)
         .neq("is_raw_material", true)
         .neq("is_service", true);
+      brandCodeQuery = brandCodeQuery
+        .eq("is_manufactured", true)
+        .neq("is_raw_material", true)
+        .neq("is_service", true);
+      catalogQuery = catalogQuery
+        .eq("is_manufactured", true)
+        .neq("is_raw_material", true)
+        .neq("is_service", true);
+      webTitleQuery = webTitleQuery
+        .eq("is_manufactured", true)
+        .neq("is_raw_material", true)
+        .neq("is_service", true);
+      keywordQuery = keywordQuery
+        .eq("is_manufactured", true)
+        .neq("is_raw_material", true)
+        .neq("is_service", true);
     } else if (stockKind === "raw") {
       nameQuery = nameQuery.eq("is_raw_material", true).neq("is_service", true);
       codeQuery = codeQuery.eq("is_raw_material", true).neq("is_service", true);
+      brandCodeQuery = brandCodeQuery.eq("is_raw_material", true).neq("is_service", true);
+      catalogQuery = catalogQuery.eq("is_raw_material", true).neq("is_service", true);
+      webTitleQuery = webTitleQuery.eq("is_raw_material", true).neq("is_service", true);
+      keywordQuery = keywordQuery.eq("is_raw_material", true).neq("is_service", true);
     } else if (stockKind === "finished") {
       nameQuery = nameQuery
         .or("is_raw_material.is.null,is_raw_material.eq.false")
@@ -133,12 +177,35 @@ export async function searchProductModels(
       codeQuery = codeQuery
         .or("is_raw_material.is.null,is_raw_material.eq.false")
         .neq("is_service", true);
+      brandCodeQuery = brandCodeQuery
+        .or("is_raw_material.is.null,is_raw_material.eq.false")
+        .neq("is_service", true);
+      catalogQuery = catalogQuery
+        .or("is_raw_material.is.null,is_raw_material.eq.false")
+        .neq("is_service", true);
+      webTitleQuery = webTitleQuery
+        .or("is_raw_material.is.null,is_raw_material.eq.false")
+        .neq("is_service", true);
+      keywordQuery = keywordQuery
+        .or("is_raw_material.is.null,is_raw_material.eq.false")
+        .neq("is_service", true);
     } else if (stockKind === "all") {
       nameQuery = nameQuery.neq("is_service", true);
       codeQuery = codeQuery.neq("is_service", true);
+      brandCodeQuery = brandCodeQuery.neq("is_service", true);
+      catalogQuery = catalogQuery.neq("is_service", true);
+      webTitleQuery = webTitleQuery.neq("is_service", true);
+      keywordQuery = keywordQuery.neq("is_service", true);
     }
 
-    const [byName, byCode] = await Promise.all([nameQuery, codeQuery]);
+    const [byName, byCode, byBrandCode, byCatalog, byWebTitle, byKeyword] = await Promise.all([
+      nameQuery,
+      codeQuery,
+      brandCodeQuery,
+      catalogQuery,
+      webTitleQuery,
+      keywordQuery,
+    ]);
 
     if (byName.error) {
       return { success: false, error: byName.error.message, data: [] };
@@ -146,10 +213,29 @@ export async function searchProductModels(
     if (byCode.error) {
       return { success: false, error: byCode.error.message, data: [] };
     }
+    if (byBrandCode.error) {
+      return { success: false, error: byBrandCode.error.message, data: [] };
+    }
+    if (byCatalog.error) {
+      return { success: false, error: byCatalog.error.message, data: [] };
+    }
+    if (byWebTitle.error) {
+      return { success: false, error: byWebTitle.error.message, data: [] };
+    }
+    if (byKeyword.error) {
+      return { success: false, error: byKeyword.error.message, data: [] };
+    }
 
     const byId = new Map<string, ProductModelSearchRow>();
 
-    for (const row of [...(byName.data ?? []), ...(byCode.data ?? [])]) {
+    for (const row of [
+      ...(byName.data ?? []),
+      ...(byCode.data ?? []),
+      ...(byBrandCode.data ?? []),
+      ...(byCatalog.data ?? []),
+      ...(byWebTitle.data ?? []),
+      ...(byKeyword.data ?? []),
+    ]) {
       if (!row.id || byId.has(row.id)) continue;
       if (row.is_active === false) continue;
       if (manufacturedOnly && row.is_raw_material === true) continue;
