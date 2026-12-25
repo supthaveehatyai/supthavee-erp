@@ -181,6 +181,7 @@ export type GenerateSkusResult = {
   modelId?: string;
   inserted?: number;
   skipped?: number;
+  enrichedExisting?: number;
   error?: string;
 };
 

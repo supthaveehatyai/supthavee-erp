@@ -737,6 +737,116 @@ function skuColorCode(sku: string): string {
   return upper.length >= 5 ? upper.slice(-5, -2) : "";
 }
 
+function digitGroups(value: string): string[] {
+  return value.toUpperCase().match(/\d+/g) ?? [];
+}
+
+function brandModelDigitsMatch(modelCode: string, brandModelCode: string): boolean {
+  const modelDigits = digitGroups(modelCode);
+  const brandDigits = digitGroups(brandModelCode);
+  if (modelDigits.length === 0 || brandDigits.length === 0) return false;
+  return modelDigits.every((token) => brandDigits.includes(token));
+}
+
+function enteredCostFromProduct(product: Product, taxType: TaxType): string {
+  if (taxType === "INC_VAT" && Number(product.last_invoice_unit_price) > 0) {
+    return priceToInput(Number(product.last_invoice_unit_price));
+  }
+  if (taxType === "INC_VAT") {
+    return priceToInput(Math.round(Number(product.cost_price) * 1.07 * 100) / 100);
+  }
+  return priceToInput(Number(product.cost_price) || 0);
+}
+
+function parseSizePricingConfigItems(config: unknown): Record<string, unknown>[] {
+  if (typeof config === "string") {
+    try {
+      const parsed = JSON.parse(config);
+      return Array.isArray(parsed) ? (parsed as Record<string, unknown>[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(config) ? (config as Record<string, unknown>[]) : [];
+}
+
+function buildExistingModelSizePriceMap(
+  modelId: string,
+  modelConfig: unknown,
+  taxType: TaxType,
+  catalogProducts: Product[],
+): Map<
+  string,
+  {
+    retail: string;
+    wholesale: string;
+    discountType: DiscountType;
+    discountValue: string;
+    cost: string;
+  }
+> {
+  const map = new Map<
+    string,
+    {
+      retail: string;
+      wholesale: string;
+      discountType: DiscountType;
+      discountValue: string;
+      cost: string;
+    }
+  >();
+
+  for (const raw of parseSizePricingConfigItems(modelConfig)) {
+    const sizeCode = String(raw.sizeCode ?? "").trim().toUpperCase();
+    if (!sizeCode) continue;
+    const rawDiscountType = String(raw.discountType ?? "PERCENT").toUpperCase();
+    const discountType: DiscountType =
+      rawDiscountType === "THB" ? "THB" : rawDiscountType === "NET" ? "NET" : "PERCENT";
+    map.set(sizeCode, {
+      retail: priceToInput(Number(raw.retailPrice ?? 0)),
+      wholesale: priceToInput(Number(raw.wholesalePrice ?? 0)),
+      discountType,
+      discountValue: priceToInput(Number(raw.discountValue ?? 0)),
+      cost: priceToInput(Number(raw.costPrice ?? 0)),
+    });
+  }
+
+  for (const product of catalogProducts.filter((item) => item.model_id === modelId)) {
+    const sizeKey = String(product.size ?? "").trim().toUpperCase();
+    if (!sizeKey) continue;
+    const existing = map.get(sizeKey);
+    if (existing?.cost && Number(existing.cost) > 0) continue;
+    map.set(sizeKey, {
+      retail: existing?.retail || priceToInput(Number(product.retail_price) || 0),
+      wholesale: existing?.wholesale || priceToInput(Number(product.wholesale_price) || 0),
+      discountType: "NET",
+      discountValue: "",
+      cost: enteredCostFromProduct(product, taxType),
+    });
+  }
+
+  return map;
+}
+
+function lookupExistingSizePrice(
+  priceMap: Map<
+    string,
+    {
+      retail: string;
+      wholesale: string;
+      discountType: DiscountType;
+      discountValue: string;
+      cost: string;
+    }
+  >,
+  size: Size,
+) {
+  return (
+    priceMap.get(size.size_code.trim().toUpperCase()) ??
+    priceMap.get(size.size_label.trim().toUpperCase())
+  );
+}
+
 function findPcsUomId(uoms: MasterUom[]): string {
   return (
     uoms.find((item) => item.uom_code.trim().toUpperCase() === "PCS")?.uom_id ??
@@ -1223,6 +1333,7 @@ export default function ProductsClient() {
   const [catalogScanSeconds, setCatalogScanSeconds] = useState(0);
   const [useFirstCatalogAsMain, setUseFirstCatalogAsMain] = useState(true);
   const [pimOpen, setPimOpen] = useState(false);
+  const pendingCatalogScanModelIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!isDialogOpen) return;
@@ -1743,6 +1854,32 @@ export default function ProductsClient() {
     previewRows.length > 0 &&
     previewRows.every((row) => Boolean(row.sku));
 
+  const existingPreviewSkuSet = useMemo(
+    () => new Set(products.map((product) => product.sku)),
+    [products],
+  );
+  const previewNewSkuCount = previewRows.filter(
+    (row) => !existingPreviewSkuSet.has(row.sku),
+  ).length;
+  const previewEnrichSkuCount = previewRows.filter((row) =>
+    existingPreviewSkuSet.has(row.sku),
+  ).length;
+  const linkedModelProducts = draftModelId
+    ? products.filter((product) => product.model_id === draftModelId)
+    : [];
+  const existingModelSkusCount = linkedModelProducts.length;
+  const existingModelColorsCount = new Set(
+    linkedModelProducts.map((product) => skuColorCode(product.sku) || product.color || ""),
+  ).size;
+  const existingModelColorCodes = new Set(
+    linkedModelProducts.map((product) => skuColorCode(product.sku)).filter(Boolean),
+  );
+  const unmatchedExistingMasterColors = masterData.colors.filter(
+    (color) =>
+      existingModelColorCodes.has(color.color_code.trim().toUpperCase()) &&
+      !form.colorIds.includes(color.id),
+  );
+
   const filteredProducts = useMemo(() => {
     const keyword = search.trim().toLocaleLowerCase("th");
     if (!keyword) return products;
@@ -1976,6 +2113,9 @@ export default function ProductsClient() {
     void getNumberedColorSlots().then((slotResult) => {
       if (!slotResult.error) setNumberedSlots(slotResult.data);
     });
+    void fetchGlobalSizes()
+      .then((catalog) => setGlobalSizeCatalog(catalog))
+      .catch(() => undefined);
 
     try {
       const { data, warnings } = await fetchMasterData();
@@ -2048,6 +2188,15 @@ export default function ProductsClient() {
     if (!isSaving && !isDraftSaving) setIsDialogOpen(false);
   }
 
+  useEffect(() => {
+    const pendingId = pendingCatalogScanModelIdRef.current;
+    if (!pendingId || !isDialogOpen || isMasterLoading || isLoadableModelsLoading) return;
+    const model = loadableModels.find((item) => item.id === pendingId);
+    if (!model) return;
+    pendingCatalogScanModelIdRef.current = null;
+    void handleLoadModel(model.id, model);
+  }, [isDialogOpen, isMasterLoading, isLoadableModelsLoading, loadableModels]);
+
   function updateForm<K extends keyof MatrixForm>(
     key: K,
     value: MatrixForm[K],
@@ -2095,6 +2244,30 @@ export default function ProductsClient() {
           ? padNumberedColorCode(entry.brand_color_code)
           : entry.brand_color_code.trim().toUpperCase();
       return entryKey === key;
+    });
+  }
+
+  function swapMasterColor(fromColorId: string, toColorId: string) {
+    if (!toColorId || fromColorId === toColorId) return;
+    if (form.colorIds.includes(toColorId)) {
+      toast.error("แม่สีนี้ถูกใช้ในแถวอื่นแล้ว");
+      return;
+    }
+    setForm((current) => ({
+      ...current,
+      colorIds: current.colorIds.map((id) => (id === fromColorId ? toColorId : id)),
+    }));
+    setColorAliases((current) => {
+      const next = { ...current };
+      next[toColorId] = current[fromColorId] ?? { brandCode: "", brandName: "" };
+      delete next[fromColorId];
+      return next;
+    });
+    setAliasMemoryNotes((current) => {
+      const next = { ...current };
+      if (current[fromColorId]) next[toColorId] = current[fromColorId];
+      delete next[fromColorId];
+      return next;
     });
   }
 
@@ -2194,28 +2367,112 @@ export default function ProductsClient() {
           gender.gender_name === result.genderHint ||
           gender.gender_code === result.genderHint,
       );
+
+      const scanBrandId = form.brandId || result.matchedBrandId || "";
+      let matchedModel: LoadableProductModel | null =
+        draftModelId
+          ? loadableModels.find((item) => item.id === draftModelId) ?? null
+          : null;
+      if (!matchedModel) {
+        const brandModelCode = (result.brandModelCode ?? "").trim().toUpperCase();
+        const suggestedCode = (result.suggestedModelCode6 ?? "").trim().toUpperCase();
+        matchedModel =
+          loadableModels.find(
+            (item) =>
+              brandModelCode &&
+              String(item.brand_model_code ?? "").trim().toUpperCase() === brandModelCode &&
+              (!scanBrandId || item.brand_id === scanBrandId),
+          ) ??
+          loadableModels.find(
+            (item) =>
+              suggestedCode &&
+              String(item.model_code ?? "").trim().toUpperCase() === suggestedCode,
+          ) ??
+          loadableModels.find(
+            (item) =>
+              (!scanBrandId || item.brand_id === scanBrandId) &&
+              brandModelDigitsMatch(item.model_code ?? "", result.brandModelCode ?? ""),
+          ) ??
+          null;
+      }
+
+      const nextBrandId =
+        matchedModel?.brand_id || form.brandId || result.matchedBrandId || form.brandId;
+      prevBrandIdForSizesRef.current = nextBrandId;
+
+      if (matchedModel) {
+        setDraftModelId(matchedModel.id);
+        setLoadedModelStatus(matchedModel.status === "ACTIVE" ? "ACTIVE" : "DRAFT");
+        setShortNameTouched(true);
+        setProductNameTouched(true);
+      }
+
+      let matchedTaxType: TaxType = form.taxType;
+      if (matchedModel) {
+        const taxRaw = String(matchedModel.tax_type ?? "INC_VAT").toUpperCase();
+        if (taxRaw.includes("EXC")) matchedTaxType = "EXC_VAT";
+        else if (taxRaw.includes("NON")) matchedTaxType = "NON_VAT";
+        else matchedTaxType = "INC_VAT";
+      }
+      const matchedGenderFromModel = matchedModel
+        ? masterData.genders.find(
+            (item) =>
+              item.gender_name === matchedModel?.gender ||
+              item.gender_code === matchedModel?.gender,
+          )
+        : null;
+
       setForm((current) => ({
         ...current,
-        brandId: current.brandId || result.matchedBrandId || current.brandId,
-        categoryId: current.categoryId || result.categoryIdHint || current.categoryId,
-        genderId: current.genderId || matchedGender?.id || current.genderId,
-        brandModelCode: current.brandModelCode || result.brandModelCode || "",
-        modelCode:
-          current.modelCode ||
-          (result.suggestedModelCode6 && result.suggestedModelCode6.length === 6
-            ? result.suggestedModelCode6
-            : current.modelCode),
-        productName: current.productName || result.productTitle || current.productName,
-        fabricSpec: current.fabricSpec || result.fabricSpec || "",
-        webTitle: current.webTitle || result.webTitle || "",
-        webDescription: current.webDescription || result.webDescription || "",
+        brandId: nextBrandId,
+        vendorId: matchedModel?.vendor_id || current.vendorId,
+        categoryId:
+          matchedModel?.category_id || current.categoryId || result.categoryIdHint || current.categoryId,
+        genderId:
+          matchedGenderFromModel?.id ||
+          current.genderId ||
+          matchedGender?.id ||
+          current.genderId,
+        taxType: matchedModel ? matchedTaxType : current.taxType,
+        baseUomId: matchedModel?.base_uom_id || current.baseUomId,
+        brandModelCode:
+          current.brandModelCode ||
+          matchedModel?.brand_model_code ||
+          result.brandModelCode ||
+          "",
+        modelCode: matchedModel
+          ? matchedModel.model_code
+          : current.modelCode ||
+            (result.suggestedModelCode6 && result.suggestedModelCode6.length === 6
+              ? result.suggestedModelCode6
+              : current.modelCode),
+        productName: matchedModel
+          ? matchedModel.name
+          : current.productName || result.productTitle || current.productName,
+        shortName: matchedModel
+          ? matchedModel.short_name || current.shortName
+          : current.shortName,
+        internalSearchKeywords:
+          current.internalSearchKeywords || matchedModel?.internal_search_keywords || "",
+        fabricSpec:
+          current.fabricSpec || matchedModel?.fabric_spec || result.fabricSpec || "",
+        webTitle: current.webTitle || matchedModel?.web_title || result.webTitle || "",
+        webDescription:
+          current.webDescription ||
+          matchedModel?.web_description ||
+          result.webDescription ||
+          "",
       }));
       if (result.fabricSpec || result.webTitle || result.webDescription || result.brandModelCode) {
         setPimOpen(true);
       }
-      if (result.productTitle) setProductNameTouched(true);
+      if (!matchedModel && result.productTitle) setProductNameTouched(true);
 
-      const catalog = globalSizeCatalog.length > 0 ? globalSizeCatalog : sizes;
+      let catalog = globalSizeCatalog;
+      if (catalog.length === 0) {
+        catalog = await fetchGlobalSizes();
+        setGlobalSizeCatalog(catalog);
+      }
       const matchedSizes: Size[] = [];
       for (const sizeRow of result.sizes) {
         const needle = sizeRow.sizeLabel.trim().toUpperCase();
@@ -2226,6 +2483,14 @@ export default function ProductsClient() {
           matchedSizes.push(matched);
         }
       }
+      const existingPriceMap = matchedModel
+        ? buildExistingModelSizePriceMap(
+            matchedModel.id,
+            matchedModel.size_pricing_config,
+            matchedTaxType,
+            products,
+          )
+        : new Map();
       if (matchedSizes.length > 0) {
         setSizes((current) => {
           const map = new Map(current.map((size) => [size.id, size]));
@@ -2246,14 +2511,31 @@ export default function ProductsClient() {
                 size.size_code.trim().toUpperCase() === needle
               );
             });
+            const inherited = lookupExistingSizePrice(existingPriceMap, size);
             const existing = byId.get(size.id) ?? createEmptySizePricing(size);
-            byId.set(size.id, {
-              ...existing,
-              retailPrice:
-                extracted && extracted.retailPrice > 0
-                  ? String(extracted.retailPrice)
-                  : existing.retailPrice,
-            });
+            if (inherited && Number(inherited.cost) > 0) {
+              byId.set(size.id, {
+                ...existing,
+                retailPrice: inherited.retail || existing.retailPrice,
+                wholesalePrice: inherited.wholesale || existing.wholesalePrice,
+                discountType: inherited.discountType,
+                discountValue: inherited.discountValue,
+                costPrice: inherited.cost,
+              });
+              continue;
+            }
+            byId.set(
+              size.id,
+              withCalculatedCost({
+                ...existing,
+                retailPrice:
+                  extracted && extracted.retailPrice > 0
+                    ? String(extracted.retailPrice)
+                    : existing.retailPrice,
+                discountType: existing.discountType || bulkDiscountType,
+                discountValue: existing.discountValue || bulkDiscountValue,
+              }),
+            );
           }
           return [...byId.values()];
         });
@@ -2321,6 +2603,8 @@ export default function ProductsClient() {
   ) {
     if (!modelId || !model) return;
 
+    const hasScannedColors = form.colorIds.length > 0 || numberedRows.length > 0;
+
     setFormError("");
     setDraftModelId(model.id);
     setLoadedModelStatus(model.status === "ACTIVE" ? "ACTIVE" : "DRAFT");
@@ -2328,10 +2612,12 @@ export default function ProductsClient() {
     setProductNameTouched(true);
     const loadsNaMatrix =
       model.is_raw_material === true || model.is_service === true;
-    setPendingSizePricingConfig(
-      loadsNaMatrix ? null : (model.size_pricing_config ?? []),
-    );
-    setSizePricing([]);
+    if (!hasScannedColors) {
+      setPendingSizePricingConfig(
+        loadsNaMatrix ? null : (model.size_pricing_config ?? []),
+      );
+      setSizePricing([]);
+    }
     setQuickSizeLabels([]);
 
     const matchedGender =
@@ -2346,6 +2632,67 @@ export default function ProductsClient() {
     if (taxRaw.includes("EXC")) taxType = "EXC_VAT";
     else if (taxRaw.includes("NON")) taxType = "NON_VAT";
 
+    prevBrandIdForSizesRef.current = model.brand_id ?? "";
+
+    if (hasScannedColors) {
+      const priceMap = buildExistingModelSizePriceMap(
+        model.id,
+        model.size_pricing_config,
+        taxType,
+        products,
+      );
+      setForm((current) => ({
+        ...current,
+        vendorId: model.vendor_id ?? current.vendorId,
+        brandId: model.brand_id ?? current.brandId,
+        categoryId: model.category_id ?? current.categoryId,
+        genderId: matchedGender?.id ?? current.genderId,
+        taxType,
+        modelCode: model.model_code ?? current.modelCode,
+        productName: model.name ?? current.productName,
+        shortName: model.short_name ?? current.shortName,
+        imageUrl: current.imageUrl || (model.image_url ?? "").split("?")[0],
+        isService: model.is_service === true,
+        isRawMaterial: model.is_raw_material === true,
+        isManufactured: model.is_manufactured === true,
+        baseUomId: model.base_uom_id ?? current.baseUomId,
+        purchasingUomId: model.purchasing_uom_id ?? current.purchasingUomId,
+        uomConversionFactor: String(
+          model.uom_conversion_factor != null &&
+            Number.isFinite(Number(model.uom_conversion_factor))
+            ? Number(model.uom_conversion_factor)
+            : current.uomConversionFactor || 1,
+        ),
+        brandModelCode: current.brandModelCode || model.brand_model_code || "",
+        internalSearchKeywords:
+          model.internal_search_keywords || current.internalSearchKeywords,
+        webTitle: current.webTitle || model.web_title || "",
+        webSlug: current.webSlug || model.web_slug || "",
+        webDescription: current.webDescription || model.web_description || "",
+        fabricSpec: current.fabricSpec || model.fabric_spec || "",
+        isPublishedOnWeb: current.isPublishedOnWeb || model.is_published_on_web === true,
+      }));
+      setSizePricing((current) =>
+        current.map((row) => {
+          const size =
+            sizes.find((item) => item.id === row.sizeId) ??
+            globalSizeCatalog.find((item) => item.id === row.sizeId);
+          if (!size) return row;
+          const inherited = lookupExistingSizePrice(priceMap, size);
+          if (!inherited || !(Number(inherited.cost) > 0)) {
+            return withCalculatedCost(row);
+          }
+          return {
+            ...row,
+            retailPrice: inherited.retail || row.retailPrice,
+            wholesalePrice: inherited.wholesale || row.wholesalePrice,
+            discountType: inherited.discountType,
+            discountValue: inherited.discountValue,
+            costPrice: inherited.cost,
+          };
+        }),
+      );
+    } else {
     setForm((current) => ({
       ...current,
       vendorId: model.vendor_id ?? current.vendorId,
@@ -2382,6 +2729,7 @@ export default function ProductsClient() {
     setColorSkuMode("MASTER");
     setNumberedRows([]);
     setAliasMemoryNotes({});
+    }
 
     if (model.is_manufactured === true) {
       setForm((current) => ({ ...current, vendorId: "" }));
@@ -2395,7 +2743,9 @@ export default function ProductsClient() {
     }
 
     toast.success(
-      `โหลดโมเดล ${model.model_code} (${model.status ?? "DRAFT"}) แล้ว — เพิ่มสี/ไซส์ใหม่แล้วกดสร้าง SKU ได้`,
+      hasScannedColors
+        ? `ผสานข้อมูลรุ่น ${model.model_code} เข้ากับรายการสีที่สแกนไว้แล้ว`
+        : `โหลดโมเดล ${model.model_code} (${model.status ?? "DRAFT"}) แล้ว — เพิ่มสี/ไซส์ใหม่แล้วกดสร้าง SKU ได้`,
     );
   }
 
@@ -2983,22 +3333,18 @@ export default function ProductsClient() {
 
     const inserted = result.inserted ?? 0;
     const skipped = result.skipped ?? 0;
-    if (inserted === 0 && skipped > 0) {
-      toast.success(
-        `ไม่มี SKU ใหม่ — ข้าม ${skipped.toLocaleString("th-TH")} รายการที่มีอยู่แล้ว (โมเดลเป็น ACTIVE)`,
-      );
-    } else {
-      toast.success(
-        [
-          `สร้าง ${inserted.toLocaleString("th-TH")} SKU ใหม่สำเร็จ`,
-          skipped > 0
-            ? `(ข้าม ${skipped.toLocaleString("th-TH")} รายการที่มีอยู่แล้ว)`
-            : "",
-        ]
-          .filter(Boolean)
-          .join(" "),
-      );
-    }
+    const enrichedExisting = result.enrichedExisting ?? 0;
+    toast.success(
+      [
+        `สร้างใหม่ ${inserted.toLocaleString("th-TH")} SKU`,
+        `อัปเดตป้ายสีเดิม ${enrichedExisting.toLocaleString("th-TH")} SKU`,
+        skipped > 0 && enrichedExisting === 0
+          ? `(ข้าม ${skipped.toLocaleString("th-TH")} รายการที่มีอยู่แล้ว)`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
     await loadProducts();
     setIsSaving(false);
     setIsDialogOpen(false);
@@ -4302,6 +4648,13 @@ export default function ProductsClient() {
                         ? `กำลังวิเคราะห์... ${catalogScanSeconds} วินาที`
                         : "✨ สแกนใบ Catalog เติมข้อมูลลง Matrix"}
                     </button>
+                    {draftModelId ? (
+                      <p className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] font-semibold text-sky-800">
+                        🔗 กำลังเพิ่มสี / เติมข้อมูลให้รุ่นเดิม: {form.modelCode} ({form.productName}) · มีอยู่แล้ว{" "}
+                        {existingModelColorsCount} สี ({existingModelSkusCount} SKU) ·
+                        ระบบจะสร้างเฉพาะสี/ไซส์ใหม่และอัปเดตป้ายรหัสสีให้รายการเดิมโดยไม่สร้างซ้ำ
+                      </p>
+                    ) : null}
                   </div>
 
                   <ProductModelImageUpload
@@ -4858,6 +5211,15 @@ export default function ProductsClient() {
                           <p className="border-b border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-semibold text-slate-700">
                             🏷️ ป้ายรหัส/ชื่อสีตามแคตตาล็อกเจ้าของแบรนด์ (Style #2 — เว้นว่างได้ถ้าใช้ชื่อแม่สีปกติ)
                           </p>
+                          {unmatchedExistingMasterColors.length > 0 ? (
+                            <p className="border-b border-amber-100 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800">
+                              รุ่นนี้มีแม่สีเดิมที่ยังไม่ได้จับคู่:{" "}
+                              {unmatchedExistingMasterColors
+                                .map((color) => `${color.color_name} (${color.color_code})`)
+                                .join(", ")}{" "}
+                              — กดสลับ Dropdown ให้ตรงกับสีเดิม เพื่อไม่ให้เกิดสีซ้ำ
+                            </p>
+                          ) : null}
                           <table className="w-full min-w-[640px] text-left">
                             <thead className="bg-white">
                               <tr>
@@ -4892,8 +5254,37 @@ export default function ProductsClient() {
                                                 : { background: color.hex_code || "#CBD5E1" }
                                             }
                                           />
-                                          {color.color_name} ({color.color_code})
+                                          <select
+                                            value={color.id}
+                                            onChange={(event) =>
+                                              swapMasterColor(color.id, event.target.value)
+                                            }
+                                            className={`${fieldClass} h-8 min-w-[140px] text-xs`}
+                                          >
+                                            {masterData.colors
+                                              .filter(
+                                                (option) =>
+                                                  option.id === color.id ||
+                                                  !form.colorIds.includes(option.id),
+                                              )
+                                              .map((option) => (
+                                                <option key={option.id} value={option.id}>
+                                                  {option.color_name} ({option.color_code})
+                                                </option>
+                                              ))}
+                                          </select>
                                         </span>
+                                        {existingModelColorCodes.has(
+                                          color.color_code.trim().toUpperCase(),
+                                        ) ? (
+                                          <span className="mt-1 block rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
+                                            มีในรุ่นนี้แล้ว (อัปเดตป้ายสี)
+                                          </span>
+                                        ) : (
+                                          <span className="mt-1 block rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                            + สีใหม่
+                                          </span>
+                                        )}
                                       </td>
                                       <td className="px-3 py-2">
                                         <input
@@ -5776,11 +6167,11 @@ export default function ProductsClient() {
               <footer className="flex shrink-0 flex-col gap-3 border-t border-slate-200 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-7">
                 <p className="text-xs text-slate-500">
                   Phase 2: สร้าง SKU จากสูตร Brand+Category(2)+Model(6)+Gender(1)+Color(3)+Size(2) —
-                  SKU ที่มีอยู่แล้วจะถูกข้ามอัตโนมัติ (
-                  <strong className="text-slate-800">
-                    {previewRows.length}
-                  </strong>{" "}
-                  รายการใน Preview)
+                  สร้างใหม่{" "}
+                  <strong className="text-slate-800">{previewNewSkuCount}</strong> SKU ·
+                  อัปเดตป้ายสีเดิม{" "}
+                  <strong className="text-slate-800">{previewEnrichSkuCount}</strong> SKU (
+                  {previewRows.length} รายการใน Preview)
                 </p>
                 <div className="flex justify-end gap-3">
                   <button
@@ -5806,7 +6197,7 @@ export default function ProductsClient() {
                     ) : (
                       <>
                         <Icon name="sparkles" />
-                        สร้าง {previewRows.length} SKU
+                        สร้างใหม่ {previewNewSkuCount} · อัปเดตป้ายสี {previewEnrichSkuCount}
                       </>
                     )}
                   </button>
@@ -5983,15 +6374,37 @@ export default function ProductsClient() {
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={closeBatchEdit}
-                disabled={isEditSaving}
-                aria-label="ปิดหน้าต่างแก้ไข"
-                className="grid size-9 place-items-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
-              >
-                <Icon name="close" className="size-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isEditSaving}
+                  onClick={() => {
+                    const modelId =
+                      editTarget.modelId ??
+                      editTarget.products.find((item) => item.model_id)?.model_id ??
+                      "";
+                    if (!modelId) {
+                      toast.error("ไม่พบรหัสรุ่นสินค้าสำหรับสแกนใบ Catalog");
+                      return;
+                    }
+                    pendingCatalogScanModelIdRef.current = modelId;
+                    closeBatchEdit();
+                    void openDialog();
+                  }}
+                  className="inline-flex h-9 items-center rounded-xl border border-violet-200 bg-violet-50 px-3 text-[11px] font-semibold text-violet-800 disabled:opacity-50"
+                >
+                  ✨ สแกนใบ Catalog เพิ่มสี / เติมข้อมูลรุ่นนี้
+                </button>
+                <button
+                  type="button"
+                  onClick={closeBatchEdit}
+                  disabled={isEditSaving}
+                  aria-label="ปิดหน้าต่างแก้ไข"
+                  className="grid size-9 place-items-center rounded-xl text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
+                >
+                  <Icon name="close" className="size-5" />
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 sm:p-6">

@@ -435,7 +435,7 @@ export async function extractProductCatalogAiAction(
 
     const suggestedModelCode6 = text(parsed.suggestedModelCode6)
       .toUpperCase()
-      .replace(/[^A-Z0-9]/g, "")
+      .replace(/[^A-Z0-9-]/g, "")
       .slice(0, 6);
 
     return {

@@ -571,10 +571,10 @@ export async function generateSkusFromModel(
     modelId = modelRow.id as string;
   }
 
-  // Which SKUs already exist? (for skipped count)
+  // Which SKUs already exist? (for skipped count + safe color-alias enrichment)
   const { data: existingRows, error: checkError } = await supabase
     .from("products")
-    .select("sku")
+    .select("sku, model_id")
     .in("sku", skuList);
 
   if (checkError) {
@@ -583,6 +583,11 @@ export async function generateSkusFromModel(
 
   const existingSkuSet = new Set(
     (existingRows ?? []).map((row) => String(row.sku)),
+  );
+  const existingOnThisModel = new Set(
+    (existingRows ?? [])
+      .filter((row) => String(row.model_id ?? "") === String(modelId))
+      .map((row) => String(row.sku)),
   );
   const skipped = input.skus.filter((row) => existingSkuSet.has(row.sku)).length;
 
@@ -636,6 +641,43 @@ export async function generateSkusFromModel(
       modelId,
       error: productError.message ?? "ไม่สามารถบันทึกสินค้าได้",
     };
+  }
+
+  let enrichedCount = 0;
+  const enrichRows = input.skus.filter((row) => {
+    if (!existingOnThisModel.has(row.sku)) return false;
+    return Boolean(
+      row.brandColorCode?.trim() || row.brandColorName?.trim() || row.colorId?.trim(),
+    );
+  });
+  for (const row of enrichRows) {
+    const { error: enrichError, count } = await supabase
+      .from("products")
+      .update(
+        {
+          color: row.color,
+          name: row.name,
+          short_name: row.shortName,
+          description: row.description,
+          color_id: toNullableUuid(row.colorId ?? ""),
+          brand_color_code: row.brandColorCode?.trim() || null,
+          brand_color_name: row.brandColorName?.trim() || null,
+          color_family_override: row.colorFamilyOverride?.trim() || null,
+          color_family_th_override: row.colorFamilyThOverride?.trim() || null,
+          swatch_hex: row.swatchHex?.trim() || null,
+        },
+        { count: "exact" },
+      )
+      .eq("model_id", modelId)
+      .eq("sku", row.sku);
+    if (enrichError) {
+      return {
+        ok: false,
+        modelId,
+        error: `อัปเดตป้ายสีของ SKU เดิมไม่สำเร็จ: ${enrichError.message}`,
+      };
+    }
+    enrichedCount += count ?? 1;
   }
 
   // Resolve product ids for vendor mapping (net-new only)
@@ -711,6 +753,7 @@ export async function generateSkusFromModel(
     modelId,
     inserted: insertedCount,
     skipped,
+    enrichedExisting: enrichedCount,
   };
 }
 
