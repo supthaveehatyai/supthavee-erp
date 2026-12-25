@@ -677,7 +677,15 @@ export default function GoodsReceiptUI({
       }
       setBillDiscountText("");
       setVatTotalsManual(false);
-      setDraftProductByLineKey({});
+      const initialDrafts: Record<string, string> = {};
+      const usedSuggestedIds = new Set<string>();
+      for (const row of matched.data) {
+        if (row.status !== "unmatched" || !row.suggestedProductId) continue;
+        if (usedSuggestedIds.has(row.suggestedProductId)) continue;
+        usedSuggestedIds.add(row.suggestedProductId);
+        initialDrafts[row.lineKey] = row.suggestedProductId;
+      }
+      setDraftProductByLineKey(initialDrafts);
       const unmatchedCount = matched.data.filter(
         (row) => row.status === "unmatched",
       ).length;
@@ -2112,6 +2120,10 @@ export default function GoodsReceiptUI({
                                     <InternalProductCombobox
                                       products={getAvailableProductsForRow(row)}
                                       value={draftProductId}
+                                      vendorId={vendorId}
+                                      ocrHintText={[row.raw_vendor_sku, row.raw_description]
+                                        .filter(Boolean)
+                                        .join(" ")}
                                       disabled={isBusy}
                                       onChange={(productId) =>
                                         handleDraftProductChange(row.lineKey, productId)
@@ -2150,6 +2162,10 @@ export default function GoodsReceiptUI({
                                   <InternalProductCombobox
                                     products={getAvailableProductsForRow(row)}
                                     value={draftProductId}
+                                    vendorId={vendorId}
+                                    ocrHintText={[row.raw_vendor_sku, row.raw_description]
+                                      .filter(Boolean)
+                                      .join(" ")}
                                     disabled={isBusy}
                                     onChange={(productId) =>
                                       handleDraftProductChange(row.lineKey, productId)

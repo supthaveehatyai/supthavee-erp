@@ -5,9 +5,13 @@
  * Parent must pass `products` from a Server Action (Zero Client-Side Fetching).
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, ChevronsUpDown } from "lucide-react";
 import type { ReceiptProductSummary } from "@/lib/actions/receipt";
+import {
+  filterAndRankSmartSkuItems,
+  stripEnglishParenFromThaiText,
+} from "@/lib/utils/smart-sku-search";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,6 +40,8 @@ export type InternalProductComboboxProps = {
    * search yields no results. Wired to `FullMatrixDialog` by the parent
    * (`GoodsReceiptUI`) — a link-out to the `/products` Matrix Generator.
    */
+  vendorId?: string | null;
+  ocrHintText?: string | null;
   onCreateFullMatrix?: () => void;
   /**
    * "⚡ เพิ่มสี/ไซส์ จากรุ่นเดิม (Quick Create)" — adds a single new
@@ -46,10 +52,17 @@ export type InternalProductComboboxProps = {
 };
 
 function productLabel(product: ReceiptProductSummary): string {
-  const attrs = [product.color, product.size].filter(Boolean).join(" · ");
+  const cleanName = stripEnglishParenFromThaiText(product.name);
+  const cleanColor = stripEnglishParenFromThaiText(product.color);
+  const nameHasColor = Boolean(cleanColor && cleanName.includes(cleanColor));
+  const nameHasSize = Boolean(
+    product.size && cleanName.toLowerCase().includes(product.size.toLowerCase()),
+  );
+  if (nameHasColor && nameHasSize) return `${product.sku} — ${cleanName}`;
+  const attrs = [cleanColor, product.size].filter(Boolean).join(" · ");
   return attrs
-    ? `${product.sku} — ${product.name} (${attrs})`
-    : `${product.sku} — ${product.name}`;
+    ? `${product.sku} — ${cleanName} (${attrs})`
+    : `${product.sku} — ${cleanName}`;
 }
 
 export default function InternalProductCombobox({
@@ -58,32 +71,33 @@ export default function InternalProductCombobox({
   onChange,
   disabled = false,
   placeholder = "ค้นหา SKU ภายในเพื่อจับคู่...",
+  vendorId = null,
+  ocrHintText = null,
   onCreateFullMatrix,
   onQuickCreate,
 }: InternalProductComboboxProps) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState(80);
 
   const selected = products.find((item) => item.id === value);
 
-  const filtered = useMemo(() => {
-    const keyword = search.trim().toLocaleLowerCase("th");
-    if (!keyword) return products.slice(0, 80);
+  useEffect(() => {
+    setVisibleLimit(80);
+  }, [search, open]);
 
-    return products
-      .filter((product) => {
-        const haystack = [
-          product.sku,
-          product.name,
-          product.color ?? "",
-          product.size ?? "",
-        ]
-          .join(" ")
-          .toLocaleLowerCase("th");
-        return haystack.includes(keyword);
-      })
-      .slice(0, 80);
-  }, [products, search]);
+  const ranked = useMemo(
+    () =>
+      filterAndRankSmartSkuItems(products, search, {
+        vendorId,
+        ocrHintText,
+      }),
+    [products, search, vendorId, ocrHintText],
+  );
+  const visibleItems = useMemo(
+    () => ranked.slice(0, visibleLimit),
+    [ranked, visibleLimit],
+  );
 
   return (
     <Popover
@@ -121,11 +135,21 @@ export default function InternalProductCombobox({
       >
         <Command shouldFilter={false}>
           <CommandInput
-            placeholder="SKU, ชื่อ, สี, ไซส์..."
+            placeholder="พิมพ์ค้นหาแยกคำได้ เช่น 212-30 แดงส้ม L หรือ 212-30 RO..."
             value={search}
             onValueChange={setSearch}
           />
-          <CommandList>
+          <CommandList
+            onScroll={(event) => {
+              const el = event.currentTarget;
+              if (
+                visibleLimit < ranked.length &&
+                el.scrollTop + el.clientHeight >= el.scrollHeight - 48
+              ) {
+                setVisibleLimit((current) => Math.min(ranked.length, current + 80));
+              }
+            }}
+          >
             <CommandEmpty className="flex flex-col items-center gap-2 px-3 py-4">
               <p className="text-xs text-slate-400">ไม่พบสินค้าที่ตรงกับคำค้นหา</p>
               {(onCreateFullMatrix || onQuickCreate) && (
@@ -164,8 +188,11 @@ export default function InternalProductCombobox({
               )}
             </CommandEmpty>
             <CommandGroup>
-              {filtered.map((product) => {
+              {visibleItems.map((entry) => {
+                const product = entry.item;
                 const isSelected = product.id === value;
+                const cleanName = stripEnglishParenFromThaiText(product.name);
+                const cleanColor = stripEnglishParenFromThaiText(product.color);
                 return (
                   <CommandItem
                     key={product.id}
@@ -180,11 +207,16 @@ export default function InternalProductCombobox({
                     <div className="min-w-0 flex-1">
                       <p className="whitespace-normal break-words font-mono text-xs font-semibold leading-tight">
                         {product.sku}
+                        {entry.isOcrSuggested ? (
+                          <span className="ml-2 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                            ✨ ตรงบิล OCR
+                          </span>
+                        ) : null}
                       </p>
                       <p className="mt-0.5 whitespace-normal break-words text-[11px] leading-tight text-slate-500">
-                        {product.name}
-                        {[product.color, product.size].filter(Boolean).length > 0
-                          ? ` · ${[product.color, product.size]
+                        {cleanName}
+                        {[cleanColor, product.size].filter(Boolean).length > 0
+                          ? ` · ${[cleanColor, product.size]
                               .filter(Boolean)
                               .join(" / ")}`
                           : ""}
@@ -200,6 +232,39 @@ export default function InternalProductCombobox({
                 );
               })}
             </CommandGroup>
+            {ranked.length > 0 ? (
+              <div className="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-500">
+                {visibleLimit < ranked.length ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>
+                      แสดง {visibleItems.length} จากทั้งหมด {ranked.length} รายการ
+                    </span>
+                    <button
+                      type="button"
+                      className="font-semibold text-blue-700"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() =>
+                        setVisibleLimit((current) =>
+                          Math.min(ranked.length, current + 80),
+                        )
+                      }
+                    >
+                      โหลดเพิ่ม (+80)
+                    </button>
+                    <button
+                      type="button"
+                      className="font-semibold text-blue-700"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => setVisibleLimit(ranked.length)}
+                    >
+                      แสดงทั้งหมด
+                    </button>
+                  </div>
+                ) : ranked.length > 20 ? (
+                  <span>แสดงครบทั้งหมด {ranked.length} รายการ</span>
+                ) : null}
+              </div>
+            ) : null}
           </CommandList>
         </Command>
       </PopoverContent>

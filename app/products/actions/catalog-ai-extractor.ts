@@ -4,6 +4,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { requireSessionUserId } from "@/lib/auth/current-user";
 import { runUnifiedOcrGenerate } from "@/lib/ai/ocr-gateway";
 import { fetchAllPages } from "@/lib/supabase/fetch-all-pages";
+import { stripEnglishParenFromThaiText } from "@/lib/utils/smart-sku-search";
 import type {
   BrandColorMemoryEntry,
   ColorFamilyCode,
@@ -321,6 +322,7 @@ export async function extractProductCatalogAiAction(
       "- ถ้าสีบนภาพใช้รหัสตัวอักษรหรือผสม เช่น AA CC RO Y2 YY MN LMG OO หรือชื่อสีทั่วไป ให้ตั้ง isNumberedColorChart = false เลือก suggestedMasterColorCode จากรายการแม่สีมาตรฐานด้านล่าง ห้ามใช้ suggestedMasterColorCode ซ้ำกันในรุ่นเดียวกันเด็ดขาด หากมีคู่สีที่เฉดใกล้กันมากในโทนเดียวกัน เช่น Y2 กับ YY, E2 กับ EE, RO กับ RR, V1 กับ VV ให้ตั้ง isCloseShadeWarning = true ทั้งคู่",
       "- อ่านตารางไซส์และราคาขายปลีกตามช่วงไซส์ เช่น XS-3L = 299, 5L-7L = 399 แล้วแตกออกเป็นรายไซส์ให้ครบ",
       "- suggestedModelCode6 ต้องยาว 6 ตัวอักษรถ้าเดาได้",
+      "- brandColorName ต้องเป็นชื่อสีภาษาไทยล้วนเท่านั้น ห้ามใส่วงเล็บคำแปลภาษาอังกฤษต่อท้าย เช่น ให้ใช้ \"เลือดหมู\" ห้ามใช้ \"เลือดหมู (Maroon)\"",
       `แม่สีมาตรฐาน: ${masterCatalogText}`,
     ].join("\n");
 
@@ -351,7 +353,7 @@ export async function extractProductCatalogAiAction(
         const slot = slotNumber ? slotByNumber.get(slotNumber) ?? null : null;
         return {
           brandColorCode,
-          brandColorName: text(row.brandColorName),
+          brandColorName: stripEnglishParenFromThaiText(text(row.brandColorName)),
           colorFamily: family,
           colorFamilyTh: familyTh(family),
           swatchHex: normalizeHex(row.swatchHex),
@@ -378,7 +380,7 @@ export async function extractProductCatalogAiAction(
         const mem = memoryByCode.get(normalizeBrandColorCode(row.brandColorCode, isNumberedColorChart));
         if (!mem) continue;
         const imageName = row.brandColorName;
-        const memoryName = text(mem.brand_color_name);
+        const memoryName = stripEnglishParenFromThaiText(text(mem.brand_color_name));
         if (namesConflict(imageName, memoryName)) {
           row.memoryStatus = "CONFLICT";
           row.memoryNote = `ชื่อบนใบนี้ต่างจากรุ่นอื่นของแบรนด์ (ความจำเดิม: "${memoryName}")`;

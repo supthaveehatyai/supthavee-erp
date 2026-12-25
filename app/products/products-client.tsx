@@ -4,6 +4,7 @@ import { FormEvent, Fragment, useCallback, useEffect, useMemo, useRef, useState 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
+import { stripEnglishParenFromThaiText } from "@/lib/utils/smart-sku-search";
 import {
   buildSizeSortIndex,
   compareSizesBySortOrder,
@@ -705,7 +706,8 @@ function buildCatalogDisplayColor(
   brandColorName?: string,
 ): string {
   const rawCode = (brandColorCode ?? "").trim();
-  const bName = (brandColorName ?? "").trim();
+  const masterName = stripEnglishParenFromThaiText(masterColorName);
+  const bName = stripEnglishParenFromThaiText(brandColorName);
   if (isNumericBrandColorCode(rawCode)) {
     const num = padNumberedColorCode(rawCode);
     return bName ? `#${num} ${bName}` : `#${num}`;
@@ -714,7 +716,7 @@ function buildCatalogDisplayColor(
   if (bName && bCode) return `${bName}-${bCode}`;
   if (bName) return bName;
   if (bCode) return bCode;
-  return masterColorName;
+  return masterName;
 }
 
 function emptyNumberedChartRow(numberTwo = ""): NumberedChartRow {

@@ -47,6 +47,10 @@ import {
 import { generateDraftDocumentNo } from "@/lib/utils/draft-document-no";
 import { calculateNetUnitCost } from "@/lib/utils/pricing";
 import {
+  filterAndRankSmartSkuItems,
+  stripEnglishParenFromThaiText,
+} from "@/lib/utils/smart-sku-search";
+import {
   calculateNetCostApportionment,
   roundTo4Decimals,
   type ApportionmentItem,
@@ -319,6 +323,12 @@ export type ReceiptProductSummary = {
   base_net_cost_ex_vat?: number;
   /** ราคาซื้อต่อหน่วยตามหน้าบิล */
   base_inc_vat_price?: number;
+  brand_color_code?: string | null;
+  brand_color_name?: string | null;
+  model_code?: string | null;
+  brand_model_code?: string | null;
+  internal_search_keywords?: string | null;
+  vendor_id?: string | null;
 };
 
 export type ReceiptMatchStatus = "matched" | "unmatched";
@@ -339,6 +349,7 @@ export type ReceiptLineRow = {
   status: ReceiptMatchStatus;
   mappingId: string | null;
   matchedProduct: ReceiptProductSummary | null;
+  suggestedProductId?: string | null;
   matchedMaterial?: {
     id: string;
     materialCode: string;
@@ -876,6 +887,27 @@ export async function matchReceiptItemsToProducts(
       }
     }
 
+    const stillUnmatched = rows.some(
+      (row) => row.status !== "matched" && !row.matchedMaterial,
+    );
+    if (stillUnmatched) {
+      const catalog = await getInternalProductsForMatching();
+      if (!catalog.error) {
+        for (const row of rows) {
+          if (row.status === "matched" || row.matchedMaterial) continue;
+          const hint = [row.raw_vendor_sku, row.raw_description].filter(Boolean).join(" ");
+          const ranked = filterAndRankSmartSkuItems(catalog.data, "", {
+            vendorId: trimmedVendorId,
+            ocrHintText: hint,
+          });
+          const topHit = ranked[0];
+          if (topHit?.isOcrSuggested) {
+            row.suggestedProductId = topHit.item.id;
+          }
+        }
+      }
+    }
+
     return { data: rows, error: null };
   } catch (err) {
     const message =
@@ -1063,26 +1095,30 @@ export async function getInternalProductsForMatching(): Promise<GetInternalProdu
   try {
     const supabaseAdmin = createSupabaseAdminClient();
 
-    const page = await fetchAllPages<{
-      id: string;
-      sku: string;
-      name: string | null;
-      color: string | null;
-      size: string | null;
-      tax_type: string | null;
-      base_uom: string | null;
-      cost_price: number | null;
-      last_invoice_unit_price: number | null;
-      last_invoice_vat_mode: string | null;
-      product_models:
-        | { is_raw_material?: boolean | null; is_service?: boolean | null; tax_type?: string | null }
-        | { is_raw_material?: boolean | null; is_service?: boolean | null; tax_type?: string | null }[]
-        | null;
-    }>((from, to) =>
-      supabaseAdmin
-        .from("products")
-        .select(
-          `
+    const richSelect = `
+        id,
+        sku,
+        name,
+        color,
+        size,
+        tax_type,
+        base_uom,
+        cost_price,
+        last_invoice_unit_price,
+        last_invoice_vat_mode,
+        brand_color_code,
+        brand_color_name,
+        product_models!inner (
+          is_raw_material,
+          is_service,
+          tax_type,
+          model_code,
+          brand_model_code,
+          internal_search_keywords,
+          vendor_id
+        )
+      `;
+    const basicSelect = `
         id,
         sku,
         name,
@@ -1098,14 +1134,64 @@ export async function getInternalProductsForMatching(): Promise<GetInternalProdu
           is_service,
           tax_type
         )
-      `,
-        )
-        .eq("is_active", true)
-        .eq("product_models.is_service", false)
-        .order("sku", { ascending: true })
-        .order("id", { ascending: true })
-        .range(from, to),
-    );
+      `;
+    type ProductMatchRow = {
+      id: string;
+      sku: string;
+      name: string | null;
+      color: string | null;
+      size: string | null;
+      tax_type: string | null;
+      base_uom: string | null;
+      cost_price: number | null;
+      last_invoice_unit_price: number | null;
+      last_invoice_vat_mode: string | null;
+      brand_color_code?: string | null;
+      brand_color_name?: string | null;
+      product_models:
+        | {
+            is_raw_material?: boolean | null;
+            is_service?: boolean | null;
+            tax_type?: string | null;
+            model_code?: string | null;
+            brand_model_code?: string | null;
+            internal_search_keywords?: string | null;
+            vendor_id?: string | null;
+          }
+        | {
+            is_raw_material?: boolean | null;
+            is_service?: boolean | null;
+            tax_type?: string | null;
+            model_code?: string | null;
+            brand_model_code?: string | null;
+            internal_search_keywords?: string | null;
+            vendor_id?: string | null;
+          }[]
+        | null;
+    };
+    const loadProducts = (columns: string) =>
+      fetchAllPages<ProductMatchRow>((from, to) =>
+        supabaseAdmin
+          .from("products")
+          .select(columns)
+          .eq("is_active", true)
+          .eq("product_models.is_service", false)
+          .order("sku", { ascending: true })
+          .order("id", { ascending: true })
+          .range(from, to) as unknown as PromiseLike<{
+          data: ProductMatchRow[] | null;
+          error: { message: string; code?: string } | null;
+        }>,
+      );
+    let page = await loadProducts(richSelect);
+    if (
+      page.error &&
+      /brand_color_|model_code|brand_model_code|internal_search_keywords|vendor_id/i.test(
+        page.error.message,
+      )
+    ) {
+      page = await loadProducts(basicSelect);
+    }
 
     if (page.error) {
       return { data: [], error: page.error.message };
@@ -1118,12 +1204,24 @@ export async function getInternalProductsForMatching(): Promise<GetInternalProdu
       return {
         id: String(row.id),
         sku: String(row.sku),
-        name: String(row.name ?? ""),
-        color: row.color ? String(row.color) : null,
+        name: stripEnglishParenFromThaiText(String(row.name ?? "")),
+        color: row.color ? stripEnglishParenFromThaiText(String(row.color)) : null,
         size: row.size ? String(row.size) : null,
         tax_type: resolveProductTaxCode(row.tax_type, modelJoin?.tax_type),
         base_uom: row.base_uom ? String(row.base_uom) : null,
         is_raw_material: modelJoin?.is_raw_material === true,
+        brand_color_code: row.brand_color_code ? String(row.brand_color_code) : null,
+        brand_color_name: row.brand_color_name
+          ? stripEnglishParenFromThaiText(String(row.brand_color_name))
+          : null,
+        model_code: modelJoin?.model_code ? String(modelJoin.model_code) : null,
+        brand_model_code: modelJoin?.brand_model_code
+          ? String(modelJoin.brand_model_code)
+          : null,
+        internal_search_keywords: modelJoin?.internal_search_keywords
+          ? String(modelJoin.internal_search_keywords)
+          : null,
+        vendor_id: modelJoin?.vendor_id ? String(modelJoin.vendor_id) : null,
         base_net_cost_ex_vat: Number(row.cost_price) || 0,
         base_inc_vat_price: resolveBaseIncVatPrice({
           netCostExVat: Number(row.cost_price) || 0,
