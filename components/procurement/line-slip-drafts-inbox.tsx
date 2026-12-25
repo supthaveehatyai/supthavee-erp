@@ -14,11 +14,14 @@ import {
 import type { LinePaymentSlipDraftRow } from "@/types/holding";
 
 type AppendHit = {
-  targetKind: "SUPTHAVEE_DOC" | "SUPTHAVEE_EXPENSE" | "FNB_GR";
+  targetKind: "SUPTHAVEE_DOC" | "SUPTHAVEE_BR" | "SUPTHAVEE_PAY" | "SUPTHAVEE_EXPENSE" | "FNB_GR";
   id: string;
   docNo: string;
   kindBadge: string;
   vendorName: string;
+  contactId?: string | null;
+  paymentStatus?: string | null;
+  isAmountExact?: boolean;
   amount: number;
   docDate: string;
 };
@@ -145,6 +148,8 @@ export function LineSlipDraftsInbox({
       brand,
       query,
       vendorHint: cleanDraftVendorLabel(draft.matched_vendor_name, draft.vendor_hint, ""),
+      slipAmount: draft.slip_amount,
+      contactIdHint: draft.matched_contact_id,
     }).then((result) => {
       if (result.error) toast.error(result.error);
       setAppendRows(result.data);
@@ -232,7 +237,7 @@ export function LineSlipDraftsInbox({
                         if (next) loadAppendTargets(draft);
                       }}
                     >
-                      📎 แนบเพิ่มเข้าบิลเดิม
+                      📎 แนบเข้าบิลเดิม / ใบวางบิล
                     </button>
                     <button
                       type="button"
@@ -253,7 +258,7 @@ export function LineSlipDraftsInbox({
                     <div className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
                       <input
                         className="h-9 w-full rounded-md border px-2 text-sm"
-                        placeholder="ค้นหาเลขที่บิล / ชื่อคู่ค้า"
+                        placeholder="ค้นหาเลขที่บิล / เลขใบวางบิล (BR) / ชื่อคู่ค้า..."
                         value={appendQuery}
                         onChange={(event) => {
                           const value = event.target.value;
@@ -261,9 +266,29 @@ export function LineSlipDraftsInbox({
                           loadAppendTargets(draft, value);
                         }}
                       />
-                      {appendRows.map((hit) => (
+                      {appendRows.map((hit) => {
+                        const unpaidBr =
+                          hit.targetKind === "SUPTHAVEE_BR" &&
+                          hit.paymentStatus !== "PAID" &&
+                          hit.paymentStatus !== "COMPLETED";
+                        return (
                         <div key={`${hit.targetKind}-${hit.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-white px-2 py-2 text-xs">
-                          <span>[{hit.kindBadge}] {hit.docNo} · {hit.vendorName || "—"} · {money(hit.amount)} บาท · {hit.docDate || "—"}</span>
+                          <span>
+                            [{hit.kindBadge}] {hit.docNo} · {hit.vendorName || "—"} · {money(hit.amount)} บาท
+                            {hit.isAmountExact ? (
+                              <span className="ml-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">✨ ยอดตรงสลิป</span>
+                            ) : null}
+                            {" · "}
+                            {hit.docDate || "—"}
+                          </span>
+                          {unpaidBr ? (
+                            <Link
+                              href={"/finance/ap-payment?vendor_id=" + encodeURIComponent(hit.contactId || draft.matched_contact_id || "") + "&billing_note_id=" + encodeURIComponent(hit.id) + "&slip_draft=" + encodeURIComponent(draft.id)}
+                              className="rounded-md bg-emerald-600 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                            >
+                              💸 นำสลิปไปตัดจ่ายใบวางบิล
+                            </Link>
+                          ) : (
                           <button
                             type="button"
                             disabled={pending}
@@ -288,8 +313,10 @@ export function LineSlipDraftsInbox({
                           >
                             ➕ แนบสลิปนี้เข้าบิล
                           </button>
+                          )}
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : null}
                 </div>

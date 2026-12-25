@@ -4,6 +4,11 @@ import {
 } from "@/app/actions/finance/ap-actions";
 import { getInvoicesByBillingNote, getOpenBillingNotesForContact, getPendingBillReceipts } from "@/app/actions/billing";
 import { getBankAccounts } from "@/lib/actions/bank-accounts";
+import {
+  getLinePaymentSlipDraftByIdAction,
+  listLinePaymentSlipDraftsAction,
+} from "@/lib/actions/holding-line-commands";
+import type { LinePaymentSlipDraftRow } from "@/types/holding";
 import { APPaymentClient } from "@/app/(erp)/finance/ap-payment/components/APPaymentClient";
 import { PaymentReceiptRegister } from "@/components/finance/payment-receipt-register";
 import {
@@ -17,7 +22,7 @@ import type { BankAccount } from "@/types/bank-account";
 export const dynamic = "force-dynamic";
 
 type ApPaymentPageProps = {
-  searchParams: Promise<{ vendor_id?: string; billing_note_id?: string }>;
+  searchParams: Promise<{ vendor_id?: string; billing_note_id?: string; slip_draft?: string }>;
 };
 
 async function loadSafe<T>(label: string, task: () => Promise<T>, fallback: T): Promise<T> {
@@ -71,15 +76,16 @@ export default async function ApPaymentPage({
   searchParams,
 }: ApPaymentPageProps) {
   const params = await searchParams;
-  const selectedVendorId = params.vendor_id?.trim() || "";
+  const urlVendorId = params.vendor_id?.trim() || "";
   const billingNoteId = params.billing_note_id?.trim() || "";
+  const slipDraftId = params.slip_draft?.trim() || "";
 
-  const [vendors, paymentContext, bankAccountsResult, billingNotesResult, pendingReceipts, linkedNote] =
+  const [vendors, paymentContext, bankAccountsResult, billingNotesResult, pendingReceipts, linkedNote, pendingSlipDraftsResult, initialSlipDraftResult] =
     await Promise.all([
       loadSafe<ApVendorOption[]>("ap-payment vendors", () => getVendors(), []),
       loadSafe<{ invoices: OutstandingApInvoice[]; availableDeposits: AvailableDeposit[] }>(
         "ap-payment outstanding",
-        () => getOutstandingAP(selectedVendorId),
+        () => getOutstandingAP(urlVendorId),
         { invoices: [], availableDeposits: [] },
       ),
       loadSafe<{ data: BankAccount[]; error: string | null }>(
@@ -90,8 +96,8 @@ export default async function ApPaymentPage({
       loadSafe<{ data: OpenBillingNoteOption[]; error: string | null }>(
         "ap-payment billing notes",
         () =>
-          selectedVendorId
-            ? getOpenBillingNotesForContact(selectedVendorId, "AP")
+          urlVendorId
+            ? getOpenBillingNotesForContact(urlVendorId, "AP")
             : Promise.resolve({ data: [], error: null }),
         { data: [], error: null },
       ),
@@ -108,23 +114,62 @@ export default async function ApPaymentPage({
             : Promise.resolve({ data: [], error: null, billing_note: null }),
         { data: [], error: null, billing_note: null },
       ),
+      loadSafe<{ data: LinePaymentSlipDraftRow[]; error: string | null }>(
+        "ap-payment pending slip drafts",
+        () => listLinePaymentSlipDraftsAction("supthavee"),
+        { data: [], error: null },
+      ),
+      loadSafe<{ data: LinePaymentSlipDraftRow | null; error: string | null }>(
+        "ap-payment slip draft",
+        () =>
+          slipDraftId
+            ? getLinePaymentSlipDraftByIdAction(slipDraftId)
+            : Promise.resolve({ data: null, error: null }),
+        { data: null, error: null },
+      ),
     ]);
 
-  const vendorInvoices = Array.isArray(paymentContext.invoices) ? paymentContext.invoices : [];
-  const linkedRows = Array.isArray(linkedNote.data) ? linkedNote.data : [];
+  const initialSlipDraft = initialSlipDraftResult.data;
+  const pendingSlipDrafts = Array.isArray(pendingSlipDraftsResult.data) ? pendingSlipDraftsResult.data : [];
+  const selectedVendorId = urlVendorId || initialSlipDraft?.matched_contact_id || "";
+  let resolvedPaymentContext = paymentContext;
+  let resolvedBillingNotesResult = billingNotesResult;
+  let resolvedLinkedNote = linkedNote;
+  if (!urlVendorId && selectedVendorId) {
+    resolvedPaymentContext = await loadSafe(
+      "ap-payment outstanding from slip",
+      () => getOutstandingAP(selectedVendorId),
+      { invoices: [], availableDeposits: [] },
+    );
+    resolvedBillingNotesResult = await loadSafe(
+      "ap-payment billing notes from slip",
+      () => getOpenBillingNotesForContact(selectedVendorId, "AP"),
+      { data: [], error: null },
+    );
+    if (billingNoteId) {
+      resolvedLinkedNote = await loadSafe(
+        "ap-payment billing note invoices from slip",
+        () => getInvoicesByBillingNote(billingNoteId),
+        { data: [], error: null, billing_note: null },
+      );
+    }
+  }
+
+  const vendorInvoices = Array.isArray(resolvedPaymentContext.invoices) ? resolvedPaymentContext.invoices : [];
+  const linkedRows = Array.isArray(resolvedLinkedNote.data) ? resolvedLinkedNote.data : [];
   const invoices =
-    billingNoteId && !linkedNote.error ? noteInvoices(linkedRows, selectedVendorId) : vendorInvoices;
-  let billingNotes = Array.isArray(billingNotesResult.data) ? billingNotesResult.data : [];
+    billingNoteId && !resolvedLinkedNote.error ? noteInvoices(linkedRows, selectedVendorId) : vendorInvoices;
+  let billingNotes = Array.isArray(resolvedBillingNotesResult.data) ? resolvedBillingNotesResult.data : [];
   if (
     billingNoteId &&
-    linkedNote.billing_note?.id &&
-    !billingNotes.some((note) => note.id === linkedNote.billing_note?.id)
+    resolvedLinkedNote.billing_note?.id &&
+    !billingNotes.some((note) => note.id === resolvedLinkedNote.billing_note?.id)
   ) {
     billingNotes = [
       {
-        id: linkedNote.billing_note.id,
-        doc_no: linkedNote.billing_note.doc_no || "ใบวางบิล",
-        doc_type: linkedNote.billing_note.doc_type === "BN" ? "BN" : "BR",
+        id: resolvedLinkedNote.billing_note.id,
+        doc_no: resolvedLinkedNote.billing_note.doc_no || "ใบวางบิล",
+        doc_type: resolvedLinkedNote.billing_note.doc_type === "BN" ? "BN" : "BR",
         doc_date: "",
         due_date: null,
         grand_total: invoices.reduce((sum, row) => sum + Number(row.remaining_balance || 0), 0),
@@ -145,15 +190,17 @@ export default async function ApPaymentPage({
         />
       </div>
       <APPaymentClient
-      key={`${selectedVendorId || "none"}-${billingNoteId || "none"}`}
+      key={`${selectedVendorId || "none"}-${billingNoteId || "none"}-${slipDraftId || "none"}`}
       vendors={Array.isArray(vendors) ? vendors : []}
       invoices={invoices}
-      availableDeposits={Array.isArray(paymentContext.availableDeposits) ? paymentContext.availableDeposits : []}
+      availableDeposits={Array.isArray(resolvedPaymentContext.availableDeposits) ? resolvedPaymentContext.availableDeposits : []}
       bankAccounts={Array.isArray(bankAccountsResult.data) ? bankAccountsResult.data : []}
       selectedVendorId={selectedVendorId}
       billingNotes={billingNotes}
       pendingReceipts={Array.isArray(pendingReceipts.data) ? pendingReceipts.data : []}
       initialBillingNoteId={billingNoteId}
+      initialSlipDraft={initialSlipDraft}
+      pendingSlipDrafts={pendingSlipDrafts}
     />
       <div className="px-6 pb-6">
         <PaymentReceiptRegister />

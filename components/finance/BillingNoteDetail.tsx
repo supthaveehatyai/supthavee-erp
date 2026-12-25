@@ -5,10 +5,16 @@
  * Print document rendered by BillingNotePrintTemplate (Server Component).
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowLeft, Printer } from "lucide-react";
 import { toast } from "sonner";
+import {
+  appendSlipDraftToExistingRecordAction,
+  listLinePaymentSlipDraftsAction,
+} from "@/lib/actions/holding-line-commands";
+import type { LinePaymentSlipDraftRow } from "@/types/holding";
 import type { BillingNoteDetailData, BillingNoteSettlement } from "@/types/billing";
 import { formatThaiDate } from "@/lib/utils/date-formatter";
 import { vendorTransferNotice } from "@/lib/line/line-target";
@@ -37,6 +43,27 @@ function formatDateShort(value: string | null | undefined): string {
     month: "short",
     day: "numeric",
   });
+}
+
+function money(value: number | null | undefined): string {
+  return (value ?? 0).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function normalizeVendorSearchKey(value: string): string {
+  const withoutParens = value.replace(/\([^)]*\)/g, " ").toLowerCase();
+  const compact = withoutParens.replace(/[.\-_\s()/:;"'•·,]+/g, "");
+  if (!compact) return "";
+  const core = compact
+    .replace(/^(บริษัท|ห้างหุ้นส่วนจำกัด|ห้างหุ้นส่วนสามัญนิติบุคคล|ห้างหุ้นส่วนสามัญ|หจก|บจก|บมจ|ร้าน)/, "")
+    .replace(/(จำกัดมหาชน|มหาชน|จำกัด|สำนักงานใหญ่)+$/g, "");
+  return core || compact;
+}
+
+function vendorNamesMatch(left: string, right: string): boolean {
+  const a = normalizeVendorSearchKey(left);
+  const b = normalizeVendorSearchKey(right);
+  if (!a || !b) return false;
+  return a === b || a.includes(b) || b.includes(a);
 }
 
 function statusBadge(status: string) {
@@ -86,9 +113,81 @@ export function BillingNoteDetail({
   const alreadyPaid =
     (doc.doc_type === "BR" || doc.doc_type === "BN") &&
     (paymentStatus === "PAID" || paymentStatus === "COMPLETED");
+  const router = useRouter();
+  const [matchedSlipDraft, setMatchedSlipDraft] = useState<LinePaymentSlipDraftRow | null>(null);
+  const [appendingSlip, setAppendingSlip] = useState(false);
+
+  useEffect(() => {
+    if (doc.doc_type !== "BR") {
+      setMatchedSlipDraft(null);
+      return;
+    }
+    let alive = true;
+    void listLinePaymentSlipDraftsAction("supthavee").then((result) => {
+      if (!alive) return;
+      const contactId = doc.contact?.id ?? "";
+      const contactName = doc.contact?.company_name || "";
+      const matched = result.data.find((draft) => {
+        if (draft.status !== "DRAFT_PENDING_BILL") return false;
+        const vendorHit =
+          (contactId && draft.matched_contact_id === contactId) ||
+          vendorNamesMatch(draft.matched_vendor_name || draft.vendor_hint || "", contactName);
+        const amountHit = Math.abs((draft.slip_amount ?? 0) - doc.grand_total) <= 0.05;
+        return vendorHit || amountHit;
+      });
+      setMatchedSlipDraft(matched ?? null);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [doc.doc_type, doc.contact?.id, doc.contact?.company_name, doc.grand_total]);
 
   return (
     <div className="flex flex-col gap-2 print:hidden">
+    {doc.doc_type === "BR" && awaitingPayment && matchedSlipDraft && doc.contact?.id ? (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-teal-950">
+        <p>
+          📥 พบสลิปโอนจาก LINE OA รอตัดจ่าย: {matchedSlipDraft.draft_no} · ยอด {money(matchedSlipDraft.slip_amount)} บาท
+          (วันที่ {matchedSlipDraft.transfer_date || "—"} · อ้างอิง {matchedSlipDraft.trans_ref || "—"})
+        </p>
+        <Link
+          href={`/finance/ap-payment?vendor_id=${encodeURIComponent(doc.contact.id)}&billing_note_id=${encodeURIComponent(doc.id)}&slip_draft=${encodeURIComponent(matchedSlipDraft.id)}`}
+          className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+        >
+          💸 ใช้สลิปนี้ตัดจ่ายใบวางบิลทันที
+        </Link>
+      </div>
+    ) : null}
+    {doc.doc_type === "BR" && alreadyPaid && matchedSlipDraft ? (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-950">
+        <p>พบร่างสลิป LINE OA ค้างของคู่ค้ารายนี้: {matchedSlipDraft.draft_no}</p>
+        <button
+          type="button"
+          disabled={appendingSlip}
+          className="rounded-lg bg-sky-700 px-3 py-2 text-xs font-semibold text-white hover:bg-sky-800"
+          onClick={() => {
+            setAppendingSlip(true);
+            void appendSlipDraftToExistingRecordAction({
+              draftId: matchedSlipDraft.id,
+              targetKind: "SUPTHAVEE_BR",
+              targetId: doc.id,
+              docNo: doc.doc_no,
+            }).then((result) => {
+              setAppendingSlip(false);
+              if (result.error) {
+                toast.error(result.error);
+                return;
+              }
+              toast.success(`แนบสลิป ${matchedSlipDraft.draft_no} เข้า ${doc.doc_no} แล้ว`);
+              setMatchedSlipDraft(null);
+              router.refresh();
+            });
+          }}
+        >
+          📎 แนบสลิป LINE OA ({matchedSlipDraft.draft_no}) เพิ่มเข้าใบวางบิลนี้
+        </button>
+      </div>
+    ) : null}
     {doc.contact?.id ? (
       <ContactBankAccountsPanel
         contactId={doc.contact.id}

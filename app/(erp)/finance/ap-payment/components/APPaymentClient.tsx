@@ -19,6 +19,7 @@ import type {
   OutstandingApInvoice,
 } from "@/types/ap-payment";
 import type { BankAccount } from "@/types/bank-account";
+import type { LinePaymentSlipDraftRow } from "@/types/holding";
 import {
   checkedDepositIdsFromAmounts,
   redistributeCheckedDeposits,
@@ -74,6 +75,8 @@ export type APPaymentClientProps = {
   billingNotes?: OpenBillingNoteOption[];
   pendingReceipts?: PendingBillReceipt[];
   initialBillingNoteId?: string;
+  initialSlipDraft?: LinePaymentSlipDraftRow | null;
+  pendingSlipDrafts?: LinePaymentSlipDraftRow[];
 };
 
 function formatMoney(value: number): string {
@@ -138,6 +141,8 @@ export function APPaymentClient({
   billingNotes = [],
   pendingReceipts = [],
   initialBillingNoteId = "",
+  initialSlipDraft = null,
+  pendingSlipDrafts = [],
 }: APPaymentClientProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -159,6 +164,7 @@ export function APPaymentClient({
   const [bankAccountId, setBankAccountId] = useState(() => preferredBankId(activeBanks));
   const [referenceNo, setReferenceNo] = useState("");
   const [slipFile, setSlipFile] = useState<File | null>(null);
+  const [activeSlipDraft, setActiveSlipDraft] = useState<LinePaymentSlipDraftRow | null>(initialSlipDraft ?? null);
   const [slipPreviewUrl, setSlipPreviewUrl] = useState<string | null>(null);
   const [slipZoom, setSlipZoom] = useState(false);
   const [returningToBilling, setReturningToBilling] = useState(false);
@@ -183,6 +189,44 @@ export function APPaymentClient({
     setSlipPreviewUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [slipFile]);
+
+  function draftPreviewUrls(draft: LinePaymentSlipDraftRow): string[] {
+    const preview = draft.preview_urls?.filter(Boolean) ?? [];
+    if (preview.length > 0) return preview;
+    return draft.slip_image_urls.filter(Boolean);
+  }
+
+  function applyLineSlipDraft(draft: LinePaymentSlipDraftRow) {
+    setActiveSlipDraft(draft);
+    setSlipFile(null);
+    if (slipInputRef.current) slipInputRef.current.value = "";
+    const transferDate = (draft.transfer_date || "").slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(transferDate)) setPaymentDate(transferDate);
+    const transferTime = (draft.transfer_time || "").slice(0, 5);
+    if (/^\d{2}:\d{2}$/.test(transferTime)) setPaymentTime(transferTime);
+    setReferenceNo(draft.trans_ref || "");
+    const sender = (draft.sender_bank || "").trim().toLowerCase();
+    const senderDigits = sender.replace(/\D/g, "");
+    const matchedBank = sender
+      ? activeBanks.find((bank) => {
+          const bankName = bank.bank_name.toLowerCase();
+          const accountDigits = bank.account_no.replace(/\D/g, "");
+          return (
+            bankName.includes(sender) ||
+            sender.includes(bankName) ||
+            (senderDigits.length >= 4 && accountDigits.includes(senderDigits))
+          );
+        })
+      : null;
+    if (matchedBank) setBankAccountId(matchedBank.id);
+    else selectBankForSlip();
+  }
+
+  useEffect(() => {
+    if (initialSlipDraft) applyLineSlipDraft(initialSlipDraft);
+    // Apply the inbound LINE slip once when the payment page opens with slip_draft.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSlipDraft?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -550,7 +594,7 @@ export function APPaymentClient({
       if (initialBillingNoteId) {
         setReturningToBilling(true);
         toast.success("✅ บันทึกจ่ายชำระสำเร็จ — กำลังกลับสู่หน้าระบบวางบิล...");
-        router.push("/finance/billing-notes?type=BR");
+        router.push("/finance/billing-notes/" + encodeURIComponent(initialBillingNoteId));
         router.refresh();
         return;
       }
@@ -831,6 +875,7 @@ export function APPaymentClient({
               <form action={handleSubmit} className="space-y-4">
                 <input type="hidden" name="vendor_id" value={selectedVendorId} />
                 <input type="hidden" name="billing_note_id" value={selectedBillingNoteId} />
+                <input type="hidden" name="slip_draft_id" value={!slipFile && activeSlipDraft ? activeSlipDraft.id : ""} />
                 <input
                   type="hidden"
                   name="allocations_json"
@@ -1230,6 +1275,83 @@ export function APPaymentClient({
                     <Label htmlFor="slip_file">
                       อัปโหลดสลิปโอนเงิน (Slip Attachment)
                     </Label>
+                    {!activeSlipDraft && !slipFile && pendingSlipDrafts.length > 0 ? (
+                      <div className="space-y-2 rounded-xl border border-sky-200 bg-sky-50 p-3">
+                        <p className="text-sm font-semibold text-sky-950">📥 ดึงสลิปโอนจาก LINE OA ที่รอแนบบิล</p>
+                        {[...pendingSlipDrafts]
+                          .sort((left, right) => {
+                            const score = (draft: LinePaymentSlipDraftRow) => {
+                              let value = 0;
+                              if (selectedVendorId && draft.matched_contact_id === selectedVendorId) value += 50;
+                              if (Math.abs((draft.slip_amount ?? 0) - totalPaymentAmount) <= 0.05) value += 100;
+                              return value;
+                            };
+                            return score(right) - score(left);
+                          })
+                          .map((draft) => (
+                            <div key={draft.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white px-3 py-2 text-sm">
+                              <span>
+                                {draft.draft_no} · {draft.matched_vendor_name || draft.vendor_hint || "ยังไม่จับคู่"} · ฿
+                                {formatMoney(draft.slip_amount ?? 0)}
+                              </span>
+                              <Button type="button" size="sm" className="bg-emerald-600 hover:bg-emerald-700" onClick={() => applyLineSlipDraft(draft)}>
+                                ใช้สลิปนี้
+                              </Button>
+                            </div>
+                          ))}
+                      </div>
+                    ) : null}
+                    {activeSlipDraft && !slipFile ? (
+                      <div className="space-y-2 rounded-xl bg-emerald-50/60 p-3">
+                        <p className="text-sm font-semibold text-emerald-950">
+                          📥 ใช้สลิปจาก LINE OA: {activeSlipDraft.draft_no} · ยอดบนสลิป ฿{formatMoney(activeSlipDraft.slip_amount ?? 0)}
+                        </p>
+                        {Math.abs((activeSlipDraft.slip_amount ?? 0) - totalPaymentAmount) > 0.05 ? (
+                          <p className="text-sm font-semibold text-amber-700">
+                            ยอดบนสลิปต่างจากยอดจ่าย ฿{formatMoney(totalPaymentAmount)} กรุณาตรวจสอบก่อนยืนยัน
+                          </p>
+                        ) : null}
+                        <div className="flex flex-wrap gap-2">
+                          {draftPreviewUrls(activeSlipDraft).map((url) => (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              key={url}
+                              src={url}
+                              alt={`สลิป ${activeSlipDraft.draft_no}`}
+                              className="max-h-[420px] w-auto rounded-xl border-2 border-emerald-200 object-contain shadow-md"
+                            />
+                          ))}
+                        </div>
+                        {draftPreviewUrls(activeSlipDraft).length > 1 ? (
+                          <span className="inline-flex rounded-full bg-emerald-700 px-2 py-1 text-xs font-semibold text-white">
+                            รวม {draftPreviewUrls(activeSlipDraft).length} สลิป
+                          </span>
+                        ) : null}
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => {
+                              const first = draftPreviewUrls(activeSlipDraft)[0] ?? null;
+                              setSlipPreviewUrl(first);
+                              setSlipZoom(true);
+                            }}
+                          >
+                            🔍 คลิกเพื่อขยายดูสลิปเต็มจอ
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => {
+                              setActiveSlipDraft(null);
+                              setSlipPreviewUrl(null);
+                            }}
+                          >
+                            ✖ ยกเลิกใช้ร่างสลิปนี้
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
                     <div className="flex flex-col gap-2 rounded-md border border-dashed border-slate-300 bg-slate-50 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
                       <div className="flex items-start gap-3 text-sm text-slate-600">
                         <FileUp className="mt-0.5 h-5 w-5 shrink-0 text-orange-600" />

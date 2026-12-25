@@ -14,6 +14,11 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { generateDocumentNumber } from "@/lib/actions/document-actions";
 import { requireSessionUserId } from "@/lib/auth/current-user";
 import { syncBillingNotesAfterInvoicePayment } from "@/lib/actions/finance/billing-note-status";
+import {
+  getLinePaymentSlipDraftByIdAction,
+  markLineSlipDraftCompletedAction,
+} from "@/lib/actions/holding-line-commands";
+import { saveDocumentProcurementBills } from "@/lib/actions/procurement-bills";
 import { roundMoney } from "@/lib/utils/payment-fifo";
 import {
   isOverdue,
@@ -540,6 +545,7 @@ export async function submitAPPayment(
       formData.get("deposits_json"),
     );
     const slipFile = formData.get("slip_file");
+    const slipDraftId = String(formData.get("slip_draft_id") ?? "").trim();
 
     const paymentDate = /^\d{4}-\d{2}-\d{2}$/.test(paymentDateRaw)
       ? paymentDateRaw
@@ -801,6 +807,11 @@ export async function submitAPPayment(
 
     // Step B — Slip upload (optional)
     let slipUrl: string | null = null;
+    let slipOriginalName: string | null =
+      slipFile instanceof File && slipFile.size > 0
+        ? slipFile.name.slice(0, 255)
+        : null;
+    let draftSlipUrls: string[] = [];
     if (slipFile instanceof File && slipFile.size > 0) {
       const uploaded = await uploadPaymentSlip(supabaseAdmin, slipFile);
       if ("error" in uploaded) {
@@ -808,6 +819,25 @@ export async function submitAPPayment(
       }
       slipUrl = uploaded.url;
       slipStoragePath = uploaded.path;
+    } else if (slipDraftId) {
+      const loadedDraft = await getLinePaymentSlipDraftByIdAction(slipDraftId);
+      if (!loadedDraft.data) {
+        return { success: false, error: loadedDraft.error || "ไม่พบร่างสลิป LINE OA" };
+      }
+      const draft = loadedDraft.data;
+      const paths = draft.slip_storage_paths.length > 0 ? draft.slip_storage_paths : draft.slip_image_urls;
+      draftSlipUrls = paths
+        .map((path, index) => {
+          if (path.startsWith("http")) return path;
+          return (
+            supabaseAdmin.storage.from("procurement_bills").getPublicUrl(path).data.publicUrl ||
+            draft.slip_image_urls[index] ||
+            path
+          );
+        })
+        .filter(Boolean);
+      slipUrl = draftSlipUrls[0] ?? null;
+      slipOriginalName = `สลิปโอน-${draft.draft_no}.jpg`;
     }
 
     // Step C — PAY header on documents (ledger used by allocations FK)
@@ -837,10 +867,7 @@ export async function submitAPPayment(
         payment_status: "PAID",
         attachment_url: slipUrl,
         attached_file_url: slipUrl,
-        original_file_name:
-          slipFile instanceof File && slipFile.size > 0
-            ? slipFile.name.slice(0, 255)
-            : null,
+        original_file_name: slipOriginalName,
         notes: `AP Knock-off | invoices=${totalInvoicePaid} | deposit=${depositTotal} | cash=${totalPaid}${referenceNo ? ` | ref=${referenceNo}` : ""}`,
         created_by: owner.userId,
         updated_at: nowIso,
@@ -871,10 +898,7 @@ export async function submitAPPayment(
       subTotal: totalPaid,
       grandTotal: totalInvoicePaid,
       slipUrl,
-      originalFileName:
-        slipFile instanceof File && slipFile.size > 0
-          ? slipFile.name.slice(0, 255)
-          : null,
+      originalFileName: slipOriginalName,
     });
     if (mirror.id) payHeaderId = mirror.id;
     if (mirror.error) {
@@ -1064,6 +1088,56 @@ export async function submitAPPayment(
           .update({ deposit_deducted: newDeducted })
           .eq("doc_no", depositRow.doc_no)
           .eq("doc_type", "DEP_OUT");
+      }
+    }
+
+    if (slipDraftId && payDocId) {
+      const completed = await markLineSlipDraftCompletedAction({
+        draftId: slipDraftId,
+        documentId: payDocId,
+        docNo: payDocNo,
+      });
+      if (completed.error) {
+        console.error("[submitAPPayment] close slip draft", completed.error);
+      }
+      if (billingNoteId && draftSlipUrls.length > 0) {
+        const attached = await saveDocumentProcurementBills({
+          documentId: billingNoteId,
+          docHeaderId: billingNoteId,
+          bills: {
+            attachment_urls: draftSlipUrls,
+            attachments: draftSlipUrls.map((url, index) => ({
+              name: `${slipOriginalName || "สลิปโอน"}${draftSlipUrls.length > 1 ? `-${index + 1}` : ""}`,
+              path: url,
+              url,
+              type: "image/jpeg",
+              size: 0,
+              uploaded_at: new Date().toISOString(),
+            })),
+          },
+          append: true,
+        });
+        if (!attached.success) {
+          console.error("[submitAPPayment] attach slip to billing note", attached.error);
+        }
+        const header = await supabaseAdmin
+          .from("doc_headers")
+          .select("attached_file_url, attachment_urls")
+          .eq("id", billingNoteId)
+          .maybeSingle();
+        const priorUrls = Array.isArray(header.data?.attachment_urls)
+          ? header.data.attachment_urls.map((item) => String(item ?? "").trim()).filter(Boolean)
+          : [];
+        const mergedUrls = [...priorUrls, ...draftSlipUrls].filter(
+          (url, index, all) => url && all.indexOf(url) === index,
+        );
+        await supabaseAdmin
+          .from("doc_headers")
+          .update({
+            attached_file_url: header.data?.attached_file_url || draftSlipUrls[0],
+            attachment_urls: mergedUrls,
+          })
+          .eq("id", billingNoteId);
       }
     }
 
