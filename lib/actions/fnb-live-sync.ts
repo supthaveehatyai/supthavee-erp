@@ -10,7 +10,7 @@ import { notifyManagerRealtimeShiftChange } from "@/lib/line/fnb-wfm-line";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult, FnbCrewMember, FnbLiveSnapshot, FnbShiftRoster, FnbStageConfirmation } from "@/types/fnb";
-import type { FnbCheckinSeat, FnbDailyCheckinContext } from "@/types/fnb-wfm";
+import type { FnbCheckinSeat, FnbDailyCheckinContext, FnbShiftTakeoverPayload, FnbTakeoverApproverOption } from "@/types/fnb-wfm";
 
 function emptySnapshot(branchCode: string, workDate: string): FnbLiveSnapshot {
   return {
@@ -346,11 +346,14 @@ function seatsFromRpc(body: Record<string, unknown>): FnbCheckinSeat[] {
       if (!employeeId) continue;
       seats.push({
         employeeId,
+        userId: text(row.user_id) || undefined,
         nickname: text(row.nickname) || employeeId,
         assignmentId: text(row.assignment_id || row.id),
         branchCode: text(row.branch_code),
         shiftSlot: checkinSlot(text(row.shift_slot || row.shift_code), text(row.start_time)),
         alreadyCheckedIn: row.already_checked_in === true || text(row.already_checked_in).toLowerCase() === "true",
+        currentlyInLiveCrew: row.currently_in_live_crew === true,
+        checkedInTimeTh: text(row.checked_in_time_th) || undefined,
       });
     }
   }
@@ -386,22 +389,25 @@ export async function getEmployeeDailyCheckinContextAction(workDate: string): Pr
       if (["CANCELLED", "VOID", "DELETED", "VACANT_RESIGNED"].includes(status)) continue;
       const plannedId = text(row.planned_employee_id);
       const actualId = text(row.actual_employee_id);
-      const owner = plannedId || actualId;
-      if (!owner) continue;
+      const effectiveOwnerId = actualId || plannedId;
+      if (!effectiveOwnerId) continue;
       const slot = checkinSlot(text(row.shift_code), text(row.start_time));
-      const nickname = names.get(plannedId) || names.get(owner) || "เพื่อน";
-      if (plannedId) {
-        const key = `${text(row.branch_code)}:${slot}:${plannedId}`;
-        const previous = seats.get(key);
-        seats.set(key, {
-          employeeId: plannedId,
-          nickname,
-          assignmentId: text(row.id),
-          branchCode: text(row.branch_code),
-          shiftSlot: slot,
-          alreadyCheckedIn: previous?.alreadyCheckedIn === true,
-        });
-      }
+      const branchCode = text(row.branch_code);
+      const plannedKey = plannedId ? `${branchCode}:${slot}:${plannedId}` : "";
+      const ownerKey = `${branchCode}:${slot}:${effectiveOwnerId}`;
+      const previous = seats.get(ownerKey) || (plannedKey ? seats.get(plannedKey) : undefined);
+      if (plannedKey && plannedKey !== ownerKey) seats.delete(plannedKey);
+      seats.set(ownerKey, {
+        employeeId: effectiveOwnerId,
+        userId: previous?.userId,
+        nickname: names.get(effectiveOwnerId) || names.get(plannedId) || previous?.nickname || "เพื่อน",
+        assignmentId: text(row.id) || previous?.assignmentId || "",
+        branchCode,
+        shiftSlot: slot,
+        alreadyCheckedIn: previous?.alreadyCheckedIn === true,
+        currentlyInLiveCrew: previous?.currentlyInLiveCrew,
+        checkedInTimeTh: previous?.checkedInTimeTh,
+      });
       const mineId = text(mine?.id);
       if (mineId && (plannedId === mineId || actualId === mineId)) minePlans.set(slot, { branch: text(row.branch_code), start: text(row.start_time).slice(0, 5), end: text(row.end_time).slice(0, 5) });
       if (!plannedBranch && mineId && (plannedId === mineId || actualId === mineId)) {
@@ -441,6 +447,104 @@ export async function getEmployeeDailyCheckinContextAction(workDate: string): Pr
   }
 }
 
+async function verifyStatelessStaffPin(userId: string, pin: string): Promise<boolean> {
+  const pinInput = pin.trim();
+  if (!/^\d{6}$/.test(pinInput) || !userId) return false;
+  const admin = schemaAdmin();
+  const profile = await admin.from("user_profiles").select("pin_code").eq("id", userId).maybeSingle();
+  const saved = text((profile.data as { pin_code?: string } | null)?.pin_code);
+  const matched = saved.length > 0 && saved === pinInput;
+  await (admin as unknown as {
+    schema: (name: "holding") => {
+      rpc: (fn: string, args: Record<string, unknown>) => Promise<unknown>;
+    };
+  }).schema("holding").rpc("record_login_attempt", { p_user_id: userId, p_success: matched });
+  return matched;
+}
+
+function crewUserIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => {
+    if (!item || typeof item !== "object") return "";
+    const row = item as Record<string, unknown>;
+    return text(row.user_id || row.userId);
+  }).filter(Boolean);
+}
+
+export async function listShiftTakeoverApproversAction(input: {
+  branchCode: string;
+  workDate: string;
+  shiftSlot: "SHIFT_1" | "SHIFT_2";
+  replacedEmployeeId?: string;
+}): Promise<FnbActionResult<FnbTakeoverApproverOption[]>> {
+  noStore();
+  try {
+    const gate = await requireFnbStoreOperationAccess(input.branchCode);
+    if (!gate.ok) return result([] as FnbTakeoverApproverOption[], gate.error);
+    const db = schemaAdmin().schema("fnb");
+    const branch = await db.from("branches").select("brand_code").eq("branch_code", input.branchCode).maybeSingle();
+    const brand = text((branch.data as { brand_code?: string } | null)?.brand_code) || "LUCKY_CUP";
+    const [people, settings, grants, roster] = await Promise.all([
+      db.from("employees").select("id, user_id, nickname, full_name_th, system_role, employment_status, is_active, brand_code").eq("brand_code", brand).eq("is_active", true).limit(400),
+      db.from("wfm_employee_settings").select("employee_id, can_approve_requests, can_manage_schedule").limit(400),
+      schemaAdmin().schema("holding").from("user_workspace_grants").select("user_id, workspace_role, is_super_admin, is_active, staff_nickname").eq("is_active", true).limit(200),
+      db.from("shift_crew_rosters").select("crew_members_json").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_slot", input.shiftSlot).limit(2),
+    ]);
+    const settingByEmployee = new Map(asRows(settings.data).map((row) => [text(row.employee_id), row]));
+    const grantByUser = new Map(asRows(grants.data).map((row) => [text(row.user_id), row]));
+    const liveUserIds = new Set(asRows(roster.data).flatMap((row) => crewUserIds(row.crew_members_json)));
+    const options: FnbTakeoverApproverOption[] = [];
+    for (const person of asRows(people.data)) {
+      if (text(person.employment_status) && text(person.employment_status) !== "ACTIVE") continue;
+      const userId = text(person.user_id);
+      if (!userId || userId === gate.userId) continue;
+      if (input.replacedEmployeeId && text(person.id) === input.replacedEmployeeId) continue;
+      const setting = settingByEmployee.get(text(person.id));
+      const grant = grantByUser.get(userId);
+      const role = text(grant?.workspace_role);
+      const systemRole = text(person.system_role);
+      const manager = role === "FNB_BRANCH_MANAGER"
+        || systemRole === "FNB_BRANCH_MANAGER"
+        || setting?.can_approve_requests === true
+        || setting?.can_manage_schedule === true
+        || grant?.is_super_admin === true;
+      const inCrew = liveUserIds.has(userId);
+      if (!manager && !(inCrew && text(person.id) !== input.replacedEmployeeId)) continue;
+      const inCrewLabel = inCrew ? " · อยู่ในกะนี้" : "";
+      options.push({
+        userId,
+        employeeId: text(person.id),
+        nickname: text(person.nickname) || text(grant?.staff_nickname) || "พนักงาน",
+        fullNameTh: text(person.full_name_th),
+        roleLabel: manager
+          ? `${grant?.is_super_admin === true ? "ผู้บริหาร" : "ผู้จัดการสาขา"}${inCrewLabel}`
+          : "พยานร่วมกะหน้าบาร์",
+        tier: manager ? "MANAGER_PIN" : "COWORKER_WITNESS_PIN",
+      });
+    }
+    for (const grant of asRows(grants.data)) {
+      if (grant.is_super_admin !== true) continue;
+      const userId = text(grant.user_id);
+      if (!userId || userId === gate.userId || options.some((item) => item.userId === userId)) continue;
+      options.push({
+        userId,
+        employeeId: "",
+        nickname: text(grant.staff_nickname) || "ผู้บริหาร",
+        fullNameTh: text(grant.staff_nickname),
+        roleLabel: "ผู้บริหาร",
+        tier: "MANAGER_PIN",
+      });
+    }
+    options.sort((left, right) => {
+      const rank = (item: FnbTakeoverApproverOption) => (item.tier === "MANAGER_PIN" ? 0 : 10) + (item.roleLabel.includes("อยู่ในกะนี้") ? 0 : 1);
+      return rank(left) - rank(right) || left.nickname.localeCompare(right.nickname, "th");
+    });
+    return result(options);
+  } catch (error) {
+    return caught([] as FnbTakeoverApproverOption[], error, "โหลดรายชื่อผู้อนุมัติไม่สำเร็จ");
+  }
+}
+
 export async function checkInShiftCrewAction(input: {
   branchCode: string;
   workDate: string;
@@ -449,6 +553,7 @@ export async function checkInShiftCrewAction(input: {
   replacedEmployeeId?: string;
   swapReturnDate?: string;
   deviationReason?: string;
+  takeover?: FnbShiftTakeoverPayload;
 }): Promise<FnbActionResult<{ ok: boolean; needsDeviationConfirm?: boolean; provisionalDeviation?: boolean; linkedRequestId?: string | null }>> {
   noStore();
   const blank = { ok: false, needsDeviationConfirm: false, provisionalDeviation: false, linkedRequestId: null as string | null };
@@ -457,6 +562,76 @@ export async function checkInShiftCrewAction(input: {
     if (!gate.ok) return result(blank, gate.error);
     if (gate.ctx.isSuperAdmin) {
       return result(blank, "ผู้บริหารไม่ใช้ที่นั่งพนักงาน — ใช้โหมดช่วยเหลือพร้อมระบุเหตุผล");
+    }
+    if (input.takeover) {
+      if (!input.replacedEmployeeId) return result(blank, "เลือกเจ้าของกะเดิมก่อน");
+      if ((input.deviationReason || "").trim().length < 4) return result(blank, "ระบุเหตุผลอย่างน้อย 4 ตัวอักษร");
+      const db = schemaAdmin().schema("fnb");
+      const [ownerRow, approverRow, approvers] = await Promise.all([
+        db.from("employees").select("id, user_id, nickname").eq("id", input.replacedEmployeeId).maybeSingle(),
+        db.from("employees").select("id, user_id, nickname, full_name_th").eq("user_id", input.takeover.approverUserId).limit(1),
+        listShiftTakeoverApproversAction(input),
+      ]);
+      const owner = ownerRow.data && typeof ownerRow.data === "object" ? ownerRow.data as Record<string, unknown> : null;
+      const approver = asRows(approverRow.data)[0];
+      const ownerUserId = text(owner?.user_id);
+      if (!owner) return result(blank, "ไม่พบเจ้าของกะเดิม");
+      if (input.takeover.approverUserId === gate.userId) return result(blank, "ห้ามอนุมัติรหัส PIN ของตัวเอง");
+      const allowed = approvers.data.find((item) => item.userId === input.takeover?.approverUserId);
+      if (!allowed || (allowed.tier !== "MANAGER_PIN" && allowed.tier !== "COWORKER_WITNESS_PIN")) {
+        return result(blank, "ผู้อนุมัติที่เลือกไม่มีสิทธิ์ยืนยันรหัส PIN หน้างานของสาขานี้");
+      }
+      if (!input.takeover.ownerAbsentEmergency) {
+        if (!ownerUserId || !(await verifyStatelessStaffPin(ownerUserId, input.takeover.ownerPin || ""))) {
+          return result(blank, "รหัส PIN 6 หลักของเจ้าของกะเดิมไม่ถูกต้อง — หากเจ้าตัวไม่ได้อยู่ที่ร้าน ให้ติ๊กช่อง เจ้าของกะเดิมไม่ได้อยู่ที่ร้าน");
+        }
+        if (input.takeover.approverUserId === ownerUserId) {
+          return result(blank, "ผู้อนุมัติขั้นที่ 2 ต้องเป็นคนละคนกับเจ้าของกะเดิม");
+        }
+      }
+      if (!(await verifyStatelessStaffPin(input.takeover.approverUserId, input.takeover.approverPin))) {
+        return result(blank, "รหัส PIN 6 หลักของผู้อนุมัติไม่ถูกต้อง");
+      }
+      const approverName = text(approver?.nickname) || text(approver?.full_name_th) || allowed.nickname;
+      const savedTakeover = await callFnbRpc("execute_governed_shift_takeover", {
+        p_branch_code: input.branchCode,
+        p_work_date: input.workDate,
+        p_shift_slot: input.shiftSlot,
+        p_user_id: gate.userId,
+        p_staff_name: gate.displayActorName,
+        p_replaced_employee_id: input.replacedEmployeeId,
+        p_takeover_mode: input.takeover.takeoverMode,
+        p_owner_absent_emergency: input.takeover.ownerAbsentEmergency,
+        p_approver_user_id: input.takeover.approverUserId,
+        p_approver_name: approverName,
+        p_approver_tier: allowed.tier,
+        p_deviation_type: input.deviationType || "SHIFT_COVER",
+        p_deviation_reason: (input.deviationReason || "").trim(),
+        p_swap_return_date: input.swapReturnDate || null,
+      });
+      if (savedTakeover.error) return fail(blank, savedTakeover.error, "รับกะแทนไม่สำเร็จ");
+      const takeoverBody = savedTakeover.data && typeof savedTakeover.data === "object" ? savedTakeover.data as Record<string, unknown> : {};
+      if (takeoverBody.ok === false) return result(blank, text(takeoverBody.error) || "รับกะแทนไม่สำเร็จ");
+      const modeLabel = input.takeover.takeoverMode === "MID_SHIFT_HANDOVER" ? "รับช่วงต่อกลางกะ" : "แทนทั้งกะ";
+      void notifyManagerRealtimeShiftChange({
+        brand: gate.ctx.assignedBrandCode === "CHATORN" ? "CHATORN" : "LUCKY_CUP",
+        heading: input.takeover.ownerAbsentEmergency
+          ? "⚠️ รับกะแทนฉุกเฉิน (เจ้าของกะเดิมไม่อยู่ร้าน)"
+          : "รับกะแทนหลังเช็กอิน (ยืนยัน PIN 2 ชั้น)",
+        branchCode: input.branchCode,
+        lines: [
+          `${gate.displayActorName} เข้าแทน ${text(owner.nickname) || "เจ้าของกะเดิม"}`,
+          `โหมด ${modeLabel}`,
+          `ผู้อนุมัติ PIN หน้างาน ${approverName} (${allowed.roleLabel})`,
+          input.deviationReason ? `เหตุผล ${input.deviationReason.trim()}` : "",
+        ],
+      });
+      return result({
+        ok: true,
+        needsDeviationConfirm: false,
+        provisionalDeviation: true,
+        linkedRequestId: text(takeoverBody.linked_request_id || takeoverBody.request_id) || null,
+      });
     }
     const saved = await callFnbRpc("check_in_shift_crew_with_roster_sync", {
       p_branch_code: input.branchCode,

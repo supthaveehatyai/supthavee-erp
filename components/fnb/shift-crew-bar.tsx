@@ -192,6 +192,9 @@ function ShiftCrewChrome(props: {
         <RosterCheckInButton branchCode={live.snapshot?.branchCode || ""} workDate={live.snapshot?.workDate || ""} shiftSlot={props.viewSlot} className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm font-semibold text-white" label="👋 กดลงชื่อเข้าปฏิบัติงานกะนี้" onSuccess={() => { void live.refresh(); }} />
       ) : null}
       {live.lockMessage ? <p className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white">{live.lockMessage}</p> : null}
+      {viewer && !viewer.isSuperAdmin && !inCrew && members.length >= max ? (
+        <RosterCheckInButton branchCode={live.snapshot?.branchCode || ""} workDate={live.snapshot?.workDate || ""} shiftSlot={props.viewSlot} className="rounded-md bg-amber-500 px-3 py-2 text-sm font-semibold text-amber-950" label="🔐 ขอเข้ากะแทนผู้ที่อยู่ในกะ (ใช้รหัส PIN อนุมัติ)" onSuccess={() => { void live.refresh(); }} />
+      ) : null}
       {viewer?.isSuperAdmin || (viewer?.workspaceRole === "FNB_BRANCH_MANAGER" && members.length >= max && !inCrew) ? (
         <button type="button" className="rounded-md bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950" onClick={() => props.setAskAssist(true)}>🛠️ โหมดผู้บริหาร/ผู้จัดการเข้าช่วยเหลือหรือแก้ไขข้อมูล (ต้องระบุเหตุผล)</button>
       ) : null}

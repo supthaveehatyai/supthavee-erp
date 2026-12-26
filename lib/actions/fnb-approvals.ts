@@ -177,6 +177,14 @@ function shiftMetaOf(row: Record<string, unknown>, rows: Record<string, unknown>
     dateLabel: formatFnbDateTH(targetDate),
     shiftLabel: shiftWindow(branch, shiftCode),
     checkInTimeLabel: checkIn ? `${formatTimeHHMM(checkIn)} น.` : "",
+    isGovernedTakeover: text(row.origin_source) === "GOVERNED_TAKEOVER",
+    takeoverMode: text(row.takeover_mode),
+    ownerPinStatus: text(row.owner_pin_status),
+    ownerOriginalCheckInLabel: text(row.owner_original_checkin_at) ? `${formatTimeHHMM(text(row.owner_original_checkin_at))} น.` : "",
+    takeoverCutoffLabel: text(row.takeover_cutoff_at) ? `${formatTimeHHMM(text(row.takeover_cutoff_at))} น.` : "",
+    onsiteApproverLabel: text(row.onsite_approver_name)
+      ? `${text(row.onsite_approver_name)} (${text(row.onsite_approver_tier) === "COWORKER_WITNESS_PIN" ? "พยานหน้าบาร์" : "ผู้จัดการสาขา"})`
+      : "",
     plannedStaffLabel: staffLabel(people.get(plannedId || partnerId)),
     actualStaffLabel: staffLabel(people.get(actualId)),
     cleanReason: reason.replace(/^\s*\[เช็กอินหน้าร้าน[^\]]*\]\s*/u, "").trim(),
@@ -222,6 +230,12 @@ type ApprovalCard = {
     dateLabel: string;
     shiftLabel: string;
     checkInTimeLabel: string;
+    isGovernedTakeover: boolean;
+    takeoverMode: string;
+    ownerPinStatus: string;
+    ownerOriginalCheckInLabel: string;
+    takeoverCutoffLabel: string;
+    onsiteApproverLabel: string;
     plannedStaffLabel: string;
     actualStaffLabel: string;
     cleanReason: string;
@@ -305,7 +319,7 @@ export async function getFnbApprovalBannerAction(brand: string): Promise<FnbActi
     const count = asRows(menus.data).filter((row) => MANAGER_OPEN.has(text(row.status))).length
       + asRows(items.data).filter((row) => MANAGER_OPEN.has(text(row.status))).length
       + asRows(uom.data).filter((row) => text(row.review_status) === "PENDING_MANAGER_REVIEW").length
-      + asRows(shifts.data).filter((row) => MANAGER_OPEN.has(text(row.status))).length
+      + asRows(shifts.data).filter((row) => MANAGER_OPEN.has(text(row.status)) || (ctx.isSuperAdmin && EXEC_OPEN.has(text(row.status)))).length
       + asRows(loans.data).filter((row) => ["PENDING_LENDER", "PENDING_QUORUM"].includes(text(row.governance_status))).length
       + (voids.error ? 0 : asRows(voids.data).length);
     return result({ show: true, count });
@@ -414,7 +428,7 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
           reviewedBy: text(row.reviewed_by_name) || text(row.manager_reviewed_by_name),
         });
       })),
-      readDomain("คำขอกะ", () => db.from("wfm_shift_requests").select("id,brand_code,branch_code,request_no,request_type,status,reason,target_date,target_end_date,source_shift_code,requester_employee_id,swap_with_employee_id,source_assignment_id,swap_target_assignment_id,origin_source,actual_check_in_at,check_in_shift_slot,cover_pay_mode,cover_deduction_mode,reviewed_by_name,review_note,created_at,reviewed_at,manager_pre_approved_name,manager_pre_approved_at").order("created_at", { ascending: false }).limit(80), (rows) => rows.map((row) => {
+      readDomain("คำขอกะ", () => db.from("wfm_shift_requests").select("id,brand_code,branch_code,request_no,request_type,status,reason,target_date,target_end_date,source_shift_code,requester_employee_id,swap_with_employee_id,source_assignment_id,swap_target_assignment_id,origin_source,actual_check_in_at,check_in_shift_slot,cover_pay_mode,cover_deduction_mode,reviewed_by_name,review_note,created_at,reviewed_at,manager_pre_approved_name,manager_pre_approved_at,takeover_mode,owner_pin_status,owner_original_checkin_at,takeover_cutoff_at,onsite_approver_tier,onsite_approver_name").order("created_at", { ascending: false }).limit(80), (rows) => rows.map((row) => {
         const meta = shiftMetaOf(row, rows, people, branchBook, assignments);
         return blankCard({
           id: text(row.id), tab: "shift", kind: "SHIFT", brand: text(row.brand_code), branch: text(row.branch_code),
@@ -423,7 +437,7 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
           status: text(row.status), lane: laneOf(text(row.status)),
           shiftMeta: meta,
           requestedAt: text(row.created_at),
-          requestedBy: text(row.origin_source) === "CHECKIN_DEVIATION" ? meta.actualStaffLabel : staffLabel(people.get(text(row.requester_employee_id))),
+          requestedBy: text(row.origin_source) === "CHECKIN_DEVIATION" || text(row.origin_source) === "GOVERNED_TAKEOVER" ? meta.actualStaffLabel : staffLabel(people.get(text(row.requester_employee_id))),
           effectiveDateLabel: `กะวันที่ ${meta.dateLabel}`,
           reviewedAt: text(row.reviewed_at) || text(row.manager_pre_approved_at),
           reviewedBy: text(row.reviewed_by_name) || text(row.manager_pre_approved_name),

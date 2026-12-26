@@ -10,7 +10,7 @@ import { getScheduleManageFlagAction } from "@/app/actions/fnb/schedule-actions"
 import { RosterDeviationSheet } from "@/components/fnb/roster-checkin-dialog";
 import { shouldSkipFnbBackgroundSync } from "@/lib/fnb/camera-guard";
 import type { FnbBranchOption, FnbBrandCode, FnbLiveSnapshot } from "@/types/fnb";
-import type { FnbDailyCheckinContext } from "@/types/fnb-wfm";
+import type { FnbDailyCheckinContext, FnbShiftTakeoverPayload } from "@/types/fnb-wfm";
 
 function todayBangkok(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
@@ -208,8 +208,8 @@ function StartGate(props: {
   const alreadyIn = Boolean(chosen?.members.some((member) => member.userId === viewerId));
   const shiftFull = Boolean(chosen && chosen.members.length >= chosen.maxSeats && !alreadyIn);
 
-  async function confirm(extra?: { deviationType: "SHIFT_SWAP" | "SHIFT_COVER" | "EXTRA_SHIFT_ADD"; replacedEmployeeId: string; swapReturnDate: string; deviationReason: string }) {
-    if (!selected || shiftFull) {
+  async function confirm(extra?: { deviationType: "SHIFT_SWAP" | "SHIFT_COVER" | "EXTRA_SHIFT_ADD"; replacedEmployeeId: string; swapReturnDate: string; deviationReason: string; takeover?: FnbShiftTakeoverPayload }) {
+    if (!selected || (shiftFull && !extra?.takeover)) {
       toast.error(shiftFull ? "กะนี้ครบ 2 คนแล้ว" : "เลือกสาขาและกะก่อน");
       return;
     }
@@ -224,6 +224,7 @@ function StartGate(props: {
         replacedEmployeeId: extra?.replacedEmployeeId,
         swapReturnDate: extra?.swapReturnDate,
         deviationReason: extra?.deviationReason,
+        takeover: extra?.takeover,
       });
       if (saved.data.needsDeviationConfirm && !extra) {
         setBusy(false);
@@ -376,7 +377,7 @@ function PinnedShiftCard(props: {
     toast.success("ออกจากกะแล้ว เลือกสาขาและกะใหม่ได้");
   }
 
-  async function switchSession(extra?: { deviationType: "SHIFT_SWAP" | "SHIFT_COVER" | "EXTRA_SHIFT_ADD"; replacedEmployeeId: string; swapReturnDate: string; deviationReason: string }) {
+  async function switchSession(extra?: { deviationType: "SHIFT_SWAP" | "SHIFT_COVER" | "EXTRA_SHIFT_ADD"; replacedEmployeeId: string; swapReturnDate: string; deviationReason: string; takeover?: FnbShiftTakeoverPayload }) {
     setBusy(true);
     const saved = await checkInShiftCrewAction({
       branchCode: nextBranch,
@@ -386,6 +387,7 @@ function PinnedShiftCard(props: {
       replacedEmployeeId: extra?.replacedEmployeeId,
       swapReturnDate: extra?.swapReturnDate,
       deviationReason: extra?.deviationReason,
+      takeover: extra?.takeover,
     });
     if (saved.data.needsDeviationConfirm && !extra) {
       const loaded = await getEmployeeDailyCheckinContextAction(props.workDate);

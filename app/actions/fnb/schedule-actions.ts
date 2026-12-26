@@ -1581,7 +1581,7 @@ export async function listRosterDeviationCardsAction(brandCode: string): Promise
       const status = row.status.toUpperCase();
       if (["APPROVED", "REJECTED", "CANCELLED"].includes(status)) return false;
       if ((status === "PENDING_EXEC_APPROVAL" || status === "PENDING_EXECUTIVE") && !ctx.isSuperAdmin) return false;
-      return row.origin_source === "CHECKIN_DEVIATION" || ["SHIFT_SWAP", "DAY_OFF_SWAP", "SHIFT_COVER", "EXTRA_SHIFT_ADD"].includes(row.request_type);
+      return row.origin_source === "CHECKIN_DEVIATION" || row.origin_source === "GOVERNED_TAKEOVER" || ["SHIFT_SWAP", "DAY_OFF_SWAP", "SHIFT_COVER", "EXTRA_SHIFT_ADD"].includes(row.request_type);
     }).slice(0, 8).map((row) => {
       const planned = people.employees.find((item) => item.id === row.requester_employee_id);
       const actual = people.employees.find((item) => item.id === row.swap_with_employee_id);

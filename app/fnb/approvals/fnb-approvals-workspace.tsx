@@ -243,6 +243,13 @@ function ShiftApprovalCard(props: { card: Card; role: string; busy: boolean; not
         <p>➡️ ผู้เข้าทำงานจริง: {meta.actualStaffLabel}{meta.checkInTimeLabel ? <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-950">🌅 เช็กอินหน้าร้านจริงเวลา {meta.checkInTimeLabel}</span> : null}</p>
         <p>💬 เหตุผลที่แจ้ง: {meta.cleanReason || "—"}</p>
       </div>
+      {meta.isGovernedTakeover ? (
+        <div className="space-y-2">
+          {meta.ownerPinStatus === "ABSENT_EMERGENCY_BYPASS" ? <p className="rounded-lg bg-orange-100 px-3 py-2 text-sm font-semibold text-orange-950">⚠️ แทนกะฉุกเฉิน: เจ้าของกะเดิมไม่ได้กด PIN เอง (ไม่อยู่ที่ร้าน) · ยืนยันรหัส PIN หน้างานโดย {meta.onsiteApproverLabel}</p> : null}
+          {meta.ownerPinStatus === "VERIFIED_BY_PIN" ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-950">🔐 ยืนยันรหัส PIN 2 ชั้นหน้างานแล้ว: เจ้าของกะเดิมกด PIN ยืนยัน + อนุมัติโดย {meta.onsiteApproverLabel}</p> : null}
+          <p className="text-sm text-slate-700">⏱️ เวลาเช็กอินเดิม: {meta.ownerOriginalCheckInLabel || "—"} ➡️ รับมอบกะเวลา: {meta.takeoverCutoffLabel || meta.checkInTimeLabel} · โหมด: {meta.takeoverMode === "MID_SHIFT_HANDOVER" ? "รับช่วงต่อกลางกะ (ออกก่อนเวลา)" : "แทนทั้งกะ (เพื่อนกดเข้ากะผิด)"}</p>
+        </div>
+      ) : null}
       {meta.pairedRequestNo ? <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-950">🔗 พบใบคำขอคู่สลับเวรวันเดียวกัน ({meta.pairedRequestNo}) — กดอนุมัติสลับกะ 2 ทางเพียงใบเดียว ระบบจะสลับตารางทั้งกะเช้า-กะบ่ายและปิดใบคู่ให้อัตโนมัติ</p> : null}
       {props.card.lane === "done" ? <p className="text-sm text-slate-600">ผู้ตรวจ: {meta.reviewedByName || "—"} · {meta.reviewNote || "—"}</p> : (
         <div className="space-y-2">

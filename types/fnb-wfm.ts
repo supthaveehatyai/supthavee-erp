@@ -274,6 +274,28 @@ export type FnbCheckinSeat = {
   branchCode: string;
   shiftSlot: "SHIFT_1" | "SHIFT_2";
   alreadyCheckedIn?: boolean;
+  userId?: string;
+  currentlyInLiveCrew?: boolean;
+  checkedInTimeTh?: string;
+};
+
+export type FnbTakeoverMode = "FULL_SHIFT_MISTAKE" | "MID_SHIFT_HANDOVER";
+
+export type FnbTakeoverApproverOption = {
+  userId: string;
+  employeeId: string;
+  nickname: string;
+  fullNameTh: string;
+  roleLabel: string;
+  tier: "MANAGER_PIN" | "COWORKER_WITNESS_PIN";
+};
+
+export type FnbShiftTakeoverPayload = {
+  takeoverMode: FnbTakeoverMode;
+  ownerAbsentEmergency: boolean;
+  ownerPin?: string;
+  approverUserId: string;
+  approverPin: string;
 };
 
 export type FnbDailyCheckinContext = {
