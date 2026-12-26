@@ -216,24 +216,42 @@ function CardTimestampBar({ card }: { card: Card }) {
 
 function ShiftApprovalCard(props: { card: Card; role: string; busy: boolean; note: string; onNote: (value: string) => void; onDecide: (decision: "PASS" | "REJECT" | "FINAL" | "SKIP", shift: { mode: "SHIFT_SWAP" | "DAY_OFF_SWAP" | "SHIFT_COVER" | "DOUBLE_SHIFT"; swapTargetAssignmentId: string | null; coverPayMode: string }) => void }) {
   const meta = props.card.shiftMeta;
-  const initial = !meta ? "SHIFT_COVER" : meta.isDoubleShiftDetected ? "DOUBLE_SHIFT" : meta.requestType === "DAY_OFF_SWAP" ? "DAY_OFF_SWAP" : meta.requestType === "SHIFT_SWAP" || (meta.hasSameDayPartnerShift && !meta.isDoubleShiftDetected) ? "SHIFT_SWAP" : "SHIFT_COVER";
+  const initial = !meta
+    ? "SHIFT_COVER"
+    : meta.isDoubleShiftDetected
+      ? "DOUBLE_SHIFT"
+      : meta.requestType === "DAY_OFF_SWAP"
+        ? "DAY_OFF_SWAP"
+        : meta.requestType === "SHIFT_SWAP"
+          ? meta.defaultSwapTargetId
+            ? "SHIFT_SWAP"
+            : (meta.cleanReason.includes("วันหยุด") || !meta.hasValidReturnSlot)
+              ? "DAY_OFF_SWAP"
+              : "SHIFT_SWAP"
+          : "SHIFT_COVER";
   const [mode, setMode] = useState(initial);
   const [swapTarget, setSwapTarget] = useState(meta?.defaultSwapTargetId || "");
   const [coverPay, setCoverPay] = useState(meta?.defaultCoverPayMode || "DEDUCT_PRO_RATA");
   if (!meta) return null;
   const options: { id: "SHIFT_SWAP" | "DAY_OFF_SWAP" | "SHIFT_COVER" | "DOUBLE_SHIFT"; label: string }[] = [
-    { id: "SHIFT_SWAP", label: "🔄 แลกกะกัน 2 ทาง (สลับที่นั่งกะ ไม่หักเงิน)" },
-    ...(meta.requestType === "DAY_OFF_SWAP" ? [{ id: "DAY_OFF_SWAP" as const, label: "🗓️ สลับวันหยุด" }] : []),
-    { id: "SHIFT_COVER", label: "🤝 ขึ้นกะแทน 1 ทาง" },
+    { id: "DAY_OFF_SWAP", label: "🗓️ สลับวันหยุดกัน (สลับวันหยุดจบแล้ว / ไม่ต้องย้ายช่องกะวันอื่นเพิ่ม · ไม่หักเงิน)" },
+    { id: "SHIFT_SWAP", label: "🔄 แลกกะกัน 2 ทาง (สลับกับช่องกะของเพื่อนในวันเดียวกันหรือวันถัดไป · ไม่หักเงิน)" },
+    { id: "SHIFT_COVER", label: "🤝 ขึ้นกะแทน 1 ทาง (เพื่อนลา/ป่วย · เลือกกติกาคิดค่าแรงหรือวันลาด้านล่าง)" },
     { id: "DOUBLE_SHIFT", label: "⚡ ยืนยันอยู่ควบ 2 กะทั้งวัน (เช้า + บ่าย แทนเพื่อนลา/ป่วย)" },
   ];
   const chosen = (options.some((item) => item.id === mode) ? mode : initial) as typeof options[number]["id"];
-  const needsSlot = chosen === "SHIFT_SWAP" || chosen === "DAY_OFF_SWAP";
+  const needsSlot = chosen === "SHIFT_SWAP";
   const needsPay = chosen === "SHIFT_COVER" || chosen === "DOUBLE_SHIFT";
   function approve() {
-    if (needsSlot && meta && meta.returnSlotOptions.length > 0 && !swapTarget) { toast.error("เลือกช่องกะวันที่สลับคืน"); return; }
+    if (needsSlot) {
+      const picked = meta?.returnSlotOptions.find((item) => item.id === swapTarget);
+      if (!swapTarget || picked?.disabled) {
+        toast.error("เลือกช่องกะวันที่สลับคืน หรือเปลี่ยนรูปแบบเป็น สลับวันหยุดกัน");
+        return;
+      }
+    }
     const decision = props.role === "exec" && props.card.lane === "exec" ? "FINAL" : props.role === "exec" ? "SKIP" : "PASS";
-    props.onDecide(decision, { mode: chosen, swapTargetAssignmentId: needsSlot ? swapTarget || meta?.defaultSwapTargetId || null : null, coverPayMode: needsPay ? coverPay : meta?.defaultCoverPayMode || "DEDUCT_PRO_RATA" });
+    props.onDecide(decision, { mode: chosen, swapTargetAssignmentId: needsSlot ? swapTarget : null, coverPayMode: needsPay ? coverPay : chosen === "DAY_OFF_SWAP" ? "WAIVE_DEDUCTION" : meta?.defaultCoverPayMode || "DEDUCT_PRO_RATA" });
   }
   return (
     <div className="space-y-2">
@@ -258,9 +276,10 @@ function ShiftApprovalCard(props: { card: Card; role: string; busy: boolean; not
           {needsSlot ? (
             <label className="block text-sm">ช่องกะวันที่สลับคืน
               <select className="mt-1 h-10 w-full rounded-md border px-2" value={swapTarget} onChange={(event) => setSwapTarget(event.target.value)}>
-                <option value="">เลือกช่องกะ</option>
-                {meta.returnSlotOptions.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                <option value="">— เลือกช่องกะของเพื่อนที่จะสลับคืน —</option>
+                {meta.returnSlotOptions.map((item) => <option key={item.id} value={item.id} disabled={item.disabled}>{item.label}</option>)}
               </select>
+              {!meta.hasValidReturnSlot ? <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">⚠️ ช่องกะถัดไปของผู้มาแทนชนกับตารางงานของเจ้าของกะเดิมทั้งหมด — หากเป็นการสลับวันหยุดกัน แนะนำให้เลือกหัวข้อ 🗓️ สลับวันหยุดกัน ด้านบนแทน</p> : null}
             </label>
           ) : null}
           {needsPay ? (

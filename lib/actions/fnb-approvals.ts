@@ -130,8 +130,15 @@ function shiftWindow(branch: Record<string, unknown> | undefined, code: string):
   return code ? `${code}${start ? ` (${start})` : ""}` : "—";
 }
 
+function isGenuineDoubleShift(rawReason: string): boolean {
+  if (/^\s*\[[^\]]*·\s*ควบกะ[^\]]*\]/u.test(rawReason)) return true;
+  const cleaned = rawReason.replace(/^\s*\[[^\]]*\]\s*/u, "");
+  if (!cleaned.includes("ควบกะ")) return false;
+  return !/(ไม่ต้อง|ไม่ได้|ไม่)\s*ควบกะ/u.test(cleaned);
+}
+
 function requestTypeLabel(type: string, reason: string): string {
-  if (reason.includes("ควบกะ")) return "⚡ อยู่ควบ 2 กะทั้งวัน (แทนเพื่อนลา/ป่วย)";
+  if (isGenuineDoubleShift(reason)) return "⚡ อยู่ควบ 2 กะทั้งวัน (แทนเพื่อนลา/ป่วย)";
   if (type === "SHIFT_SWAP") return "🔄 แลกกะกัน 2 ทาง";
   if (type === "SHIFT_COVER") return "🤝 ให้เพื่อนขึ้นกะแทน 1 ทาง";
   if (type === "DAY_OFF_SWAP") return "🗓️ สลับวันหยุด";
@@ -149,15 +156,41 @@ function shiftMetaOf(row: Record<string, unknown>, rows: Record<string, unknown>
   const actualId = text(assignment?.actual_employee_id) || text(row.requester_employee_id);
   const partnerId = text(row.swap_with_employee_id);
   const shiftCode = text(row.source_shift_code) || text(row.check_in_shift_slot) || text(assignment?.shift_code);
+  const sourceId = text(row.source_assignment_id);
+  const ownerToPlaceId = text(row.requester_employee_id) || plannedId;
+  const ownerNick = text(people.get(ownerToPlaceId)?.nickname) || "เจ้าของกะเดิม";
+  const inactiveStatus = new Set(["ON_LEAVE", "ABSENT", "CANCELLED", "VACANT_RESIGNED", "VOID", "VOIDED"]);
   const partnerSlots = assignments.filter((item) => {
-    const owner = text(item.planned_employee_id) || text(item.actual_employee_id);
-    return partnerId && owner === partnerId && text(item.work_date) >= targetDate;
+    if (text(item.id) === sourceId) return false;
+    const slotHolder = text(item.actual_employee_id) || text(item.planned_employee_id);
+    return partnerId && slotHolder === partnerId && text(item.work_date) >= targetDate;
   }).sort((left, right) => text(left.work_date).localeCompare(text(right.work_date)) || text(left.shift_code).localeCompare(text(right.shift_code)));
   const sameDay = partnerSlots.filter((item) => text(item.work_date) === targetDate);
-  const options = partnerSlots.map((item) => ({
-    id: text(item.id),
-    label: `${formatFnbDateTH(text(item.work_date))} · ${shiftWindow(branches.get(text(item.branch_code)) || branch, text(item.shift_code))} · ช่อง ${text(item.slot_no) || "1"}${clockLabel(item.start_time) ? ` ${clockLabel(item.start_time)}–${clockLabel(item.end_time)}` : ""}`,
-  }));
+  const options = partnerSlots.map((item) => {
+    const slotDate = text(item.work_date);
+    const clash = assignments.find((other) => {
+      if (text(other.id) === sourceId || text(other.id) === text(item.id)) return false;
+      if (text(other.work_date) !== slotDate) return false;
+      if (inactiveStatus.has(text(other.assignment_status).toUpperCase())) return false;
+      const holder = text(other.actual_employee_id) || text(other.planned_employee_id);
+      return Boolean(ownerToPlaceId) && holder === ownerToPlaceId;
+    });
+    const disabled = Boolean(clash);
+    const conflictLabel = clash
+      ? `⛔ ชนกะของ ${ownerNick} (${text(clash.branch_code)} ${clockLabel(clash.start_time) || text(clash.shift_code)}${clockLabel(clash.end_time) ? `–${clockLabel(clash.end_time)}` : ""})`
+      : "";
+    const baseLabel = `${formatFnbDateTH(slotDate)} · ${shiftWindow(branches.get(text(item.branch_code)) || branch, text(item.shift_code))} · ช่อง ${text(item.slot_no) || "1"}${clockLabel(item.start_time) ? ` ${clockLabel(item.start_time)}–${clockLabel(item.end_time)}` : ""}`;
+    return {
+      id: text(item.id),
+      label: disabled ? `${baseLabel} — ${conflictLabel}` : baseLabel,
+      disabled,
+      conflictLabel,
+      isSameDay: slotDate === targetDate,
+    };
+  });
+  const sameDayValid = options.filter((opt) => opt.isSameDay && !opt.disabled);
+  const explicitTargetId = text(row.swap_target_assignment_id);
+  const validExplicitId = options.some((opt) => opt.id === explicitTargetId && !opt.disabled) ? explicitTargetId : "";
   const requesterId = text(row.requester_employee_id);
   const paired = rows.find((other) => {
     if (text(other.id) === text(row.id) || text(other.branch_code) !== branchCode || text(other.target_date) !== targetDate) return false;
@@ -187,12 +220,13 @@ function shiftMetaOf(row: Record<string, unknown>, rows: Record<string, unknown>
       : "",
     plannedStaffLabel: staffLabel(people.get(plannedId || partnerId)),
     actualStaffLabel: staffLabel(people.get(actualId)),
-    cleanReason: reason.replace(/^\s*\[เช็กอินหน้าร้าน[^\]]*\]\s*/u, "").trim(),
+    cleanReason: reason.replace(/^\s*\[(เช็กอินหน้าร้าน|รับกะแทนหลังเช็กอิน)[^\]]*\]\s*/u, "").trim(),
     originSource: text(row.origin_source),
-    isDoubleShiftDetected: reason.includes("ควบกะ"),
+    isDoubleShiftDetected: isGenuineDoubleShift(reason),
     hasSameDayPartnerShift: sameDay.length > 0,
     sameDayPartnerSlotLabel: sameDay.map((item) => shiftWindow(branch, text(item.shift_code))).join(" · "),
-    defaultSwapTargetId: text(sameDay[0]?.id) || text(row.swap_target_assignment_id) || text(options[0]?.id),
+    defaultSwapTargetId: sameDayValid[0]?.id || validExplicitId || "",
+    hasValidReturnSlot: options.some((opt) => !opt.disabled),
     returnSlotOptions: options,
     pairedRequestNo: text(paired?.request_no),
     defaultCoverPayMode: text(row.cover_pay_mode) || text(row.cover_deduction_mode) || "DEDUCT_PRO_RATA",
@@ -244,7 +278,8 @@ type ApprovalCard = {
     hasSameDayPartnerShift: boolean;
     sameDayPartnerSlotLabel: string;
     defaultSwapTargetId: string;
-    returnSlotOptions: { id: string; label: string }[];
+    hasValidReturnSlot: boolean;
+    returnSlotOptions: { id: string; label: string; disabled: boolean; conflictLabel: string; isSameDay: boolean }[];
     pairedRequestNo: string;
     defaultCoverPayMode: string;
     reviewedByName: string;
@@ -612,14 +647,39 @@ export async function decideFnbApprovalAction(input: {
     }
     if (input.kind === "SHIFT") {
       const mode = input.shiftActionMode;
+      if (input.decision !== "REJECT") {
+        if (mode === "SHIFT_SWAP" && !text(input.swapTargetAssignmentId)) {
+          return result({ ok: false }, "กรุณาเลือกช่องกะวันที่สลับคืน หรือเปลี่ยนรูปแบบเป็น สลับวันหยุดกัน (ไม่ย้ายช่องกะวันอื่นเพิ่ม)");
+        }
+        if (mode === "DAY_OFF_SWAP") {
+          const cleared = await schemaAdmin().schema("fnb").from("wfm_shift_requests").update({
+            swap_target_assignment_id: null,
+            cover_pay_mode: "WAIVE_DEDUCTION",
+            cover_deduction_mode: "WAIVE_DEDUCTION",
+          }).eq("id", input.id);
+          if (cleared.error) return result({ ok: false }, cleared.error.message || "ล้างช่องสลับคืนของใบสลับวันหยุดไม่สำเร็จ");
+          const savedDayOff = await reviewWfmShiftRequestAction({
+            brand: input.brand,
+            requestId: input.id,
+            decision: "APPROVED",
+            reviewNote: note,
+            overrideRequestType: "DAY_OFF_SWAP",
+            overrideSwapTargetId: null,
+            allowDoubleShift: false,
+            coverPayMode: "WAIVE_DEDUCTION",
+          });
+          return result({ ok: savedDayOff.ok }, savedDayOff.ok ? null : savedDayOff.error || "บันทึกผลกะไม่สำเร็จ");
+        }
+      }
       const saved = await reviewWfmShiftRequestAction({
         brand: input.brand,
         requestId: input.id,
         decision: input.decision === "REJECT" ? "REJECTED" : "APPROVED",
         reviewNote: note,
         ...(mode === "DOUBLE_SHIFT" ? { overrideRequestType: "SHIFT_COVER", overrideSwapTargetId: null, allowDoubleShift: true, coverPayMode: input.coverPayMode } : {}),
-        ...(mode === "SHIFT_SWAP" || mode === "DAY_OFF_SWAP" ? { overrideRequestType: mode, overrideSwapTargetId: input.swapTargetAssignmentId || null, allowDoubleShift: false } : {}),
+        ...(mode === "SHIFT_SWAP" ? { overrideRequestType: "SHIFT_SWAP", overrideSwapTargetId: input.swapTargetAssignmentId || null, allowDoubleShift: false } : {}),
         ...(mode === "SHIFT_COVER" ? { overrideRequestType: "SHIFT_COVER", overrideSwapTargetId: null, allowDoubleShift: false, coverPayMode: input.coverPayMode } : {}),
+        ...(mode === "DAY_OFF_SWAP" ? { overrideRequestType: "DAY_OFF_SWAP", overrideSwapTargetId: null, allowDoubleShift: false, coverPayMode: "WAIVE_DEDUCTION" } : {}),
       });
       return result({ ok: saved.ok }, saved.ok ? null : saved.error || "บันทึกผลกะไม่สำเร็จ");
     }
