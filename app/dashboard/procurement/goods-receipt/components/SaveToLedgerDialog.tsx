@@ -9,7 +9,7 @@
  * `checkDuplicateInvoice` (a Server Action).
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Loader2, PackageCheck } from "lucide-react";
 import { checkDuplicateInvoice } from "@/lib/actions/receipt";
 import { loadVendorUsesTemporaryBill } from "@/lib/actions/vendor-tax-invoice";
@@ -34,6 +34,12 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { calculateVendorLineTotals, type VendorCalcMode } from "@/lib/utils/vendor-calc-mode";
+import { exVatGoodsAmount } from "@/lib/utils/purchase-tax";
+import { computeVendorPayable, type FreightTaxMode } from "@/lib/utils/dual-freight";
+import { numberToThaiBaht } from "@/lib/utils/thai-baht-text";
+import type { UnitPriceRoundingRule } from "@/lib/utils/pricing";
+import type { VendorCalcLineInput } from "@/lib/utils/vendor-calc-mode";
 
 export type SaveToLedgerConfirmPayload = {
   docNumber: string;
@@ -42,6 +48,19 @@ export type SaveToLedgerConfirmPayload = {
   docType: GoodsReceiptDocType;
   vatType: VatCalculationType;
   taxInvoiceStatus: ReceiptTaxInvoiceChoice;
+  rememberVendorDefaults?: boolean;
+};
+
+export type SaveToLedgerPreviewContext = {
+  lines: VendorCalcLineInput[];
+  manualLineTotals: { id: string; isFoc: boolean; manual: boolean; totalAmount: number }[];
+  calcMode: VendorCalcMode;
+  unitRoundingRule: UnitPriceRoundingRule;
+  pennyDelta: number;
+  originFreight: number;
+  freightTaxMode: FreightTaxMode;
+  destFreight: number;
+  receivedQtyLabel: string;
 };
 
 export type SaveToLedgerDialogProps = {
@@ -57,6 +76,14 @@ export type SaveToLedgerDialogProps = {
   initialDocType?: GoodsReceiptDocType;
   /** AI-suggested VAT type (human can override). */
   initialVatType?: VatCalculationType;
+  initialTaxInvoiceStatus?: ReceiptTaxInvoiceChoice;
+  suggestedTaxableVatType?: VatCalculationType;
+  previewContext?: SaveToLedgerPreviewContext;
+  onSyncSelection?: (next: {
+    docType: GoodsReceiptDocType;
+    vatType: VatCalculationType;
+    taxInvoiceStatus: ReceiptTaxInvoiceChoice;
+  }) => void;
   matchedCount: number;
   isSaving: boolean;
   onConfirm: (payload: SaveToLedgerConfirmPayload) => void;
@@ -83,6 +110,16 @@ const DOC_TYPE_OPTIONS: { value: GoodsReceiptDocType; label: string }[] = [
   },
 ];
 
+function formatMoney(value: number): string {
+  return value.toLocaleString("th-TH", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function roundMoney2(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
 
 export default function SaveToLedgerDialog({
   open,
@@ -95,6 +132,10 @@ export default function SaveToLedgerDialog({
   initialBillDiscountText,
   initialDocType = "AP_TAX",
   initialVatType = "NONE",
+  initialTaxInvoiceStatus = "TAX_READY",
+  suggestedTaxableVatType = "EXCLUSIVE",
+  previewContext,
+  onSyncSelection,
   matchedCount,
   isSaving,
   onConfirm,
@@ -110,8 +151,9 @@ export default function SaveToLedgerDialog({
       : "AP_TAX",
   );
   const [vatType, setVatType] = useState<VatCalculationType>(initialVatType);
-  const [taxInvoiceStatus, setTaxInvoiceStatus] = useState<ReceiptTaxInvoiceChoice>("TAX_READY");
+  const [taxInvoiceStatus, setTaxInvoiceStatus] = useState<ReceiptTaxInvoiceChoice>(initialTaxInvoiceStatus);
   const [taxStatusLocked, setTaxStatusLocked] = useState(false);
+  const [rememberVendorDefaults, setRememberVendorDefaults] = useState(false);
   const [loadedTemporaryBill, setLoadedTemporaryBill] = useState(vendorUsesTemporaryBill);
   const [loadedDefaultStatus, setLoadedDefaultStatus] = useState<string | null>(null);
   const [vendorTaxTier, setVendorTaxTier] = useState<string | null>(null);
@@ -138,16 +180,10 @@ export default function SaveToLedgerDialog({
           : "AP_TAX",
       );
       setVatType(initialVatType);
-      setTaxStatusLocked(false);
+      setTaxStatusLocked(true);
+      setRememberVendorDefaults(false);
       setVendorTaxTier(null);
-      setTaxInvoiceStatus(
-        suggestReceiptTaxInvoiceStatus({
-          referenceNo: initialDocNumber,
-          vendorName,
-          vendorUsesTemporaryBill: temporaryBillVendor,
-          defaultTaxInvoiceStatus: loadedDefaultStatus,
-        }),
-      );
+      setTaxInvoiceStatus(initialTaxInvoiceStatus);
     }
   }
 
@@ -239,6 +275,52 @@ export default function SaveToLedgerDialog({
     taxStatusLocked,
   ]);
 
+  const preview = useMemo(() => {
+    if (!previewContext) return null;
+    const calculated = new Map(
+      calculateVendorLineTotals(
+        previewContext.lines,
+        billDiscountText,
+        previewContext.calcMode,
+        previewContext.unitRoundingRule,
+      ).map((line) => [line.id, line.lineTotal]),
+    );
+    const manualById = new Map(previewContext.manualLineTotals.map((row) => [row.id, row]));
+    let goodsNet = 0;
+    let tas2 = 0;
+    let lastId: string | null = null;
+    for (const line of previewContext.lines) {
+      const manual = manualById.get(line.id);
+      const amount = line.isFoc || manual?.isFoc
+        ? 0
+        : manual?.manual
+          ? roundMoney2(manual.totalAmount)
+          : roundMoney2(calculated.get(line.id) ?? 0);
+      goodsNet = roundMoney2(goodsNet + amount);
+      tas2 = roundMoney2(tas2 + exVatGoodsAmount(amount, vatType));
+      if (!line.isFoc && !manual?.isFoc && (Number(line.qty) || 0) > 0) lastId = line.id;
+    }
+    if (previewContext.pennyDelta && lastId) {
+      const penny = roundMoney2(previewContext.pennyDelta);
+      goodsNet = roundMoney2(goodsNet + penny);
+      tas2 = roundMoney2(tas2 + (penny < 0 ? -exVatGoodsAmount(Math.abs(penny), vatType) : exVatGoodsAmount(penny, vatType)));
+    }
+    const payable = computeVendorPayable({
+      goodsNet,
+      originFreight: previewContext.originFreight,
+      freightTaxMode: previewContext.freightTaxMode,
+      vatType,
+    });
+    return {
+      tas2,
+      preVat: payable.preVatAmount,
+      vatAmount: payable.vatAmount,
+      grandTotal: payable.grandTotal,
+      destFreight: previewContext.destFreight,
+      qtyLabel: previewContext.receivedQtyLabel,
+    };
+  }, [previewContext, billDiscountText, vatType]);
+
   const isDuplicate = duplicateCheck.isDuplicate;
   const canConfirm =
     !isSaving &&
@@ -246,6 +328,38 @@ export default function SaveToLedgerDialog({
     !isDuplicate &&
     docNumber.trim().length > 0 &&
     docDate.trim().length > 0;
+
+  function syncSelection(
+    nextDocType: GoodsReceiptDocType,
+    nextVatType: VatCalculationType,
+    nextStatus: ReceiptTaxInvoiceChoice,
+  ) {
+    onSyncSelection?.({
+      docType: nextDocType,
+      vatType: nextVatType,
+      taxInvoiceStatus: nextStatus,
+    });
+  }
+
+  function handleDocTypeChange(nextDocType: GoodsReceiptDocType) {
+    let nextVatType = vatType;
+    let nextStatus = taxInvoiceStatus;
+    if (nextDocType === "AP_INV") {
+      nextVatType = "NONE";
+      nextStatus = "TAX_READY";
+    } else if (docType === "AP_INV" && vatType === "NONE") {
+      nextVatType = suggestedTaxableVatType === "NONE" ? "EXCLUSIVE" : suggestedTaxableVatType;
+    }
+    setDocType(nextDocType);
+    setVatType(nextVatType);
+    setTaxInvoiceStatus(nextStatus);
+    syncSelection(nextDocType, nextVatType, nextStatus);
+  }
+
+  function handleVatTypeChange(nextVatType: VatCalculationType) {
+    setVatType(nextVatType);
+    syncSelection(docType, nextVatType, taxInvoiceStatus);
+  }
 
   function handleConfirm() {
     if (!canConfirm) return;
@@ -256,8 +370,16 @@ export default function SaveToLedgerDialog({
       docType: vendorTierLocked ? "AP_INV" : docType,
       vatType: vendorTierLocked || docType === "AP_INV" ? "NONE" : vatType,
       taxInvoiceStatus: nonVatPurchase ? "TAX_READY" : taxInvoiceStatus,
+      rememberVendorDefaults: !vendorTierLocked && rememberVendorDefaults,
     });
   }
+
+  const vatBadge =
+    vatType === "NONE"
+      ? "0% Non-VAT"
+      : taxInvoiceStatus === "PENDING_TAX_INVOICE"
+        ? "🟠 พักรอใบกำกับภาษีตัวจริง 7%"
+        : "🟢 ภาษีซื้อพร้อมยื่น 7%";
 
   return (
     <Dialog open={open} onOpenChange={(next) => !isSaving && onOpenChange(next)}>
@@ -308,6 +430,7 @@ export default function SaveToLedgerDialog({
               onChange={(next) => {
                 setTaxStatusLocked(true);
                 setTaxInvoiceStatus(next);
+                syncSelection(docType, vatType, next);
               }}
             />
           )}
@@ -319,7 +442,7 @@ export default function SaveToLedgerDialog({
             <select
               id="save-ledger-doc-type"
               value={docType}
-              onChange={(e) => setDocType(e.target.value as GoodsReceiptDocType)}
+              onChange={(e) => handleDocTypeChange(e.target.value as GoodsReceiptDocType)}
               disabled={isSaving || vendorTierLocked}
               className={selectClassName}
             >
@@ -335,7 +458,7 @@ export default function SaveToLedgerDialog({
             <select
               id="save-ledger-vat-type"
               value={vatType}
-              onChange={(e) => setVatType(e.target.value as VatCalculationType)}
+              onChange={(e) => handleVatTypeChange(e.target.value as VatCalculationType)}
               disabled={isSaving || vendorTierLocked || docType === "AP_INV"}
               className={selectClassName}
             >
@@ -364,6 +487,44 @@ export default function SaveToLedgerDialog({
               : ""}
           </p>
         </div>
+
+        {preview ? (
+          <div className="mt-3 space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm">
+            <p className="text-xs font-semibold text-slate-700">สรุปยอดบันทึกบัญชีและยอดชำระผู้ขาย (Live Financial & TAS 2 Preview)</p>
+            <div className="flex items-start justify-between gap-3">
+              <span className="text-slate-600">มูลค่าต้นทุนสินค้าเข้าคลัง (TAS 2 · ก่อน VAT) · {preview.qtyLabel}</span>
+              <span className="font-mono font-semibold tabular-nums">฿{formatMoney(preview.tas2)}</span>
+            </div>
+            <div className="flex items-start justify-between gap-3">
+              <span className="text-slate-600">ฐานภาษีก่อน VAT</span>
+              <span className="font-mono font-semibold tabular-nums">฿{formatMoney(preview.preVat)}</span>
+            </div>
+            <div className="flex items-start justify-between gap-3">
+              <span className="text-slate-600">ภาษีมูลค่าเพิ่ม (VAT) · {vatBadge}</span>
+              <span className="font-mono font-semibold tabular-nums">฿{formatMoney(preview.vatAmount)}</span>
+            </div>
+            <div className="flex items-start justify-between gap-3 border-t border-slate-200 pt-2">
+              <span className="font-semibold text-emerald-800">ยอดสุทธิตั้งหนี้เจ้าหนี้ผู้ขาย (Grand Total AP)</span>
+              <span className="font-mono text-lg font-bold tabular-nums text-emerald-800">฿{formatMoney(preview.grandTotal)}</span>
+            </div>
+            <p className="text-right text-[11px] text-slate-500">({numberToThaiBaht(preview.grandTotal)})</p>
+            {preview.destFreight > 0 ? (
+              <p className="text-[11px] text-slate-500">ค่าขนส่งปลายทาง ฿{formatMoney(preview.destFreight)} จ่ายแยกให้ขนส่ง ไม่รวมในหนี้ผู้ขาย</p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {!vendorTierLocked ? (
+          <label className="mt-3 flex items-center gap-2 text-xs text-slate-700">
+            <input
+              type="checkbox"
+              checked={rememberVendorDefaults}
+              onChange={(event) => setRememberVendorDefaults(event.target.checked)}
+              disabled={isSaving}
+            />
+            📌 จำประเภทเอกสารและโหมดภาษีนี้ไว้เป็นค่าเริ่มต้นของผู้ขายรายนี้
+          </label>
+        ) : null}
 
         {isDuplicate && (
           <div className="mt-3 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-semibold text-red-700">

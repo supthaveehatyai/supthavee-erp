@@ -60,7 +60,15 @@ import {
   type ReceiptLineRow,
   type ReceiptProductSummary,
 } from "@/lib/actions/receipt";
-import { loadVendorUsesTemporaryBill } from "@/lib/actions/vendor-tax-invoice";
+import {
+  loadVendorUsesTemporaryBill,
+  saveVendorReceiptTaxDefaultsAction,
+} from "@/lib/actions/vendor-tax-invoice";
+import {
+  suggestReceiptTaxInvoiceStatus,
+  type ReceiptTaxInvoiceChoice,
+} from "@/lib/utils/tax-invoice-status";
+import { TaxInvoiceStatusPicker } from "@/components/procurement/tax-invoice-status-picker";
 import { upsertMaterialVendorMappingAction } from "@/lib/actions/materials";
 import type { MaterialRecord } from "@/types/material";
 import { MaterialPicker } from "@/components/procurement/material-picker";
@@ -396,6 +404,14 @@ export default function GoodsReceiptUI({
   /** AI-classified VAT type — seeds Save to Ledger (human or product master can override). */
   const [aiVatType, setAiVatType] = useState<VatCalculationType>("NONE");
   const [vendorTaxTier, setVendorTaxTier] = useState<string | null>(null);
+  const [vendorDefaultDocType, setVendorDefaultDocType] = useState<"AP_TAX" | "AP_INV" | "AP_CASH" | null>(null);
+  const [vendorDefaultVatMode, setVendorDefaultVatMode] = useState<"EXC_VAT" | "INC_VAT" | "NON_VAT" | null>(null);
+  const [vendorDefaultTaxStatus, setVendorDefaultTaxStatus] = useState<"TAX_READY" | "PENDING_TAX_INVOICE" | null>(null);
+  const [vendorUsesTemporaryBill, setVendorUsesTemporaryBill] = useState(false);
+  const [taxInvoiceStatus, setTaxInvoiceStatus] = useState<ReceiptTaxInvoiceChoice>("TAX_READY");
+  const [taxStatusLocked, setTaxStatusLocked] = useState(false);
+  const [paperOcrVatType, setPaperOcrVatType] = useState<VatCalculationType | null>(null);
+  const [savingVendorTaxProfile, setSavingVendorTaxProfile] = useState(false);
   const [taxModeSource, setTaxModeSource] = useState<TaxModeSource>("ai");
   const [mixedTaxConfirmed, setMixedTaxConfirmed] = useState(false);
   /** User typed VAT Amount — keep that figure instead of the automatic 7%. */
@@ -498,6 +514,13 @@ export default function GoodsReceiptUI({
   function handleVendorChange(nextId: string) {
     setVendorId(nextId);
     setVendorTaxTier(null);
+    setVendorDefaultDocType(null);
+    setVendorDefaultVatMode(null);
+    setVendorDefaultTaxStatus(null);
+    setVendorUsesTemporaryBill(false);
+    setTaxInvoiceStatus("TAX_READY");
+    setTaxStatusLocked(false);
+    setPaperOcrVatType(null);
     setCalcMode("LINE_2DEC");
     setUnitRoundingRule("EXACT_2DEC");
     setSkuOverrides({});
@@ -509,6 +532,10 @@ export default function GoodsReceiptUI({
     if (!nextId) return;
     void loadVendorUsesTemporaryBill(nextId).then((result) => {
       setVendorTaxTier(result.vendorTaxTier);
+      setVendorUsesTemporaryBill(result.usesTemporaryBill);
+      setVendorDefaultTaxStatus(result.defaultTaxInvoiceStatus);
+      setVendorDefaultDocType(result.defaultDocType);
+      setVendorDefaultVatMode(result.defaultVatMode);
       if (
         result.vendorTaxTier === "INDIVIDUAL_ID_1_2" ||
         result.vendorTaxTier === "INTERNAL_NO_ID_1_3"
@@ -516,7 +543,23 @@ export default function GoodsReceiptUI({
         setAiDocType("AP_INV");
         setAiVatType("NONE");
         setTaxModeSource("manual");
+        setTaxInvoiceStatus("TAX_READY");
+        return;
       }
+      const nextDocType = result.defaultDocType ?? "AP_TAX";
+      const nextVatMode = result.defaultVatMode ?? "EXC_VAT";
+      setAiDocType(nextDocType);
+      setAiVatType(purchaseTaxModeToVatType(nextVatMode));
+      setTaxModeSource("manual");
+      setTaxInvoiceStatus(
+        nextDocType === "AP_INV"
+          ? "TAX_READY"
+          : suggestReceiptTaxInvoiceStatus({
+              vendorName: vendors.find((vendor) => vendor.id === nextId)?.company_name,
+              vendorUsesTemporaryBill: result.usesTemporaryBill,
+              defaultTaxInvoiceStatus: result.defaultTaxInvoiceStatus,
+            }),
+      );
     });
     void loadVendorPricingRoundingProfile(nextId).then((result) => {
       if (result.error) return;
@@ -635,7 +678,7 @@ export default function GoodsReceiptUI({
 
       setOcrDocNumber(parsed.documentNumber ?? "");
       setOcrDocDate(parsed.documentDate ?? "");
-      setAiDocType(parsed.docType);
+      setPaperOcrVatType(parsed.vatType);
 
       const matched = await matchReceiptItemsToProducts(vendorId, parsed.data);
       if (matched.error) {
@@ -695,14 +738,48 @@ export default function GoodsReceiptUI({
           matched: row.status === "matched",
         })),
       );
-      const nextVatType =
-        consensus.hasUnanimousConsensus && consensus.consensusTaxType
-          ? purchaseTaxModeToVatType(consensus.consensusTaxType)
-          : parsed.vatType;
-      setAiVatType(nextVatType);
-      setTaxModeSource(
-        consensus.hasUnanimousConsensus ? "product" : "ai",
+      const ocrVendorLocked =
+        vendorTaxTier === "INDIVIDUAL_ID_1_2" || vendorTaxTier === "INTERNAL_NO_ID_1_3";
+      let nextVatType = parsed.vatType;
+      let nextSource: TaxModeSource = "ai";
+      if (!ocrVendorLocked) {
+        if (consensus.hasUnanimousConsensus && consensus.consensusTaxType) {
+          nextVatType = purchaseTaxModeToVatType(consensus.consensusTaxType);
+          nextSource = "product";
+        } else if (parsed.vatType === "EXCLUSIVE" || parsed.vatType === "INCLUSIVE") {
+          nextVatType = parsed.vatType;
+          nextSource = "ai";
+        } else if (vendorDefaultVatMode) {
+          nextVatType = purchaseTaxModeToVatType(vendorDefaultVatMode);
+          nextSource = "manual";
+        }
+      } else {
+        nextVatType = "NONE";
+        nextSource = "manual";
+      }
+      let nextDocType = parsed.docType;
+      if (ocrVendorLocked) {
+        nextDocType = "AP_INV";
+      } else if (nextVatType === "EXCLUSIVE" || nextVatType === "INCLUSIVE") {
+        nextDocType =
+          parsed.docType === "AP_CASH" || vendorDefaultDocType === "AP_CASH" ? "AP_CASH" : "AP_TAX";
+      }
+      const paperZeroOnTaxable = parsed.vatType === "NONE" && nextVatType !== "NONE";
+      setTaxStatusLocked(false);
+      setTaxInvoiceStatus(
+        nextDocType === "AP_INV"
+          ? "TAX_READY"
+          : suggestReceiptTaxInvoiceStatus({
+              referenceNo: parsed.documentNumber,
+              vendorName: vendors.find((vendor) => vendor.id === vendorId)?.company_name,
+              vendorUsesTemporaryBill,
+              defaultTaxInvoiceStatus: vendorDefaultTaxStatus,
+              paperZeroVatOnTaxableBill: paperZeroOnTaxable,
+            }),
       );
+      setAiDocType(nextDocType);
+      setAiVatType(nextVatType);
+      setTaxModeSource(nextSource);
       setMixedTaxConfirmed(false);
       setVatAmountTouched(false);
       setGrandTouched(false);
@@ -1645,7 +1722,11 @@ export default function GoodsReceiptUI({
 
   function applyProductTaxConsensus() {
     if (!taxConsensus.consensusTaxType) return;
-    setAiVatType(purchaseTaxModeToVatType(taxConsensus.consensusTaxType));
+    const nextVat = purchaseTaxModeToVatType(taxConsensus.consensusTaxType);
+    if (!vendorTierLocked && nextVat !== "NONE" && aiDocType === "AP_INV") {
+      setAiDocType("AP_TAX");
+    }
+    setAiVatType(nextVat);
     setTaxModeSource("product");
     setVatAmountTouched(false);
     setGrandTouched(false);
@@ -1654,6 +1735,16 @@ export default function GoodsReceiptUI({
 
   function handleTaxModeChange(mode: PurchaseTaxMode) {
     const nextVat = purchaseTaxModeToVatType(mode);
+    if (!vendorTierLocked && nextVat !== "NONE" && aiDocType === "AP_INV") {
+      setAiDocType("AP_TAX");
+      if (paperOcrVatType === "NONE" && !taxStatusLocked) {
+        setTaxInvoiceStatus("PENDING_TAX_INVOICE");
+      }
+    }
+    if (nextVat === "NONE") {
+      setAiDocType("AP_INV");
+      setTaxInvoiceStatus("TAX_READY");
+    }
     setAiVatType(nextVat);
     setTaxModeSource("manual");
     setVatAmountTouched(false);
@@ -1677,6 +1768,55 @@ export default function GoodsReceiptUI({
         unitRoundingRule,
       ),
     );
+  }
+
+  function handleMainDocTypeChange(nextDocType: GoodsReceiptDocType) {
+    setAiDocType(nextDocType);
+    setTaxModeSource("manual");
+    if (nextDocType === "AP_INV") {
+      setAiVatType("NONE");
+      setTaxInvoiceStatus("TAX_READY");
+      return;
+    }
+    if (aiVatType === "NONE") {
+      const fromConsensus =
+        taxConsensus.consensusTaxType && taxConsensus.consensusTaxType !== "NON_VAT"
+          ? purchaseTaxModeToVatType(taxConsensus.consensusTaxType)
+          : null;
+      const fromVendor =
+        vendorDefaultVatMode && vendorDefaultVatMode !== "NON_VAT"
+          ? purchaseTaxModeToVatType(vendorDefaultVatMode)
+          : null;
+      setAiVatType(fromConsensus || fromVendor || "EXCLUSIVE");
+    }
+    if (!taxStatusLocked) {
+      setTaxInvoiceStatus(
+        suggestReceiptTaxInvoiceStatus({
+          referenceNo: ocrDocNumber,
+          vendorName: vendors.find((vendor) => vendor.id === vendorId)?.company_name,
+          vendorUsesTemporaryBill,
+          defaultTaxInvoiceStatus: vendorDefaultTaxStatus,
+          paperZeroVatOnTaxableBill: paperOcrVatType === "NONE",
+        }),
+      );
+    }
+  }
+
+  async function handleRememberVendorTaxProfile() {
+    if (!vendorId || vendorTierLocked) return;
+    setSavingVendorTaxProfile(true);
+    const result = await saveVendorReceiptTaxDefaultsAction({
+      vendorId,
+      docType: aiDocType,
+      vatMode: vatTypeToPurchaseTaxMode(aiVatType),
+      taxInvoiceStatus: aiDocType === "AP_INV" ? "TAX_READY" : taxInvoiceStatus,
+    });
+    setSavingVendorTaxProfile(false);
+    if (result.error) {
+      toast.error(result.error);
+      return;
+    }
+    toast.success("จำประเภทเอกสารและโหมดภาษีของคู่ค้ารายนี้แล้ว");
   }
 
   function handleVatAmountChange(raw: string) {
@@ -1736,10 +1876,13 @@ export default function GoodsReceiptUI({
   }, [vendorTierLocked, aiDocType, aiVatType]);
 
   useEffect(() => {
-    if (vendorTierLocked || aiDocType === "AP_INV") return;
+    if (vendorTierLocked) return;
     if (taxModeSource === "manual" || taxModeSource === "vat-input") return;
     if (!taxConsensus.hasUnanimousConsensus || !taxConsensus.consensusTaxType) return;
     const nextVat = purchaseTaxModeToVatType(taxConsensus.consensusTaxType);
+    if (nextVat !== "NONE" && aiDocType === "AP_INV") {
+      setAiDocType("AP_TAX");
+    }
     if (nextVat === aiVatType) {
       if (taxModeSource !== "product") setTaxModeSource("product");
       return;
@@ -1806,8 +1949,21 @@ export default function GoodsReceiptUI({
             ? roundMoney2(Math.max(0, parseMoneyInput(vatAmountInput)))
             : null,
       });
+      const vatOrDocChanged =
+        payload.vatType !== aiVatType ||
+        payload.docType !== aiDocType ||
+        payload.billDiscountText.trim() !== billDiscountText.trim();
       const typedGrand = roundMoney2(parseMoneyInput(grandTotalInput));
-      const grandTotal = grandTouched ? typedGrand : saveVat.grandTotal;
+      const grandTotal = !vatOrDocChanged && grandTouched ? typedGrand : saveVat.grandTotal;
+      if (payload.rememberVendorDefaults && vendorId && !vendorTierLocked) {
+        const remembered = await saveVendorReceiptTaxDefaultsAction({
+          vendorId,
+          docType: saveDocType,
+          vatMode: vatTypeToPurchaseTaxMode(saveVatType),
+          taxInvoiceStatus: payload.taxInvoiceStatus,
+        });
+        if (remembered.error) toast.error(remembered.error);
+      }
 
       const result = await saveGoodsReceiptToLedger(
         rowsForSave,
@@ -2721,12 +2877,53 @@ export default function GoodsReceiptUI({
                   }
                   className="mt-1 h-9 w-full text-sm"
                   aria-label="โหมดภาษี"
-                  disabled={vendorTierLocked || aiDocType === "AP_INV"}
+                  disabled={vendorTierLocked}
                 >
                   <option value="EXC_VAT">EXC_VAT — ภาษีนอก (+7% เพิ่มจากยอดบิล)</option>
                   <option value="INC_VAT">INC_VAT — ราคารวมภาษี (ถอด VAT 7% ในตัว)</option>
                   <option value="NON_VAT">NON_VAT — ไม่มีภาษี (0%)</option>
                 </Select>
+                <Label htmlFor="goods-receipt-doc-type" className="mt-2 text-sm font-semibold text-slate-900">
+                  ประเภทเอกสาร (Document Type)
+                </Label>
+                <Select
+                  id="goods-receipt-doc-type"
+                  value={aiDocType}
+                  onChange={(event) => handleMainDocTypeChange(event.target.value as GoodsReceiptDocType)}
+                  className="mt-1 h-9 w-full text-sm"
+                  disabled={vendorTierLocked}
+                >
+                  <option value="AP_TAX">AP_TAX — ใบส่งของ/ใบกำกับภาษี (ตั้งหนี้)</option>
+                  <option value="AP_INV">AP_INV — ใบส่งของ/บิลธรรมดา (ตั้งหนี้ Non-VAT)</option>
+                  <option value="AP_CASH">AP_CASH — บิลเงินสด/ใบกำกับภาษี (จ่ายทันที)</option>
+                </Select>
+                {aiDocType !== "AP_INV" && !vendorTierLocked ? (
+                  <div className="mt-2">
+                    <TaxInvoiceStatusPicker
+                      value={taxInvoiceStatus}
+                      onChange={(next) => {
+                        setTaxStatusLocked(true);
+                        setTaxInvoiceStatus(next);
+                      }}
+                    />
+                  </div>
+                ) : null}
+                {paperOcrVatType === "NONE" && aiVatType !== "NONE" ? (
+                  <p className="mt-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] leading-relaxed text-sky-900">
+                    📄 บิลกระดาษแสดง VAT 0% (บิลชั่วคราว ฿{formatMoney(paperGrand ?? paperSubtotal ?? goodsNet)}) · ระบบคำนวณโหมดขอใบกำกับภาษี {vatTypeToPurchaseTaxMode(aiVatType)} ให้เห็นยอดตั้งหนี้จริงล่วงหน้า (฿{formatMoney(vendorGrandTotal)}) และตั้งสถานะเป็น รอใบกำกับภาษีตัวจริงตามหลัง อัตโนมัติ — หากบิลนี้ไม่ต้องการขอใบกำกับภาษี เปลี่ยนประเภทเอกสารเป็น AP_INV (บิลธรรมดา Non-VAT) ได้ทันที
+                  </p>
+                ) : null}
+                {vendorId && !vendorTierLocked ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="mt-2 h-8 text-[11px]"
+                    disabled={savingVendorTaxProfile}
+                    onClick={() => void handleRememberVendorTaxProfile()}
+                  >
+                    📌 จำประเภทเอกสารและโหมดภาษีนี้เป็นค่าเริ่มต้นของคู่ค้ารายนี้
+                  </Button>
+                ) : null}
                 <p className="mt-2 text-[11px] leading-relaxed text-emerald-700">
                   {taxConsensus.hasUnanimousConsensus &&
                   taxConsensus.consensusTaxType &&
@@ -3037,6 +3234,40 @@ export default function GoodsReceiptUI({
         initialBillDiscountText={billDiscountText}
         initialDocType={aiDocType}
         initialVatType={aiVatType}
+        initialTaxInvoiceStatus={taxInvoiceStatus}
+        suggestedTaxableVatType={
+          taxConsensus.consensusTaxType && taxConsensus.consensusTaxType !== "NON_VAT"
+            ? purchaseTaxModeToVatType(taxConsensus.consensusTaxType)
+            : vendorDefaultVatMode && vendorDefaultVatMode !== "NON_VAT"
+              ? purchaseTaxModeToVatType(vendorDefaultVatMode)
+              : "EXCLUSIVE"
+        }
+        previewContext={{
+          lines: receiptCalcLines(rows),
+          manualLineTotals: rows.map((row) => ({
+            id: row.lineKey,
+            isFoc: Boolean(row.isFoc),
+            manual: Boolean(row.totalAmountManual),
+            totalAmount: Number(row.totalAmount) || 0,
+          })),
+          calcMode,
+          unitRoundingRule,
+          pennyDelta,
+          originFreight: freightCostNormalized,
+          freightTaxMode,
+          destFreight: destFreightNormalized,
+          receivedQtyLabel: qtySummary.receivedQtyCompact,
+        }}
+        onSyncSelection={(next) => {
+          setAiDocType(next.docType);
+          setAiVatType(next.vatType);
+          setTaxModeSource("manual");
+          setTaxInvoiceStatus(next.taxInvoiceStatus);
+          setTaxStatusLocked(true);
+          setVatAmountTouched(false);
+          setGrandTouched(false);
+          setVatTotalsManual(false);
+        }}
         matchedCount={stats.matched}
         isSaving={isSavingToLedger}
         onConfirm={(payload) => void handleConfirmSaveToLedger(payload)}

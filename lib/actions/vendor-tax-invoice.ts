@@ -29,26 +29,68 @@ function isMissingTaxInvoiceStore(error: { code?: string; message?: string } | n
   );
 }
 
+function parseDefaultDocType(value: unknown): "AP_TAX" | "AP_INV" | "AP_CASH" | null {
+  const raw = String(value ?? "").trim().toUpperCase();
+  if (raw === "AP_TAX" || raw === "AP_INV" || raw === "AP_CASH") return raw;
+  return null;
+}
+
+function parseDefaultVatMode(value: unknown): "EXC_VAT" | "INC_VAT" | "NON_VAT" | null {
+  const raw = String(value ?? "").trim().toUpperCase();
+  if (raw === "EXC_VAT" || raw === "INC_VAT" || raw === "NON_VAT") return raw;
+  return null;
+}
+
 export async function loadVendorUsesTemporaryBill(vendorId: string): Promise<{
   usesTemporaryBill: boolean;
   defaultTaxInvoiceStatus: "TAX_READY" | "PENDING_TAX_INVOICE" | null;
   vendorTaxTier: string | null;
+  defaultDocType: "AP_TAX" | "AP_INV" | "AP_CASH" | null;
+  defaultVatMode: "EXC_VAT" | "INC_VAT" | "NON_VAT" | null;
   error: string | null;
 }> {
   const owner = await requireSessionUserId();
   if (!owner.ok) {
-    return { usesTemporaryBill: false, defaultTaxInvoiceStatus: null, vendorTaxTier: null, error: owner.error };
+    return {
+      usesTemporaryBill: false,
+      defaultTaxInvoiceStatus: null,
+      vendorTaxTier: null,
+      defaultDocType: null,
+      defaultVatMode: null,
+      error: owner.error,
+    };
   }
   const id = vendorId.trim();
-  if (!id) return { usesTemporaryBill: false, defaultTaxInvoiceStatus: null, vendorTaxTier: null, error: null };
+  if (!id) {
+    return {
+      usesTemporaryBill: false,
+      defaultTaxInvoiceStatus: null,
+      vendorTaxTier: null,
+      defaultDocType: null,
+      defaultVatMode: null,
+      error: null,
+    };
+  }
 
   try {
     const supabase = createSupabaseAdmin();
-    const { data, error } = await supabase
+    const full = await supabase
       .from("contacts")
-      .select("company_name, pending_tax_invoice_default, default_tax_invoice_status, vendor_tax_tier")
+      .select("company_name, pending_tax_invoice_default, default_tax_invoice_status, vendor_tax_tier, default_doc_type, default_vat_mode")
       .eq("id", id)
       .maybeSingle();
+    const missingDefaults = Boolean(
+      full.error && /default_doc_type|default_vat_mode|default_tax_invoice_status|42703|schema cache/i.test(full.error.message),
+    );
+    const loaded = missingDefaults
+      ? await supabase
+          .from("contacts")
+          .select("company_name, pending_tax_invoice_default, default_tax_invoice_status, vendor_tax_tier")
+          .eq("id", id)
+          .maybeSingle()
+      : full;
+    const data = loaded.data;
+    const error = loaded.error;
     if (error && /default_tax_invoice_status|42703|schema cache/i.test(error.message)) {
       const legacy = await supabase
         .from("contacts")
@@ -62,11 +104,20 @@ export async function loadVendorUsesTemporaryBill(vendorId: string): Promise<{
           usesTemporaryBill: status === "PENDING_TAX_INVOICE",
           defaultTaxInvoiceStatus: status,
           vendorTaxTier: null,
+          defaultDocType: null,
+          defaultVatMode: null,
           error: null,
         };
       }
       if (legacy.error) {
-        return { usesTemporaryBill: false, defaultTaxInvoiceStatus: null, vendorTaxTier: null, error: legacy.error.message };
+        return {
+          usesTemporaryBill: false,
+          defaultTaxInvoiceStatus: null,
+          vendorTaxTier: null,
+          defaultDocType: null,
+          defaultVatMode: null,
+          error: legacy.error.message,
+        };
       }
       const status = rememberedTaxStatus(
         legacy.data?.company_name,
@@ -78,6 +129,8 @@ export async function loadVendorUsesTemporaryBill(vendorId: string): Promise<{
         usesTemporaryBill: status === "PENDING_TAX_INVOICE",
         defaultTaxInvoiceStatus: status,
         vendorTaxTier: null,
+        defaultDocType: null,
+        defaultVatMode: null,
         error: null,
       };
     }
@@ -89,16 +142,27 @@ export async function loadVendorUsesTemporaryBill(vendorId: string): Promise<{
           usesTemporaryBill: status === "PENDING_TAX_INVOICE",
           defaultTaxInvoiceStatus: status,
           vendorTaxTier: null,
+          defaultDocType: null,
+          defaultVatMode: null,
           error: null,
         };
       }
-      return { usesTemporaryBill: false, defaultTaxInvoiceStatus: null, vendorTaxTier: null, error: error.message };
+      return {
+        usesTemporaryBill: false,
+        defaultTaxInvoiceStatus: null,
+        vendorTaxTier: null,
+        defaultDocType: null,
+        defaultVatMode: null,
+        error: error.message,
+      };
     }
     const row = data as {
       company_name?: string | null;
       pending_tax_invoice_default?: boolean | null;
       default_tax_invoice_status?: string | null;
       vendor_tax_tier?: string | null;
+      default_doc_type?: string | null;
+      default_vat_mode?: string | null;
     } | null;
     const status = rememberedTaxStatus(
       row?.company_name,
@@ -110,11 +174,20 @@ export async function loadVendorUsesTemporaryBill(vendorId: string): Promise<{
       usesTemporaryBill: status === "PENDING_TAX_INVOICE",
       defaultTaxInvoiceStatus: status,
       vendorTaxTier,
+      defaultDocType: parseDefaultDocType(row?.default_doc_type),
+      defaultVatMode: parseDefaultVatMode(row?.default_vat_mode),
       error: null,
     };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "โหลดรูปแบบบิลผู้จำหน่ายไม่สำเร็จ";
-    return { usesTemporaryBill: false, defaultTaxInvoiceStatus: null, vendorTaxTier: null, error: message };
+    return {
+      usesTemporaryBill: false,
+      defaultTaxInvoiceStatus: null,
+      vendorTaxTier: null,
+      defaultDocType: null,
+      defaultVatMode: null,
+      error: message,
+    };
   }
 }
 
@@ -127,15 +200,63 @@ function rememberedTaxStatus(
   if (stored === "TAX_READY" || stored === "PENDING_TAX_INVOICE") return stored;
   if (pendingFlag === true) return "PENDING_TAX_INVOICE";
   const name = String(companyName ?? "").replace(/\s+/g, "");
+  const nameLower = name.toLowerCase();
   if (
     name.includes("กมลกิจ") ||
     name.includes("ซีพียู") ||
     name.includes("โอไอซี") ||
-    name.includes("ขวัญนคร")
+    name.includes("ขวัญนคร") ||
+    name.includes("อีอาร์เค") ||
+    nameLower.includes("uea")
   ) {
     return "PENDING_TAX_INVOICE";
   }
   return null;
+}
+
+export async function saveVendorReceiptTaxDefaultsAction(input: {
+  vendorId: string;
+  docType: "AP_TAX" | "AP_INV" | "AP_CASH";
+  vatMode: "EXC_VAT" | "INC_VAT" | "NON_VAT";
+  taxInvoiceStatus: "TAX_READY" | "PENDING_TAX_INVOICE";
+}): Promise<{ success: boolean; error: string | null }> {
+  const owner = await requireSessionUserId();
+  if (!owner.ok) return { success: false, error: owner.error };
+  const id = input.vendorId.trim();
+  if (!id) return { success: false, error: "ไม่พบผู้จำหน่าย" };
+  if (input.docType !== "AP_TAX" && input.docType !== "AP_INV" && input.docType !== "AP_CASH") {
+    return { success: false, error: "ประเภทเอกสารไม่ถูกต้อง" };
+  }
+  if (input.vatMode !== "EXC_VAT" && input.vatMode !== "INC_VAT" && input.vatMode !== "NON_VAT") {
+    return { success: false, error: "โหมดภาษีไม่ถูกต้อง" };
+  }
+  if (input.taxInvoiceStatus !== "TAX_READY" && input.taxInvoiceStatus !== "PENDING_TAX_INVOICE") {
+    return { success: false, error: "สถานะใบกำกับภาษีไม่ถูกต้อง" };
+  }
+  try {
+    const supabase = createSupabaseAdmin();
+    const updated = await supabase
+      .from("contacts")
+      .update({
+        default_doc_type: input.docType,
+        default_vat_mode: input.vatMode,
+        default_tax_invoice_status: input.taxInvoiceStatus,
+      } as never)
+      .eq("id", id);
+    if (updated.error) return { success: false, error: updated.error.message };
+    await supabase
+      .from("contacts")
+      .update({ pending_tax_invoice_default: input.taxInvoiceStatus === "PENDING_TAX_INVOICE" } as never)
+      .eq("id", id);
+    revalidatePath("/dashboard/procurement/goods-receipt");
+    revalidatePath("/purchases/manual-receipt");
+    return { success: true, error: null };
+  } catch (error: unknown) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "บันทึกค่าเริ่มต้นภาษีผู้จำหน่ายไม่สำเร็จ",
+    };
+  }
 }
 
 export async function rememberVendorTaxInvoiceStatus(

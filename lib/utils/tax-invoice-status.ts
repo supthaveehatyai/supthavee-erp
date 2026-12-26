@@ -28,22 +28,27 @@ export function suggestReceiptTaxInvoiceStatus(input: {
   vendorName?: string | null;
   vendorUsesTemporaryBill?: boolean | null;
   defaultTaxInvoiceStatus?: string | null;
+  paperZeroVatOnTaxableBill?: boolean | null;
 }): ReceiptTaxInvoiceChoice {
   const reference = String(input.referenceNo ?? "")
     .trim()
     .toUpperCase();
   if (reference.startsWith("ORNC")) return "PENDING_TAX_INVOICE";
+  if (input.paperZeroVatOnTaxableBill === true) return "PENDING_TAX_INVOICE";
   const remembered = normalizeTaxInvoiceStatus(input.defaultTaxInvoiceStatus);
   if (remembered === "PENDING_TAX_INVOICE" || remembered === "TAX_READY") {
     return remembered;
   }
   if (input.vendorUsesTemporaryBill) return "PENDING_TAX_INVOICE";
   const name = String(input.vendorName ?? "").replace(/\s+/g, "");
+  const nameLower = name.toLowerCase();
   if (
     name.includes("กมลกิจ") ||
     name.includes("ซีพียู") ||
     name.includes("โอไอซี") ||
-    name.includes("ขวัญนคร")
+    name.includes("ขวัญนคร") ||
+    name.includes("อีอาร์เค") ||
+    nameLower.includes("uea")
   ) {
     return "PENDING_TAX_INVOICE";
   }
