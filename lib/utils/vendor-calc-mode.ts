@@ -10,6 +10,13 @@ import {
   roundTo4Decimals,
   type ApportionmentItem,
 } from "@/lib/utils/accounting";
+import {
+  applyUnitPriceRoundingRule,
+  normalizeUnitPriceRoundingRule,
+  type SkuPricingMemoryMode,
+  type UnitPriceRoundingRule,
+  UNIT_PRICE_ROUNDING_RULES,
+} from "@/lib/utils/pricing";
 
 export const VENDOR_CALC_MODES = ["LINE_2DEC", "HEADER_2DEC", "UNIT_4DEC"] as const;
 
@@ -21,6 +28,24 @@ export type VendorCalcLineInput = {
   qty: number;
   discountText?: string | null;
   isFoc?: boolean;
+  skuPricingMemoryMode?: SkuPricingMemoryMode | null;
+  skuAgreedNetUnitPrice?: number | null;
+  skuUnitRoundingOverride?: UnitPriceRoundingRule | null;
+};
+
+export type VendorSkuPricingOverride = {
+  productId: string;
+  pricingMemoryMode: SkuPricingMemoryMode;
+  agreedNetUnitPrice: number | null;
+  unitRoundingOverride: UnitPriceRoundingRule | null;
+  agreedDiscountText: string | null;
+};
+
+export type VendorPricingRoundingProfile = {
+  calcMode: VendorCalcMode;
+  unitRoundingRule: UnitPriceRoundingRule;
+  defaultDiscountPercent: number | null;
+  skuOverrides: Record<string, VendorSkuPricingOverride>;
 };
 
 export type VendorCalcLineResult = {
@@ -211,13 +236,91 @@ function unit4Totals(
   return shiftLastLine(rounded, lines, roundMoney2(target - roundedSum));
 }
 
+function lineHasPercentDiscount(
+  line: VendorCalcLineInput,
+  billDiscountText: string | null | undefined,
+): boolean {
+  return parsePercentKeep(line.discountText) != null || parsePercentKeep(billDiscountText) != null;
+}
+
+function effectiveUnitRule(
+  line: VendorCalcLineInput,
+  unitRoundingRule: UnitPriceRoundingRule,
+): UnitPriceRoundingRule {
+  if (line.skuPricingMemoryMode === "CUSTOM_RULE" && line.skuUnitRoundingOverride) {
+    return normalizeUnitPriceRoundingRule(line.skuUnitRoundingOverride);
+  }
+  return unitRoundingRule;
+}
+
+function roundedPercentTotals(
+  lines: VendorCalcLineInput[],
+  billDiscountText: string | null | undefined,
+  unitRoundingRule: UnitPriceRoundingRule,
+): Map<string, number> {
+  const billKeep = parsePercentKeep(billDiscountText);
+  const billFlat = parseFlatAmount(billDiscountText);
+  const raw = new Map<string, number>();
+  for (const line of lines) {
+    if (line.isFoc || (Number(line.qty) || 0) <= 0) {
+      raw.set(line.id, 0);
+      continue;
+    }
+    if (
+      line.skuPricingMemoryMode === "FIXED_NET_PRICE" &&
+      line.skuAgreedNetUnitPrice != null &&
+      line.skuAgreedNetUnitPrice >= 0
+    ) {
+      raw.set(line.id, roundMoney2(line.skuAgreedNetUnitPrice * line.qty));
+      continue;
+    }
+    const rule = effectiveUnitRule(line, unitRoundingRule);
+    const lineKeep = parsePercentKeep(line.discountText);
+    const lineFlat = parseFlatAmount(line.discountText);
+    let unit = Number(line.unitPrice) || 0;
+    if (lineKeep != null) unit *= lineKeep;
+    if (billKeep != null) unit *= billKeep;
+    if (lineKeep != null || billKeep != null) {
+      unit = applyUnitPriceRoundingRule(unit, rule);
+    } else if (lineFlat != null && line.qty > 0) {
+      unit = Math.max(0, unit - lineFlat / line.qty);
+    }
+    raw.set(line.id, roundMoney2(unit * line.qty));
+  }
+  const rawSum = lines.reduce((sum, line) => sum + (raw.get(line.id) ?? 0), 0);
+  if (billFlat != null && billFlat > 0 && rawSum > 0) {
+    for (const line of lines) {
+      if (line.isFoc) continue;
+      const share = (raw.get(line.id) ?? 0) / rawSum;
+      raw.set(line.id, roundMoney2(Math.max(0, (raw.get(line.id) ?? 0) - billFlat * share)));
+    }
+  }
+  return raw;
+}
+
+function needsUnitRoundingPath(
+  lines: VendorCalcLineInput[],
+  billDiscountText: string | null | undefined,
+  unitRoundingRule: UnitPriceRoundingRule,
+): boolean {
+  return lines.some((line) => {
+    if (line.isFoc) return false;
+    if (line.skuPricingMemoryMode === "FIXED_NET_PRICE" && line.skuAgreedNetUnitPrice != null) return true;
+    const rule = effectiveUnitRule(line, unitRoundingRule);
+    return rule !== "EXACT_2DEC" && lineHasPercentDiscount(line, billDiscountText);
+  });
+}
+
 export function calculateVendorLineTotals(
   lines: VendorCalcLineInput[],
   billDiscountText: string | null | undefined,
   mode: VendorCalcMode,
+  unitRoundingRule: UnitPriceRoundingRule = "EXACT_2DEC",
 ): VendorCalcLineResult[] {
-  const totals =
-    mode === "HEADER_2DEC"
+  const rule = normalizeUnitPriceRoundingRule(unitRoundingRule);
+  const totals = needsUnitRoundingPath(lines, billDiscountText, rule)
+    ? roundedPercentTotals(lines, billDiscountText, rule)
+    : mode === "HEADER_2DEC"
       ? headerTotals(lines, billDiscountText)
       : mode === "UNIT_4DEC"
         ? unit4Totals(lines, billDiscountText)
@@ -255,13 +358,74 @@ export function quoteVendorCalcModes(
   lines: VendorCalcLineInput[],
   billDiscountText: string | null | undefined,
   vatType: "NONE" | "INCLUSIVE" | "EXCLUSIVE",
+  unitRoundingRule: UnitPriceRoundingRule = "EXACT_2DEC",
 ): VendorCalcQuote[] {
   return VENDOR_CALC_MODES.map((mode) => {
     const goodsNet = sumVendorLineTotals(
-      calculateVendorLineTotals(lines, billDiscountText, mode),
+      calculateVendorLineTotals(lines, billDiscountText, mode, unitRoundingRule),
     );
     return { mode, goodsNet, grandTotal: vendorGoodsGrand(goodsNet, vatType) };
   });
+}
+
+export type VendorUnitRuleQuote = { rule: UnitPriceRoundingRule; goodsNet: number; grandTotal: number };
+
+export function quoteVendorUnitRoundingRules(
+  lines: VendorCalcLineInput[],
+  billDiscountText: string | null | undefined,
+  vatType: "NONE" | "INCLUSIVE" | "EXCLUSIVE",
+  calcMode: VendorCalcMode = "LINE_2DEC",
+): VendorUnitRuleQuote[] {
+  return UNIT_PRICE_ROUNDING_RULES.map((rule) => {
+    const goodsNet = sumVendorLineTotals(
+      calculateVendorLineTotals(lines, billDiscountText, calcMode, rule),
+    );
+    return { rule, goodsNet, grandTotal: vendorGoodsGrand(goodsNet, vatType) };
+  });
+}
+
+function paperClose(left: number, right: number): boolean {
+  return Math.abs(left - right) <= 0.01;
+}
+
+export function matchVendorPricingFromPaper(input: {
+  preferredCalcMode: VendorCalcMode;
+  preferredUnitRule: UnitPriceRoundingRule;
+  lines: VendorCalcLineInput[];
+  billDiscountText?: string | null;
+  vatType: "NONE" | "INCLUSIVE" | "EXCLUSIVE";
+  paperSubtotal?: number | null;
+  paperGrand?: number | null;
+  freight?: number | null;
+}): { calcMode: VendorCalcMode; unitRoundingRule: UnitPriceRoundingRule; autoMatched: boolean } {
+  const paperSubtotal = paperAmount(input.paperSubtotal);
+  const paperGrand = paperAmount(input.paperGrand);
+  const freight = roundMoney2(Math.max(0, Number(input.freight) || 0));
+  const preferredRule = normalizeUnitPriceRoundingRule(input.preferredUnitRule);
+  const matches = (mode: VendorCalcMode, rule: UnitPriceRoundingRule) => {
+    const goodsNet = sumVendorLineTotals(
+      calculateVendorLineTotals(input.lines, input.billDiscountText, mode, rule),
+    );
+    const grandTotal = vendorGoodsGrand(goodsNet, input.vatType);
+    if (paperSubtotal != null && paperClose(goodsNet, paperSubtotal)) return true;
+    if (paperGrand == null) return false;
+    if (paperClose(grandTotal, paperGrand)) return true;
+    return paperClose(roundMoney2(grandTotal + freight), paperGrand);
+  };
+  if (paperSubtotal == null && paperGrand == null) {
+    return { calcMode: input.preferredCalcMode, unitRoundingRule: preferredRule, autoMatched: false };
+  }
+  if (matches(input.preferredCalcMode, preferredRule)) {
+    return { calcMode: input.preferredCalcMode, unitRoundingRule: preferredRule, autoMatched: false };
+  }
+  for (const rule of UNIT_PRICE_ROUNDING_RULES) {
+    for (const mode of VENDOR_CALC_MODES) {
+      if (matches(mode, rule)) {
+        return { calcMode: mode, unitRoundingRule: rule, autoMatched: true };
+      }
+    }
+  }
+  return { calcMode: input.preferredCalcMode, unitRoundingRule: preferredRule, autoMatched: false };
 }
 
 export function vendorCalcSpread(quotes: VendorCalcQuote[]): number {

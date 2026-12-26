@@ -45,7 +45,13 @@ import {
   type GoodsReceiptDocType,
 } from "@/lib/constants/document";
 import { generateDraftDocumentNo } from "@/lib/utils/draft-document-no";
-import { calculateNetUnitCost } from "@/lib/utils/pricing";
+import {
+  calculateNetUnitCost,
+  normalizeUnitPriceRoundingRule,
+  type SkuPricingMemoryMode,
+  type UnitPriceRoundingRule,
+} from "@/lib/utils/pricing";
+import { loadVendorPricingRoundingProfile } from "@/lib/actions/vendor-rounding";
 import {
   filterAndRankSmartSkuItems,
   stripEnglishParenFromThaiText,
@@ -364,6 +370,9 @@ export type ReceiptLineRow = {
   similarityScore?: number | null;
   discountAmountPerUnit: number;
   netCost: number;
+  skuPricingMemoryMode?: SkuPricingMemoryMode | null;
+  skuAgreedNetUnitPrice?: number | null;
+  skuUnitRoundingOverride?: UnitPriceRoundingRule | null;
   /**
    * Invoice-facing line total (บาท) — editable Ground Truth from paper.
    * Net Unit Cost UI = allocated line total / (qty * conversionFactor).
@@ -698,6 +707,10 @@ type VendorMappingCandidate = {
   vendorSku: string;
   normalizedKey: string | null;
   product: ReceiptProductSummary;
+  pricingMemoryMode?: SkuPricingMemoryMode | null;
+  agreedNetUnitPrice?: number | null;
+  unitRoundingOverride?: UnitPriceRoundingRule | null;
+  agreedDiscountText?: string | null;
 };
 
 const VENDOR_MAPPING_PRODUCT_SELECT = `
@@ -739,6 +752,10 @@ async function loadVendorMappingCandidates(
     id,
     vendor_sku,
     normalized_key,
+    pricing_memory_mode,
+    agreed_net_unit_price,
+    unit_rounding_override,
+    agreed_discount_text,
     product:products!inner ( ${VENDOR_MAPPING_PRODUCT_SELECT} )
   `;
   const selectWithoutKey = `
@@ -752,6 +769,10 @@ async function loadVendorMappingCandidates(
       id: string;
       vendor_sku: string;
       normalized_key?: string | null;
+      pricing_memory_mode?: string | null;
+      agreed_net_unit_price?: number | null;
+      unit_rounding_override?: string | null;
+      agreed_discount_text?: string | null;
       product: MappingProductJoin | MappingProductJoin[] | null;
     }>((from, to) =>
       supabaseAdmin
@@ -764,6 +785,10 @@ async function loadVendorMappingCandidates(
           id: string;
           vendor_sku: string;
           normalized_key?: string | null;
+          pricing_memory_mode?: string | null;
+          agreed_net_unit_price?: number | null;
+          unit_rounding_override?: string | null;
+          agreed_discount_text?: string | null;
           product: MappingProductJoin | MappingProductJoin[] | null;
         }[] | null;
         error: { message: string; code?: string } | null;
@@ -771,7 +796,12 @@ async function loadVendorMappingCandidates(
     );
 
   let page = await fetchRows(selectWithKey);
-  if (page.error && isMissingMappingColumn(page.error, "normalized_key")) {
+  if (
+    page.error &&
+    (isMissingMappingColumn(page.error, "normalized_key") ||
+      isMissingMappingColumn(page.error, "pricing_memory_mode") ||
+      isMissingMappingColumn(page.error, "agreed_net_unit_price"))
+  ) {
     page = await fetchRows(selectWithoutKey);
   }
   if (page.error && page.error.code !== "42P01") {
@@ -784,11 +814,21 @@ async function loadVendorMappingCandidates(
     if (!productRaw) continue;
     const product = toReceiptProduct(productRaw);
     if (!product) continue;
+    const memoryMode = String(row.pricing_memory_mode ?? "").toUpperCase();
     candidates.push({
       id: String(row.id),
       vendorSku: String(row.vendor_sku ?? ""),
       normalizedKey: row.normalized_key ? String(row.normalized_key) : null,
       product,
+      pricingMemoryMode:
+        memoryMode === "FIXED_NET_PRICE" || memoryMode === "CUSTOM_RULE" || memoryMode === "FOLLOW_VENDOR"
+          ? memoryMode
+          : null,
+      agreedNetUnitPrice: row.agreed_net_unit_price == null ? null : Number(row.agreed_net_unit_price),
+      unitRoundingOverride: row.unit_rounding_override
+        ? normalizeUnitPriceRoundingRule(row.unit_rounding_override)
+        : null,
+      agreedDiscountText: row.agreed_discount_text ? String(row.agreed_discount_text) : null,
     });
   }
 
@@ -823,14 +863,28 @@ export async function matchReceiptItemsToProducts(
     if (loaded.error) {
       return { data: [], error: loaded.error };
     }
+    const pricingProfile = await loadVendorPricingRoundingProfile(trimmedVendorId);
+    const vendorUnitRule = pricingProfile.data.unitRoundingRule;
 
     const rows: ReceiptLineRow[] = items.map((item, index) => {
       const normalizedSku = normalizeOcrSkuText(item.raw_vendor_sku);
       const match = matchVendorSkuWithConfidence(item.raw_vendor_sku, loaded.candidates);
-      const { unitCostPrice, discountAmountPerUnit } = calculateNetUnitCost(
-        item.unit_price,
-        item.discount_text,
-      );
+      const skuMode = match?.candidate.pricingMemoryMode ?? null;
+      const skuAgreed = match?.candidate.agreedNetUnitPrice ?? null;
+      const skuRule = match?.candidate.unitRoundingOverride ?? null;
+      const effectiveRule =
+        skuMode === "CUSTOM_RULE" && skuRule ? skuRule : vendorUnitRule;
+      const useFixed =
+        skuMode === "FIXED_NET_PRICE" &&
+        skuAgreed != null &&
+        skuAgreed >= 0 &&
+        !(item.discount_text ?? "").trim();
+      const { unitCostPrice, discountAmountPerUnit } = useFixed
+        ? {
+            unitCostPrice: skuAgreed,
+            discountAmountPerUnit: Math.max(0, (Number(item.unit_price) || 0) - skuAgreed),
+          }
+        : calculateNetUnitCost(item.unit_price, item.discount_text, effectiveRule);
 
       const qty = Number(item.qty) || 0;
       const purchaseUomCode = resolvePurchaseUomCode(item.purchase_uom_code);
@@ -855,6 +909,9 @@ export async function matchReceiptItemsToProducts(
         discountAmountPerUnit,
         netCost: baseQty > 0 ? roundTo4Decimals(unitCostPrice / conversionFactor) : 0,
         totalAmount: roundMoney(unitCostPrice * qty),
+        skuPricingMemoryMode: skuMode,
+        skuAgreedNetUnitPrice: skuAgreed,
+        skuUnitRoundingOverride: skuRule,
         purchaseUomCode,
         conversionFactor,
         totalAmountManual: false,
@@ -2558,7 +2615,7 @@ export async function saveGoodsReceiptToLedger(
       documentId: headerId,
       lines: productLines.map((line, index) => ({
         productId: line.row.matchedProduct!.id,
-        invoiceUnitPrice: line.unitPrice,
+        invoiceUnitPrice: line.qty > 0 ? roundMoney(line.lineTotal / line.qty) : line.unitPrice,
         exVatUnitCost: line.unitCostPrice,
         sortOrder: index + 1,
       })),
@@ -2636,6 +2693,7 @@ export type SaveManualGoodsReceiptInput = {
   discountText?: string | null;
   /** Vendor rounding formula. LINE_2DEC keeps the historical per-line round. */
   calcMode?: "LINE_2DEC" | "HEADER_2DEC" | "UNIT_4DEC" | null;
+  unitRoundingRule?: UnitPriceRoundingRule | null;
   /** Cent adjustment already applied to the last goods line. */
   pennyDelta?: number | null;
   /** Paper grand minus the unadjusted formula, stored on documents.rounding_difference. */
@@ -3029,19 +3087,31 @@ export async function saveManualGoodsReceipt(
     );
 
     const vendorCalcMode = normalizeVendorCalcMode(input?.calcMode);
+    const unitRoundingRule = normalizeUnitPriceRoundingRule(input?.unitRoundingRule);
+    const pricingProfile = await loadVendorPricingRoundingProfile(vendorId);
+    const hasSkuMemory = Object.keys(pricingProfile.data.skuOverrides).length > 0;
     const modeTotals =
-      vendorCalcMode === "LINE_2DEC"
+      vendorCalcMode === "LINE_2DEC" && unitRoundingRule === "EXACT_2DEC" && !hasSkuMemory
         ? null
         : new Map(
             calculateVendorLineTotals(
-              preparedLines.map((item) => ({
-                id: item.lineKey,
-                unitPrice: item.unitPrice,
-                qty: item.qty,
-                isFoc: item.isFoc,
-              })),
+              preparedLines.map((item) => {
+                const override = item.product_id
+                  ? pricingProfile.data.skuOverrides[item.product_id]
+                  : undefined;
+                return {
+                  id: item.lineKey,
+                  unitPrice: item.unitPrice,
+                  qty: item.qty,
+                  isFoc: item.isFoc,
+                  skuPricingMemoryMode: override?.pricingMemoryMode ?? null,
+                  skuAgreedNetUnitPrice: override?.agreedNetUnitPrice ?? null,
+                  skuUnitRoundingOverride: override?.unitRoundingOverride ?? null,
+                };
+              }),
               discountText,
               vendorCalcMode,
+              unitRoundingRule,
             ).map((item) => [item.id, item.lineTotal]),
           );
     const pricedLines = normalizedLines.map((line) => {

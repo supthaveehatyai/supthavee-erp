@@ -6,6 +6,17 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { stripEnglishParenFromThaiText } from "@/lib/utils/smart-sku-search";
 import {
+  loadVendorPricingRoundingProfile,
+  saveVendorUnitRoundingRuleAction,
+} from "@/lib/actions/vendor-rounding";
+import {
+  UNIT_PRICE_ROUNDING_RULES,
+  applyUnitPriceRoundingRule,
+  normalizeUnitPriceRoundingRule,
+  unitPriceRoundingRuleLabel,
+  type UnitPriceRoundingRule,
+} from "@/lib/utils/pricing";
+import {
   buildSizeSortIndex,
   compareSizesBySortOrder,
 } from "@/lib/master/size-sort";
@@ -270,6 +281,7 @@ type SizePricingRow = {
   discountType: DiscountType;
   discountValue: string;
   costPrice: string;
+  unitRoundingRule?: UnitPriceRoundingRule;
 };
 
 type MatrixForm = {
@@ -404,6 +416,7 @@ function calculateCostPrice(
   retailPrice: string,
   discountType: DiscountType,
   discountValue: string,
+  unitRoundingRule: UnitPriceRoundingRule = "EXACT_2DEC",
 ): string {
   if (discountType === "NET") return "";
 
@@ -420,20 +433,29 @@ function calculateCostPrice(
       : retail - discount;
 
   if (!Number.isFinite(raw)) return "";
+  if (discountType === "PERCENT") {
+    return String(applyUnitPriceRoundingRule(Math.max(0, raw), unitRoundingRule));
+  }
   return String(Math.round(Math.max(0, raw) * 100) / 100);
 }
 
-function withCalculatedCost(row: SizePricingRow): SizePricingRow {
+function withCalculatedCost(
+  row: SizePricingRow,
+  unitRoundingRule: UnitPriceRoundingRule = "EXACT_2DEC",
+): SizePricingRow {
   // Net Price mode: user types cost_price directly — do not overwrite.
   if (row.discountType === "NET") {
     return row;
   }
+  const rule = row.unitRoundingRule ?? unitRoundingRule;
   return {
     ...row,
+    unitRoundingRule: rule,
     costPrice: calculateCostPrice(
       row.retailPrice,
       row.discountType,
       row.discountValue,
+      rule,
     ),
   };
 }
@@ -447,6 +469,7 @@ function serializeSizePricingConfig(rows: SizePricingRow[]): string {
       discountType: row.discountType,
       discountValue: toPrice(row.discountValue),
       costPrice: toPrice(row.costPrice),
+      unitRoundingRule: row.unitRoundingRule ?? "EXACT_2DEC",
     })),
   );
 }
@@ -544,6 +567,7 @@ function hydrateSizePricingFromConfig(
             discountType,
             discountValue: priceToInput(Number(raw.discountValue ?? 0)),
             costPrice: "",
+            unitRoundingRule: normalizeUnitPriceRoundingRule(raw.unitRoundingRule),
           });
 
     sizeIds.push(size.id);
@@ -1322,6 +1346,38 @@ export default function ProductsClient() {
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const [form, setForm] = useState<MatrixForm>(createEmptyForm);
+
+  useEffect(() => {
+    const vendorId = form.vendorId.trim();
+    if (!vendorId) {
+      setMatrixUnitRoundingRule("EXACT_2DEC");
+      return;
+    }
+    let cancelled = false;
+    void loadVendorPricingRoundingProfile(vendorId).then((result) => {
+      if (cancelled || result.error) return;
+      setMatrixUnitRoundingRule(result.data.unitRoundingRule);
+      if (result.data.defaultDiscountPercent != null) {
+        setBulkDiscountType("PERCENT");
+        setBulkDiscountValue((current) =>
+          current.trim() === "" ? String(result.data.defaultDiscountPercent) : current,
+        );
+      }
+      setSizePricing((current) =>
+        current.map((row) =>
+          row.discountType === "PERCENT"
+            ? withCalculatedCost(
+                { ...row, unitRoundingRule: result.data.unitRoundingRule },
+                result.data.unitRoundingRule,
+              )
+            : row,
+        ),
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [form.vendorId]);
   const [colorAliases, setColorAliases] = useState<
     Record<string, { brandCode: string; brandName: string }>
   >({});
@@ -1437,6 +1493,8 @@ export default function ProductsClient() {
   const [bulkDiscountType, setBulkDiscountType] =
     useState<DiscountType>("PERCENT");
   const [bulkDiscountValue, setBulkDiscountValue] = useState("");
+  const [matrixUnitRoundingRule, setMatrixUnitRoundingRule] =
+    useState<UnitPriceRoundingRule>("EXACT_2DEC");
   const [shortNameTouched, setShortNameTouched] = useState(false);
   const [productNameTouched, setProductNameTouched] = useState(false);
 
@@ -2654,15 +2712,19 @@ export default function ProductsClient() {
             }
             byId.set(
               size.id,
-              withCalculatedCost({
-                ...existing,
-                retailPrice:
-                  extracted && extracted.retailPrice > 0
-                    ? String(extracted.retailPrice)
-                    : existing.retailPrice,
-                discountType: existing.discountType || bulkDiscountType,
-                discountValue: existing.discountValue || bulkDiscountValue,
-              }),
+              withCalculatedCost(
+                {
+                  ...existing,
+                  retailPrice:
+                    extracted && extracted.retailPrice > 0
+                      ? String(extracted.retailPrice)
+                      : existing.retailPrice,
+                  discountType: existing.discountType || bulkDiscountType,
+                  discountValue: existing.discountValue || bulkDiscountValue,
+                  unitRoundingRule: matrixUnitRoundingRule,
+                },
+                matrixUnitRoundingRule,
+              ),
             );
           }
           return [...byId.values()];
@@ -2808,7 +2870,7 @@ export default function ProductsClient() {
           if (!size) return row;
           const inherited = lookupExistingSizePrice(priceMap, size);
           if (!inherited || !(Number(inherited.cost) > 0)) {
-            return withCalculatedCost(row);
+            return withCalculatedCost(row, matrixUnitRoundingRule);
           }
           return {
             ...row,
@@ -3129,7 +3191,7 @@ export default function ProductsClient() {
           return [...current, next];
         }
 
-        return [...current, withCalculatedCost(next)];
+        return [...current, withCalculatedCost(next, matrixUnitRoundingRule)];
       }
 
       return current.map((row) => {
@@ -3159,7 +3221,7 @@ export default function ProductsClient() {
           return next;
         }
 
-        return withCalculatedCost(next);
+        return withCalculatedCost(next, matrixUnitRoundingRule);
       });
     });
   }
@@ -3192,11 +3254,15 @@ export default function ProductsClient() {
         }
 
         return [
-          withCalculatedCost({
-            ...base,
-            discountType,
-            discountValue,
-          }),
+          withCalculatedCost(
+            {
+              ...base,
+              discountType,
+              discountValue,
+              unitRoundingRule: matrixUnitRoundingRule,
+            },
+            matrixUnitRoundingRule,
+          ),
         ];
       });
     });
@@ -6256,6 +6322,60 @@ export default function ProductsClient() {
                               </span>
                             </div>
                           </label>
+                          <label className="block min-w-[16rem] flex-1">
+                            <span className="mb-1 block text-[11px] font-medium text-slate-500">
+                              เกณฑ์ปัดเศษหลังหัก %
+                            </span>
+                            <select
+                              aria-label="เกณฑ์ปัดเศษราคาทุนหลังหักเปอร์เซ็นต์"
+                              value={matrixUnitRoundingRule}
+                              onChange={(event) => {
+                                const nextRule = normalizeUnitPriceRoundingRule(event.target.value);
+                                setMatrixUnitRoundingRule(nextRule);
+                                setSizePricing((current) =>
+                                  current.map((row) =>
+                                    row.discountType === "PERCENT"
+                                      ? withCalculatedCost(
+                                          { ...row, unitRoundingRule: nextRule },
+                                          nextRule,
+                                        )
+                                      : row,
+                                  ),
+                                );
+                              }}
+                              className={fieldClass}
+                            >
+                              {UNIT_PRICE_ROUNDING_RULES.map((rule) => (
+                                <option key={rule} value={rule}>
+                                  {unitPriceRoundingRuleLabel(rule)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          {form.vendorId ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void saveVendorUnitRoundingRuleAction({
+                                  vendorId: form.vendorId,
+                                  unitRoundingRule: matrixUnitRoundingRule,
+                                  defaultDiscountPercent:
+                                    bulkDiscountType === "PERCENT" && bulkDiscountValue.trim() !== ""
+                                      ? Number(bulkDiscountValue)
+                                      : undefined,
+                                }).then((result) => {
+                                  if (result.error) {
+                                    toast.error(result.error);
+                                    return;
+                                  }
+                                  toast.success("จำเกณฑ์ปัดเศษไว้เป็นมาตรฐานของผู้จำหน่ายรายนี้เรียบร้อยแล้ว");
+                                });
+                              }}
+                              className="inline-flex h-10 items-center rounded-xl border border-sky-200 bg-white px-3 text-xs font-semibold text-sky-800 transition hover:bg-sky-50"
+                            >
+                              💾 จำเกณฑ์และ % นี้ไว้กับผู้จำหน่าย
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             onClick={applyDiscountToAll}

@@ -145,14 +145,23 @@ import { CarrierFreightSummaryDialog } from "@/components/procurement/CarrierFre
 import { Select } from "@/components/ui/select";
 import { VendorCalcModeBar } from "@/components/procurement/vendor-calc-mode-bar";
 import {
-  loadVendorRoundingCalcMode,
+  loadVendorPricingRoundingProfile,
+  saveVendorProductPricingOverrideAction,
   saveVendorRoundingCalcMode,
+  saveVendorUnitRoundingRuleAction,
 } from "@/lib/actions/vendor-rounding";
+import {
+  UNIT_PRICE_ROUNDING_RULES,
+  unitPriceRoundingRuleLabel,
+  type UnitPriceRoundingRule,
+} from "@/lib/utils/pricing";
+import type { VendorSkuPricingOverride } from "@/lib/utils/vendor-calc-mode";
 import { markLineSlipDraftCompletedAction } from "@/lib/actions/holding-line-commands";
 import {
   calculateVendorLineTotals,
-  matchVendorCalcMode,
+  matchVendorPricingFromPaper,
   quoteVendorCalcModes,
+  quoteVendorUnitRoundingRules,
   vendorCalcModeLabel,
   vendorCalcSpread,
   type VendorCalcMode,
@@ -192,11 +201,25 @@ function applyPennyToLastLine(rows: ReceiptLineRow[], pennyDelta: number): Recei
   });
 }
 
+function receiptCalcLines(rows: ReceiptLineRow[]) {
+  return rows.map((row) => ({
+    id: row.lineKey,
+    unitPrice: Number(row.unit_price) || 0,
+    qty: Math.max(0, Number(row.qty) || 0),
+    discountText: row.discount_text,
+    isFoc: Boolean(row.isFoc),
+    skuPricingMemoryMode: row.skuPricingMemoryMode,
+    skuAgreedNetUnitPrice: row.skuAgreedNetUnitPrice,
+    skuUnitRoundingOverride: row.skuUnitRoundingOverride,
+  }));
+}
+
 function applyApportionedTotals(
   rows: ReceiptLineRow[],
   billDiscountText: string,
   calcMode: VendorCalcMode = "LINE_2DEC",
   pennyDelta = 0,
+  unitRoundingRule: UnitPriceRoundingRule = "EXACT_2DEC",
 ): ReceiptLineRow[] {
   const items: ApportionmentItem[] = rows.map((row) => ({
     id: row.lineKey,
@@ -238,24 +261,22 @@ function applyApportionedTotals(
     };
   });
 
-  if (calcMode === "LINE_2DEC" && !pennyDelta) return seeded;
+  const useRoundedPath =
+    unitRoundingRule !== "EXACT_2DEC" ||
+    rows.some((row) => row.skuPricingMemoryMode === "FIXED_NET_PRICE" || row.skuPricingMemoryMode === "CUSTOM_RULE");
+  if (calcMode === "LINE_2DEC" && !pennyDelta && !useRoundedPath) return seeded;
 
   const adjusted = new Map(
     calculateVendorLineTotals(
-      rows.map((row) => ({
-        id: row.lineKey,
-        unitPrice: Number(row.unit_price) || 0,
-        qty: Math.max(0, Number(row.qty) || 0),
-        discountText: row.discount_text,
-        isFoc: Boolean(row.isFoc),
-      })),
+      receiptCalcLines(rows),
       billDiscountText,
       calcMode,
+      unitRoundingRule,
     ).map((line) => [line.id, line.lineTotal]),
   );
 
   const priced = seeded.map((row) => {
-    if (row.isFoc || row.totalAmountManual || calcMode === "LINE_2DEC") return row;
+    if (row.isFoc || row.totalAmountManual || (calcMode === "LINE_2DEC" && !useRoundedPath)) return row;
     const total = adjusted.get(row.lineKey);
     if (total == null) return row;
     const qty = Math.max(0, Number(row.qty) || 0);
@@ -385,6 +406,9 @@ export default function GoodsReceiptUI({
   /** End-of-bill discount text (e.g. "40%", "1500") — fed into calculateNetCostApportionment. */
   const [billDiscountText, setBillDiscountText] = useState("");
   const [calcMode, setCalcMode] = useState<VendorCalcMode>("LINE_2DEC");
+  const [unitRoundingRule, setUnitRoundingRule] = useState<UnitPriceRoundingRule>("EXACT_2DEC");
+  const [skuOverrides, setSkuOverrides] = useState<Record<string, VendorSkuPricingOverride>>({});
+  const [memoryMenuKey, setMemoryMenuKey] = useState<string | null>(null);
   const [pennyDelta, setPennyDelta] = useState(0);
   const [roundingGap, setRoundingGap] = useState(0);
   const [paperSubtotal, setPaperSubtotal] = useState<number | null>(null);
@@ -475,6 +499,8 @@ export default function GoodsReceiptUI({
     setVendorId(nextId);
     setVendorTaxTier(null);
     setCalcMode("LINE_2DEC");
+    setUnitRoundingRule("EXACT_2DEC");
+    setSkuOverrides({});
     setPennyDelta(0);
     setRoundingGap(0);
     // Mapping differs per vendor — clear stale review rows
@@ -492,8 +518,11 @@ export default function GoodsReceiptUI({
         setTaxModeSource("manual");
       }
     });
-    void loadVendorRoundingCalcMode(nextId).then((result) => {
-      if (!result.error) setCalcMode(result.mode);
+    void loadVendorPricingRoundingProfile(nextId).then((result) => {
+      if (result.error) return;
+      setCalcMode(result.data.calcMode);
+      setUnitRoundingRule(result.data.unitRoundingRule);
+      setSkuOverrides(result.data.skuOverrides);
     });
   }
 
@@ -619,33 +648,45 @@ export default function GoodsReceiptUI({
         toast.warning(parsed.modelNotice);
       }
 
-      const quoteLines = matched.data.map((row) => ({
-        id: row.lineKey,
-        unitPrice: Number(row.unit_price) || 0,
-        qty: Math.max(0, Number(row.qty) || 0),
-        discountText: row.discount_text,
-        isFoc: Boolean(row.isFoc),
-      }));
+      const rememberedRows = matched.data.map((row) => {
+        const productId = row.matchedProduct?.id;
+        const override = productId ? skuOverrides[productId] : undefined;
+        if (!override) return row;
+        return {
+          ...row,
+          skuPricingMemoryMode: override.pricingMemoryMode,
+          skuAgreedNetUnitPrice: override.agreedNetUnitPrice,
+          skuUnitRoundingOverride: override.unitRoundingOverride,
+        };
+      });
+      const quoteLines = receiptCalcLines(rememberedRows);
       const quoteVat =
         parsed.vatType === "INCLUSIVE" || parsed.vatType === "EXCLUSIVE"
           ? parsed.vatType
           : "NONE";
-      const quotes = quoteVendorCalcModes(quoteLines, "", quoteVat);
-      const nextCalcMode = matchVendorCalcMode({
-        preferred: calcMode,
-        quotes,
+      const matchedPricing = matchVendorPricingFromPaper({
+        preferredCalcMode: calcMode,
+        preferredUnitRule: unitRoundingRule,
+        lines: quoteLines,
+        billDiscountText: "",
+        vatType: quoteVat,
         paperSubtotal: parsed.subtotal,
         paperGrand: parsed.grandTotal,
         freight: parsed.freightCost,
       });
+      const nextCalcMode = matchedPricing.calcMode;
+      const nextUnitRule = matchedPricing.unitRoundingRule;
       setCalcMode(nextCalcMode);
+      setUnitRoundingRule(nextUnitRule);
       setPaperSubtotal(parsed.subtotal);
       setPaperGrand(parsed.grandTotal);
       setPennyDelta(0);
       setRoundingGap(0);
-      const reviewRows = applyApportionedTotals(matched.data, "", nextCalcMode, 0);
-      if (nextCalcMode !== calcMode) {
-        toast.message(`สลับวิธีคิดเป็น${vendorCalcModeLabel(nextCalcMode)} ให้ตรงกับยอดบนกระดาษ`);
+      const reviewRows = applyApportionedTotals(rememberedRows, "", nextCalcMode, 0, nextUnitRule);
+      if (matchedPricing.autoMatched) {
+        toast.message(
+          `สลับเป็น${vendorCalcModeLabel(nextCalcMode)} · ${unitPriceRoundingRuleLabel(nextUnitRule)} ให้ตรงกับยอดบนกระดาษ`,
+        );
       }
       const consensus = analyzeLineItemsTaxConsensus(
         reviewRows.map((row, index) => ({
@@ -916,7 +957,7 @@ export default function GoodsReceiptUI({
       });
       return keepPrice
         ? next
-        : applyApportionedTotals(next, billDiscountText, calcMode, pennyDelta);
+        : applyApportionedTotals(next, billDiscountText, calcMode, pennyDelta, unitRoundingRule);
     });
     setEditingLineIndex(null);
     void upsertMaterialVendorMappingAction({
@@ -997,25 +1038,36 @@ export default function GoodsReceiptUI({
     });
     const catalog = products.find((item) => item.id === productId);
     const seededRows = nextRows.map((item) => {
-      if (item.lineKey !== row.lineKey || !catalog) return item;
+      const override = item.matchedProduct ? skuOverrides[item.matchedProduct.id] : undefined;
+      const withMemory = override
+        ? {
+            ...item,
+            skuPricingMemoryMode: override.pricingMemoryMode,
+            skuAgreedNetUnitPrice: override.agreedNetUnitPrice,
+            skuUnitRoundingOverride: override.unitRoundingOverride,
+          }
+        : item;
+      if (withMemory.lineKey !== row.lineKey || !catalog) return withMemory;
       const net = Number(catalog.base_net_cost_ex_vat) || 0;
       const inc = Number(catalog.base_inc_vat_price) || net;
-      const shouldSeed = !item.priceTouched && Number(item.unit_price) === 0 && (net > 0 || inc > 0);
+      const shouldSeed =
+        !withMemory.priceTouched && Number(withMemory.unit_price) === 0 && (net > 0 || inc > 0);
       return {
-        ...item,
+        ...withMemory,
         baseNetCostExVat: net,
         baseIncVatPrice: inc,
         unit_price: shouldSeed
           ? roundTo4Decimals(billUnitPriceForVatMode(aiVatType, net, inc))
-          : item.unit_price,
+          : withMemory.unit_price,
       };
     });
     const priceChanged = seededRows.some(
       (item, index) => item.unit_price !== nextRows[index]?.unit_price,
     );
+    const memoryAttached = seededRows.some((item) => Boolean(item.skuPricingMemoryMode && item.skuPricingMemoryMode !== "FOLLOW_VENDOR"));
     setRows(
-      priceChanged
-        ? applyApportionedTotals(seededRows, billDiscountText, calcMode, pennyDelta)
+      priceChanged || memoryAttached
+        ? applyApportionedTotals(seededRows, billDiscountText, calcMode, pennyDelta, unitRoundingRule)
         : seededRows,
     );
     setDraftProductByLineKey((current) => {
@@ -1049,7 +1101,7 @@ export default function GoodsReceiptUI({
         }
         return { ...row, isFoc: false, totalAmountManual: false };
       });
-      return applyApportionedTotals(next, billDiscountText, calcMode, pennyDelta);
+      return applyApportionedTotals(next, billDiscountText, calcMode, pennyDelta, unitRoundingRule);
     });
     setVatTotalsManual(false);
   }
@@ -1065,6 +1117,7 @@ export default function GoodsReceiptUI({
         billDiscountText,
         calcMode,
         pennyDelta,
+        unitRoundingRule,
       ),
     );
     setVatTotalsManual(false);
@@ -1111,7 +1164,7 @@ export default function GoodsReceiptUI({
       const index = current.findIndex((item) => item.lineKey === row.lineKey);
       const next = [...current];
       next.splice(Math.max(index, 0) + 1, 0, copy);
-      return applyApportionedTotals(next, billDiscountText, calcMode, pennyDelta);
+      return applyApportionedTotals(next, billDiscountText, calcMode, pennyDelta, unitRoundingRule);
     });
     setEditingRawKey(lineKey);
     setRawDraft(row.raw_vendor_sku);
@@ -1126,6 +1179,7 @@ export default function GoodsReceiptUI({
         billDiscountText,
         calcMode,
         pennyDelta,
+        unitRoundingRule,
       ),
     );
     if (editingRawKey === lineKey) setEditingRawKey(null);
@@ -1163,7 +1217,7 @@ export default function GoodsReceiptUI({
       isFoc: false,
     };
     setRows((current) =>
-      applyApportionedTotals([...current, blank], billDiscountText, calcMode, pennyDelta),
+      applyApportionedTotals([...current, blank], billDiscountText, calcMode, pennyDelta, unitRoundingRule),
     );
     setEditingRawKey(lineKey);
     setRawDraft("");
@@ -1207,6 +1261,7 @@ export default function GoodsReceiptUI({
         billDiscountText,
         calcMode,
         pennyDelta,
+        unitRoundingRule,
       ),
     );
   }
@@ -1215,7 +1270,7 @@ export default function GoodsReceiptUI({
     setBillDiscountText(value);
     setPennyDelta(0);
     setRoundingGap(0);
-    setRows((current) => applyApportionedTotals(current, value, calcMode, 0));
+    setRows((current) => applyApportionedTotals(current, value, calcMode, 0, unitRoundingRule));
     setVatTotalsManual(false);
   }
 
@@ -1287,19 +1342,28 @@ export default function GoodsReceiptUI({
   const calcQuotes = useMemo(
     () =>
       quoteVendorCalcModes(
-        rows.map((row) => ({
-          id: row.lineKey,
-          unitPrice: Number(row.unit_price) || 0,
-          qty: Math.max(0, Number(row.qty) || 0),
-          discountText: row.discount_text,
-          isFoc: Boolean(row.isFoc),
-        })),
+        receiptCalcLines(rows),
         billDiscountText,
         aiVatType === "INCLUSIVE" || aiVatType === "EXCLUSIVE" ? aiVatType : "NONE",
+        unitRoundingRule,
       ),
-    [rows, billDiscountText, aiVatType],
+    [rows, billDiscountText, aiVatType, unitRoundingRule],
   );
-  const showCalcModes = vendorCalcSpread(calcQuotes) >= 0.01;
+  const unitRuleQuotes = useMemo(
+    () =>
+      quoteVendorUnitRoundingRules(
+        receiptCalcLines(rows),
+        billDiscountText,
+        aiVatType === "INCLUSIVE" || aiVatType === "EXCLUSIVE" ? aiVatType : "NONE",
+        calcMode,
+      ),
+    [rows, billDiscountText, aiVatType, calcMode],
+  );
+  const showCalcModes =
+    vendorCalcSpread(calcQuotes) >= 0.01 ||
+    billDiscountText.includes("%") ||
+    rows.some((row) => (row.discount_text || "").includes("%")) ||
+    unitRoundingRule !== "EXACT_2DEC";
 
   const goodsNet = useMemo(
     () =>
@@ -1420,6 +1484,74 @@ export default function GoodsReceiptUI({
     }
   }, [receiptVat, vatAmountTouched, grandTouched, netBeforeTouched]);
 
+  function handleUnitRoundingRuleChange(rule: UnitPriceRoundingRule) {
+    setUnitRoundingRule(rule);
+    setPennyDelta(0);
+    setRows((current) => applyApportionedTotals(current, billDiscountText, calcMode, 0, rule));
+    if (!vendorId) return;
+    void saveVendorUnitRoundingRuleAction({
+      vendorId,
+      calcMode,
+      unitRoundingRule: rule,
+    }).then((result) => {
+      if (result.error) toast.error(result.error);
+    });
+  }
+
+  async function handleSkuMemory(row: ReceiptLineRow, mode: "FOLLOW_VENDOR" | "CUSTOM_RULE" | "FIXED_NET_PRICE", rule?: UnitPriceRoundingRule) {
+    const productId = row.matchedProduct?.id;
+    if (!vendorId || !productId) return;
+    const netUnit =
+      Number(row.qty) > 0 ? Math.round(((Number(row.totalAmount) || 0) / Number(row.qty)) * 100) / 100 : Number(row.unit_price) || 0;
+    const saved = await saveVendorProductPricingOverrideAction({
+      vendorId,
+      productId,
+      pricingMemoryMode: mode,
+      agreedNetUnitPrice: mode === "FIXED_NET_PRICE" ? netUnit : null,
+      unitRoundingOverride: mode === "CUSTOM_RULE" ? rule ?? unitRoundingRule : null,
+      agreedDiscountText: mode === "FIXED_NET_PRICE" ? null : row.discount_text,
+      fallbackVendorSku: row.raw_vendor_sku,
+    });
+    if (saved.error) {
+      toast.error(saved.error);
+      return;
+    }
+    setSkuOverrides((current) => {
+      const next = { ...current };
+      if (mode === "FOLLOW_VENDOR") delete next[productId];
+      else {
+        next[productId] = {
+          productId,
+          pricingMemoryMode: mode,
+          agreedNetUnitPrice: mode === "FIXED_NET_PRICE" ? netUnit : null,
+          unitRoundingOverride: mode === "CUSTOM_RULE" ? rule ?? unitRoundingRule : null,
+          agreedDiscountText: row.discount_text || null,
+        };
+      }
+      return next;
+    });
+    setRows((current) =>
+      applyApportionedTotals(
+        current.map((item) =>
+          item.matchedProduct?.id === productId
+            ? {
+                ...item,
+                skuPricingMemoryMode: mode,
+                skuAgreedNetUnitPrice: mode === "FIXED_NET_PRICE" ? netUnit : null,
+                skuUnitRoundingOverride: mode === "CUSTOM_RULE" ? rule ?? unitRoundingRule : null,
+              }
+            : item,
+        ),
+        billDiscountText,
+        calcMode,
+        0,
+        unitRoundingRule,
+      ),
+    );
+    setMemoryMenuKey(null);
+    toast.success(mode === "FOLLOW_VENDOR" ? "กลับไปใช้เกณฑ์ผู้จำหน่ายแล้ว" : "จำราคา/กฎของสินค้าตัวนี้แล้ว");
+  }
+
   function handleCalcModeChange(mode: VendorCalcMode) {
     setCalcMode(mode);
     setPennyDelta(0);
@@ -1428,7 +1560,7 @@ export default function GoodsReceiptUI({
     setVatAmountTouched(false);
     setGrandTouched(false);
     setVatTotalsManual(false);
-    setRows((current) => applyApportionedTotals(current, billDiscountText, mode, 0));
+    setRows((current) => applyApportionedTotals(current, billDiscountText, mode, 0, unitRoundingRule));
     if (!vendorId) return;
     void saveVendorRoundingCalcMode(vendorId, mode).then((result) => {
       if (result.error) toast.error(result.error);
@@ -1447,7 +1579,7 @@ export default function GoodsReceiptUI({
     setNetBeforeTouched(false);
     setVatAmountTouched(false);
     setGrandTouched(false);
-    setRows((current) => applyApportionedTotals(current, billDiscountText, calcMode, pennies));
+    setRows((current) => applyApportionedTotals(current, billDiscountText, calcMode, pennies, unitRoundingRule));
   }
 
   function handlePreVatBlur() {
@@ -1542,6 +1674,7 @@ export default function GoodsReceiptUI({
         billDiscountText,
         calcMode,
         pennyDelta,
+        unitRoundingRule,
       ),
     );
   }
@@ -1645,6 +1778,7 @@ export default function GoodsReceiptUI({
       payload.billDiscountText,
       calcMode,
       pennyDelta,
+      unitRoundingRule,
     );
     setBillDiscountText(payload.billDiscountText);
     setRows(rowsForSave);
@@ -1735,7 +1869,11 @@ export default function GoodsReceiptUI({
         `บันทึกรับสินค้าเข้าคลังสำเร็จ — เอกสาร ${result.docNo} (${stats.matched.toLocaleString("th-TH")} รายการ)`,
       );
       if (vendorId) {
-        const remembered = await saveVendorRoundingCalcMode(vendorId, calcMode);
+        const remembered = await saveVendorUnitRoundingRuleAction({
+          vendorId,
+          calcMode,
+          unitRoundingRule,
+        });
         if (remembered.error) toast.error(remembered.error);
       }
       if (billWarning) {
@@ -2254,6 +2392,68 @@ export default function GoodsReceiptUI({
                                       row.matchedProduct.tax_type}
                                   </span>
                                 ) : null}
+                                {row.matchedProduct &&
+                                row.skuPricingMemoryMode &&
+                                row.skuPricingMemoryMode !== "FOLLOW_VENDOR" ? (
+                                  <span className="ml-1.5 inline-block rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
+                                    📌 จำกฎเฉพาะตัว
+                                  </span>
+                                ) : null}
+                                {row.matchedProduct ? (
+                                  <span className="relative ml-1.5 inline-block">
+                                    <button
+                                      type="button"
+                                      className="rounded border border-sky-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-sky-800"
+                                      disabled={isBusy}
+                                      onClick={() =>
+                                        setMemoryMenuKey((current) =>
+                                          current === row.lineKey ? null : row.lineKey,
+                                        )
+                                      }
+                                    >
+                                      📌 จำราคา/กฎตัวนี้
+                                    </button>
+                                    {memoryMenuKey === row.lineKey ? (
+                                      <span className="absolute z-20 mt-1 flex w-56 flex-col gap-1 rounded-md border border-slate-200 bg-white p-2 shadow-lg">
+                                        <button
+                                          type="button"
+                                          className="rounded px-2 py-1 text-left text-[11px] hover:bg-slate-50"
+                                          onClick={() => void handleSkuMemory(row, "FOLLOW_VENDOR")}
+                                        >
+                                          ตามเกณฑ์ผู้จำหน่าย
+                                        </button>
+                                        <span className="px-2 text-[10px] font-semibold text-slate-500">
+                                          จำเกณฑ์ปัดเศษเฉพาะ SKU นี้
+                                        </span>
+                                        {UNIT_PRICE_ROUNDING_RULES.map((rule) => (
+                                          <button
+                                            key={rule}
+                                            type="button"
+                                            className="rounded px-2 py-1 text-left text-[11px] hover:bg-sky-50"
+                                            onClick={() => void handleSkuMemory(row, "CUSTOM_RULE", rule)}
+                                          >
+                                            {unitPriceRoundingRuleLabel(rule)}
+                                          </button>
+                                        ))}
+                                        <button
+                                          type="button"
+                                          className="rounded px-2 py-1 text-left text-[11px] font-semibold text-sky-800 hover:bg-sky-50"
+                                          onClick={() => void handleSkuMemory(row, "FIXED_NET_PRICE")}
+                                        >
+                                          ล็อกราคาซื้อสุทธิตามบิลนี้ (฿
+                                          {(Number(row.qty) > 0
+                                            ? (Number(row.totalAmount) || 0) / Number(row.qty)
+                                            : Number(row.unit_price) || 0
+                                          ).toLocaleString("th-TH", {
+                                            minimumFractionDigits: 2,
+                                            maximumFractionDigits: 2,
+                                          })}
+                                          )
+                                        </button>
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                ) : null}
                               </p>
                               <Button
                                 type="button"
@@ -2548,6 +2748,9 @@ export default function GoodsReceiptUI({
                     quotes={calcQuotes}
                     disabled={isSavingToLedger || isOcrRunning}
                     onChange={handleCalcModeChange}
+                    unitRoundingRule={unitRoundingRule}
+                    unitRuleQuotes={unitRuleQuotes}
+                    onUnitRoundingRuleChange={handleUnitRoundingRuleChange}
                   />
                 ) : null}
                 {paperGrand || paperSubtotal ? (
