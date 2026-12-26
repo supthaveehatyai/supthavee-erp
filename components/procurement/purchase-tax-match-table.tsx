@@ -5,12 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { RotateCcw } from "lucide-react";
 import { toast } from "sonner";
-import {
-  matchVendorTaxInvoiceAction,
-  togglePurchaseTaxInvoiceStatusAction,
-} from "@/lib/actions/vendor-tax-invoice";
-import { uploadProcurementBills } from "@/lib/procurement/upload-bill-files";
+import { togglePurchaseTaxInvoiceStatusAction } from "@/lib/actions/vendor-tax-invoice";
 import { BillGalleryButton } from "@/components/procurement/bill-gallery-dialog";
+import { VendorTaxInvoiceMatchDialog } from "@/components/procurement/vendor-tax-invoice-match-dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,16 +21,6 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
   Table,
   TableBody,
   TableCell,
@@ -44,7 +31,6 @@ import {
 import { cn } from "@/lib/utils";
 import { formatThaiDate } from "@/lib/utils/date-formatter";
 import { PurchaseTaxTierSwitch } from "@/components/finance/accounting-tax-tier-controls";
-import { roundTaxMoney } from "@/lib/utils/tax-invoice-status";
 import type { DocumentStatus, DocumentType, PurchaseDocumentListItem } from "@/types/document";
 
 function formatMoney(value: number): string {
@@ -171,18 +157,11 @@ export function PurchaseTaxMatchTable({
 }) {
   const router = useRouter();
   const [rows, setRows] = useState(documents);
-  const [isPending, startTransition] = useTransition();
   const [isReverting, startRevert] = useTransition();
   const [filter, setFilter] = useState<"all" | "pending">("all");
   const [revertDoc, setRevertDoc] = useState<PurchaseDocumentListItem | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [open, setOpen] = useState(false);
-  const [taxNo, setTaxNo] = useState("");
-  const [taxDate, setTaxDate] = useState("");
-  const [baseInput, setBaseInput] = useState("");
-  const [vatInput, setVatInput] = useState("");
-  const [adjustAp, setAdjustAp] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
 
   useEffect(() => {
     setRows(documents);
@@ -197,13 +176,6 @@ export function PurchaseTaxMatchTable({
   );
   const selected = rows.filter((doc) => selectedIds.includes(doc.id));
   const selectedVendorId = selected[0]?.contact_id ?? null;
-  const deliveryTotal = roundTaxMoney(
-    selected.reduce((sum, doc) => sum + Number(doc.grand_total || 0), 0),
-  );
-  const taxBase = roundTaxMoney(Number(baseInput) || 0);
-  const taxVat = roundTaxMoney(Number(vatInput) || 0);
-  const taxTotal = roundTaxMoney(taxBase + taxVat);
-  const variance = roundTaxMoney(taxTotal - deliveryTotal);
 
   function toggle(doc: PurchaseDocumentListItem) {
     if (doc.tax_invoice_status !== "PENDING_TAX_INVOICE") return;
@@ -219,48 +191,8 @@ export function PurchaseTaxMatchTable({
   }
 
   function openMatch(ids: string[]) {
-    const picked = rows.filter((doc) => ids.includes(doc.id));
-    const sum = roundTaxMoney(picked.reduce((total, doc) => total + Number(doc.grand_total || 0), 0));
-    const base = roundTaxMoney(sum / 1.07);
     setSelectedIds(ids);
-    setTaxNo("");
-    setTaxDate("");
-    setBaseInput(base.toFixed(2));
-    setVatInput(roundTaxMoney(sum - base).toFixed(2));
-    setAdjustAp(false);
-    setFile(null);
     setOpen(true);
-  }
-
-  function submitMatch() {
-    startTransition(async () => {
-      let fileUrl: string | null = null;
-      if (file) {
-        const uploaded = await uploadProcurementBills([file], taxNo || "tax-invoice");
-        if (uploaded.error || !uploaded.data?.attachment_urls[0]) {
-          toast.error(uploaded.error ?? "อัปโหลดใบกำกับภาษีไม่สำเร็จ");
-          return;
-        }
-        fileUrl = uploaded.data.attachment_urls[0];
-      }
-      const result = await matchVendorTaxInvoiceAction({
-        documentIds: selectedIds,
-        taxInvoiceNo: taxNo,
-        taxInvoiceDate: taxDate,
-        actualTaxBase: taxBase,
-        actualVatAmount: taxVat,
-        taxInvoiceFileUrl: fileUrl,
-        adjustApToTaxInvoice: adjustAp,
-      });
-      if (!result.success) {
-        toast.error(result.error ?? "ประกบใบกำกับภาษีไม่สำเร็จ");
-        return;
-      }
-      toast.success("ประกบใบกำกับภาษีตัวจริงแล้ว");
-      setOpen(false);
-      setSelectedIds([]);
-      router.refresh();
-    });
   }
 
   function confirmRevert() {
@@ -477,112 +409,12 @@ export function PurchaseTaxMatchTable({
         </TableBody>
       </Table>
 
-      <Dialog open={open} onOpenChange={(next) => !isPending && setOpen(next)}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
-          <DialogHeader>
-            <DialogTitle>ประกบใบกำกับภาษีตัวจริง</DialogTitle>
-            <DialogDescription>
-              ใบส่งของ {selected.length} ใบ · ยอดรวมใบส่งของ {formatMoney(deliveryTotal)} บาท
-            </DialogDescription>
-          </DialogHeader>
-          <ul className="max-h-28 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2 text-xs">
-            {selected.map((doc) => (
-              <li key={doc.id} className="flex justify-between gap-3">
-                <span>
-                  {doc.doc_no}
-                  {doc.reference_no ? ` · Ref ${doc.reference_no}` : ""}
-                </span>
-                <span className="tabular-nums">{formatMoney(doc.grand_total)}</span>
-              </li>
-            ))}
-          </ul>
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="tax-invoice-file">รูปใบกำกับภาษีต้นฉบับ</Label>
-              <Input
-                id="tax-invoice-file"
-                type="file"
-                accept="image/*,.pdf"
-                disabled={isPending}
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="tax-invoice-no">เลขที่ใบกำกับภาษีตัวจริง</Label>
-                <Input
-                  id="tax-invoice-no"
-                  value={taxNo}
-                  disabled={isPending}
-                  placeholder="ORVM26080032"
-                  onChange={(event) => setTaxNo(event.target.value)}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="tax-invoice-date">วันที่ใบกำกับภาษีตัวจริง</Label>
-                <Input
-                  id="tax-invoice-date"
-                  type="date"
-                  value={taxDate}
-                  disabled={isPending}
-                  onChange={(event) => setTaxDate(event.target.value)}
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="tax-base">ฐานภาษีก่อน VAT ตามใบกำกับภาษีจริง</Label>
-                <Input
-                  id="tax-base"
-                  type="number"
-                  step="0.01"
-                  value={baseInput}
-                  disabled={isPending}
-                  onChange={(event) => setBaseInput(event.target.value)}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="tax-vat">ภาษีมูลค่าเพิ่ม 7% ตามใบกำกับภาษีจริง</Label>
-                <Input
-                  id="tax-vat"
-                  type="number"
-                  step="0.01"
-                  value={vatInput}
-                  disabled={isPending}
-                  onChange={(event) => setVatInput(event.target.value)}
-                />
-              </div>
-            </div>
-            <p className="text-sm text-slate-700">
-              ยอดรวมตามใบกำกับภาษี <span className="font-semibold tabular-nums">{formatMoney(taxTotal)}</span> บาท
-              {" · "}
-              ส่วนต่าง (Variance){" "}
-              <span className={cn("font-semibold tabular-nums", variance === 0 ? "text-slate-700" : "text-orange-700")}>
-                {variance > 0 ? "+" : ""}
-                {formatMoney(variance)} บาท
-              </span>
-            </p>
-            <label className="flex items-start gap-2 text-sm text-slate-700">
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={adjustAp}
-                disabled={isPending}
-                onChange={(event) => setAdjustAp(event.target.checked)}
-              />
-              <span>
-                ปรับยอดเจ้าหนี้รอจ่าย (AP) ให้เท่ากับยอดใบกำกับภาษีจริง ({formatMoney(taxTotal)} บาท)
-                {selected[0] ? ` — ส่วนต่างจะถูกบวกเข้า ${selected[0].doc_no}` : ""}
-              </span>
-            </label>
-          </div>
-          <DialogFooter>
-            <Button type="button" disabled={isPending || selected.length === 0} onClick={submitMatch}>
-              {isPending ? "กำลังบันทึก..." : "ยืนยันประกบใบกำกับภาษี"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <VendorTaxInvoiceMatchDialog
+        open={open}
+        onOpenChange={setOpen}
+        documents={selected}
+        onSuccess={() => setSelectedIds([])}
+      />
     </div>
   );
 }

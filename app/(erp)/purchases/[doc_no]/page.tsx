@@ -412,6 +412,9 @@ export default async function PurchaseDocumentDetailPage({
               referenceNo={doc.reference_no}
               grandTotal={Number(doc.grand_total ?? 0)}
               taxInvoiceStatus={doc.tax_invoice_status ?? null}
+              taxInvoiceNo={(doc as { tax_invoice_no?: string | null }).tax_invoice_no ?? null}
+              netBeforeVat={Number(doc.net_before_vat ?? doc.sub_total ?? 0)}
+              vatAmount={Number(doc.vat_amount ?? doc.tax_amount ?? 0)}
             />
           ) : null}
           {issuedUnpaid && (!isAdmin || isGoodsReceipt) ? (

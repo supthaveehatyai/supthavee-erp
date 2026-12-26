@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { createClient } from "@supabase/supabase-js";
 import { requireSessionUserId } from "@/lib/auth/current-user";
 import { logAuditTrail } from "@/lib/supabase/auditService";
-import { mergeBillNotes, splitBillNotes } from "@/lib/procurement/bill-notes";
+import { mergeBillNotes } from "@/lib/procurement/bill-notes";
 import { roundTaxMoney } from "@/lib/utils/tax-invoice-status";
 
 function createSupabaseAdmin() {
@@ -251,8 +251,89 @@ type MatchDocumentRow = {
   grand_total: number | null;
   tax_invoice_status: string | null;
   notes: string | null;
+  attachment_url: string | null;
   attachment_urls: string[] | null;
 };
+
+type TaxInvoiceAttachment = {
+  name: string;
+  path: string;
+  url: string;
+  type: string;
+  size: number;
+  uploaded_at: string;
+};
+
+function mimeFromTaxFileUrl(url: string): string {
+  const lower = url.toLowerCase().split("?")[0] ?? "";
+  if (lower.endsWith(".pdf")) return "application/pdf";
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  return "image/webp";
+}
+
+function incomingTaxAttachments(
+  taxInvoiceNo: string,
+  taxInvoiceFileUrl: string | null,
+  taxInvoiceAttachments?: TaxInvoiceAttachment[] | null,
+): TaxInvoiceAttachment[] {
+  const fromInput = (taxInvoiceAttachments ?? []).filter((item) => item?.url && item?.path);
+  if (fromInput.length > 0) return fromInput;
+  if (!taxInvoiceFileUrl) return [];
+  return [
+    {
+      name: taxInvoiceNo,
+      path: taxInvoiceFileUrl,
+      url: taxInvoiceFileUrl,
+      type: mimeFromTaxFileUrl(taxInvoiceFileUrl),
+      size: 0,
+      uploaded_at: new Date().toISOString(),
+    },
+  ];
+}
+
+async function appendTaxInvoiceGallery(
+  supabase: ReturnType<typeof createSupabaseAdmin>,
+  documentIds: string[],
+  incomingAttachments: TaxInvoiceAttachment[],
+): Promise<string | null> {
+  if (incomingAttachments.length === 0) return null;
+  const incomingUrls = incomingAttachments.map((item) => item.url).filter(Boolean);
+  const { data, error } = await supabase
+    .from("documents")
+    .select("id, doc_no, notes, attachment_url, attached_file_url, attachment_urls")
+    .in("id", documentIds);
+  if (error) return error.message;
+  for (const row of data ?? []) {
+    const current = row as {
+      id: string;
+      notes?: string | null;
+      attachment_url?: string | null;
+      attachment_urls?: string[] | null;
+    };
+    const notes = mergeBillNotes(current.notes, {
+      attachment_urls: incomingUrls,
+      attachments: incomingAttachments,
+    });
+    const urls = Array.isArray(current.attachment_urls) ? [...current.attachment_urls] : [];
+    for (const url of incomingUrls) {
+      if (!urls.includes(url)) urls.push(url);
+    }
+    const payload: Record<string, unknown> = { notes, attachment_urls: urls };
+    if (!String(current.attachment_url ?? "").trim() && incomingUrls[0]) {
+      payload.attachment_url = incomingUrls[0];
+    }
+    const updated = await supabase.from("documents").update(payload as never).eq("id", current.id);
+    if (updated.error && /attachment_urls|schema cache/i.test(updated.error.message)) {
+      const { attachment_urls: _urls, ...withoutUrls } = payload;
+      const retry = await supabase.from("documents").update(withoutUrls as never).eq("id", current.id);
+      if (retry.error) return retry.error.message;
+    } else if (updated.error) {
+      return updated.error.message;
+    }
+  }
+  return null;
+}
 
 async function applyTaxInvoiceMatch(
   supabase: ReturnType<typeof createSupabaseAdmin>,
@@ -263,12 +344,13 @@ async function applyTaxInvoiceMatch(
     actualTaxBase: number;
     actualVatAmount: number;
     taxInvoiceFileUrl: string | null;
+    taxInvoiceAttachments: TaxInvoiceAttachment[];
     adjustApToTaxInvoice: boolean;
   },
 ): Promise<string | null> {
   const { data, error } = await supabase
     .from("documents")
-    .select("id, doc_no, contact_id, status, grand_total, tax_invoice_status, notes, attachment_urls")
+    .select("id, doc_no, contact_id, status, grand_total, tax_invoice_status, notes, attachment_url, attachment_urls")
     .in("id", input.documentIds);
   if (error) return error.message;
 
@@ -300,22 +382,13 @@ async function applyTaxInvoiceMatch(
   for (const [index, row] of rows.entries()) {
     const isPrimary = index === 0;
     const urls = Array.isArray(row.attachment_urls) ? [...row.attachment_urls] : [];
-    if (input.taxInvoiceFileUrl && !urls.includes(input.taxInvoiceFileUrl)) {
-      urls.push(input.taxInvoiceFileUrl);
+    for (const attachment of input.taxInvoiceAttachments) {
+      if (attachment.url && !urls.includes(attachment.url)) urls.push(attachment.url);
     }
-    const notes = input.taxInvoiceFileUrl
+    const notes = input.taxInvoiceAttachments.length > 0
       ? mergeBillNotes(row.notes, {
-          attachment_urls: [input.taxInvoiceFileUrl],
-          attachments: [
-            {
-              url: input.taxInvoiceFileUrl,
-              path: input.taxInvoiceFileUrl,
-              name: input.taxInvoiceNo,
-              type: "image/webp",
-              size: 0,
-              uploaded_at: new Date().toISOString(),
-            },
-          ],
+          attachment_urls: input.taxInvoiceAttachments.map((item) => item.url),
+          attachments: input.taxInvoiceAttachments,
         })
       : row.notes;
     const nextGrand =
@@ -332,6 +405,7 @@ async function applyTaxInvoiceMatch(
       grand_total: nextGrand,
       notes,
       attachment_urls: urls,
+      ...(!String(row.attachment_url ?? "").trim() && urls[0] ? { attachment_url: urls[0] } : {}),
     };
     const { error: updateError } = await supabase
       .from("documents")
@@ -356,6 +430,14 @@ export async function matchVendorTaxInvoiceAction(input: {
   actualTaxBase: number;
   actualVatAmount: number;
   taxInvoiceFileUrl?: string | null;
+  taxInvoiceAttachments?: {
+    name: string;
+    path: string;
+    url: string;
+    type: string;
+    size: number;
+    uploaded_at: string;
+  }[] | null;
   adjustApToTaxInvoice: boolean;
 }): Promise<{ success: boolean; error: string | null }> {
   try {
@@ -368,6 +450,11 @@ export async function matchVendorTaxInvoiceAction(input: {
     const actualTaxBase = roundTaxMoney(Number(input.actualTaxBase));
     const actualVatAmount = roundTaxMoney(Number(input.actualVatAmount));
     const taxInvoiceFileUrl = input.taxInvoiceFileUrl?.trim() || null;
+    const taxInvoiceAttachments = incomingTaxAttachments(
+      taxInvoiceNo,
+      taxInvoiceFileUrl,
+      input.taxInvoiceAttachments,
+    );
     if (documentIds.length === 0) return { success: false, error: "ยังไม่ได้เลือกใบส่งของ" };
     if (!taxInvoiceNo) return { success: false, error: "กรุณากรอกเลขที่ใบกำกับภาษีตัวจริง" };
     if (!/^\d{4}-\d{2}-\d{2}$/.test(taxInvoiceDate)) {
@@ -402,6 +489,7 @@ export async function matchVendorTaxInvoiceAction(input: {
         actualTaxBase,
         actualVatAmount,
         taxInvoiceFileUrl,
+        taxInvoiceAttachments,
         adjustApToTaxInvoice: input.adjustApToTaxInvoice === true,
       });
       if (fallbackError) {
@@ -412,29 +500,9 @@ export async function matchVendorTaxInvoiceAction(input: {
             : fallbackError,
         };
       }
-    } else if (taxInvoiceFileUrl) {
-      const { data: noteRows } = await supabase
-        .from("documents")
-        .select("id, notes")
-        .in("id", documentIds);
-      for (const row of noteRows ?? []) {
-        const notes = String((row as { notes?: string | null }).notes ?? "");
-        if (splitBillNotes(notes).bills.attachment_urls.includes(taxInvoiceFileUrl)) continue;
-        const merged = mergeBillNotes(notes, {
-          attachment_urls: [taxInvoiceFileUrl],
-          attachments: [
-            {
-              url: taxInvoiceFileUrl,
-              path: taxInvoiceFileUrl,
-              name: taxInvoiceNo,
-              type: "image/webp",
-              size: 0,
-              uploaded_at: new Date().toISOString(),
-            },
-          ],
-        });
-        await supabase.from("documents").update({ notes: merged }).eq("id", row.id);
-      }
+    } else if (taxInvoiceAttachments.length > 0) {
+      const galleryError = await appendTaxInvoiceGallery(supabase, documentIds, taxInvoiceAttachments);
+      if (galleryError) return { success: false, error: galleryError };
     }
 
     const correlationId = crypto.randomUUID();
@@ -457,7 +525,19 @@ export async function matchVendorTaxInvoiceAction(input: {
       );
     }
 
+    const { data: matchedRows } = await supabase
+      .from("documents")
+      .select("doc_no")
+      .in("id", documentIds);
+    const matchedDocNos = (matchedRows ?? [])
+      .map((row) => String((row as { doc_no?: string | null }).doc_no ?? "").trim())
+      .filter(Boolean);
     revalidatePath("/purchases");
+    revalidatePath("/purchases/[doc_no]", "page");
+    for (const docNo of matchedDocNos) {
+      revalidatePath("/purchases/" + docNo);
+      revalidatePath("/purchases/" + encodeURIComponent(docNo));
+    }
     revalidatePath("/finance/tax-reports");
     return { success: true, error: null };
   } catch (error: unknown) {
