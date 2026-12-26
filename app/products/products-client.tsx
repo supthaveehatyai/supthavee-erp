@@ -763,6 +763,13 @@ function skuColorCode(sku: string): string {
   return upper.length >= 5 ? upper.slice(-5, -2) : "";
 }
 
+function normalizeThaiColorName(value: string): string {
+  return stripEnglishParenFromThaiText(value)
+    .replace(/^สี\s*/u, "")
+    .replace(/[\s\-_./()]+/g, "")
+    .toLowerCase();
+}
+
 function digitGroups(value: string): string[] {
   return value.toUpperCase().match(/\d+/g) ?? [];
 }
@@ -1000,6 +1007,8 @@ function priceToInput(value: number): string {
 }
 
 function getProductGroupKey(product: Product): string {
+  const modelId = product.model_id?.trim();
+  if (modelId) return `model:${modelId}`;
   const description = product.description?.trim();
   if (description) return `desc:${description}`;
   const shortName = product.short_name?.trim();
@@ -1019,16 +1028,32 @@ function buildColorSubGroups(
   groupProducts: Product[],
   sizeSortIndex?: Map<string, number>,
 ): ColorSubGroup[] {
-  const map = new Map<string, Product[]>();
+  const codesByColor = new Map<string, Set<string>>();
   for (const product of groupProducts) {
     const color = product.color?.trim() || "ไม่ระบุสี";
-    const bucket = map.get(color);
+    const code = skuColorCode(product.sku);
+    const codes = codesByColor.get(color) ?? new Set<string>();
+    if (code) codes.add(code);
+    codesByColor.set(color, codes);
+  }
+
+  const map = new Map<string, Product[]>();
+  const labels = new Map<string, string>();
+  for (const product of groupProducts) {
+    const color = product.color?.trim() || "ไม่ระบุสี";
+    const code = skuColorCode(product.sku);
+    const splitByCode = (codesByColor.get(color)?.size ?? 0) > 1 && Boolean(code);
+    const key = splitByCode ? `${color}::${code}` : color;
+    const label = splitByCode ? `${color} (${code})` : color;
+    const bucket = map.get(key);
     if (bucket) bucket.push(product);
-    else map.set(color, [product]);
+    else map.set(key, [product]);
+    labels.set(key, label);
   }
 
   return Array.from(map.entries())
-    .map(([color, products]) => {
+    .map(([key, products]) => {
+      const color = labels.get(key) || key;
       const sizes = [
         ...new Set(
           products
@@ -1044,7 +1069,7 @@ function buildColorSubGroups(
       );
 
       return {
-        key: color,
+        key,
         color,
         products: sortedProducts,
         activeCount: products.filter((item) => item.is_active).length,
@@ -2353,6 +2378,26 @@ export default function ProductsClient() {
     });
   }
 
+  function reconcileMasterColorFromTypedName(currentColorId: string, typedName: string) {
+    const key = normalizeThaiColorName(typedName);
+    if (!key) return;
+    const currentColor = masterData.colors.find((color) => color.id === currentColorId);
+    if (!currentColor) return;
+    if (normalizeThaiColorName(currentColor.color_name) === key) return;
+    const candidate = masterData.colors.find(
+      (color) =>
+        color.id !== currentColorId &&
+        normalizeThaiColorName(color.color_name) === key &&
+        !form.colorIds.includes(color.id),
+    );
+    if (!candidate) return;
+    if (!existingModelColorCodes.has(candidate.color_code.trim().toUpperCase())) return;
+    swapMasterColor(currentColorId, candidate.id);
+    toast.info(
+      `สลับแม่สีจาก ${currentColor.color_code} เป็น ${candidate.color_name} (${candidate.color_code}) อัตโนมัติ เพื่อให้ตรงกับสีเดิมในรุ่นนี้และไม่สร้าง SKU ซ้ำ`,
+    );
+  }
+
   function applyMasterAliasMemory(colorId: string, brandCode: string) {
     const memory = lookupBrandMemory(brandCode);
     if (!memory) {
@@ -2532,6 +2577,7 @@ export default function ProductsClient() {
       const payload = new FormData();
       for (const file of catalogFiles) payload.append("files", file);
       payload.set("brandId", form.brandId);
+      if (draftModelId) payload.set("modelId", draftModelId);
       const result = await extractProductCatalogAiAction(payload);
       if (!result.ok) {
         toast.error(result.error ?? "สแกนใบ Catalog ไม่สำเร็จ");
@@ -2625,6 +2671,12 @@ export default function ProductsClient() {
           current.brandModelCode ||
           matchedModel?.brand_model_code ||
           result.brandModelCode ||
+          (matchedModel &&
+          result.productTitle &&
+          result.productTitle.trim() !== matchedModel.name.trim() &&
+          !current.brandModelCode
+            ? result.productTitle.trim()
+            : "") ||
           "",
         modelCode: matchedModel
           ? matchedModel.model_code
@@ -2642,14 +2694,29 @@ export default function ProductsClient() {
           current.internalSearchKeywords || matchedModel?.internal_search_keywords || "",
         fabricSpec:
           current.fabricSpec || matchedModel?.fabric_spec || result.fabricSpec || "",
-        webTitle: current.webTitle || matchedModel?.web_title || result.webTitle || "",
+        webTitle:
+          current.webTitle ||
+          matchedModel?.web_title ||
+          result.webTitle ||
+          (matchedModel &&
+          result.productTitle &&
+          result.productTitle.trim() !== matchedModel.name.trim()
+            ? result.productTitle.trim()
+            : "") ||
+          "",
         webDescription:
           current.webDescription ||
           matchedModel?.web_description ||
           result.webDescription ||
           "",
       }));
-      if (result.fabricSpec || result.webTitle || result.webDescription || result.brandModelCode) {
+      if (
+        result.fabricSpec ||
+        result.webTitle ||
+        result.webDescription ||
+        result.brandModelCode ||
+        (matchedModel && result.productTitle && result.productTitle.trim() !== matchedModel.name.trim())
+      ) {
         setPimOpen(true);
       }
       if (!matchedModel && result.productTitle) setProductNameTouched(true);
@@ -5595,12 +5662,35 @@ export default function ProductsClient() {
                                               },
                                             }))
                                           }
+                                          onBlur={(event) =>
+                                            reconcileMasterColorFromTypedName(color.id, event.target.value)
+                                          }
                                           placeholder="เช่น มิดเนอร์เรลเรด"
                                           className={`${compactFieldClass} w-full`}
                                         />
                                       </td>
                                       <td className="px-3 py-2 text-xs font-semibold text-blue-700">
                                         สี{displayColor}
+                                        {(() => {
+                                          const typedKey = normalizeThaiColorName(alias.brandName);
+                                          if (!typedKey) return null;
+                                          const candidate = masterData.colors.find(
+                                            (item) =>
+                                              item.id !== color.id &&
+                                              normalizeThaiColorName(item.color_name) === typedKey &&
+                                              !form.colorIds.includes(item.id),
+                                          );
+                                          if (!candidate) return null;
+                                          return (
+                                            <button
+                                              type="button"
+                                              onClick={() => swapMasterColor(color.id, candidate.id)}
+                                              className="mt-1 block rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-left text-[10px] font-semibold text-amber-800"
+                                            >
+                                              ⚠️ ตรงกับแม่สี {candidate.color_name} ({candidate.color_code}) — กดสลับรหัสสีเป็น {candidate.color_code}
+                                            </button>
+                                          );
+                                        })()}
                                         {note?.status === "MATCHED" ? (
                                           <span className="mt-1 block rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
                                             จำจากมาตรฐานแบรนด์

@@ -16,6 +16,7 @@ import {
   updateProductModelSchema,
   zodFirstError,
 } from "@/app/products/zod-schemas";
+import { stripEnglishParenFromThaiText } from "@/lib/utils/smart-sku-search";
 import type { GetProductModelPreviewResult } from "@/types/product-preview";
 import type {
   ExistingProductModel,
@@ -33,6 +34,18 @@ import type {
 
 function roundBill(value: number): number {
   return Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+}
+
+function normalizeColorKey(value: string): string {
+  return stripEnglishParenFromThaiText(String(value ?? "").trim())
+    .replace(/^สี\s*/u, "")
+    .replace(/\s+/g, "")
+    .toLowerCase();
+}
+
+function skuMasterColorCode(sku: string): string {
+  const upper = String(sku ?? "").trim().toUpperCase();
+  return upper.length >= 5 ? upper.slice(-5, -2) : "";
 }
 
 /** ช่องกรอกของ INC_VAT คือราคาตามบิลรวม VAT — ถอด 7% ครั้งเดียวลง cost_price */
@@ -581,9 +594,51 @@ export async function generateSkusFromModel(
     return { ok: false, modelId, error: checkError.message };
   }
 
+  const modelProductsPage = await fetchAllPages<{
+    id: string;
+    sku: string;
+    color: string | null;
+    description: string | null;
+    short_name: string | null;
+    size: string | null;
+    name: string | null;
+  }>((from, to) =>
+    supabase
+      .from("products")
+      .select("id, sku, color, description, short_name, size, name")
+      .eq("model_id", modelId)
+      .range(from, to),
+  );
+  if (modelProductsPage.error) {
+    return { ok: false, modelId, error: modelProductsPage.error.message };
+  }
+
   const existingSkuSet = new Set(
     (existingRows ?? []).map((row) => String(row.sku)),
   );
+  for (const row of input.skus) {
+    if (existingSkuSet.has(row.sku)) continue;
+    const newColorCode = skuMasterColorCode(row.sku);
+    const newColorKey = normalizeColorKey(row.color);
+    if (!newColorKey || !newColorCode) continue;
+    const clash = modelProductsPage.data.find((existing) => {
+      const existingColorCode = skuMasterColorCode(existing.sku);
+      return (
+        Boolean(existingColorCode) &&
+        existingColorCode !== newColorCode &&
+        normalizeColorKey(String(existing.color ?? "")) === newColorKey
+      );
+    });
+    if (clash) {
+      const existingColorCode = skuMasterColorCode(clash.sku);
+      return {
+        ok: false,
+        modelId,
+        error:
+          `พบสี "${row.color}" มีอยู่ในรุ่นนี้แล้วภายใต้รหัสแม่สี ${existingColorCode} (เช่น ${clash.sku}) — กรุณาเปลี่ยนช่องแม่สีมาตรฐานในตารางจาก ${newColorCode} เป็น ${existingColorCode} เพื่อป้องกันการสร้างรหัส SKU ซ้ำและป้องกันข้อมูลเดิมเสียหาย`,
+      };
+    }
+  }
   const existingOnThisModel = new Set(
     (existingRows ?? [])
       .filter((row) => String(row.model_id ?? "") === String(modelId))
@@ -678,6 +733,34 @@ export async function generateSkusFromModel(
       };
     }
     enrichedCount += count ?? 1;
+  }
+
+  if (input.modelId) {
+    const inputSkuSet = new Set(input.skus.map((row) => row.sku));
+    for (const sibling of modelProductsPage.data) {
+      if (inputSkuSet.has(sibling.sku)) continue;
+      const descriptionMismatch = String(sibling.description ?? "") !== activePayload.name;
+      const shortNameMismatch = String(sibling.short_name ?? "") !== activePayload.short_name;
+      if (!descriptionMismatch && !shortNameMismatch) continue;
+      const cleanColor = String(sibling.color ?? "").replace(/^สี\s*/u, "").trim();
+      const cleanSize = String(sibling.size ?? "").trim();
+      const { error: siblingError } = await supabase
+        .from("products")
+        .update({
+          description: activePayload.name,
+          short_name: activePayload.short_name,
+          name: `${activePayload.name} สี${cleanColor} ไซส์ ${cleanSize}`,
+        })
+        .eq("model_id", modelId)
+        .eq("sku", sibling.sku);
+      if (siblingError) {
+        return {
+          ok: false,
+          modelId,
+          error: `ซิงก์ชื่อรุ่นของ SKU พี่น้องไม่สำเร็จ: ${siblingError.message}`,
+        };
+      }
+    }
   }
 
   // Resolve product ids for vendor mapping (net-new only)

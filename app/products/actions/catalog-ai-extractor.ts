@@ -129,6 +129,36 @@ function namesConflict(imageName: string, memoryName: string): boolean {
   return left !== right;
 }
 
+function normalizeThaiColorToken(value: string): string {
+  return stripEnglishParenFromThaiText(text(value))
+    .replace(/^สี\s*/u, "")
+    .replace(/[\s\-_./()]+/g, "")
+    .toLowerCase();
+}
+
+const TWIN_SHADE_GROUPS = [
+  ["ครีม", "เบจ", "ทราย", "ไอวอรี่", "ออฟไวท์"],
+  ["กรม", "กรมท่า", "น้ำเงิน", "น้ำเงินเข้ม"],
+  ["เขียวขี้ม้า", "เขียวเข้ม", "เขียว", "เขียวทหาร"],
+];
+
+function twinShadeGroup(value: string): string[] | null {
+  const token = normalizeThaiColorToken(value);
+  if (!token) return null;
+  return TWIN_SHADE_GROUPS.find((group) => group.some((name) => token.includes(name) || name.includes(token))) ?? null;
+}
+
+function isTwinShadeName(left: string, right: string): boolean {
+  const leftGroup = twinShadeGroup(left);
+  const rightGroup = twinShadeGroup(right);
+  return Boolean(leftGroup && rightGroup && leftGroup === rightGroup);
+}
+
+function skuMasterColorCode(sku: string): string {
+  const upper = sku.trim().toUpperCase();
+  return upper.length >= 5 ? upper.slice(-5, -2) : "";
+}
+
 function parseJsonObject(raw: string): Record<string, unknown> {
   const cleaned = raw
     .replace(/^```json\s*/i, "")
@@ -255,6 +285,7 @@ export async function extractProductCatalogAiAction(
     }
 
     const selectedBrandId = text(formData.get("brandId"));
+    const selectedModelId = text(formData.get("modelId"));
     const supabase = createUntypedAdmin();
     const [brandsPage, categoriesPage, colorsPage] = await Promise.all([
       fetchAllPages<MasterBrandRow>((from, to) =>
@@ -290,6 +321,33 @@ export async function extractProductCatalogAiAction(
     const masterByCode = new Map(
       masterColors.map((row) => [text(row.color_code).toUpperCase(), row] as const),
     );
+    const masterById = new Map(masterColors.map((row) => [row.id, row] as const));
+    const existingModelMasters: MasterColorRow[] = [];
+    if (selectedModelId) {
+      const existingPage = await fetchAllPages<{
+        sku: string;
+        color: string | null;
+        color_id: string | null;
+        brand_color_code: string | null;
+        brand_color_name: string | null;
+      }>((from, to) =>
+        supabase
+          .from("products")
+          .select("sku, color, color_id, brand_color_code, brand_color_name")
+          .eq("model_id", selectedModelId)
+          .range(from, to),
+      );
+      if (existingPage.error) return emptyExtract(existingPage.error.message);
+      const seenMasterIds = new Set<string>();
+      for (const product of existingPage.data) {
+        const fromId = text(product.color_id) ? masterById.get(text(product.color_id)) ?? null : null;
+        const fromSku = masterByCode.get(skuMasterColorCode(product.sku)) ?? null;
+        const master = fromId ?? fromSku;
+        if (!master || seenMasterIds.has(master.id)) continue;
+        seenMasterIds.add(master.id);
+        existingModelMasters.push(master);
+      }
+    }
     const slotByNumber = new Map(
       numberedSlots.map((row) => [text(row.color_code).toUpperCase().slice(1), row] as const),
     );
@@ -324,7 +382,10 @@ export async function extractProductCatalogAiAction(
       "- suggestedModelCode6 ต้องยาว 6 ตัวอักษรถ้าเดาได้",
       "- brandColorName ต้องเป็นชื่อสีภาษาไทยล้วนเท่านั้น ห้ามใส่วงเล็บคำแปลภาษาอังกฤษต่อท้าย เช่น ให้ใช้ \"เลือดหมู\" ห้ามใช้ \"เลือดหมู (Maroon)\"",
       `แม่สีมาตรฐาน: ${masterCatalogText}`,
-    ].join("\n");
+      existingModelMasters.length > 0
+        ? `- รุ่นสินค้านี้มีแม่สีที่ใช้งานอยู่ในระบบแล้ว ได้แก่: ${existingModelMasters.map((m) => `${text(m.color_code).toUpperCase()} ${text(m.color_name)}`).join(", ")} — หากสีเสื้อบนภาพตรงหรือเป็นเฉดใกล้เคียงกับสีเดิมที่มีอยู่แล้วในรุ่นนี้ (เช่น ครีม vs เบจ, กรม vs น้ำเงิน, เขียวขี้ม้า vs เขียวเข้ม) ให้เลือกใช้ suggestedMasterColorCode ตัวเดิมที่มีอยู่ในรุ่นนี้ก่อนเสมอ ห้ามเปลี่ยนไปใช้รหัสแม่สีตัวใหม่ซ้ำโทนเดิม`
+        : "",
+    ].filter(Boolean).join("\n");
 
     const generated = await runUnifiedOcrGenerate({
       fastOcr: true,
@@ -399,6 +460,70 @@ export async function extractProductCatalogAiAction(
         if (mem.swatch_hex) row.swatchHex = normalizeHex(mem.swatch_hex);
         row.memoryStatus = "MATCHED";
         row.memoryNote = "จำจากมาตรฐานแบรนด์";
+      }
+    }
+
+    if (!isNumberedColorChart) {
+      const usedByName = new Set<string>();
+      for (const row of colors) {
+        const key = normalizeThaiColorToken(row.brandColorName);
+        if (!key) continue;
+        const namedMatch =
+          existingModelMasters.find(
+            (master) =>
+              normalizeThaiColorToken(master.color_name) === key && !usedByName.has(master.id),
+          ) ??
+          masterColors.find(
+            (master) =>
+              normalizeThaiColorToken(master.color_name) === key && !usedByName.has(master.id),
+          ) ??
+          null;
+        if (!namedMatch) continue;
+        row.suggestedMasterColorId = namedMatch.id;
+        row.suggestedMasterColorCode = text(namedMatch.color_code).toUpperCase();
+        usedByName.add(namedMatch.id);
+      }
+
+      const claimedExisting = new Set(
+        colors
+          .map((row) => row.suggestedMasterColorId)
+          .filter((id): id is string => Boolean(id) && existingModelMasters.some((master) => master.id === id)),
+      );
+      for (const row of colors) {
+        const unmatchedExisting = existingModelMasters.filter((master) => !claimedExisting.has(master.id));
+        if (unmatchedExisting.length === 0) break;
+        const suggested = row.suggestedMasterColorId
+          ? masterById.get(row.suggestedMasterColorId) ?? masterByCode.get(text(row.suggestedMasterColorCode).toUpperCase()) ?? null
+          : null;
+        if (suggested && existingModelMasters.some((master) => master.id === suggested.id)) continue;
+        const printedName = normalizeThaiColorToken(row.brandColorName);
+        const explicitSuggestedName =
+          Boolean(printedName) &&
+          Boolean(suggested) &&
+          (printedName === normalizeThaiColorToken(suggested?.color_name ?? "") ||
+            /เบจ|ทราย/.test(printedName));
+        if (explicitSuggestedName) continue;
+        const twinExisting =
+          unmatchedExisting.find((master) =>
+            suggested
+              ? isTwinShadeName(master.color_name, suggested.color_name) ||
+                isTwinShadeName(master.color_name, row.brandColorName)
+              : !printedName,
+          ) ??
+          (!printedName ? unmatchedExisting[0] : null);
+        if (!twinExisting) continue;
+        if (
+          printedName &&
+          suggested &&
+          !isTwinShadeName(twinExisting.color_name, suggested.color_name) &&
+          !isTwinShadeName(twinExisting.color_name, row.brandColorName)
+        ) {
+          continue;
+        }
+        row.suggestedMasterColorId = twinExisting.id;
+        row.suggestedMasterColorCode = text(twinExisting.color_code).toUpperCase();
+        row.memoryNote = "ยึดแม่สีเดิมของรุ่นนี้เพื่อป้องกัน SKU ซ้ำ";
+        claimedExisting.add(twinExisting.id);
       }
     }
 
