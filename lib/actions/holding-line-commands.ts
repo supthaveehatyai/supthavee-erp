@@ -49,10 +49,22 @@ const DRAFT_COLUMNS = "id, draft_no, channel_code, workspace_key, legal_entity_i
 const DOCUMENT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function workspaceForChannel(channelCode: string): WorkspaceKey {
-  if (channelCode.startsWith("FNB_")) return "fnb";
-  if (channelCode.startsWith("PROP_")) return "prop";
-  if (channelCode.startsWith("AGRI_")) return "agri";
-  if (channelCode === "SUPTHAVEE_MAIN") return "supthavee";
+  const code = channelCode.trim().toLowerCase();
+  if (
+    code.startsWith("fnb_") ||
+    code.includes("fnb_") ||
+    code.includes("lucky") ||
+    code.includes("lc-") ||
+    code.includes("lc_") ||
+    code.includes("chatorn") ||
+    code.includes("ct-") ||
+    code.includes("ct_")
+  ) {
+    return "fnb";
+  }
+  if (code.startsWith("prop_")) return "prop";
+  if (code.startsWith("agri_")) return "agri";
+  if (code === "supthavee_main") return "supthavee";
   return "holding";
 }
 

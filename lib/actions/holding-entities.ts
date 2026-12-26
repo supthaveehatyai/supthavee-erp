@@ -68,6 +68,67 @@ function numberOrNull(value: unknown): number | null {
   return Number.isFinite(amount) ? amount : null;
 }
 
+function inferFnbBranchFromAccountText(value: string): { branch: string; unit: "BU_LUCKY_CUP" | "BU_CHATORN" } | null {
+  const hay = value.toUpperCase();
+  if (/\bLC-HDY\b/.test(hay) || hay.includes("LC-HDY")) return { branch: "LC-HDY", unit: "BU_LUCKY_CUP" };
+  if (/\bLC-PSU\b/.test(hay) || hay.includes("LC-PSU")) return { branch: "LC-PSU", unit: "BU_LUCKY_CUP" };
+  if (/\bCT-KLN\b/.test(hay) || hay.includes("CT-KLN")) return { branch: "CT-KLN", unit: "BU_CHATORN" };
+  if (/\bCT-BNP\b/.test(hay) || hay.includes("CT-BNP")) return { branch: "CT-BNP", unit: "BU_CHATORN" };
+  if (/\bCT-NMM\b/.test(hay) || hay.includes("CT-NMM")) return { branch: "CT-NMM", unit: "BU_CHATORN" };
+  return null;
+}
+
+async function cloneBuiltinLineCommands(channelCode: string, workspace: WorkspaceKey): Promise<void> {
+  const existing = await schemaAdmin()
+    .schema("holding")
+    .from("line_oa_commands")
+    .select("id, command_key, handler_type")
+    .eq("channel_code", channelCode)
+    .limit(50);
+  const rows = asRows(existing.data);
+  if (rows.some((row) => String(row.handler_type ?? "") === "SYSTEM_BUILTIN" || String(row.command_key ?? "") === "qr")) {
+    return;
+  }
+  const lower = channelCode.toLowerCase();
+  const template =
+    workspace === "fnb"
+      ? /chatorn|ct[-_]|ctbnp|ctkln|ctnmm/.test(lower)
+        ? "FNB_CHATORN"
+        : "FNB_LUCKY_CUP"
+      : workspace === "supthavee"
+        ? "SUPTHAVEE_MAIN"
+        : workspace === "prop"
+          ? "PROP_RENTAL"
+          : workspace === "agri"
+            ? "AGRI_RUBBER"
+            : "SUPTHAVEE_MAIN";
+  const commandColumns =
+    "workspace_key, command_key, aliases, display_syntax, badge_label, badge_tone, audience_scope, handler_type, system_handler_code, description_th, example_chips, reply_mode, reply_text, reply_image_url, reply_link_url, reply_link_label, sort_order, is_active";
+  let listed = await schemaAdmin()
+    .schema("holding")
+    .from("line_oa_commands")
+    .select(commandColumns)
+    .eq("channel_code", template)
+    .eq("handler_type", "SYSTEM_BUILTIN")
+    .limit(50);
+  if (asRows(listed.data).length === 0 && template !== "FNB_LUCKY_CUP" && workspace === "fnb") {
+    listed = await schemaAdmin()
+      .schema("holding")
+      .from("line_oa_commands")
+      .select(commandColumns)
+      .eq("channel_code", "FNB_LUCKY_CUP")
+      .eq("handler_type", "SYSTEM_BUILTIN")
+      .limit(50);
+  }
+  const copies = asRows(listed.data).map((row) => ({
+    ...row,
+    channel_code: channelCode,
+    workspace_key: workspace,
+  }));
+  if (copies.length === 0) return;
+  await schemaAdmin().schema("holding").from("line_oa_commands").insert(copies);
+}
+
 function aliasesOf(value: unknown): string[] {
   if (Array.isArray(value)) return value.map((item) => String(item).trim()).filter(Boolean);
   const text = String(value ?? "").trim();
@@ -445,7 +506,7 @@ export async function saveHoldingBankAccountAction(
   try {
     await requireSuperAdmin();
     const id = String(formData.get("id") ?? "").trim();
-    const payload = {
+    const payload: Record<string, unknown> = {
       legal_entity_id: textOrNull(formData.get("legal_entity_id")),
       business_unit_code: textOrNull(formData.get("business_unit_code")),
       workspace_key: workspaceOf(formData.get("workspace_key")),
@@ -461,11 +522,24 @@ export async function saveHoldingBankAccountAction(
       is_default_receiving: String(formData.get("is_default_receiving") ?? "") === "true",
       sort_order: Number(formData.get("sort_order") ?? 10) || 10,
     };
+    if (String(formData.get("include_qr_settings") ?? "") === "true") {
+      payload.qr_label = textOrNull(formData.get("qr_label"));
+      payload.is_qr_customer_visible = String(formData.get("is_qr_customer_visible") ?? "") === "true";
+    }
     if (!payload.bank_name || !payload.account_no || !payload.account_name) {
       return empty({ ok: false }, "กรุณาระบุธนาคาร เลขบัญชี และชื่อบัญชี");
     }
-    if (payload.workspace_key === "fnb" && payload.branch_code?.startsWith("LC-")) payload.business_unit_code = "BU_LUCKY_CUP";
-    if (payload.workspace_key === "fnb" && payload.branch_code?.startsWith("CT-")) payload.business_unit_code = "BU_CHATORN";
+    if (payload.workspace_key === "fnb" && !payload.branch_code) {
+      const inferred = inferFnbBranchFromAccountText(
+        [formData.get("qr_label"), payload.account_no, payload.payment_instruction].map((value) => String(value ?? "")).join(" "),
+      );
+      if (inferred) {
+        payload.branch_code = inferred.branch;
+        payload.business_unit_code = inferred.unit;
+      }
+    }
+    if (payload.workspace_key === "fnb" && String(payload.branch_code ?? "").startsWith("LC-")) payload.business_unit_code = "BU_LUCKY_CUP";
+    if (payload.workspace_key === "fnb" && String(payload.branch_code ?? "").startsWith("CT-")) payload.business_unit_code = "BU_CHATORN";
     const table = schemaAdmin().schema("holding").from("bank_accounts");
     const saved = id ? await table.update(payload).eq("id", id) : await table.insert(payload);
     if (saved.error) {
@@ -474,12 +548,12 @@ export async function saveHoldingBankAccountAction(
     if (payload.workspace_key === "fnb" && payload.branch_code && payload.is_default_receiving) {
       let accountId = id;
       if (!accountId) {
-        const found = await table.select("id").eq("workspace_key", "fnb").eq("account_no", payload.account_no).limit(1);
+        const found = await table.select("id").eq("workspace_key", "fnb").eq("account_no", String(payload.account_no ?? "")).limit(1);
         const row = Array.isArray(found.data) ? found.data[0] as { id?: string } : null;
         accountId = String(row?.id ?? "");
       }
       if (accountId) {
-        await schemaAdmin().schema("fnb").from("branches").update({ default_bank_account_id: accountId }).eq("branch_code", payload.branch_code);
+        await schemaAdmin().schema("fnb").from("branches").update({ default_bank_account_id: accountId }).eq("branch_code", String(payload.branch_code ?? ""));
       }
     }
     revalidatePath("/holding/bank-accounts");
@@ -505,10 +579,11 @@ export async function uploadHoldingBankQrAction(
     if (!(file instanceof File) || file.size <= 0 || !file.type.startsWith("image/")) {
       return empty({ url: null }, "กรุณาเลือกไฟล์รูป QR");
     }
-    const path = `holding/${workspace}/${crypto.randomUUID()}.webp`;
+    const image = await convertMapUploadToLineSafeImage(Buffer.from(await file.arrayBuffer()), file.type);
+    const path = `holding/${workspace}/${crypto.randomUUID()}.${image.ext}`;
     const admin = schemaAdmin();
-    const uploaded = await admin.storage.from("payment_qr_codes").upload(path, Buffer.from(await file.arrayBuffer()), {
-      contentType: "image/webp",
+    const uploaded = await admin.storage.from("payment_qr_codes").upload(path, image.bytes, {
+      contentType: image.contentType,
       upsert: false,
     });
     if (uploaded.error) return empty({ url: null }, uploaded.error.message ?? "อัปโหลด QR ไม่สำเร็จ");
@@ -597,10 +672,12 @@ export async function saveLineChannelAction(
     await requireSuperAdmin();
     const channelCode = asciiToken(String(formData.get("channel_code") ?? ""), "");
     if (!channelCode) return empty({ ok: false }, "รหัสช่องต้องเป็นภาษาอังกฤษหรือตัวเลข");
+    const oaBasicId = String(formData.get("oa_basic_id") ?? "").trim() || null;
     const payload = {
       channel_code: channelCode,
       workspace_key: workspaceOf(formData.get("workspace_key")),
-      oa_basic_id: String(formData.get("oa_basic_id") ?? "").trim() || null,
+      channel_name: String(formData.get("channel_name") ?? "").trim() || oaBasicId || channelCode,
+      oa_basic_id: oaBasicId,
       channel_secret: String(formData.get("channel_secret") ?? "").trim() || null,
       channel_access_token: String(formData.get("channel_access_token") ?? "").trim() || null,
       liff_id: String(formData.get("liff_id") ?? "").trim() || null,
@@ -620,6 +697,7 @@ export async function saveLineChannelAction(
     } else if (saved.error) {
       return empty({ ok: false }, schemaErrorMessage(saved.error, "บันทึกช่อง LINE ไม่สำเร็จ"), !isSchemaUnavailable(saved.error));
     }
+    await cloneBuiltinLineCommands(channelCode, payload.workspace_key);
     revalidatePath("/holding/line-access");
     return empty({ ok: true });
   } catch (error) {
