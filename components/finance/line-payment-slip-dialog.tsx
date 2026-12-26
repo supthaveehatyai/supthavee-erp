@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { formatThaiDateTime } from "@/lib/utils/date-formatter";
 import {
@@ -23,28 +23,46 @@ import { Label } from "@/components/ui/label";
 import {
   H3_LINE_GROUP_ID,
   LINE_OA_ACCOUNT_UID,
+  doesLineGroupMatchContact,
   extractLineTargetId,
   isH3Contact,
+  isInternalOrFnbLineGroup,
   lineBizChatUrl,
+  partitionAndSortLineGroups,
+  type LineKnownGroupOption,
 } from "@/lib/line/line-target";
 
-type KnownGroup = {
-  group_id: string;
-  group_name: string | null;
-  picture_url: string | null;
-  linkedContactId: string | null;
-  replyReady: boolean;
-  replyExpiresAt: string | null;
-};
+type KnownGroup = LineKnownGroupOption;
 
 type LineDiagnosis = Awaited<ReturnType<typeof diagnoseAndSyncLineWebhookAction>>;
 
-function preferredGroupId(groups: KnownGroup[], contactId: string, savedId: string | null): string {
+function preferredGroupChoice(
+  groups: KnownGroup[],
+  contactId: string,
+  savedId: string | null,
+  contactName: string,
+  contactNickname: string | null,
+): { groupId: string; nameSuggested: boolean } {
   const linked = groups.find((group) => group.linkedContactId === contactId);
-  if (linked) return linked.group_id;
-  if (savedId && groups.some((group) => group.group_id === savedId)) return savedId;
-  if (groups.length === 1) return groups[0]?.group_id ?? "";
-  return "";
+  if (linked) return { groupId: linked.group_id, nameSuggested: false };
+  if (savedId && groups.some((group) => group.group_id === savedId)) {
+    return { groupId: savedId, nameSuggested: false };
+  }
+  const partitioned = partitionAndSortLineGroups(groups, {
+    contactId,
+    contactName,
+    contactNickname,
+    query: "",
+  });
+  const uniqueNameMatches = partitioned.recommended.filter((group) => {
+    if (isInternalOrFnbLineGroup(group)) return false;
+    if (group.linkedContactId && group.linkedContactId !== contactId) return false;
+    return doesLineGroupMatchContact(group, contactId, contactName, contactNickname) === "NAME_MATCH";
+  });
+  if (uniqueNameMatches.length === 1) {
+    return { groupId: uniqueNameMatches[0]?.group_id ?? "", nameSuggested: true };
+  }
+  return { groupId: "", nameSuggested: false };
 }
 
 function apiGroupId(value: string): string {
@@ -141,10 +159,19 @@ export function LinePaymentSlipDialog({
   const [registering, setRegistering] = useState(false);
   const [registerNote, setRegisterNote] = useState<string | null>(null);
   const [registerOk, setRegisterOk] = useState(false);
+  const [contactNickname, setContactNickname] = useState<string | null>(null);
+  const [groupSearch, setGroupSearch] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [showInternalGroups, setShowInternalGroups] = useState(false);
+  const [rememberRoom, setRememberRoom] = useState(true);
+  const [nameSuggested, setNameSuggested] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setDraft(messageText);
+    setGroupSearch("");
+    setShowInternalGroups(false);
+    setRememberRoom(true);
     let cancelled = false;
     void Promise.all([
       listLineKnownGroupsAction(),
@@ -152,9 +179,21 @@ export function LinePaymentSlipDialog({
     ]).then(([listed, saved]) => {
       if (cancelled) return;
       setGroups(listed.groups);
+      setContactNickname(saved.contactNickname);
       const accountUid = listed.oaAccountUid || LINE_OA_ACCOUNT_UID;
       if (listed.oaAccountUid) setOaUid(listed.oaAccountUid);
-      setTargetId(preferredGroupId(listed.groups, contactId, saved.lineTargetId));
+      const preferred = preferredGroupChoice(
+        listed.groups,
+        contactId,
+        saved.lineTargetId,
+        contactName,
+        saved.contactNickname,
+      );
+      setTargetId(preferred.groupId);
+      setNameSuggested(preferred.nameSuggested);
+      setPickerOpen(!preferred.groupId);
+      const selected = listed.groups.find((group) => group.group_id === preferred.groupId);
+      setRememberRoom(!selected || !isInternalOrFnbLineGroup(selected));
       const savedChat = saved.lineOaChatUrl?.trim() || "";
       setChatInput(
         savedChat || (isH3Contact(contactName) ? lineBizChatUrl(accountUid, H3_LINE_GROUP_ID) : ""),
@@ -165,11 +204,43 @@ export function LinePaymentSlipDialog({
     };
   }, [open, contactId, contactName, messageText]);
 
+  function selectKnownGroup(group: KnownGroup) {
+    setTargetId(group.group_id);
+    setPickerOpen(false);
+    setManualGroupId("");
+    setRememberRoom(!isInternalOrFnbLineGroup(group));
+    setNameSuggested(
+      doesLineGroupMatchContact(group, contactId, contactName, contactNickname) === "NAME_MATCH",
+    );
+  }
+
   const webhookGroupId = groups.some((group) => group.group_id === targetId) ? targetId : "";
   const manualTrimmed = manualGroupId.trim();
   const pastedGroupId = apiGroupId(manualGroupId);
   const sendGroupId = webhookGroupId || pastedGroupId;
   const activeGroup = groups.find((group) => group.group_id === sendGroupId);
+  const partitionedGroups = useMemo(
+    () =>
+      partitionAndSortLineGroups(groups, {
+        contactId,
+        contactName,
+        contactNickname,
+        query: groupSearch,
+      }),
+    [groups, contactId, contactName, contactNickname, groupSearch],
+  );
+  const visibleGroupCount =
+    partitionedGroups.recommended.length +
+    partitionedGroups.standard.length +
+    partitionedGroups.internal.length;
+  const searchingGroups = groupSearch.trim().length > 0;
+  const showInternalList = searchingGroups || showInternalGroups;
+  const activeMatch = activeGroup
+    ? doesLineGroupMatchContact(activeGroup, contactId, contactName, contactNickname)
+    : null;
+  const activeIsInternal = activeGroup ? isInternalOrFnbLineGroup(activeGroup) : false;
+  const activeLinkedOther =
+    Boolean(activeGroup?.linkedContactId) && activeGroup?.linkedContactId !== contactId;
 
   async function sendNow() {
     if (!webhookGroupId && manualTrimmed && !pastedGroupId) {
@@ -177,7 +248,7 @@ export function LinePaymentSlipDialog({
       return;
     }
     if (!sendGroupId) {
-      toast.error("เลือกกลุ่มจาก Dropdown ก่อน — รหัสในลิงก์ chat.line.biz ใช้ส่ง Push ไม่ได้");
+      toast.error("เลือกห้อง LINE จากรายการค้นหาก่อน — รหัสในลิงก์ chat.line.biz ใช้ส่ง Push ไม่ได้");
       return;
     }
     setSending(true);
@@ -189,6 +260,7 @@ export function LinePaymentSlipDialog({
       slipPublicUrl: slipUrl,
       billingNoteNo,
       paymentDocNo,
+      rememberForContact: rememberRoom,
     });
     setSending(false);
     if (!result.success) {
@@ -213,7 +285,7 @@ export function LinePaymentSlipDialog({
     setTargetId((current) =>
       result.groups.some((group) => group.group_id === current)
         ? current
-        : preferredGroupId(result.groups, contactId, current),
+        : preferredGroupChoice(result.groups, contactId, current, contactName, contactNickname).groupId,
     );
     const connected = result.statusCode === 200 && result.active === true;
     setRegisterOk(connected);
@@ -367,27 +439,166 @@ export function LinePaymentSlipDialog({
               ส่งผ่าน LINE Push API ใช้ได้เมื่อได้ API Group ID จาก Webhook แล้วเท่านั้น
               รหัสหลัง /chat/ ของ chat.line.biz เป็นคนละรหัสกับ groupId จึงใช้ยิง Push ไม่ได้
             </p>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <select
-                id="line-group"
-                value={webhookGroupId}
-                onChange={(event) => setTargetId(event.target.value)}
-                className="flex h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
-              >
-                <option value="">เลือก API Group ID จาก Webhook ({groups.length} กลุ่ม)</option>
-                {groups.map((group) => (
-                  <option key={group.group_id} value={group.group_id}>
-                    {group.group_name || group.group_id}
-                    {group.replyReady ? " · Reply พร้อม" : ""}
-                  </option>
-                ))}
-              </select>
+            <div className="space-y-2">
+              <div className="rounded-md border border-slate-200 bg-white p-3">
+                {activeGroup ? (
+                  <div className="space-y-1.5">
+                    <p className="text-sm font-semibold text-slate-900">
+                      {activeGroup.group_name || activeGroup.group_id}
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {activeMatch === "LINKED" ? (
+                        <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                          ⭐ ห้องประจำคู่ค้า
+                        </span>
+                      ) : null}
+                      {activeMatch === "NAME_MATCH" || nameSuggested ? (
+                        <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-semibold text-sky-800">
+                          {nameSuggested ? "✨ แนะนำตามชื่อคู่ค้า" : "✨ ชื่อตรงคู่ค้า"}
+                        </span>
+                      ) : null}
+                      {activeGroup.replyReady ? (
+                        <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                          🟢 Reply พร้อม (ไม่เสียโควตา)
+                        </span>
+                      ) : null}
+                      {activeIsInternal ? (
+                        <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[11px] font-semibold text-orange-800">
+                          ⚠️ กลุ่มภายใน/FnB
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-sm text-slate-600">ยังไม่ได้เลือกห้อง LINE สำหรับส่งสลิป</p>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="mt-2 h-8 px-2.5 text-xs"
+                  onClick={() => setPickerOpen((current) => !current)}
+                >
+                  🔍 ค้นหา / เปลี่ยนห้อง LINE
+                </Button>
+              </div>
+              {pickerOpen ? (
+                <div className="space-y-2 rounded-md border border-slate-200 bg-white p-2">
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={groupSearch}
+                      onChange={(event) => setGroupSearch(event.target.value)}
+                      placeholder="พิมพ์ค้นหาชื่อห้อง LINE (เช่น วิวัฒน์, อัพออน, esteem)..."
+                      className="h-9"
+                    />
+                    {groupSearch ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="h-9 px-2 text-xs"
+                        onClick={() => setGroupSearch("")}
+                      >
+                        ✕
+                      </Button>
+                    ) : null}
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    แสดง {visibleGroupCount.toLocaleString("th-TH")} ห้อง · เรียง ก–ฮ / A–Z
+                  </p>
+                  <div className="max-h-64 overflow-y-auto overscroll-contain rounded-md border border-slate-200 bg-white">
+                    {partitionedGroups.recommended.length > 0 ? (
+                      <div className="border-b border-emerald-100 bg-emerald-50/70">
+                        <p className="px-3 py-1.5 text-[11px] font-semibold text-emerald-800">
+                          ⭐ ห้องของคู่ค้ารายนี้ / แนะนำตามชื่อ
+                        </p>
+                        {partitionedGroups.recommended.map((group) => (
+                          <LineGroupPickerRow
+                            key={group.group_id}
+                            group={group}
+                            contactId={contactId}
+                            contactName={contactName}
+                            contactNickname={contactNickname}
+                            onSelect={selectKnownGroup}
+                          />
+                        ))}
+                      </div>
+                    ) : null}
+                    <div>
+                      <p className="bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-600">
+                        🏢 ห้องคู่ค้าและกลุ่มทั่วไป (เรียงตามตัวอักษร ก–ฮ, A–Z)
+                      </p>
+                      {partitionedGroups.standard.length === 0 ? (
+                        <p className="px-3 py-2 text-xs text-slate-400">ไม่พบห้องในหมวดนี้</p>
+                      ) : (
+                        partitionedGroups.standard.map((group) => (
+                          <LineGroupPickerRow
+                            key={group.group_id}
+                            group={group}
+                            contactId={contactId}
+                            contactName={contactName}
+                            contactNickname={contactNickname}
+                            onSelect={selectKnownGroup}
+                          />
+                        ))
+                      )}
+                    </div>
+                    {partitionedGroups.internal.length > 0 ? (
+                      <div className="border-t border-orange-100">
+                        {showInternalList ? (
+                          <>
+                            <p className="bg-orange-50 px-3 py-1.5 text-[11px] font-semibold text-orange-800">
+                              🔒 กลุ่มปฏิบัติการภายใน / ร้านเครื่องดื่ม FnB
+                            </p>
+                            {partitionedGroups.internal.map((group) => (
+                              <LineGroupPickerRow
+                                key={group.group_id}
+                                group={group}
+                                contactId={contactId}
+                                contactName={contactName}
+                                contactNickname={contactNickname}
+                                onSelect={selectKnownGroup}
+                              />
+                            ))}
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="w-full px-3 py-2 text-left text-[11px] font-semibold text-orange-800 hover:bg-orange-50"
+                            onClick={() => setShowInternalGroups(true)}
+                          >
+                            ▾ แสดงกลุ่มปฏิบัติการภายใน / ร้านน้ำ FnB ({partitionedGroups.internal.length} กลุ่ม)
+                          </button>
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
               <Input
                 id="line-group-manual"
                 value={manualGroupId}
                 onChange={(event) => setManualGroupId(event.target.value)}
                 placeholder="หรือวาง API Group ID (C...)"
               />
+              {activeIsInternal ? (
+                <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                  ⚠️ ห้องที่เลือกเป็นกลุ่มปฏิบัติการภายใน / ร้านเครื่องดื่ม FnB — โปรดตรวจสอบอีกครั้งก่อนกดส่งสลิปโอนเงินคู่ค้า
+                </p>
+              ) : activeLinkedOther ? (
+                <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                  ⚠️ ห้องนี้เคยผูกไว้กับคู่ค้ารายอื่น ({activeGroup?.linkedContactName || "คู่ค้าอื่น"}) — โปรดตรวจสอบก่อนกดส่ง
+                </p>
+              ) : null}
+              {contactId && sendGroupId ? (
+                <label className="flex items-start gap-2 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={rememberRoom}
+                    onChange={(event) => setRememberRoom(event.target.checked)}
+                  />
+                  <span>📌 จำห้อง LINE นี้ไว้เป็นห้องประจำของ {contactName} สำหรับการส่งครั้งถัดไป</span>
+                </label>
+              ) : null}
             </div>
             <p className="text-xs text-slate-500">
               {activeGroup?.replyReady
@@ -430,6 +641,59 @@ export function LinePaymentSlipDialog({
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function LineGroupPickerRow({
+  group,
+  contactId,
+  contactName,
+  contactNickname,
+  onSelect,
+}: {
+  group: KnownGroup;
+  contactId: string;
+  contactName: string;
+  contactNickname: string | null;
+  onSelect: (group: KnownGroup) => void;
+}) {
+  const match = doesLineGroupMatchContact(group, contactId, contactName, contactNickname);
+  const linkedOther = Boolean(group.linkedContactId) && group.linkedContactId !== contactId;
+  return (
+    <button
+      type="button"
+      className="flex w-full flex-col gap-0.5 border-t border-slate-100 px-3 py-2 text-left hover:bg-slate-50"
+      onClick={() => onSelect(group)}
+    >
+      <span className="text-sm font-medium text-slate-800">{group.group_name || group.group_id}</span>
+      <span className="flex flex-wrap gap-1">
+        {match === "LINKED" ? (
+          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+            ⭐ ห้องประจำคู่ค้า
+          </span>
+        ) : null}
+        {match === "NAME_MATCH" ? (
+          <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800">
+            ✨ ชื่อตรงคู่ค้า
+          </span>
+        ) : null}
+        {group.replyReady ? (
+          <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+            🟢 Reply พร้อม
+          </span>
+        ) : null}
+        {isInternalOrFnbLineGroup(group) ? (
+          <span className="rounded bg-orange-100 px-1.5 py-0.5 text-[10px] font-semibold text-orange-800">
+            ภายใน/FnB
+          </span>
+        ) : null}
+        {linkedOther ? (
+          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+            ผูกกับ: {group.linkedContactName || "คู่ค้าอื่น"}
+          </span>
+        ) : null}
+      </span>
+    </button>
   );
 }
 

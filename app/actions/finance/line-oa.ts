@@ -9,16 +9,64 @@ import {
   pushLineMessages,
   replyLineMessages,
 } from "@/lib/line/line-oa";
-import { resolveCanonicalLineWebhookEndpoint } from "@/lib/line/line-target";
+import {
+  compareLineGroupNamesAlpha,
+  resolveCanonicalLineWebhookEndpoint,
+  type LineKnownGroupOption,
+} from "@/lib/line/line-target";
+import { fetchAllPages } from "@/lib/supabase/fetch-all-pages";
 
-type KnownGroup = {
-  group_id: string;
-  group_name: string | null;
-  picture_url: string | null;
-  linkedContactId: string | null;
-  replyReady: boolean;
-  replyExpiresAt: string | null;
-};
+function pageError(error: { message?: string; code?: string } | null) {
+  if (!error) return null;
+  return { message: error.message ?? "query failed", code: error.code };
+}
+
+function lineFinanceDb() {
+  return createClient() as unknown as {
+    from: (table: "line_known_groups" | "contacts") => {
+      select: (columns: string) => {
+        order: (
+          column: string,
+          options: { ascending: boolean },
+        ) => {
+          range: (
+            from: number,
+            to: number,
+          ) => Promise<{ data: Record<string, unknown>[] | null; error: { message?: string; code?: string } | null }>;
+        };
+        eq: (
+          column: string,
+          value: string,
+        ) => {
+          maybeSingle: () => Promise<{
+            data: Record<string, unknown> | null;
+            error: { message?: string } | null;
+          }>;
+        };
+      };
+      update: (values: Record<string, string>) => {
+        eq: (column: string, value: string) => Promise<{ error: { message?: string } | null }>;
+      };
+    };
+    schema: (name: "holding") => {
+      from: (table: "line_group_routings") => {
+        select: (columns: string) => {
+          order: (
+            column: string,
+            options: { ascending: boolean },
+          ) => {
+            range: (
+              from: number,
+              to: number,
+            ) => Promise<{ data: Record<string, unknown>[] | null; error: { message?: string; code?: string } | null }>;
+          };
+        };
+      };
+    };
+  };
+}
+
+type KnownGroup = LineKnownGroupOption;
 
 type KnownGroupRow = {
   group_id: string;
@@ -27,6 +75,23 @@ type KnownGroupRow = {
   linked_contact_id?: string | null;
   last_reply_token?: string | null;
   reply_token_expires_at?: string | null;
+  last_message_preview?: string | null;
+};
+
+type RoutingRow = {
+  channel_code?: string | null;
+  group_id?: string | null;
+  group_label?: string | null;
+  is_internal_authorized?: boolean | null;
+  default_workspace_key?: string | null;
+  default_branch_code?: string | null;
+};
+
+type ContactLineRow = {
+  id: string;
+  company_name?: string | null;
+  nickname?: string | null;
+  line_target_id?: string | null;
 };
 
 function mapKnownGroup(row: KnownGroupRow): KnownGroup {
@@ -39,9 +104,131 @@ function mapKnownGroup(row: KnownGroupRow): KnownGroup {
     group_name: row.group_name,
     picture_url: row.picture_url,
     linkedContactId: row.linked_contact_id ?? null,
+    linkedContactName: null,
+    isInternalGroup: false,
+    workspaceBadge: null,
     replyReady,
     replyExpiresAt: replyReady ? expiresAt : null,
   };
+}
+
+function isAbandonedLeaveRow(row: KnownGroupRow): boolean {
+  const name = String(row.group_name ?? "").trim();
+  const preview = String(row.last_message_preview ?? "").trim().toLowerCase();
+  return !name && preview === "leave";
+}
+
+function workspaceBadgeForRouting(row: RoutingRow): string | null {
+  const workspace = String(row.default_workspace_key ?? "").trim().toLowerCase();
+  if (workspace === "fnb") return "ภายใน · FnB";
+  if (workspace === "holding" || workspace === "prop" || workspace === "agri") return "ภายในองค์กร";
+  if (row.is_internal_authorized === true) return "ภายในองค์กร";
+  return null;
+}
+
+async function loadKnownGroupRows(): Promise<KnownGroupRow[]> {
+  const supabase = lineFinanceDb();
+  const withPreview = await fetchAllPages<KnownGroupRow>(async (from, to) => {
+    const page = await supabase
+      .from("line_known_groups")
+      .select(
+        "group_id, group_name, picture_url, linked_contact_id, last_reply_token, reply_token_expires_at, last_message_preview",
+      )
+      .order("group_id", { ascending: true })
+      .range(from, to);
+    return { data: (page.data ?? []) as KnownGroupRow[], error: pageError(page.error) };
+  });
+  if (!withPreview.error) return withPreview.data.filter((row) => !isAbandonedLeaveRow(row));
+  const fallback = await fetchAllPages<KnownGroupRow>(async (from, to) => {
+    const page = await supabase
+      .from("line_known_groups")
+      .select("group_id, group_name, picture_url, linked_contact_id, last_reply_token, reply_token_expires_at")
+      .order("group_id", { ascending: true })
+      .range(from, to);
+    return { data: (page.data ?? []) as KnownGroupRow[], error: pageError(page.error) };
+  });
+  if (fallback.error) return [];
+  return fallback.data.filter((row) => !isAbandonedLeaveRow(row));
+}
+
+async function enrichKnownGroups(groups: KnownGroup[]): Promise<KnownGroup[]> {
+  const byId = new Map(groups.map((group) => [group.group_id, { ...group }]));
+  try {
+    const supabase = lineFinanceDb();
+    const routings = await fetchAllPages<RoutingRow>(async (from, to) => {
+      const page = await supabase
+        .schema("holding")
+        .from("line_group_routings")
+        .select("channel_code, group_id, group_label, is_internal_authorized, default_workspace_key, default_branch_code")
+        .order("group_id", { ascending: true })
+        .range(from, to);
+      return { data: (page.data ?? []) as RoutingRow[], error: pageError(page.error) };
+    });
+    if (!routings.error) {
+      for (const row of routings.data) {
+        const groupId = String(row.group_id ?? "").trim();
+        const current = byId.get(groupId);
+        if (!current) continue;
+        const badge = workspaceBadgeForRouting(row);
+        const workspace = String(row.default_workspace_key ?? "").trim().toLowerCase();
+        const internal =
+          row.is_internal_authorized === true ||
+          workspace === "fnb" ||
+          workspace === "holding" ||
+          workspace === "prop" ||
+          workspace === "agri";
+        if (internal) {
+          current.isInternalGroup = true;
+          current.workspaceBadge = badge;
+          if (!current.group_name && row.group_label) current.group_name = row.group_label;
+        }
+      }
+    }
+  } catch (error) {
+    console.error("[line-group-routings]", error);
+  }
+
+  try {
+    const supabase = lineFinanceDb();
+    let contacts = await fetchAllPages<ContactLineRow>(async (from, to) => {
+      const page = await supabase
+        .from("contacts")
+        .select("id, company_name, nickname, line_target_id")
+        .order("id", { ascending: true })
+        .range(from, to);
+      return { data: (page.data ?? []) as ContactLineRow[], error: pageError(page.error) };
+    });
+    if (contacts.error) {
+      contacts = await fetchAllPages<ContactLineRow>(async (from, to) => {
+        const page = await supabase
+          .from("contacts")
+          .select("id, company_name, line_target_id")
+          .order("id", { ascending: true })
+          .range(from, to);
+        return { data: (page.data ?? []) as ContactLineRow[], error: pageError(page.error) };
+      });
+    }
+    if (!contacts.error) {
+      const byContactId = new Map(contacts.data.map((row) => [row.id, row]));
+      const byTargetId = new Map<string, ContactLineRow>();
+      for (const row of contacts.data) {
+        const target = String(row.line_target_id ?? "").trim();
+        if (target) byTargetId.set(target, row);
+      }
+      for (const group of byId.values()) {
+        const linked = group.linkedContactId ? byContactId.get(group.linkedContactId) : undefined;
+        const targeted = byTargetId.get(group.group_id);
+        const contact = linked ?? targeted;
+        if (!contact) continue;
+        if (!group.linkedContactId) group.linkedContactId = contact.id;
+        group.linkedContactName = contact.company_name?.trim() || contact.nickname?.trim() || null;
+      }
+    }
+  } catch (error) {
+    console.error("[line-group-contacts]", error);
+  }
+
+  return [...byId.values()].sort(compareLineGroupNamesAlpha);
 }
 
 export async function listLineKnownGroupsAction(): Promise<{
@@ -51,42 +238,34 @@ export async function listLineKnownGroupsAction(): Promise<{
 }> {
   const owner = await requireSessionUserId();
   if (!owner.ok) return { groups: [], oaAccountUid: "", error: owner.error };
-  const supabase = createClient() as unknown as {
-    from: (table: "line_known_groups") => {
-      select: (columns: string) => {
-        order: (
-          column: string,
-          options: { ascending: boolean },
-        ) => Promise<{ data: KnownGroupRow[] | null; error: { message?: string } | null }>;
-      };
-    };
-  };
-  const [oaAccountUid, listed] = await Promise.all([
-    loadLineOaAccountUid(),
-    supabase
-      .from("line_known_groups")
-      .select("group_id, group_name, picture_url, linked_contact_id, last_reply_token, reply_token_expires_at")
-      .order("last_active_at", { ascending: false }),
-  ]);
-  if (listed.error) return { groups: [], oaAccountUid, error: null };
-  return { groups: (listed.data ?? []).map(mapKnownGroup), oaAccountUid, error: null };
+  const [oaAccountUid, rows] = await Promise.all([loadLineOaAccountUid(), loadKnownGroupRows()]);
+  const groups = await enrichKnownGroups(rows.map(mapKnownGroup));
+  return { groups, oaAccountUid, error: null };
 }
 
 export async function loadContactLineTargetAction(
   contactId: string,
   contactName?: string | null,
-): Promise<{ lineTargetId: string | null; lineOaChatUrl: string | null; error: string | null }> {
+): Promise<{
+  lineTargetId: string | null;
+  lineOaChatUrl: string | null;
+  contactNickname: string | null;
+  error: string | null;
+}> {
   const owner = await requireSessionUserId();
-  if (!owner.ok) return { lineTargetId: null, lineOaChatUrl: null, error: owner.error };
+  if (!owner.ok) {
+    return { lineTargetId: null, lineOaChatUrl: null, contactNickname: null, error: owner.error };
+  }
   const id = contactId.trim();
   void contactName;
   if (!id) {
-    return { lineTargetId: null, lineOaChatUrl: null, error: null };
+    return { lineTargetId: null, lineOaChatUrl: null, contactNickname: null, error: null };
   }
   const saved = await readContactLineFields(id);
   return {
     lineTargetId: saved.lineTargetId,
     lineOaChatUrl: saved.lineOaChatUrl,
+    contactNickname: saved.contactNickname,
     error: null,
   };
 }
@@ -129,6 +308,7 @@ export async function sendVendorPaymentSlipLineAction(input: {
   slipPublicUrl?: string | null;
   billingNoteNo?: string | null;
   paymentDocNo?: string | null;
+  rememberForContact?: boolean;
 }): Promise<{ success: boolean; error: string | null; imageSent: boolean; channel: "reply" | "push" | null }> {
   const owner = await requireSessionUserId();
   if (!owner.ok) return { success: false, error: owner.error, imageSent: false, channel: null };
@@ -153,19 +333,6 @@ export async function sendVendorPaymentSlipLineAction(input: {
   }
 
   const contactId = input.contactId?.trim() ?? "";
-  if (contactId && (input.lineOaChatUrl?.trim() || input.lineTargetId?.trim())) {
-    const supabase = createClient() as unknown as {
-      from: (table: "contacts") => {
-        update: (values: { line_target_id: string }) => {
-          eq: (
-            column: string,
-            value: string,
-          ) => Promise<{ error: { message?: string } | null }>;
-        };
-      };
-    };
-    await supabase.from("contacts").update({ line_target_id: lineTargetId }).eq("id", contactId);
-  }
 
   const slipPublicUrl = cleanSupabaseSlipUrl(input.slipPublicUrl ?? "");
   const textOnly: Array<Record<string, string>> = [{ type: "text", text: messageText }];
@@ -226,7 +393,36 @@ export async function sendVendorPaymentSlipLineAction(input: {
       channel: null,
     };
   }
+  if (contactId && input.rememberForContact !== false) {
+    await rememberLineRoomForContact(contactId, lineTargetId);
+  }
   return { success: true, error: null, imageSent, channel };
+}
+
+async function rememberLineRoomForContact(contactId: string, lineTargetId: string) {
+  const supabase = lineFinanceDb();
+  const contactSaved = await supabase
+    .from("contacts")
+    .update({ line_target_id: lineTargetId })
+    .eq("id", contactId);
+  if (contactSaved.error) console.error("[remember-line-contact]", contactSaved.error.message);
+
+  const current = await supabase
+    .from("line_known_groups")
+    .select("linked_contact_id")
+    .eq("group_id", lineTargetId)
+    .maybeSingle();
+  if (current.error) {
+    console.error("[remember-line-group]", current.error.message);
+    return;
+  }
+  const linked = current.data?.linked_contact_id ? String(current.data.linked_contact_id) : "";
+  if (linked && linked !== contactId) return;
+  const groupSaved = await supabase
+    .from("line_known_groups")
+    .update({ linked_contact_id: contactId })
+    .eq("group_id", lineTargetId);
+  if (groupSaved.error) console.error("[remember-line-group]", groupSaved.error.message);
 }
 
 function cleanSupabaseSlipUrl(value: string): string {
@@ -279,42 +475,47 @@ function messagingGroupId(value: string | null | undefined): string | null {
 async function readContactLineFields(contactId: string): Promise<{
   lineTargetId: string | null;
   lineOaChatUrl: string | null;
+  contactNickname: string | null;
 }> {
-  const supabase = createClient() as unknown as {
-    from: (table: "contacts") => {
-      select: (columns: string) => {
-        eq: (column: string, value: string) => {
-          maybeSingle: () => Promise<{
-            data: {
-              line_target_id?: string | null;
-              line_oa_chat_url?: string | null;
-            } | null;
-            error: { message?: string } | null;
-          }>;
-        };
-      };
-    };
-  };
+  const supabase = lineFinanceDb();
   const full = await supabase
     .from("contacts")
-    .select("line_oa_chat_url, line_target_id")
+    .select("line_oa_chat_url, line_target_id, nickname")
     .eq("id", contactId)
     .maybeSingle();
   if (!full.error) {
     return {
-      lineTargetId: messagingGroupId(full.data?.line_target_id),
-      lineOaChatUrl: full.data?.line_oa_chat_url?.trim() || null,
+      lineTargetId: messagingGroupId(
+        typeof full.data?.line_target_id === "string" ? full.data.line_target_id : null,
+      ),
+      lineOaChatUrl:
+        typeof full.data?.line_oa_chat_url === "string" ? full.data.line_oa_chat_url.trim() || null : null,
+      contactNickname: typeof full.data?.nickname === "string" ? full.data.nickname.trim() || null : null,
     };
   }
   console.error("[readContactLineFields]", full.error.message);
   const legacy = await supabase
     .from("contacts")
-    .select("line_target_id")
+    .select("line_oa_chat_url, line_target_id")
     .eq("id", contactId)
     .maybeSingle();
+  if (!legacy.error) {
+    return {
+      lineTargetId: messagingGroupId(
+        typeof legacy.data?.line_target_id === "string" ? legacy.data.line_target_id : null,
+      ),
+      lineOaChatUrl:
+        typeof legacy.data?.line_oa_chat_url === "string" ? legacy.data.line_oa_chat_url.trim() || null : null,
+      contactNickname: null,
+    };
+  }
+  const oldest = await supabase.from("contacts").select("line_target_id").eq("id", contactId).maybeSingle();
   return {
-    lineTargetId: messagingGroupId(legacy.data?.line_target_id),
+    lineTargetId: messagingGroupId(
+      typeof oldest.data?.line_target_id === "string" ? oldest.data.line_target_id : null,
+    ),
     lineOaChatUrl: null,
+    contactNickname: null,
   };
 }
 
@@ -561,11 +762,14 @@ async function loadGroupsForDropdown(): Promise<KnownGroup[]> {
       group_name: group.group_name || known?.group_name || null,
       picture_url: known?.picture_url ?? null,
       linkedContactId: group.linkedContactId || known?.linkedContactId || null,
+      linkedContactName: known?.linkedContactName ?? group.linkedContactName ?? null,
+      isInternalGroup: known?.isInternalGroup ?? group.isInternalGroup ?? false,
+      workspaceBadge: known?.workspaceBadge ?? group.workspaceBadge ?? null,
       replyReady: known?.replyReady ?? false,
       replyExpiresAt: known?.replyExpiresAt ?? null,
     };
   });
-  return [...merged, ...byId.values()];
+  return [...merged, ...byId.values()].sort(compareLineGroupNamesAlpha);
 }
 
 async function loadWebhookSummaryGroups(): Promise<KnownGroup[]> {
@@ -596,6 +800,9 @@ async function loadWebhookSummaryGroups(): Promise<KnownGroup[]> {
       group_name: groupName || companyName || null,
       picture_url: null,
       linkedContactId,
+      linkedContactName: companyName || null,
+      isInternalGroup: false,
+      workspaceBadge: null,
       replyReady: false,
       replyExpiresAt: null,
     });
