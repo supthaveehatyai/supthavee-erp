@@ -153,12 +153,27 @@ export async function handleSystemLineCommand(input: {
       const row = Array.isArray(route.data) ? route.data[0] as { default_branch_code?: string } : null;
       preferredBranchCode = row?.default_branch_code?.trim() || null;
     }
+    let bankAccountId: string | null = null;
+    try {
+      const channel = await schemaAdmin()
+        .schema("holding")
+        .from("line_channels")
+        .select("default_bank_account_id")
+        .eq("channel_code", input.channelCode)
+        .maybeSingle();
+      const channelRow = channel.data && typeof channel.data === "object"
+        ? channel.data as { default_bank_account_id?: string | null }
+        : null;
+      bankAccountId = channelRow?.default_bank_account_id ? String(channelRow.default_bank_account_id) : null;
+    } catch {
+      bankAccountId = null;
+    }
     const sent = await replyHoldingBankQr({
       token: input.token,
       replyToken: input.replyToken,
       workspaceKey: workspace,
       query: parsed.rest,
-      bankAccountId: null,
+      bankAccountId,
       channelCode: input.channelCode,
       preferredBranchCode,
     });

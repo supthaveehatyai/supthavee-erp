@@ -1,15 +1,70 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { saveHoldingBankAccountAction, uploadHoldingBankQrAction } from "@/lib/actions/holding-entities";
-import { compressImage } from "@/lib/utils/image-compression";
+import {
+  listLegacyWebpBankQrsAction,
+  saveConvertedJpegBankQrAction,
+  saveHoldingBankAccountAction,
+  uploadHoldingBankQrAction,
+} from "@/lib/actions/holding-entities";
 import { isPlatformClearingWallet } from "@/types/bank-account";
 import { WORKSPACE_THEMES, type HoldingBankAccountRow, type LegalEntityRow, type WorkspaceKey } from "@/types/holding";
 import { Button } from "@/components/ui/button";
 
 const WORKSPACES: WorkspaceKey[] = ["supthavee", "fnb", "agri", "prop", "holding"];
+
+function qrUrlPath(url: string): string {
+  return url.split("?")[0]?.toLowerCase() ?? "";
+}
+
+function qrFormatLabel(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const path = qrUrlPath(url);
+  if (path.endsWith(".jpg") || path.endsWith(".jpeg") || path.endsWith(".png")) return ".JPG พร้อมส่ง LINE";
+  if (path.endsWith(".webp")) return ".WEBP (รอแปลงเป็น .JPG)";
+  return null;
+}
+
+async function convertToLineSafeJpegFile(source: File | string, baseName: string): Promise<File> {
+  const blob = typeof source === "string"
+    ? await fetch(source, { mode: "cors", cache: "no-store" }).then((response) => {
+        if (!response.ok) throw new Error("โหลดรูป QR เดิมไม่สำเร็จ");
+        return response.blob();
+      })
+    : source;
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("อ่านรูป QR ไม่สำเร็จ"));
+      img.src = objectUrl;
+    });
+    const scale = Math.min(1, 1600 / Math.max(image.naturalWidth || 1, image.naturalHeight || 1));
+    const width = Math.max(1, Math.round((image.naturalWidth || 1) * scale));
+    const height = Math.max(1, Math.round((image.naturalHeight || 1) * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("สร้างไฟล์ JPEG ไม่สำเร็จ");
+    context.fillStyle = "#FFFFFF";
+    context.fillRect(0, 0, width, height);
+    context.drawImage(image, 0, 0, width, height);
+    const jpegBlob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((result) => {
+        if (result) resolve(result);
+        else reject(new Error("แปลงรูปเป็น JPEG ไม่สำเร็จ"));
+      }, "image/jpeg", 0.92);
+    });
+    const safeBase = baseName.replace(/[^\w.-]+/g, "_").slice(0, 80) || "qr";
+    return new File([jpegBlob], `${safeBase}.jpg`, { type: "image/jpeg" });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 function FieldLabel({
   label,
@@ -62,6 +117,10 @@ export function HoldingBankWorkspace({
   const [search, setSearch] = useState("");
   const [openIds, setOpenIds] = useState<Set<string>>(new Set());
   const [createOpen, setCreateOpen] = useState(false);
+  const [legacyCount, setLegacyCount] = useState(0);
+  const [healing, setHealing] = useState(false);
+  const [healFailed, setHealFailed] = useState(false);
+  const healStarted = useRef(false);
 
   useEffect(() => {
     const block = (event: DragEvent) => event.preventDefault();
@@ -71,6 +130,57 @@ export function HoldingBankWorkspace({
       window.removeEventListener("dragover", block);
       window.removeEventListener("drop", block);
     };
+  }, []);
+
+  async function healLegacyWebpQrs() {
+    setHealing(true);
+    setHealFailed(false);
+    const listed = await listLegacyWebpBankQrsAction();
+    const items = listed.data ?? [];
+    setLegacyCount(items.length);
+    if (listed.error && items.length === 0) {
+      setHealing(false);
+      setHealFailed(true);
+      toast.error(listed.error);
+      return;
+    }
+    if (items.length === 0) {
+      setHealing(false);
+      return;
+    }
+    let failed = 0;
+    for (const item of items) {
+      try {
+        const file = await convertToLineSafeJpegFile(item.qrImageUrl, item.id);
+        const formData = new FormData();
+        formData.set("target_table", item.targetTable);
+        formData.set("bank_account_id", item.id);
+        formData.set("workspace_key", item.workspaceKey);
+        formData.set("file", file);
+        const saved = await saveConvertedJpegBankQrAction(formData);
+        if (saved.error) failed += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    setHealing(false);
+    if (failed === 0) {
+      setLegacyCount(0);
+      toast.success("อัปเกรดรูป QR เป็นไฟล์ .jpg มาตรฐาน LINE ครบทุกบัญชีแล้ว");
+      router.refresh();
+      return;
+    }
+    setLegacyCount(failed);
+    setHealFailed(true);
+    toast.error(`แปลงรูป QR ค้าง ${failed} บัญชี กดแปลงซ้ำได้`);
+  }
+
+  useEffect(() => {
+    if (healStarted.current) return;
+    healStarted.current = true;
+    void healLegacyWebpQrs();
+    // Run once when the bank workspace opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const filtered = useMemo(() => {
@@ -116,6 +226,16 @@ export function HoldingBankWorkspace({
   return (
     <div className="space-y-4">
       {schemaMessage ? <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{schemaMessage}</div> : null}
+      {legacyCount > 0 || healing ? (
+        <div className="flex flex-col gap-2 rounded-lg border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900 md:flex-row md:items-center md:justify-between">
+          <p>🔄 พบรูป QR รูปแบบเก่า (.webp) จำนวน {legacyCount} บัญชี — กำลังแปลงเป็นไฟล์ .jpg มาตรฐาน LINE อัตโนมัติ...</p>
+          {healFailed ? (
+            <Button type="button" variant="outline" disabled={healing} onClick={() => void healLegacyWebpQrs()}>
+              แปลงซ้ำ
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
         <div className="flex flex-wrap gap-2">
@@ -216,8 +336,13 @@ export function HoldingBankWorkspace({
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {account.qr_image_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={account.qr_image_url} alt="QR" className="h-10 w-10 rounded border object-contain" />
+                    <>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={account.qr_image_url} alt="QR" className="h-10 w-10 rounded border object-contain" />
+                      {qrFormatLabel(account.qr_image_url) ? (
+                        <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">{qrFormatLabel(account.qr_image_url)}</span>
+                      ) : null}
+                    </>
                   ) : (
                     <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500">ไม่มีรูป QR</span>
                   )}
@@ -372,6 +497,15 @@ function QrSettingsFields({
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [uploading, setUploading] = useState(false);
+  const [qrLabel, setQrLabel] = useState(account?.qr_label ?? "");
+  const [paymentInstruction, setPaymentInstruction] = useState(account?.payment_instruction ?? "");
+  const [customerVisible, setCustomerVisible] = useState(account ? account.is_qr_customer_visible : true);
+
+  useEffect(() => {
+    setQrLabel(account?.qr_label ?? "");
+    setPaymentInstruction(account?.payment_instruction ?? "");
+    setCustomerVisible(account ? account.is_qr_customer_visible : true);
+  }, [account?.id]);
 
   async function upload(file: File) {
     if (!account) {
@@ -379,23 +513,28 @@ function QrSettingsFields({
       return;
     }
     setUploading(true);
-    const image = await compressImage(file);
-    const formData = new FormData();
-    formData.set("bank_account_id", account.id);
-    formData.set("workspace_key", account.workspace_key);
-    formData.set("qr_label", account.qr_label ?? "");
-    formData.set("payment_instruction", account.payment_instruction ?? "");
-    formData.set("is_qr_customer_visible", account.is_qr_customer_visible ? "true" : "false");
-    formData.set("file", image);
-    startTransition(async () => {
-      const result = await uploadHoldingBankQrAction(formData);
+    try {
+      const image = await convertToLineSafeJpegFile(file, account.branch_code || account.qr_label || account.id);
+      const formData = new FormData();
+      formData.set("bank_account_id", account.id);
+      formData.set("workspace_key", account.workspace_key);
+      formData.set("qr_label", qrLabel);
+      formData.set("payment_instruction", paymentInstruction);
+      formData.set("is_qr_customer_visible", customerVisible ? "true" : "false");
+      formData.set("file", image);
+      startTransition(async () => {
+        const result = await uploadHoldingBankQrAction(formData);
+        setUploading(false);
+        if (result.error) toast.error(result.error);
+        else {
+          toast.success("อัปโหลด QR แล้ว");
+          router.refresh();
+        }
+      });
+    } catch (error) {
       setUploading(false);
-      if (result.error) toast.error(result.error);
-      else {
-        toast.success("อัปโหลด QR แล้ว");
-        router.refresh();
-      }
-    });
+      toast.error(error instanceof Error ? error.message : "แปลงรูป QR เป็น JPEG ไม่สำเร็จ");
+    }
   }
 
   return (
@@ -403,16 +542,22 @@ function QrSettingsFields({
       <p className="text-xs font-bold text-slate-800">ส่วนที่ 2: ตั้งค่าคำสั่ง LINE OA (#qr / #เลขบัญชี) และรูปป้าย QR รับเงิน</p>
       {platformWallet ? null : (
         <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" name="is_qr_customer_visible" value="true" defaultChecked={account ? account.is_qr_customer_visible : true} />
+          <input
+            type="checkbox"
+            name="is_qr_customer_visible"
+            value="true"
+            checked={customerVisible}
+            onChange={(event) => setCustomerVisible(event.target.checked)}
+          />
           อนุญาตให้บอทส่งบัญชีนี้เมื่อพิมพ์คำสั่ง #qr หรือ #เลขบัญชี
         </label>
       )}
       <div className="grid gap-3 md:grid-cols-2">
         <FieldLabel label="คำค้น / ชื่อเรียกสั้นใน LINE (#qr <คำค้น>)">
-          <input name="qr_label" defaultValue={account?.qr_label ?? ""} placeholder="เช่น CT-BNP, LC-HDY, บริษัท, UOB" className="h-10 w-full rounded border border-slate-200 px-3 text-sm" />
+          <input name="qr_label" value={qrLabel} onChange={(event) => setQrLabel(event.target.value)} placeholder="เช่น CT-BNP, LC-HDY, บริษัท, UOB" className="h-10 w-full rounded border border-slate-200 px-3 text-sm" />
         </FieldLabel>
         <FieldLabel label="ข้อความหมายเหตุใต้เลขบัญชีเวลาบอทตอบ LINE">
-          <input name="payment_instruction" defaultValue={account?.payment_instruction ?? ""} placeholder="เช่น บัญชีรับ-จ่ายประจำสาขา ชาทรตะโหมด สาขาบ้านพรุ" className="h-10 w-full rounded border border-slate-200 px-3 text-sm" />
+          <input name="payment_instruction" value={paymentInstruction} onChange={(event) => setPaymentInstruction(event.target.value)} placeholder="เช่น บัญชีรับ-จ่ายประจำสาขา ชาทรตะโหมด สาขาบ้านพรุ" className="h-10 w-full rounded border border-slate-200 px-3 text-sm" />
         </FieldLabel>
       </div>
       <FieldLabel label="รูปป้าย QR Code รับเงิน (อัปโหลดหรือลากไฟล์รูปมาวาง)">
@@ -430,10 +575,15 @@ function QrSettingsFields({
           }}
         >
           {account?.qr_image_url ? (
-            <a href={account.qr_image_url} target="_blank" rel="noreferrer">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={account.qr_image_url} alt="QR" className="h-24 w-24 rounded border bg-white object-contain" />
-            </a>
+            <div className="flex items-center gap-2">
+              <a href={account.qr_image_url} target="_blank" rel="noreferrer">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={account.qr_image_url} alt="QR" className="h-24 w-24 rounded border bg-white object-contain" />
+              </a>
+              {qrFormatLabel(account.qr_image_url) ? (
+                <span className="rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700">{qrFormatLabel(account.qr_image_url)}</span>
+              ) : null}
+            </div>
           ) : (
             <p className="text-xs text-slate-500">ยังไม่มีรูป QR</p>
           )}

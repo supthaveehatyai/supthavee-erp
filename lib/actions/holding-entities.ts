@@ -68,6 +68,20 @@ function numberOrNull(value: unknown): number | null {
   return Number.isFinite(amount) ? amount : null;
 }
 
+function detectLineSafeImageMagic(buf: Buffer): { ext: "jpg" | "png"; contentType: "image/jpeg" | "image/png" } | null {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: "jpg", contentType: "image/jpeg" };
+  }
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { ext: "png", contentType: "image/png" };
+  }
+  return null;
+}
+
+function qrUrlPath(url: string): string {
+  return url.split("?")[0]?.toLowerCase() ?? "";
+}
+
 function inferFnbBranchFromAccountText(value: string): { branch: string; unit: "BU_LUCKY_CUP" | "BU_CHATORN" } | null {
   const hay = value.toUpperCase();
   if (/\bLC-HDY\b/.test(hay) || hay.includes("LC-HDY")) return { branch: "LC-HDY", unit: "BU_LUCKY_CUP" };
@@ -579,7 +593,11 @@ export async function uploadHoldingBankQrAction(
     if (!(file instanceof File) || file.size <= 0 || !file.type.startsWith("image/")) {
       return empty({ url: null }, "กรุณาเลือกไฟล์รูป QR");
     }
-    const image = await convertMapUploadToLineSafeImage(Buffer.from(await file.arrayBuffer()), file.type);
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const magic = detectLineSafeImageMagic(bytes);
+    const image = magic
+      ? { bytes, ext: magic.ext, contentType: magic.contentType }
+      : await convertMapUploadToLineSafeImage(bytes, file.type);
     const path = `holding/${workspace}/${crypto.randomUUID()}.${image.ext}`;
     const admin = schemaAdmin();
     const uploaded = await admin.storage.from("payment_qr_codes").upload(path, image.bytes, {
@@ -588,16 +606,20 @@ export async function uploadHoldingBankQrAction(
     });
     if (uploaded.error) return empty({ url: null }, uploaded.error.message ?? "อัปโหลด QR ไม่สำเร็จ");
     const publicUrl = admin.storage.from("payment_qr_codes").getPublicUrl(path).data.publicUrl;
+    const skipMeta = String(formData.get("skip_meta_overwrite") ?? "") === "true";
+    const payload: Record<string, unknown> = {
+      qr_storage_path: path,
+      qr_image_url: publicUrl,
+    };
+    if (!skipMeta) {
+      if (formData.has("qr_label")) payload.qr_label = qrLabel || null;
+      if (formData.has("payment_instruction")) payload.payment_instruction = note || null;
+      if (formData.has("is_qr_customer_visible")) payload.is_qr_customer_visible = Boolean(customerVisible);
+    }
     const updated = await admin
       .schema("holding")
       .from("bank_accounts")
-      .update({
-        qr_storage_path: path,
-        qr_image_url: publicUrl,
-        qr_label: qrLabel || null,
-        payment_instruction: note || null,
-        is_qr_customer_visible: Boolean(customerVisible),
-      })
+      .update(payload)
       .eq("id", bankId);
     if (updated.error) {
       return empty({ url: null }, schemaErrorMessage(updated.error, "บันทึก QR ไม่สำเร็จ"), !isSchemaUnavailable(updated.error));
@@ -607,6 +629,95 @@ export async function uploadHoldingBankQrAction(
   } catch (error) {
     rethrowNavigation(error);
     return empty({ url: null }, error instanceof Error ? error.message : "อัปโหลด QR ไม่สำเร็จ", false);
+  }
+}
+
+export async function listLegacyWebpBankQrsAction(): Promise<HoldingActionResult<{
+  id: string;
+  targetTable: "holding_bank_accounts" | "mst_bank_accounts";
+  workspaceKey: string;
+  label: string;
+  qrImageUrl: string;
+}[]>> {
+  try {
+    await requireSuperAdmin();
+    const admin = schemaAdmin();
+    const holdingListed = await admin
+      .schema("holding")
+      .from("bank_accounts")
+      .select("id, workspace_key, qr_label, account_no, bank_name, qr_image_url")
+      .limit(200);
+    const mstListed = await admin
+      .from("mst_bank_accounts")
+      .select("id, qr_label, account_no, bank_name, qr_image_url")
+      .limit(50);
+    if (holdingListed.error && mstListed.error) {
+      return empty([], schemaErrorMessage(holdingListed.error, "อ่านรูป QR เดิมไม่สำเร็จ"), !isSchemaUnavailable(holdingListed.error));
+    }
+    const holdingRows = asRows(holdingListed.data).flatMap((row) => {
+      const qrImageUrl = String(row.qr_image_url ?? "").trim();
+      if (!qrImageUrl || !qrUrlPath(qrImageUrl).endsWith(".webp")) return [];
+      return [{
+        id: String(row.id ?? ""),
+        targetTable: "holding_bank_accounts" as const,
+        workspaceKey: String(row.workspace_key ?? "holding"),
+        label: String(row.qr_label || row.account_no || row.bank_name || row.id),
+        qrImageUrl,
+      }];
+    });
+    const mstRows = asRows(mstListed.data).flatMap((row) => {
+      const qrImageUrl = String(row.qr_image_url ?? "").trim();
+      if (!qrImageUrl || !qrUrlPath(qrImageUrl).endsWith(".webp")) return [];
+      return [{
+        id: String(row.id ?? ""),
+        targetTable: "mst_bank_accounts" as const,
+        workspaceKey: "supthavee",
+        label: String(row.qr_label || row.account_no || row.bank_name || row.id),
+        qrImageUrl,
+      }];
+    });
+    return empty([...holdingRows, ...mstRows].filter((row) => row.id));
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty([], error instanceof Error ? error.message : "อ่านรูป QR เดิมไม่สำเร็จ", false);
+  }
+}
+
+export async function saveConvertedJpegBankQrAction(
+  formData: FormData,
+): Promise<HoldingActionResult<{ url: string | null }>> {
+  try {
+    await requireSuperAdmin();
+    const targetTable = String(formData.get("target_table") ?? "").trim();
+    const bankId = String(formData.get("bank_account_id") ?? "").trim();
+    const file = formData.get("file");
+    if (targetTable !== "holding_bank_accounts" && targetTable !== "mst_bank_accounts") {
+      return empty({ url: null }, "ไม่พบตารางบัญชีต้นทาง");
+    }
+    if (!bankId) return empty({ url: null }, "ไม่พบรหัสบัญชี");
+    if (!(file instanceof File) || file.size <= 0) return empty({ url: null }, "กรุณาเลือกไฟล์รูป QR");
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const magic = detectLineSafeImageMagic(bytes);
+    if (!magic) return empty({ url: null }, "ไฟล์ที่แปลงแล้วยังไม่ใช่ JPEG หรือ PNG");
+    const path = `holding/line-safe/${bankId}-${Date.now()}.${magic.ext}`;
+    const admin = schemaAdmin();
+    const uploaded = await admin.storage.from("payment_qr_codes").upload(path, bytes, {
+      contentType: magic.contentType,
+      upsert: true,
+    });
+    if (uploaded.error) return empty({ url: null }, uploaded.error.message ?? "อัปโหลด QR ไม่สำเร็จ");
+    const publicUrl = admin.storage.from("payment_qr_codes").getPublicUrl(path).data.publicUrl;
+    const updated = targetTable === "mst_bank_accounts"
+      ? await admin.from("mst_bank_accounts").update({ qr_image_url: publicUrl, qr_storage_path: path }).eq("id", bankId)
+      : await admin.schema("holding").from("bank_accounts").update({ qr_image_url: publicUrl, qr_storage_path: path }).eq("id", bankId);
+    if (updated.error) {
+      return empty({ url: null }, schemaErrorMessage(updated.error, "บันทึก QR ไม่สำเร็จ"), !isSchemaUnavailable(updated.error));
+    }
+    revalidatePath("/holding/bank-accounts");
+    return empty({ url: publicUrl });
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty({ url: null }, error instanceof Error ? error.message : "บันทึก QR ไม่สำเร็จ", false);
   }
 }
 

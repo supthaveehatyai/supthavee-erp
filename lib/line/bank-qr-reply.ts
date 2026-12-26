@@ -1,6 +1,7 @@
 import { replyLineMessages } from "@/lib/line/line-oa";
 import { convertMapUploadToLineSafeImage } from "@/lib/holding/map-image-jpeg";
 import { isSchemaUnavailable, schemaAdmin } from "@/lib/holding/schema-db";
+import { resolveCanonicalProductionBaseUrl } from "@/lib/line/line-target";
 import type { WorkspaceKey } from "@/types/holding";
 
 type BankQrRow = {
@@ -106,6 +107,40 @@ function isWebpUrl(url: string): boolean {
 
 function isLineSafeImageUrl(url: string): boolean {
   return /\.(jpe?g|png)$/.test(urlPath(url));
+}
+
+function detectLineSafeImageMagic(buf: Buffer): { ext: "jpg" | "png"; contentType: "image/jpeg" | "image/png" } | null {
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: "jpg", contentType: "image/jpeg" };
+  }
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { ext: "png", contentType: "image/png" };
+  }
+  return null;
+}
+
+async function persistLineSafeQrImage(
+  row: BankQrRow,
+  sourceTable: "mst_bank_accounts" | "holding_bank_accounts",
+  bytes: Buffer,
+  ext: "jpg" | "png",
+  contentType: "image/jpeg" | "image/png",
+): Promise<string | null> {
+  const path = `holding/line-safe/${row.id}.${ext}`;
+  const admin = schemaAdmin();
+  const uploaded = await admin.storage.from("payment_qr_codes").upload(path, bytes, {
+    contentType,
+    upsert: true,
+  });
+  if (uploaded.error) return null;
+  const publicUrl = admin.storage.from("payment_qr_codes").getPublicUrl(path).data.publicUrl;
+  if (sourceTable === "mst_bank_accounts") {
+    await admin.from("mst_bank_accounts").update({ qr_image_url: publicUrl }).eq("id", row.id);
+  } else {
+    await admin.schema("holding").from("bank_accounts").update({ qr_image_url: publicUrl }).eq("id", row.id);
+  }
+  row.qr_image_url = publicUrl;
+  return publicUrl;
 }
 
 function mapRows(data: unknown): BankQrRow[] {
@@ -321,32 +356,43 @@ async function ensureLineSafeQrImageUrl(
   const current = safeHttps(row.qr_image_url);
   if (!current) return null;
   if (isLineSafeImageUrl(current) && !isWebpUrl(current)) return current;
-  if (!isWebpUrl(current)) return isLineSafeImageUrl(current) ? current : null;
+  if (!isWebpUrl(current)) return current;
+
   try {
     const response = await fetch(current, { cache: "no-store" });
-    if (!response.ok) return null;
-    const converted = await convertMapUploadToLineSafeImage(
-      Buffer.from(await response.arrayBuffer()),
-      response.headers.get("content-type") || "image/webp",
-    );
-    const path = `holding/line-safe/${row.id}.${converted.ext}`;
-    const admin = schemaAdmin();
-    const uploaded = await admin.storage.from("payment_qr_codes").upload(path, converted.bytes, {
-      contentType: converted.contentType,
-      upsert: true,
-    });
-    if (uploaded.error) return null;
-    const publicUrl = admin.storage.from("payment_qr_codes").getPublicUrl(path).data.publicUrl;
-    if (sourceTable === "mst_bank_accounts") {
-      await admin.from("mst_bank_accounts").update({ qr_image_url: publicUrl }).eq("id", row.id);
-    } else {
-      await admin.schema("holding").from("bank_accounts").update({ qr_image_url: publicUrl }).eq("id", row.id);
+    if (response.ok) {
+      const converted = await convertMapUploadToLineSafeImage(
+        Buffer.from(await response.arrayBuffer()),
+        response.headers.get("content-type") || "image/webp",
+      );
+      const saved = await persistLineSafeQrImage(row, sourceTable, converted.bytes, converted.ext, converted.contentType);
+      if (saved) return saved;
     }
-    row.qr_image_url = publicUrl;
-    return publicUrl;
   } catch {
-    return null;
+    // Vercel Serverless may fail to load sharp; continue to the image optimizer.
   }
+
+  try {
+    const prodBase = resolveCanonicalProductionBaseUrl();
+    if (prodBase) {
+      const optimized = await fetch(
+        `${prodBase}/_next/image?url=${encodeURIComponent(current)}&w=1080&q=90`,
+        { cache: "no-store", headers: { Accept: "image/jpeg,image/png;q=0.9" } },
+      );
+      if (optimized.ok) {
+        const buf = Buffer.from(await optimized.arrayBuffer());
+        const magic = detectLineSafeImageMagic(buf);
+        if (magic) {
+          const saved = await persistLineSafeQrImage(row, sourceTable, buf, magic.ext, magic.contentType);
+          if (saved) return saved;
+        }
+      }
+    }
+  } catch {
+    // Keep the original HTTPS QR URL so LINE still receives an image payload.
+  }
+
+  return current;
 }
 
 async function customerMessages(
@@ -490,8 +536,25 @@ export async function replyHoldingBankQr(params: {
   }
 
   let rows = await enrichHoldingRows(mapRows(listed.data).filter((row) => !row.account_no.includes("รอระบุ")));
+  let bankAccountId = params.bankAccountId ?? null;
+  if (!bankAccountId && params.channelCode) {
+    try {
+      const channel = await schemaAdmin()
+        .schema("holding")
+        .from("line_channels")
+        .select("default_bank_account_id")
+        .eq("channel_code", params.channelCode)
+        .maybeSingle();
+      const channelRow = channel.data && typeof channel.data === "object"
+        ? channel.data as { default_bank_account_id?: string | null }
+        : null;
+      bankAccountId = channelRow?.default_bank_account_id ? String(channelRow.default_bank_account_id) : null;
+    } catch {
+      bankAccountId = params.bankAccountId ?? null;
+    }
+  }
   const scope = channelBrandScope(params.channelCode);
-  const boundCandidate = params.bankAccountId ? rows.find((row) => row.id === params.bankAccountId) : undefined;
+  const boundCandidate = bankAccountId ? rows.find((row) => row.id === bankAccountId) : undefined;
   const brand =
     (params.businessUnitCode === "BU_CHATORN" || params.businessUnitCode === "BU_LUCKY_CUP"
       ? params.businessUnitCode
@@ -502,7 +565,7 @@ export async function replyHoldingBankQr(params: {
       : null);
   rows = rows.filter((row) => rowInBrand(row, brand));
   const bound = boundCandidate && rows.some((row) => row.id === boundCandidate.id) ? boundCandidate : undefined;
-  rows = rows.map((row) => ({ ...row, is_primary_company: row.is_primary_company || row.id === params.bankAccountId }));
+  rows = rows.map((row) => ({ ...row, is_primary_company: row.is_primary_company || row.id === bankAccountId }));
 
   const query = params.query ?? "";
   const inferredChannelBranch = scope.branch || bound?.effectiveBranchCode || null;
