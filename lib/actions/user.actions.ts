@@ -13,7 +13,29 @@ import { schemaAdmin } from "@/lib/holding/schema-db";
 import { getUserAccessContext } from "@/lib/holding/workspace-access";
 import type { UserAccessContext } from "@/types/holding";
 import { logAuditTrail } from "@/lib/supabase/auditService";
+import { scanUnifiedThaiIdCardFromBuffer, scanUnifiedThaiIdCardOcr } from "@/lib/system/iam/kyc-ocr";
+import {
+  downloadUnifiedHrKycDocBuffer,
+  logUnifiedIamHrAudit,
+  parseJpegOrImageBase64,
+  resolveUnifiedHrKycDocSignedUrl,
+  uploadUnifiedHrKycDoc,
+} from "@/lib/system/iam/hr-kyc-vault";
+import {
+  buildWorkspaceInternalLoginEmail,
+  generateUnifiedStaffUsername,
+  provisionUnifiedErpUser,
+  resetUnifiedUserPin,
+  setUnifiedUserActiveState,
+  unlockUnifiedUserPinLock,
+} from "@/lib/system/iam/user-lifecycle";
 import type { Database } from "@/src/types/supabase";
+import type { HrKycVaultPreview, UnifiedKycIdCardOcrResult } from "@/types/iam-kyc";
+import {
+  defaultKycWatermarkForWorkspace,
+  legalEntityNameThForWorkspace,
+  maskThaiNationalId,
+} from "@/types/iam-kyc";
 import type {
   AppRoleOption,
   CreateUserIdentityInput,
@@ -377,111 +399,59 @@ export async function createUserWithPin(
       };
     }
 
-    const usernameRpc = await (supabaseAdmin as unknown as {
-      schema: (name: "holding") => {
-        rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message?: string } | null }>;
-      };
-    }).schema("holding").rpc("generate_unique_username", { p_first_en: firstEn, p_last_en: lastEn });
-    const username = String(usernameRpc.data ?? "").trim().toLowerCase();
+    const generated = await generateUnifiedStaffUsername(firstEn, lastEn);
+    const username = generated.username;
     if (!username) {
-      return { success: false, error: usernameRpc.error?.message ?? "สร้างชื่อผู้ใช้ไม่สำเร็จ" };
+      return { success: false, error: generated.error ?? "สร้างชื่อผู้ใช้ไม่สำเร็จ" };
     }
-    const loginEmail = normalizedEmail || `${username}@supthavee.local`;
-
-    const { data: existingProfile } = await supabaseAdmin
-      .from("user_profiles")
-      .select("id")
-      .eq("email", loginEmail)
-      .maybeSingle();
-
-    if (existingProfile) {
-      return {
-        success: false,
-        error: `อีเมล ${loginEmail} มีในระบบแล้ว`,
-      };
-    }
-
-    const { data: created, error: createError } =
-      await supabaseAdmin.auth.admin.createUser({
-        email: loginEmail,
-        password,
-        email_confirm: true,
-        user_metadata: {
-          full_name: name,
-          role: normalizedRole,
-          role_code: normalizedRole,
-        },
-        app_metadata: {
-          role: normalizedRole,
-        },
-      });
-
-    if (createError || !created.user?.id) {
-      return {
-        success: false,
-        error:
-          createError?.message ??
-          "สร้างผู้ใช้งานผ่าน Auth ไม่สำเร็จ (createUser)",
-      };
-    }
-
-    const userId = created.user.id;
-
-    const { error: profileError } = await supabaseAdmin
-      .from("user_profiles")
-      .insert({
-        id: userId,
-        email: loginEmail,
-        full_name: name,
-        role_code: normalizedRole,
-        is_active: true,
-        pin_code: password,
-        data_access_scope: abacFields.data_access_scope,
-        approval_limit: abacFields.approval_limit,
-        updated_at: new Date().toISOString(),
-      });
-
-    if (profileError) {
-      await supabaseAdmin.auth.admin.deleteUser(userId);
-      return {
-        success: false,
-        error: `สร้าง Auth สำเร็จ แต่บันทึก user_profiles ไม่สำเร็จ: ${profileError.message}`,
-      };
-    }
-
-    const workspaceRole = normalizedRole === "hr" || normalizedRole === "supthavee_hr" ? "SUPTHAVEE_HR" : "SUPTHAVEE_STAFF";
-    const grantPayload: Record<string, unknown> = {
-      user_id: userId,
-      is_super_admin: false,
-      primary_workspace: "supthavee",
-      workspace_role: workspaceRole,
-      allowed_workspaces: ["supthavee"],
-      allowed_branch_codes: [],
+    const loginEmail = buildWorkspaceInternalLoginEmail({
       username,
-      first_name_en: firstEn,
-      last_name_en: lastEn,
-      staff_nickname: String(identity?.nickname ?? "").trim() || null,
-      must_change_pin: true,
-      can_view_fnb_reports: false,
-      can_view_cost_price: identity?.canViewCostPrice === true,
-      default_landing_path: String(identity?.defaultLandingPath ?? "").trim() || null,
-      is_active: true,
-    };
-    let grant = await schemaAdmin().schema("holding").from("user_workspace_grants").insert(grantPayload);
-    if (grant.error && /default_landing_path|staff_nickname/i.test(grant.error.message ?? "")) {
-      delete grantPayload.default_landing_path;
-      grant = await schemaAdmin().schema("holding").from("user_workspace_grants").insert(grantPayload);
+      personalEmail: normalizedEmail,
+      workspace: "supthavee",
+    });
+    const workspaceRole = normalizedRole === "hr" || normalizedRole === "supthavee_hr" ? "SUPTHAVEE_HR" : "SUPTHAVEE_STAFF";
+    const provisioned = await provisionUnifiedErpUser({
+      workspace: "supthavee",
+      username,
+      loginEmail,
+      fullNameTh: name,
+      nickname: String(identity?.nickname ?? "").trim() || null,
+      firstNameEn: firstEn,
+      lastNameEn: lastEn,
+      appRoleCode: normalizedRole,
+      workspaceRole,
+      allowedWorkspaces: ["supthavee"],
+      dataAccessScope: abacFields.data_access_scope,
+      approvalLimit: abacFields.approval_limit,
+      canViewCostPrice: identity?.canViewCostPrice === true,
+      defaultLandingPath: String(identity?.defaultLandingPath ?? "").trim() || null,
+      actorUserId: desk.ctx?.userId ?? null,
+      actorName: desk.ctx?.displayActorName || "admin",
+    });
+    if (!provisioned.success || !provisioned.userId) {
+      return { success: false, error: provisioned.error ?? "สร้างผู้ใช้งานไม่สำเร็จ" };
     }
-    if (grant.error) {
-      await supabaseAdmin.from("user_profiles").delete().eq("id", userId);
-      await supabaseAdmin.auth.admin.deleteUser(userId);
-      return { success: false, error: `บันทึกสิทธิ์แยกธุรกิจไม่สำเร็จ: ${grant.error.message}` };
-    }
+    const userId = provisioned.userId;
 
     const linkedEmployeeId = String(identity?.linkedEmployeeId ?? "").trim();
     if (linkedEmployeeId) {
       await linkEmployeeToUser(userId, linkedEmployeeId);
     }
+    await persistSupthaveeEmployeeKyc({
+      userId,
+      fullName: name,
+      nickname: String(identity?.nickname ?? "").trim() || null,
+      linkedEmployeeId: linkedEmployeeId || null,
+      citizenId: identity?.citizenId,
+      titleTh: identity?.titleTh,
+      birthDate: identity?.birthDate,
+      idCardExpiryDate: identity?.idCardExpiryDate,
+      isLifetimeIdCard: identity?.isLifetimeIdCard,
+      address: identity?.address,
+      phone: identity?.phone,
+      stagedIdCardStoragePath: identity?.stagedIdCardStoragePath,
+      autoCreateIfUnlinked: identity?.autoCreateEmployeeIfUnlinked,
+    });
 
     revalidatePath(USERS_PATH);
 
@@ -496,12 +466,8 @@ export async function createUserWithPin(
 export async function previewSupthaveeUsername(firstNameEn: string, lastNameEn: string): Promise<string> {
   const desk = await assertSupthaveeUserDesk();
   if (!desk.ok) return "";
-  const rpc = await (createSupabaseAdminClient() as unknown as {
-    schema: (name: "holding") => {
-      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message?: string } | null }>;
-    };
-  }).schema("holding").rpc("generate_unique_username", { p_first_en: firstNameEn, p_last_en: lastNameEn });
-  return String(rpc.data ?? "").trim().toLowerCase();
+  const generated = await generateUnifiedStaffUsername(firstNameEn, lastNameEn);
+  return generated.username;
 }
 
 type LooseEmployees = {
@@ -515,6 +481,11 @@ type LooseEmployees = {
     update: (values: Record<string, unknown>) => {
       eq: (column: string, value: string) => Promise<{ data: unknown; error: { message?: string } | null }>;
     };
+    insert: (values: Record<string, unknown>) => {
+      select: (columns: string) => {
+        single: () => Promise<{ data: unknown; error: { message?: string } | null }>;
+      };
+    };
   };
 };
 
@@ -527,6 +498,132 @@ async function linkEmployeeToUser(userId: string, employeeId: string | null): Pr
   await employees.from("mst_employees").update({ user_id: null }).eq("user_id", userId);
   if (!employeeId) return;
   await employees.from("mst_employees").update({ user_id: userId }).eq("id", employeeId);
+}
+
+function dateOrNull(value: unknown): string | null {
+  const raw = String(value ?? "").trim();
+  return raw ? raw.slice(0, 10) : null;
+}
+
+function employeeHasIdCardImage(row: Record<string, unknown>): boolean {
+  return Boolean(String(row.id_card_storage_path ?? "").trim() || String(row.id_card_attachment_url ?? "").trim());
+}
+
+function kycPatchFromInput(input: {
+  citizenId?: string | null;
+  titleTh?: string | null;
+  birthDate?: string | null;
+  idCardExpiryDate?: string | null;
+  isLifetimeIdCard?: boolean;
+  address?: string | null;
+  phone?: string | null;
+  stagedIdCardStoragePath?: string | null;
+}): Record<string, unknown> {
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (input.citizenId !== undefined) patch.citizen_id = String(input.citizenId ?? "").replace(/\D/g, "") || null;
+  if (input.titleTh !== undefined) patch.title_th = String(input.titleTh ?? "").trim() || null;
+  if (input.birthDate !== undefined) patch.birth_date = dateOrNull(input.birthDate);
+  if (input.idCardExpiryDate !== undefined) patch.id_card_expiry_date = dateOrNull(input.idCardExpiryDate);
+  if (input.isLifetimeIdCard !== undefined) patch.is_lifetime_id_card = input.isLifetimeIdCard === true;
+  if (input.address !== undefined) patch.address = String(input.address ?? "").trim() || null;
+  if (input.phone !== undefined) patch.phone = String(input.phone ?? "").trim() || null;
+  const staged = String(input.stagedIdCardStoragePath ?? "").trim();
+  if (staged) {
+    patch.id_card_storage_path = staged.replace(/^vault:\/\/hr_private_docs\//, "");
+    patch.id_card_attachment_url = staged.startsWith("vault://") ? staged : `vault://hr_private_docs/${staged}`;
+  }
+  return patch;
+}
+
+async function nextSupthaveeEmpCode(): Promise<string> {
+  const listed = await employeesAdmin().from("mst_employees").select("emp_code").order("emp_code", { ascending: true });
+  const rows = Array.isArray(listed.data) ? listed.data as Record<string, unknown>[] : [];
+  let max = 0;
+  for (const row of rows) {
+    const match = String(row.emp_code ?? "").trim().toUpperCase().match(/^EMP-(\d+)$/);
+    if (match) max = Math.max(max, Number(match[1]) || 0);
+  }
+  return `EMP-${String(max + 1).padStart(3, "0")}`;
+}
+
+async function persistSupthaveeEmployeeKyc(input: {
+  userId: string;
+  fullName: string;
+  nickname?: string | null;
+  linkedEmployeeId?: string | null;
+  citizenId?: string | null;
+  titleTh?: string | null;
+  birthDate?: string | null;
+  idCardExpiryDate?: string | null;
+  isLifetimeIdCard?: boolean;
+  address?: string | null;
+  phone?: string | null;
+  stagedIdCardStoragePath?: string | null;
+  autoCreateIfUnlinked?: boolean;
+}): Promise<void> {
+  const citizenId = String(input.citizenId ?? "").replace(/\D/g, "");
+  const staged = String(input.stagedIdCardStoragePath ?? "").trim();
+  const hasKyc = Boolean(
+    citizenId ||
+    staged ||
+    String(input.birthDate ?? "").trim() ||
+    String(input.address ?? "").trim() ||
+    String(input.phone ?? "").trim() ||
+    input.isLifetimeIdCard === true,
+  );
+  if (!hasKyc && !input.linkedEmployeeId) return;
+
+  const employees = employeesAdmin();
+  let employeeId = String(input.linkedEmployeeId ?? "").trim();
+  if (!employeeId) {
+    const linked = await employees.from("mst_employees").select("id").eq("user_id", input.userId).maybeSingle();
+    employeeId = String((linked.data as { id?: string } | null)?.id ?? "").trim();
+  }
+
+  const patch = kycPatchFromInput(input);
+  if (employeeId) {
+    let saved = await employees.from("mst_employees").update(patch).eq("id", employeeId);
+    if (saved.error && /title_th|phone|id_card_expiry_date|is_lifetime_id_card|id_card_storage_path/i.test(saved.error.message ?? "")) {
+      const fallback = { ...patch };
+      delete fallback.title_th;
+      delete fallback.phone;
+      delete fallback.id_card_expiry_date;
+      delete fallback.is_lifetime_id_card;
+      delete fallback.id_card_storage_path;
+      saved = await employees.from("mst_employees").update(fallback).eq("id", employeeId);
+    }
+    return;
+  }
+
+  const shouldCreate = input.autoCreateIfUnlinked !== false && (Boolean(staged) || citizenId.length === 13);
+  if (!shouldCreate) return;
+  const empCode = await nextSupthaveeEmpCode();
+  const insertRow: Record<string, unknown> = {
+    emp_code: empCode,
+    full_name: input.fullName,
+    nickname: input.nickname || null,
+    position_title: "พนักงาน",
+    payroll_channel: "CORPORATE_OFFICIAL",
+    department_type: "OPEX_ADMIN_SALES",
+    base_salary: 0,
+    is_sso_enrolled: true,
+    is_active: true,
+    user_id: input.userId,
+    ...patch,
+  };
+  let inserted = await employees.from("mst_employees").insert(insertRow).select("id").single();
+  if (inserted.error && /user_id|title_th|phone|id_card_expiry_date|is_lifetime_id_card|id_card_storage_path/i.test(inserted.error.message ?? "")) {
+    const fallback = { ...insertRow };
+    delete fallback.user_id;
+    delete fallback.title_th;
+    delete fallback.phone;
+    delete fallback.id_card_expiry_date;
+    delete fallback.is_lifetime_id_card;
+    delete fallback.id_card_storage_path;
+    inserted = await employees.from("mst_employees").insert(fallback).select("id").single();
+  }
+  const createdId = String((inserted.data as { id?: string } | null)?.id ?? "").trim();
+  if (createdId) await linkEmployeeToUser(input.userId, createdId);
 }
 
 export async function listSupthaveeGrantMeta(): Promise<Record<string, SupthaveeUserGrantMeta>> {
@@ -567,32 +664,60 @@ export async function listSupthaveeGrantMeta(): Promise<Record<string, Supthavee
       linkedEmployeeId: employee?.id ?? null,
       linkedEmpCode: employee?.emp_code ?? null,
       positionTitle: employee?.position_title ?? null,
+      citizenIdMasked: employee?.citizen_id_masked ?? null,
+      hasIdCardImage: employee?.has_id_card_image === true,
+      birthDate: employee?.birth_date ?? null,
+      idCardExpiryDate: employee?.id_card_expiry_date ?? null,
+      isLifetimeIdCard: employee?.is_lifetime_id_card === true,
+      address: employee?.address ?? null,
+      phone: employee?.phone ?? null,
     } satisfies SupthaveeUserGrantMeta];
   }));
 }
 
 async function listEmployeeRows(): Promise<SupthaveeEmployeeLinkOption[]> {
+  const fullSelect =
+    "id, emp_code, full_name, nickname, position_title, department_type, is_active, user_id, citizen_id, birth_date, address, id_card_attachment_url, title_th, first_name_en, last_name_en, phone, id_card_expiry_date, is_lifetime_id_card, id_card_storage_path";
   const withUser = await employeesAdmin()
     .from("mst_employees")
-    .select("id, emp_code, full_name, nickname, position_title, department_type, is_active, user_id")
+    .select(fullSelect)
     .order("emp_code", { ascending: true });
   const listed = withUser.error
     ? await employeesAdmin()
         .from("mst_employees")
-        .select("id, emp_code, full_name, nickname, position_title, department_type, is_active")
+        .select("id, emp_code, full_name, nickname, position_title, department_type, is_active, user_id, citizen_id, birth_date, address, id_card_attachment_url")
         .order("emp_code", { ascending: true })
     : withUser;
-  const rows = Array.isArray(listed.data) ? listed.data as Record<string, unknown>[] : [];
-  return rows.map((row) => ({
-    id: String(row.id ?? ""),
-    emp_code: String(row.emp_code ?? ""),
-    full_name: String(row.full_name ?? ""),
-    nickname: String(row.nickname ?? "").trim() || null,
-    position_title: String(row.position_title ?? ""),
-    department_type: String(row.department_type ?? ""),
-    is_active: row.is_active !== false,
-    linked_user_id: row.user_id ? String(row.user_id) : null,
-  }));
+  const fallback = listed.error
+    ? await employeesAdmin()
+        .from("mst_employees")
+        .select("id, emp_code, full_name, nickname, position_title, department_type, is_active")
+        .order("emp_code", { ascending: true })
+    : listed;
+  const rows = Array.isArray(fallback.data) ? fallback.data as Record<string, unknown>[] : [];
+  return rows.map((row) => {
+    const citizenId = String(row.citizen_id ?? "").replace(/\D/g, "");
+    return {
+      id: String(row.id ?? ""),
+      emp_code: String(row.emp_code ?? ""),
+      full_name: String(row.full_name ?? ""),
+      nickname: String(row.nickname ?? "").trim() || null,
+      position_title: String(row.position_title ?? ""),
+      department_type: String(row.department_type ?? ""),
+      is_active: row.is_active !== false,
+      linked_user_id: row.user_id ? String(row.user_id) : null,
+      citizen_id_masked: maskThaiNationalId(citizenId) || null,
+      has_citizen_id: citizenId.length === 13,
+      birth_date: dateOrNull(row.birth_date),
+      id_card_expiry_date: dateOrNull(row.id_card_expiry_date),
+      is_lifetime_id_card: row.is_lifetime_id_card === true,
+      address: String(row.address ?? "").trim() || null,
+      phone: String(row.phone ?? "").trim() || null,
+      first_name_en: String(row.first_name_en ?? "").trim() || null,
+      last_name_en: String(row.last_name_en ?? "").trim() || null,
+      has_id_card_image: employeeHasIdCardImage(row),
+    };
+  });
 }
 
 export async function listSupthaveeEmployeesForIamAction(): Promise<SupthaveeEmployeeLinkOption[]> {
@@ -609,12 +734,14 @@ export async function resetSupthaveePin(userId: string): Promise<{ success: bool
   const row = meta.data as { is_super_admin?: boolean; allowed_workspaces?: string[] } | null;
   if (row?.is_super_admin && !desk.ctx?.isSuperAdmin) return { success: false, error: "ไม่สามารถรีเซ็ตรหัส Super Admin ได้" };
   if (row && !row.allowed_workspaces?.includes("supthavee")) return { success: false, error: "บัญชีนี้ไม่ใช่ผู้ใช้ทรัพย์ทวี" };
-  const admin = createSupabaseAdminClient();
-  const auth = await admin.auth.admin.updateUserById(id, { password: "555555", email_confirm: true });
-  if (auth.error) return { success: false, error: auth.error.message };
-  const profile = await admin.from("user_profiles").update({ pin_code: "555555", updated_at: new Date().toISOString() }).eq("id", id);
-  if (profile.error) return { success: false, error: profile.error.message };
-  await schemaAdmin().schema("holding").from("user_workspace_grants").update({ must_change_pin: true, pin_changed_at: null }).eq("user_id", id);
+  const reset = await resetUnifiedUserPin({
+    userId: id,
+    workspace: "supthavee",
+    actorUserId: desk.ctx?.userId ?? null,
+    actorName: desk.ctx?.displayActorName || "admin",
+    targetName: id,
+  });
+  if (!reset.success) return reset;
   revalidatePath(USERS_PATH);
   return { success: true };
 }
@@ -664,61 +791,17 @@ export async function deactivateUser(
       return { success: false, error: "ผู้ใช้นี้ถูกระงับสิทธิ์อยู่แล้ว" };
     }
 
-    // (A) Soft deactivate profile — schema ใช้ is_active (เทียบเท่า status = inactive)
-    const { error: profileUpdateError } = await supabaseAdmin
-      .from("user_profiles")
-      .update({
-        is_active: false,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", id);
-
-    if (profileUpdateError) {
-      return {
-        success: false,
-        error:
-          profileUpdateError.message ??
-          "อัปเดตสถานะ user_profiles เป็น Inactive ไม่สำเร็จ",
-      };
-    }
-
-    await schemaAdmin()
-      .schema("holding")
-      .from("user_workspace_grants")
-      .update({
-        is_active: false,
-        deactivated_at: new Date().toISOString(),
-        deactivation_reason: "ระงับสิทธิ์ทันที",
-      })
-      .eq("user_id", id);
-
-    // (B) Ban at Auth layer — ~100 years
-    const { error: banError } = await supabaseAdmin.auth.admin.updateUserById(
-      id,
-      { ban_duration: "876000h" },
-    );
-
-    if (banError) {
-      // Rollback profile if Auth ban fails
-      await supabaseAdmin
-        .from("user_profiles")
-        .update({
-          is_active: true,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", id);
-      await schemaAdmin()
-        .schema("holding")
-        .from("user_workspace_grants")
-        .update({ is_active: true, deactivated_at: null, deactivation_reason: null })
-        .eq("user_id", id);
-
-      return {
-        success: false,
-        error:
-          banError.message ??
-          "ระงับสิทธิ์ใน Auth ไม่สำเร็จ — คืนสถานะ Active ในโปรไฟล์แล้ว",
-      };
+    const deactivated = await setUnifiedUserActiveState({
+      userId: id,
+      active: false,
+      reason: "ระงับสิทธิ์ทันที",
+      workspace: "supthavee",
+      actorUserId: gate.admin.userId ?? null,
+      actorName: "admin",
+      targetName: String(profile.email ?? id),
+    });
+    if (!deactivated.success) {
+      return { success: false, error: deactivated.error ?? "ระงับสิทธิ์ผู้ใช้งานไม่สำเร็จ" };
     }
 
     revalidatePath(USERS_PATH);
@@ -768,58 +851,16 @@ export async function reactivateUser(
       return { success: false, error: "ผู้ใช้นี้เปิดใช้งานอยู่แล้ว" };
     }
 
-    // (A) Soft reactivate — schema ใช้ is_active (เทียบเท่า status = active)
-    const { error: profileUpdateError } = await supabaseAdmin
-      .from("user_profiles")
-      .update({
-        is_active: true,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", id);
-
-    if (profileUpdateError) {
-      return {
-        success: false,
-        error:
-          profileUpdateError.message ??
-          "อัปเดตสถานะ user_profiles เป็น Active ไม่สำเร็จ",
-      };
-    }
-
-    await schemaAdmin()
-      .schema("holding")
-      .from("user_workspace_grants")
-      .update({
-        is_active: true,
-        deactivated_at: null,
-        deactivation_reason: null,
-        failed_login_count: 0,
-        locked_until: null,
-      })
-      .eq("user_id", id);
-
-    // (B) Unban at Auth layer
-    const { error: unbanError } = await supabaseAdmin.auth.admin.updateUserById(
-      id,
-      { ban_duration: "none" },
-    );
-
-    if (unbanError) {
-      // Rollback profile if Auth unban fails
-      await supabaseAdmin
-        .from("user_profiles")
-        .update({
-          is_active: false,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", id);
-
-      return {
-        success: false,
-        error:
-          unbanError.message ??
-          "ปลดแบน Auth ไม่สำเร็จ — คืนสถานะ Inactive ในโปรไฟล์แล้ว",
-      };
+    const reactivated = await setUnifiedUserActiveState({
+      userId: id,
+      active: true,
+      workspace: "supthavee",
+      actorUserId: gate.admin.userId ?? null,
+      actorName: "admin",
+      targetName: String(profile.email ?? id),
+    });
+    if (!reactivated.success) {
+      return { success: false, error: reactivated.error ?? "เปิดใช้งานผู้ใช้ไม่สำเร็จ" };
     }
 
     revalidatePath(USERS_PATH);
@@ -1001,6 +1042,24 @@ export async function updateUserProfile(
       await linkEmployeeToUser(id, String(input.linked_employee_id ?? "").trim() || null);
     }
 
+    await persistSupthaveeEmployeeKyc({
+      userId: id,
+      fullName: nextName,
+      nickname: input.nickname,
+      linkedEmployeeId: input.linked_employee_id !== undefined
+        ? String(input.linked_employee_id ?? "").trim() || null
+        : null,
+      citizenId: input.citizen_id,
+      titleTh: input.title_th,
+      birthDate: input.birth_date,
+      idCardExpiryDate: input.id_card_expiry_date,
+      isLifetimeIdCard: input.is_lifetime_id_card,
+      address: input.address,
+      phone: input.phone,
+      stagedIdCardStoragePath: input.staged_id_card_storage_path,
+      autoCreateIfUnlinked: input.auto_create_employee_if_unlinked,
+    });
+
     revalidatePath(USERS_PATH);
     return { success: true };
   } catch (err) {
@@ -1027,12 +1086,174 @@ export async function unlockSupthaveeUserPinLockAction(
   if (!desk.ok) return { success: false, error: desk.error };
   const id = String(userId ?? "").trim();
   if (!id) return { success: false, error: "ไม่พบรหัสผู้ใช้ (userId)" };
-  const saved = await schemaAdmin()
-    .schema("holding")
-    .from("user_workspace_grants")
-    .update({ failed_login_count: 0, locked_until: null })
-    .eq("user_id", id);
-  if (saved.error) return { success: false, error: saved.error.message ?? "ปลดล็อก PIN ไม่สำเร็จ" };
+  const unlocked = await unlockUnifiedUserPinLock({
+    userId: id,
+    workspace: "supthavee",
+    actorUserId: desk.ctx?.userId ?? null,
+    actorName: desk.ctx?.displayActorName || "admin",
+    targetName: id,
+  });
+  if (!unlocked.success) return unlocked;
   revalidatePath(USERS_PATH);
   return { success: true };
+}
+
+async function findSupthaveeEmployeeForKyc(target: { userId?: string; employeeId?: string }): Promise<Record<string, unknown> | null> {
+  const employees = employeesAdmin();
+  const employeeId = String(target.employeeId ?? "").trim();
+  const userId = String(target.userId ?? "").trim();
+  const columns =
+    "id, emp_code, full_name, user_id, citizen_id, title_th, birth_date, address, phone, id_card_expiry_date, is_lifetime_id_card, id_card_storage_path, id_card_attachment_url";
+  if (employeeId) {
+    const found = await employees.from("mst_employees").select(columns).eq("id", employeeId).maybeSingle();
+    if (!found.error && found.data) return found.data as Record<string, unknown>;
+    const fallback = await employees
+      .from("mst_employees")
+      .select("id, emp_code, full_name, citizen_id, birth_date, address, id_card_attachment_url")
+      .eq("id", employeeId)
+      .maybeSingle();
+    return (fallback.data as Record<string, unknown> | null) ?? null;
+  }
+  if (!userId) return null;
+  const found = await employees.from("mst_employees").select(columns).eq("user_id", userId).maybeSingle();
+  if (!found.error && found.data) return found.data as Record<string, unknown>;
+  return null;
+}
+
+export async function scanAndStageSupthaveeIdCardAction(
+  jpegDataUrl: string,
+  ownerHint?: string,
+): Promise<{
+  success: boolean;
+  storagePath?: string;
+  ocr?: UnifiedKycIdCardOcrResult;
+  matchedEmployeeId?: string | null;
+  error?: string;
+}> {
+  const desk = await assertSupthaveeUserDesk();
+  if (!desk.ok) return { success: false, error: desk.error };
+  try {
+    const parsed = parseJpegOrImageBase64(jpegDataUrl);
+    const uploaded = await uploadUnifiedHrKycDoc({
+      workspace: "supthavee",
+      ownerToken: String(ownerHint ?? "").trim() || "staged",
+      kind: "idcard",
+      buffer: parsed.buffer,
+      mimeType: parsed.mimeType,
+      ext: parsed.ext,
+      actorUserId: desk.ctx?.userId ?? null,
+      actorName: desk.ctx?.displayActorName || "admin",
+      targetName: String(ownerHint ?? "").trim() || "staged",
+    });
+    if (!uploaded.storagePath) return { success: false, error: uploaded.error ?? "เก็บรูปบัตรไม่สำเร็จ" };
+    const ocr = await scanUnifiedThaiIdCardOcr(jpegDataUrl);
+    let matchedEmployeeId: string | null = null;
+    if (ocr.national_id.length === 13) {
+      const listed = await employeesAdmin()
+        .from("mst_employees")
+        .select("id, citizen_id, user_id")
+        .order("emp_code", { ascending: true });
+      const rows = Array.isArray(listed.data) ? listed.data as Record<string, unknown>[] : [];
+      const match = rows.find((row) => String(row.citizen_id ?? "").replace(/\D/g, "") === ocr.national_id);
+      matchedEmployeeId = match ? String(match.id ?? "") || null : null;
+    }
+    return { success: true, storagePath: uploaded.storagePath, ocr, matchedEmployeeId };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : "สแกนบัตรประชาชนไม่สำเร็จ" };
+  }
+}
+
+export async function getSupthaveeUserKycDetailAction(userId: string): Promise<{
+  success: boolean;
+  data?: {
+    employeeId: string | null;
+    empCode: string | null;
+    citizenId: string;
+    titleTh: string;
+    birthDate: string;
+    idCardExpiryDate: string;
+    isLifetimeIdCard: boolean;
+    address: string;
+    phone: string;
+    hasIdCardImage: boolean;
+  };
+  error?: string;
+}> {
+  const desk = await assertSupthaveeUserDesk();
+  if (!desk.ok) return { success: false, error: desk.error };
+  const id = String(userId ?? "").trim();
+  if (!id) return { success: false, error: "ไม่พบรหัสผู้ใช้" };
+  const row = await findSupthaveeEmployeeForKyc({ userId: id });
+  return {
+    success: true,
+    data: {
+      employeeId: row ? String(row.id ?? "") || null : null,
+      empCode: row ? String(row.emp_code ?? "") || null : null,
+      citizenId: row ? String(row.citizen_id ?? "").replace(/\D/g, "") : "",
+      titleTh: row ? String(row.title_th ?? "") : "",
+      birthDate: row ? dateOrNull(row.birth_date) ?? "" : "",
+      idCardExpiryDate: row ? dateOrNull(row.id_card_expiry_date) ?? "" : "",
+      isLifetimeIdCard: row?.is_lifetime_id_card === true,
+      address: row ? String(row.address ?? "") : "",
+      phone: row ? String(row.phone ?? "") : "",
+      hasIdCardImage: row ? employeeHasIdCardImage(row) : false,
+    },
+  };
+}
+
+export async function openSupthaveeEmployeeIdCardPreviewAction(target: {
+  userId?: string;
+  employeeId?: string;
+}): Promise<{ success: boolean; preview?: HrKycVaultPreview; error?: string }> {
+  const desk = await assertSupthaveeUserDesk();
+  if (!desk.ok) return { success: false, error: desk.error };
+  const row = await findSupthaveeEmployeeForKyc(target);
+  if (!row) return { success: false, error: "ไม่พบทะเบียนพนักงานที่ผูกกับบัญชีนี้" };
+  const resolved = await resolveUnifiedHrKycDocSignedUrl([
+    { preferredBucket: "hr_private_docs", pathOrUrl: String(row.id_card_storage_path ?? "") },
+    { preferredBucket: "document_attachments", pathOrUrl: String(row.id_card_attachment_url ?? "") },
+  ]);
+  if (!resolved.signedUrl) return { success: false, error: resolved.error ?? "ยังไม่มีรูปบัตรประชาชน" };
+  const openedAtLabel = new Date().toLocaleString("th-TH");
+  await logUnifiedIamHrAudit({
+    workspace: "supthavee",
+    actionType: "VIEW_ID_CARD",
+    actorUserId: desk.ctx?.userId ?? null,
+    actorName: desk.ctx?.displayActorName || "admin",
+    targetName: String(row.full_name ?? ""),
+    details: { employeeId: row.id, bucket: resolved.bucket, path: resolved.path },
+  });
+  return {
+    success: true,
+    preview: {
+      url: resolved.signedUrl,
+      kind: "idcard",
+      subjectName: String(row.full_name ?? ""),
+      legalEntityNameTh: legalEntityNameThForWorkspace("supthavee"),
+      defaultWatermarkText: defaultKycWatermarkForWorkspace("supthavee"),
+      viewerName: desk.ctx?.displayActorName || "admin",
+      openedAtLabel,
+    },
+  };
+}
+
+export async function rescanStoredSupthaveeIdCardAction(target: {
+  userId?: string;
+  employeeId?: string;
+}): Promise<{ success: boolean; ocr?: UnifiedKycIdCardOcrResult; error?: string }> {
+  const desk = await assertSupthaveeUserDesk();
+  if (!desk.ok) return { success: false, error: desk.error };
+  const row = await findSupthaveeEmployeeForKyc(target);
+  if (!row) return { success: false, error: "ไม่พบทะเบียนพนักงานที่ผูกกับบัญชีนี้" };
+  const downloaded = await downloadUnifiedHrKycDocBuffer([
+    { preferredBucket: "hr_private_docs", pathOrUrl: String(row.id_card_storage_path ?? "") },
+    { preferredBucket: "document_attachments", pathOrUrl: String(row.id_card_attachment_url ?? "") },
+  ]);
+  if (!downloaded.buffer) return { success: false, error: downloaded.error ?? "อ่านรูปบัตรเดิมไม่สำเร็จ" };
+  try {
+    const ocr = await scanUnifiedThaiIdCardFromBuffer(downloaded.buffer, downloaded.mimeType);
+    return { success: true, ocr };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : "อ่านค่าจากรูปบัตรเดิมไม่สำเร็จ" };
+  }
 }

@@ -9,7 +9,16 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { UserPlus } from "lucide-react";
 import { toast } from "sonner";
-import { createUserWithPin, previewSupthaveeUsername } from "@/lib/actions/user.actions";
+import {
+  createUserWithPin,
+  openSupthaveeEmployeeIdCardPreviewAction,
+  previewSupthaveeUsername,
+  rescanStoredSupthaveeIdCardAction,
+  scanAndStageSupthaveeIdCardAction,
+} from "@/lib/actions/user.actions";
+import { KycDocumentViewerModal } from "@/components/shared/kyc/kyc-document-viewer-modal";
+import { KycIdCardScannerBox } from "@/components/shared/kyc/kyc-id-card-scanner-box";
+import type { HrKycVaultPreview, UnifiedKycIdCardOcrResult } from "@/types/iam-kyc";
 import {
   suggestRoleFromPositionTitle,
   suggestSupthaveeRoleDefaults,
@@ -81,6 +90,18 @@ export function CreateUserDialog({
   const [dataAccessScope, setDataAccessScope] = useState<DataAccessScope>(defaults.dataAccessScope);
   const [approvalLimit, setApprovalLimit] = useState("0");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [stagedPath, setStagedPath] = useState("");
+  const [thumbnail, setThumbnail] = useState<string | null>(null);
+  const [citizenId, setCitizenId] = useState("");
+  const [phone, setPhone] = useState("");
+  const [birthDate, setBirthDate] = useState("");
+  const [expiryDate, setExpiryDate] = useState("");
+  const [lifetimeCard, setLifetimeCard] = useState(false);
+  const [address, setAddress] = useState("");
+  const [titleTh, setTitleTh] = useState("");
+  const [willCreateEmp, setWillCreateEmp] = useState(false);
+  const [preview, setPreview] = useState<HrKycVaultPreview | null>(null);
 
   const unlinkedEmployees = useMemo(
     () => employees.filter((row) => row.is_active && !row.linked_user_id),
@@ -119,6 +140,59 @@ export function CreateUserDialog({
     setLinkedEmployeeId("");
     applyRole(defaultRole);
     setApprovalLimit("0");
+    setStagedPath("");
+    setThumbnail(null);
+    setCitizenId("");
+    setPhone("");
+    setBirthDate("");
+    setExpiryDate("");
+    setLifetimeCard(false);
+    setAddress("");
+    setTitleTh("");
+    setWillCreateEmp(false);
+    setPreview(null);
+  }
+
+  function applyOcr(ocr: UnifiedKycIdCardOcrResult, matchedEmployeeId?: string | null) {
+    if (ocr.full_name_th) setFullName(ocr.full_name_th);
+    if (ocr.first_name_en) setFirstEn(ocr.first_name_en);
+    if (ocr.last_name_en) setLastEn(ocr.last_name_en);
+    if (ocr.suggested_username) setUsername(ocr.suggested_username);
+    if (ocr.national_id) setCitizenId(ocr.national_id);
+    if (ocr.birth_date) setBirthDate(ocr.birth_date);
+    setLifetimeCard(ocr.is_lifetime_id_card);
+    setExpiryDate(ocr.is_lifetime_id_card ? "" : ocr.id_card_expiry_date);
+    if (ocr.registered_address) setAddress(ocr.registered_address);
+    if (ocr.title_th) setTitleTh(ocr.title_th);
+    if (matchedEmployeeId) {
+      const employee = employees.find((row) => row.id === matchedEmployeeId && !row.linked_user_id);
+      if (employee) {
+        setLinkedEmployeeId(employee.id);
+        setWillCreateEmp(false);
+        return;
+      }
+    }
+    setWillCreateEmp(!linkedEmployeeId);
+  }
+
+  async function handleJpeg(jpegDataUrl: string) {
+    setScanning(true);
+    try {
+      const scanned = await scanAndStageSupthaveeIdCardAction(jpegDataUrl, linkedEmployeeId || "staged");
+      if (!scanned.success || !scanned.ocr) {
+        toast.error(scanned.error ?? "สแกนบัตรประชาชนไม่สำเร็จ");
+        return;
+      }
+      setThumbnail(jpegDataUrl);
+      setStagedPath(scanned.storagePath ?? "");
+      applyOcr(scanned.ocr, scanned.matchedEmployeeId);
+      if (scanned.ocr.first_name_en && scanned.ocr.last_name_en) {
+        const nextUsername = await previewSupthaveeUsername(scanned.ocr.first_name_en, scanned.ocr.last_name_en);
+        if (nextUsername) setUsername(nextUsername);
+      }
+    } finally {
+      setScanning(false);
+    }
   }
 
   function setOpen(next: boolean) {
@@ -155,6 +229,15 @@ export function CreateUserDialog({
           canViewCostPrice: canViewCost,
           defaultLandingPath: landingPath,
           linkedEmployeeId: linkedEmployeeId || null,
+          citizenId: citizenId || null,
+          titleTh: titleTh || null,
+          birthDate: birthDate || null,
+          idCardExpiryDate: lifetimeCard ? null : expiryDate || null,
+          isLifetimeIdCard: lifetimeCard,
+          address: address || null,
+          phone: phone || null,
+          stagedIdCardStoragePath: stagedPath || null,
+          autoCreateEmployeeIfUnlinked: true,
         },
       );
       if (!result.success) {
@@ -200,6 +283,33 @@ export function CreateUserDialog({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4" noValidate>
+          <KycIdCardScannerBox
+            hasStoredImage={Boolean(linkedEmployeeId && employees.find((row) => row.id === linkedEmployeeId)?.has_id_card_image && !stagedPath)}
+            scanning={scanning}
+            thumbnailDataUrl={thumbnail}
+            disabled={isSubmitting}
+            onJpegReady={handleJpeg}
+            onOpenPreview={linkedEmployeeId ? async () => {
+              const opened = await openSupthaveeEmployeeIdCardPreviewAction({ employeeId: linkedEmployeeId });
+              if (!opened.success || !opened.preview) toast.error(opened.error ?? "เปิดรูปบัตรไม่สำเร็จ");
+              else setPreview(opened.preview);
+            } : undefined}
+            onRescanStored={linkedEmployeeId ? async () => {
+              setScanning(true);
+              try {
+                const rescanned = await rescanStoredSupthaveeIdCardAction({ employeeId: linkedEmployeeId });
+                if (!rescanned.success || !rescanned.ocr) toast.error(rescanned.error ?? "อ่านค่าจากรูปบัตรเดิมไม่สำเร็จ");
+                else applyOcr(rescanned.ocr, linkedEmployeeId);
+              } finally {
+                setScanning(false);
+              }
+            } : undefined}
+          />
+          {willCreateEmp && !linkedEmployeeId ? (
+            <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800">
+              🆕 จะสร้างทะเบียนพนักงาน EMP-XXX และเก็บรูปบัตรในคลังนิรภัยให้อัตโนมัติ
+            </p>
+          ) : null}
           <div className="space-y-1.5">
             <Label htmlFor="create-employee">ดึงข้อมูลจากทะเบียนพนักงานทรัพย์ทวี (mst_employees — ไม่บังคับ)</Label>
             <Select
@@ -322,6 +432,38 @@ export function CreateUserDialog({
             />
           </div>
 
+          <details className="rounded-xl border border-slate-200 bg-white px-3 py-2">
+            <summary className="cursor-pointer text-sm font-semibold text-slate-800">ตรวจทานข้อมูลบัตรประชาชน</summary>
+            <div className="mt-3 grid gap-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="create-citizen">เลขบัตรประชาชน 13 หลัก</Label>
+                <Input id="create-citizen" value={citizenId} disabled={isSubmitting} onChange={(event) => setCitizenId(event.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="create-phone">เบอร์โทรศัพท์</Label>
+                <Input id="create-phone" value={phone} disabled={isSubmitting} onChange={(event) => setPhone(event.target.value)} />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="create-birth">วันเกิด</Label>
+                  <Input id="create-birth" type="date" value={birthDate} disabled={isSubmitting} onChange={(event) => setBirthDate(event.target.value)} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="create-expiry">วันหมดอายุบัตร</Label>
+                  <Input id="create-expiry" type="date" value={expiryDate} disabled={isSubmitting || lifetimeCard} onChange={(event) => setExpiryDate(event.target.value)} />
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={lifetimeCard} disabled={isSubmitting} onChange={(event) => setLifetimeCard(event.target.checked)} />
+                บัตรตลอดชีพ
+              </label>
+              <div className="space-y-1.5">
+                <Label htmlFor="create-address">ที่อยู่ตามบัตรประชาชน</Label>
+                <Input id="create-address" value={address} disabled={isSubmitting} onChange={(event) => setAddress(event.target.value)} />
+              </div>
+            </div>
+          </details>
+
           <UserAbacFields
             idPrefix="create-abac"
             dataAccessScope={dataAccessScope}
@@ -350,6 +492,7 @@ export function CreateUserDialog({
           </DialogFooter>
         </form>
       </DialogContent>
+      <KycDocumentViewerModal preview={preview} onClose={() => setPreview(null)} />
     </Dialog>
   );
 }

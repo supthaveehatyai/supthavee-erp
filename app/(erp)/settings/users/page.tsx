@@ -35,7 +35,7 @@ import {
 } from "@/components/shared/page-mode-tabs";
 import { CreateUserDialog, UnlinkedEmployeeLoginBar } from "./create-user-dialog";
 import { RolePermissionsPanel } from "./role-permissions-panel";
-import { UserProfileFormSheet } from "./user-profile-form-sheet";
+import { SupthaveeIdCardStatusCell, UserProfileFormSheet } from "./user-profile-form-sheet";
 import { UserRowActions } from "./user-row-actions";
 
 export const dynamic = "force-dynamic";
@@ -157,6 +157,11 @@ function UsersTable({
                       <span className="text-[11px] text-slate-400">ยังไม่ผูกทะเบียนพนักงาน</span>
                     )}
                   </p>
+                  <SupthaveeIdCardStatusCell
+                    userId={user.id}
+                    hasIdCardImage={grant?.hasIdCardImage === true}
+                    citizenIdMasked={grant?.citizenIdMasked ?? null}
+                  />
                 </TableCell>
                 <TableCell className="align-top text-xs text-slate-700">
                   <p className="font-semibold text-slate-900">{grant?.username || "—"}</p>

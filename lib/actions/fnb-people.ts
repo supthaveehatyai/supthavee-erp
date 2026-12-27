@@ -10,7 +10,25 @@ import { computeDoubleShiftWindow } from "@/lib/fnb/wfm-calculator";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbPeopleAccess } from "@/lib/holding/workspace-access";
+import { scanUnifiedThaiIdCardFromBuffer } from "@/lib/system/iam/kyc-ocr";
+import {
+  downloadUnifiedHrKycDocBuffer,
+  logUnifiedIamHrAudit,
+  resolveUnifiedHrKycDocSignedUrl,
+  uploadUnifiedHrKycDoc,
+} from "@/lib/system/iam/hr-kyc-vault";
+import {
+  generateUnifiedStaffUsername,
+  provisionUnifiedErpUser,
+  resetUnifiedUserPin,
+  setUnifiedUserActiveState,
+} from "@/lib/system/iam/user-lifecycle";
 import { createClient } from "@/lib/supabase/server-admin";
+import type { HrKycVaultPreview, UnifiedKycIdCardOcrResult } from "@/types/iam-kyc";
+import {
+  defaultKycWatermarkForWorkspace,
+  legalEntityNameThForWorkspace,
+} from "@/types/iam-kyc";
 import type { UserAccessContext } from "@/types/holding";
 import {
   fnbGuardrailPermissionsFrom,
@@ -147,16 +165,8 @@ async function resolveEntityIdForBranchAndBrand(brand: "LUCKY_CUP" | "CHATORN", 
 }
 
 async function usernameFor(first: string, last: string, exclude: string | null): Promise<string> {
-  const rpc = await (createClient() as unknown as {
-    schema: (name: "holding") => {
-      rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { message?: string } | null }>;
-    };
-  }).schema("holding").rpc("generate_unique_username", {
-    p_first_en: first,
-    p_last_en: last,
-    p_exclude_user_id: exclude,
-  });
-  return text(rpc.data).toLowerCase();
+  const generated = await generateUnifiedStaffUsername(first, last, exclude);
+  return generated.username;
 }
 
 export async function getFnbPeoplePayloadAction(activeBrand?: string): Promise<{ data: FnbPeoplePayload | null; error: string | null }> {
@@ -167,7 +177,7 @@ export async function getFnbPeoplePayloadAction(activeBrand?: string): Promise<{
     const picked: "LUCKY_CUP" | "CHATORN" = (activeBrand === "CHATORN" || activeBrand === "LUCKY_CUP") && (ctx.isSuperAdmin || allowed.includes(activeBrand)) ? activeBrand : (allowed[0] ?? "LUCKY_CUP");
     const brands = allowed.length > 0 ? allowed : [picked];
     const branches = await schemaAdmin().schema("fnb").from("branches").select("branch_code, branch_name_th, brand_code, branch_status").neq("branch_status", "INACTIVE").order("sort_order", { ascending: true });
-    const fullColumns = "id, emp_code, user_id, full_name_th, nickname, first_name_en, last_name_en, username, brand_code, primary_branch_code, allowed_branch_codes, hire_date, employment_type, compensation_tier, base_pay_rate, position_allowance, diligence_allowance_default, is_sso_enrolled, bank_account_no, bank_name, bank_account_name, has_system_login, employment_status, system_role, phone, email, registered_address, emergency_contact_name, emergency_contact_phone, emergency_contact_relation, national_id, citizen_id, line_user_id, line_display_name, id_card_vault_path, bank_book_vault_path, id_card_storage_path, bank_book_storage_path, is_bank_book_pending, scheduled_last_work_date, exit_uniform_returned, exit_handover_note";
+    const fullColumns = "id, emp_code, user_id, full_name_th, nickname, first_name_en, last_name_en, username, brand_code, primary_branch_code, allowed_branch_codes, hire_date, employment_type, compensation_tier, base_pay_rate, position_allowance, diligence_allowance_default, is_sso_enrolled, bank_account_no, bank_name, bank_account_name, has_system_login, employment_status, system_role, phone, email, registered_address, emergency_contact_name, emergency_contact_phone, emergency_contact_relation, national_id, citizen_id, line_user_id, line_display_name, id_card_vault_path, bank_book_vault_path, id_card_storage_path, bank_book_storage_path, is_bank_book_pending, scheduled_last_work_date, exit_uniform_returned, exit_handover_note, title_th, birth_date, id_card_expiry_date, is_lifetime_id_card";
     const basicColumns = "id, emp_code, user_id, full_name_th, nickname, first_name_en, last_name_en, username, brand_code, primary_branch_code, allowed_branch_codes, hire_date, employment_type, compensation_tier, base_pay_rate, position_allowance, diligence_allowance_default, is_sso_enrolled, bank_account_no, bank_name, bank_account_name, has_system_login, employment_status, system_role, phone, email, line_user_id";
     let employees = await schemaAdmin().schema("fnb").from("employees").select(fullColumns).eq("employment_status", "ACTIVE").order("emp_code", { ascending: true });
     if (employees.error) employees = await schemaAdmin().schema("fnb").from("employees").select(basicColumns).eq("employment_status", "ACTIVE").order("emp_code", { ascending: true });
@@ -216,6 +226,10 @@ export async function getFnbPeoplePayloadAction(activeBrand?: string): Promise<{
           bankAccountName: hidePay ? "" : text(row.bank_account_name),
           hasIdCard: Boolean(text(row.id_card_vault_path) || text(row.id_card_storage_path)),
           hasBankBook: Boolean(text(row.bank_book_vault_path) || text(row.bank_book_storage_path)),
+          titleTh: text(row.title_th),
+          birthDate: text(row.birth_date).slice(0, 10),
+          idCardExpiryDate: text(row.id_card_expiry_date).slice(0, 10),
+          isLifetimeIdCard: row.is_lifetime_id_card === true,
           bankBookPending: row.is_bank_book_pending === true,
           scheduledLastWorkDate: text(row.scheduled_last_work_date) || null,
           exitUniformReturned: row.exit_uniform_returned === true,
@@ -345,6 +359,8 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
       emergency_contact_relation: text(formData.get("emergency_contact_relation")) || null,
       id_card_vault_path: text(formData.get("id_card_vault_path")) || undefined,
       bank_book_vault_path: text(formData.get("bank_book_vault_path")) || undefined,
+      id_card_storage_path: text(formData.get("id_card_vault_path")).replace(/^vault:\/\/[^/]+\//, "") || undefined,
+      bank_book_storage_path: text(formData.get("bank_book_vault_path")).replace(/^vault:\/\/[^/]+\//, "") || undefined,
       employment_status: "ACTIVE",
       is_active: true,
       system_role: systemRole,
@@ -352,6 +368,8 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
     };
     if (!payload.id_card_vault_path) delete payload.id_card_vault_path;
     if (!payload.bank_book_vault_path) delete payload.bank_book_vault_path;
+    if (!payload.id_card_storage_path) delete payload.id_card_storage_path;
+    if (!payload.bank_book_storage_path) delete payload.bank_book_storage_path;
     let employeeId = existingId;
     if (existingId && !canSeePrivatePay(ctx)) {
       const current = await schemaAdmin().schema("fnb").from("employees").select("compensation_tier, base_pay_rate, position_allowance, diligence_allowance_default, bank_account_no").eq("id", existingId).maybeSingle();
@@ -443,15 +461,19 @@ async function syncWorkspaceGrant(userId: string, username: string, nickname: st
 
 async function storePrivateFile(employeeId: string, kind: "idcard" | "bankbook", value: FormDataEntryValue | null) {
   if (!(value instanceof File) || value.size === 0) return;
-  const ext = (value.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
-  const path = `hr/${employeeId}/${kind}_${crypto.randomUUID()}.${ext}`;
-  const uploaded = await schemaAdmin().storage.from("hr_private_docs").upload(path, Buffer.from(await value.arrayBuffer()), {
-    contentType: value.type || "application/octet-stream",
-    upsert: false,
+  const uploaded = await uploadUnifiedHrKycDoc({
+    workspace: "fnb",
+    ownerToken: employeeId,
+    kind,
+    buffer: Buffer.from(await value.arrayBuffer()),
+    mimeType: value.type || "image/jpeg",
+    ext: (value.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg",
+    targetName: employeeId,
   });
-  if (uploaded.error) return;
+  if (!uploaded.storagePath) return;
   await schemaAdmin().schema("fnb").from("employees").update({
-    [kind === "idcard" ? "id_card_storage_path" : "bank_book_storage_path"]: path,
+    [kind === "idcard" ? "id_card_storage_path" : "bank_book_storage_path"]: uploaded.storagePath,
+    [kind === "idcard" ? "id_card_vault_path" : "bank_book_vault_path"]: uploaded.vaultUri,
   }).eq("id", employeeId);
 }
 
@@ -470,54 +492,26 @@ async function ensureLogin(
 ): Promise<{ success: boolean; error?: string }> {
   const existing = await schemaAdmin().schema("fnb").from("employees").select("user_id").eq("id", employeeId).maybeSingle();
   if (text((existing.data as { user_id?: string } | null)?.user_id)) return { success: true };
-  const email = `${username}@${brand === "CHATORN" ? "chatorn.local" : "luckycup.local"}`;
-  const admin = createClient();
-  const created = await admin.auth.admin.createUser({
-    email,
-    password: "555555",
-    email_confirm: true,
-    user_metadata: { full_name: fullName, role_code: appRoleCode },
-  });
-  if (created.error || !created.data.user?.id) return { success: false, error: created.error?.message ?? "เปิดรหัสล็อกอินไม่สำเร็จ" };
-  const userId = created.data.user.id;
-  const profile = await admin.from("user_profiles").insert({
-    id: userId,
-    email,
-    full_name: fullName,
-    role_code: appRoleCode,
-    is_active: true,
-    pin_code: "555555",
-    data_access_scope: "OWN",
-    approval_limit: 0,
-    updated_at: new Date().toISOString(),
-  });
-  if (profile.error) {
-    await admin.auth.admin.deleteUser(userId);
-    return { success: false, error: profile.error.message };
-  }
-  const grant = await schemaAdmin().schema("holding").from("user_workspace_grants").insert({
-    user_id: userId,
+  const provisioned = await provisionUnifiedErpUser({
+    workspace: "fnb",
     username,
-    must_change_pin: true,
-    is_super_admin: false,
-    primary_workspace: "fnb",
-    workspace_role: systemRole,
-    allowed_workspaces: ["fnb"],
-    assigned_brand_code: brand,
-    allowed_branch_codes: Array.from(new Set([...allowed, primary])),
-    staff_nickname: nickname,
-    start_work_date: hireDate,
-    is_active: true,
-    can_view_fnb_reports: false,
-    can_view_cost_price: false,
-    hr_can_view_exec_private_pay: false,
+    fullNameTh: fullName,
+    nickname,
+    appRoleCode,
+    workspaceRole: systemRole,
+    allowedWorkspaces: ["fnb"],
+    dataAccessScope: "OWN",
+    approvalLimit: 0,
+    assignedBrandCode: brand,
+    allowedBranchCodes: Array.from(new Set([...allowed, primary])),
+    startWorkDate: hireDate,
+    actorUserId: ctx.userId,
+    actorName: ctx.displayActorName,
   });
-  if (grant.error) {
-    await admin.from("user_profiles").delete().eq("id", userId);
-    await admin.auth.admin.deleteUser(userId);
-    return { success: false, error: grant.error.message ?? "บันทึกสิทธิ์ล็อกอินไม่สำเร็จ" };
+  if (!provisioned.success || !provisioned.userId) {
+    return { success: false, error: provisioned.error ?? "เปิดรหัสล็อกอินไม่สำเร็จ" };
   }
-  await schemaAdmin().schema("fnb").from("employees").update({ user_id: userId, has_system_login: true, username }).eq("id", employeeId);
+  await schemaAdmin().schema("fnb").from("employees").update({ user_id: provisioned.userId, has_system_login: true, username }).eq("id", employeeId);
   await audit(ctx, "PROVISION_LOGIN", fullName, { username, employeeId });
   return { success: true };
 }
@@ -527,11 +521,14 @@ export async function resetFnbEmployeePinAction(employeeId: string): Promise<{ s
     const ctx = await requireFnbPeopleAccess();
     const employee = await ownedEmployee(ctx, employeeId);
     if (!employee.userId) return { success: false, error: "พนักงานคนนี้ยังไม่มีรหัสล็อกอิน" };
-    const admin = createClient();
-    const auth = await admin.auth.admin.updateUserById(employee.userId, { password: "555555", email_confirm: true });
-    if (auth.error) return { success: false, error: auth.error.message };
-    await admin.from("user_profiles").update({ pin_code: "555555", updated_at: new Date().toISOString() }).eq("id", employee.userId);
-    await schemaAdmin().schema("holding").from("user_workspace_grants").update({ must_change_pin: true, pin_changed_at: null }).eq("user_id", employee.userId);
+    const reset = await resetUnifiedUserPin({
+      userId: employee.userId,
+      workspace: "fnb",
+      actorUserId: ctx.userId,
+      actorName: ctx.displayActorName,
+      targetName: employee.name,
+    });
+    if (!reset.success) return { success: false, error: reset.error };
     await audit(ctx, "PIN_RESET", employee.name, { employeeId });
     return { success: true };
   } catch (err) {
@@ -571,9 +568,15 @@ export async function scheduleOrExecuteResignationAction(input: {
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
     if (body.ok === false) return { ...blank, error: text(body.error) || "บันทึกลาออกไม่สำเร็จ" };
     if (input.mode === "IMMEDIATE" && employee.userId) {
-      await createClient().from("user_profiles").update({ is_active: false, updated_at: new Date().toISOString() }).eq("id", employee.userId);
-      await schemaAdmin().schema("holding").from("user_workspace_grants").update({ is_active: false, deactivated_at: new Date().toISOString(), deactivation_reason: text(input.reason) }).eq("user_id", employee.userId);
-      await createClient().auth.admin.updateUserById(employee.userId, { ban_duration: "876000h" });
+      await setUnifiedUserActiveState({
+        userId: employee.userId,
+        active: false,
+        reason: text(input.reason),
+        workspace: "fnb",
+        actorUserId: ctx.userId,
+        actorName: ctx.displayActorName,
+        targetName: employee.name,
+      });
     }
     await audit(ctx, "RESIGN", employee.name, { employeeId: input.employeeId, mode: input.mode, lastWorkDate: input.lastWorkDate });
     revalidatePath("/fnb/people");
@@ -615,13 +618,15 @@ export async function resignFnbEmployeeAction(employeeId: string, resignedDate: 
       recorded_by: ctx.userId,
     });
     if (employee.userId) {
-      await createClient().from("user_profiles").update({ is_active: false, updated_at: new Date().toISOString() }).eq("id", employee.userId);
-      await schemaAdmin().schema("holding").from("user_workspace_grants").update({
-        is_active: false,
-        deactivated_at: new Date().toISOString(),
-        deactivation_reason: text(reason),
-      }).eq("user_id", employee.userId);
-      await createClient().auth.admin.updateUserById(employee.userId, { ban_duration: "876000h" });
+      await setUnifiedUserActiveState({
+        userId: employee.userId,
+        active: false,
+        reason: text(reason),
+        workspace: "fnb",
+        actorUserId: ctx.userId,
+        actorName: ctx.displayActorName,
+        targetName: employee.name,
+      });
     }
     await audit(ctx, "RESIGN", employee.name, { employeeId, resignedDate, reason: text(reason) });
     revalidatePath("/fnb/people");
@@ -632,21 +637,88 @@ export async function resignFnbEmployeeAction(employeeId: string, resignedDate: 
   }
 }
 
+async function fnbDocCandidates(employeeId: string, kind: "idcard" | "bankbook") {
+  const listed = await schemaAdmin()
+    .schema("fnb")
+    .from("employees")
+    .select("id_card_storage_path, id_card_vault_path, bank_book_storage_path, bank_book_vault_path")
+    .eq("id", employeeId)
+    .maybeSingle();
+  const row = (listed.data as Record<string, unknown> | null) ?? {};
+  if (kind === "idcard") {
+    return [
+      { preferredBucket: "hr_private_docs" as const, pathOrUrl: text(row.id_card_storage_path) },
+      { preferredBucket: "corporate_vault" as const, pathOrUrl: text(row.id_card_vault_path) },
+    ];
+  }
+  return [
+    { preferredBucket: "hr_private_docs" as const, pathOrUrl: text(row.bank_book_storage_path) },
+    { preferredBucket: "corporate_vault" as const, pathOrUrl: text(row.bank_book_vault_path) },
+  ];
+}
+
 export async function openPrivateDocAction(employeeId: string, kind: "idcard" | "bankbook"): Promise<{ url: string | null; error: string | null }> {
   try {
     const ctx = await requireFnbPeopleAccess();
     const employee = await ownedEmployee(ctx, employeeId);
-    const column = kind === "idcard" ? "id_card_storage_path" : "bank_book_storage_path";
-    const listed = await schemaAdmin().schema("fnb").from("employees").select(column).eq("id", employeeId).maybeSingle();
-    const path = text((listed.data as Record<string, unknown> | null)?.[column]);
-    if (!path) return { url: null, error: "ยังไม่มีไฟล์นี้" };
-    const signed = await schemaAdmin().storage.from("hr_private_docs").createSignedUrl(path, 120);
-    if (!signed.data?.signedUrl) return { url: null, error: signed.error?.message ?? "เปิดไฟล์ไม่สำเร็จ" };
+    const resolved = await resolveUnifiedHrKycDocSignedUrl(await fnbDocCandidates(employeeId, kind), 120);
+    if (!resolved.signedUrl) return { url: null, error: resolved.error ?? "ยังไม่มีไฟล์นี้" };
     await audit(ctx, kind === "idcard" ? "VIEW_ID_CARD" : "VIEW_BANK_BOOK", employee.name, { employeeId });
-    return { url: signed.data.signedUrl, error: null };
+    return { url: resolved.signedUrl, error: null };
   } catch (err) {
     if (isRedirectError(err)) throw err;
     return { url: null, error: err instanceof Error ? err.message : "เปิดไฟล์ไม่สำเร็จ" };
+  }
+}
+
+export async function openFnbEmployeeKycPreviewAction(
+  employeeId: string,
+  kind: "idcard" | "bankbook",
+): Promise<{ success: boolean; preview?: HrKycVaultPreview; error?: string }> {
+  try {
+    const ctx = await requireFnbPeopleAccess();
+    const employee = await ownedEmployee(ctx, employeeId);
+    const resolved = await resolveUnifiedHrKycDocSignedUrl(await fnbDocCandidates(employeeId, kind), 180);
+    if (!resolved.signedUrl) return { success: false, error: resolved.error ?? "ยังไม่มีไฟล์นี้" };
+    await logUnifiedIamHrAudit({
+      workspace: "fnb",
+      actionType: kind === "idcard" ? "VIEW_ID_CARD" : "VIEW_BANK_BOOK",
+      actorUserId: ctx.userId,
+      actorName: ctx.displayActorName,
+      targetName: employee.name,
+      details: { employeeId, bucket: resolved.bucket, path: resolved.path },
+    });
+    return {
+      success: true,
+      preview: {
+        url: resolved.signedUrl,
+        kind,
+        subjectName: employee.name,
+        legalEntityNameTh: legalEntityNameThForWorkspace("fnb"),
+        defaultWatermarkText: defaultKycWatermarkForWorkspace("fnb"),
+        viewerName: ctx.displayActorName,
+        openedAtLabel: new Date().toLocaleString("th-TH"),
+      },
+    };
+  } catch (err) {
+    if (isRedirectError(err)) throw err;
+    return { success: false, error: err instanceof Error ? err.message : "เปิดไฟล์ไม่สำเร็จ" };
+  }
+}
+
+export async function rescanStoredFnbEmployeeIdCardAction(
+  employeeId: string,
+): Promise<{ success: boolean; ocr?: UnifiedKycIdCardOcrResult; error?: string }> {
+  try {
+    const ctx = await requireFnbPeopleAccess();
+    await ownedEmployee(ctx, employeeId);
+    const downloaded = await downloadUnifiedHrKycDocBuffer(await fnbDocCandidates(employeeId, "idcard"));
+    if (!downloaded.buffer) return { success: false, error: downloaded.error ?? "อ่านรูปบัตรเดิมไม่สำเร็จ" };
+    const ocr = await scanUnifiedThaiIdCardFromBuffer(downloaded.buffer, downloaded.mimeType);
+    return { success: true, ocr };
+  } catch (err) {
+    if (isRedirectError(err)) throw err;
+    return { success: false, error: err instanceof Error ? err.message : "อ่านค่าจากรูปบัตรเดิมไม่สำเร็จ" };
   }
 }
 

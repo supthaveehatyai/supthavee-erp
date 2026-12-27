@@ -10,10 +10,17 @@ import { useRouter } from "next/navigation";
 import { Shield } from "lucide-react";
 import { toast } from "sonner";
 import {
+  getSupthaveeUserKycDetailAction,
+  openSupthaveeEmployeeIdCardPreviewAction,
+  rescanStoredSupthaveeIdCardAction,
   resetSupthaveePin,
+  scanAndStageSupthaveeIdCardAction,
   unlockSupthaveeUserPinLockAction,
   updateUserProfile,
 } from "@/lib/actions/user.actions";
+import { KycDocumentViewerModal } from "@/components/shared/kyc/kyc-document-viewer-modal";
+import { KycIdCardScannerBox } from "@/components/shared/kyc/kyc-id-card-scanner-box";
+import type { HrKycVaultPreview, UnifiedKycIdCardOcrResult } from "@/types/iam-kyc";
 import { SUPTHAVEE_LANDING_PATH_OPTIONS } from "@/types/rbac";
 import type {
   AppRoleOption,
@@ -78,6 +85,18 @@ export function UserProfileFormSheet({
     String(user?.approval_limit ?? 0),
   );
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [citizenId, setCitizenId] = useState("");
+  const [phone, setPhone] = useState(meta?.phone ?? "");
+  const [birthDate, setBirthDate] = useState(meta?.birthDate ?? "");
+  const [expiryDate, setExpiryDate] = useState(meta?.idCardExpiryDate ?? "");
+  const [lifetimeCard, setLifetimeCard] = useState(meta?.isLifetimeIdCard === true);
+  const [address, setAddress] = useState(meta?.address ?? "");
+  const [titleTh, setTitleTh] = useState("");
+  const [hasIdCardImage, setHasIdCardImage] = useState(meta?.hasIdCardImage === true);
+  const [stagedPath, setStagedPath] = useState("");
+  const [thumbnail, setThumbnail] = useState<string | null>(null);
+  const [preview, setPreview] = useState<HrKycVaultPreview | null>(null);
 
   useEffect(() => {
     if (!user) return;
@@ -91,7 +110,39 @@ export function UserProfileFormSheet({
     setCanViewCost(meta?.canViewCostPrice === true);
     setDataAccessScope(user.data_access_scope);
     setApprovalLimit(String(user.approval_limit ?? 0));
+    setPhone(meta?.phone ?? "");
+    setBirthDate(meta?.birthDate ?? "");
+    setExpiryDate(meta?.idCardExpiryDate ?? "");
+    setLifetimeCard(meta?.isLifetimeIdCard === true);
+    setAddress(meta?.address ?? "");
+    setHasIdCardImage(meta?.hasIdCardImage === true);
+    setStagedPath("");
+    setThumbnail(null);
+    void getSupthaveeUserKycDetailAction(user.id).then((result) => {
+      if (!result.success || !result.data) return;
+      setCitizenId(result.data.citizenId);
+      setTitleTh(result.data.titleTh);
+      setBirthDate(result.data.birthDate);
+      setExpiryDate(result.data.idCardExpiryDate);
+      setLifetimeCard(result.data.isLifetimeIdCard);
+      setAddress(result.data.address);
+      setPhone(result.data.phone);
+      setHasIdCardImage(result.data.hasIdCardImage);
+      if (result.data.employeeId) setLinkedEmployeeId(result.data.employeeId);
+    });
   }, [user, meta]);
+
+  function applyOcr(ocr: UnifiedKycIdCardOcrResult) {
+    if (ocr.full_name_th) setFullName(ocr.full_name_th);
+    if (ocr.first_name_en) setFirstEn(ocr.first_name_en);
+    if (ocr.last_name_en) setLastEn(ocr.last_name_en);
+    if (ocr.national_id) setCitizenId(ocr.national_id);
+    if (ocr.birth_date) setBirthDate(ocr.birth_date);
+    setLifetimeCard(ocr.is_lifetime_id_card);
+    setExpiryDate(ocr.is_lifetime_id_card ? "" : ocr.id_card_expiry_date);
+    if (ocr.registered_address) setAddress(ocr.registered_address);
+    if (ocr.title_th) setTitleTh(ocr.title_th);
+  }
 
   function closeSheet() {
     if (isSubmitting) return;
@@ -126,6 +177,15 @@ export function UserProfileFormSheet({
         can_view_cost_price: canViewCost,
         default_landing_path: landingPath.trim() || null,
         linked_employee_id: linkedEmployeeId || null,
+        citizen_id: citizenId || null,
+        title_th: titleTh || null,
+        birth_date: birthDate || null,
+        id_card_expiry_date: lifetimeCard ? null : expiryDate || null,
+        is_lifetime_id_card: lifetimeCard,
+        address: address || null,
+        phone: phone || null,
+        staged_id_card_storage_path: stagedPath || null,
+        auto_create_employee_if_unlinked: true,
         role_code: roleCode,
         data_access_scope: dataAccessScope,
         approval_limit: parsedLimit,
@@ -219,6 +279,78 @@ export function UserProfileFormSheet({
                     disabled={isSubmitting}
                     onChange={(event) => setLastEn(event.target.value)}
                   />
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <p className="text-sm font-semibold text-slate-900">🪪 ข้อมูลบัตรประชาชน & เอกสารยืนยันตัวตน (คลังนิรภัย PDPA)</p>
+                <KycIdCardScannerBox
+                  hasStoredImage={hasIdCardImage && !stagedPath}
+                  scanning={scanning}
+                  thumbnailDataUrl={thumbnail}
+                  disabled={isSubmitting}
+                  onJpegReady={async (jpegDataUrl) => {
+                    setScanning(true);
+                    try {
+                      const scanned = await scanAndStageSupthaveeIdCardAction(jpegDataUrl, linkedEmployeeId || user.id);
+                      if (!scanned.success || !scanned.ocr) {
+                        toast.error(scanned.error ?? "สแกนบัตรประชาชนไม่สำเร็จ");
+                        return;
+                      }
+                      setThumbnail(jpegDataUrl);
+                      setStagedPath(scanned.storagePath ?? "");
+                      applyOcr(scanned.ocr);
+                    } finally {
+                      setScanning(false);
+                    }
+                  }}
+                  onOpenPreview={async () => {
+                    const opened = await openSupthaveeEmployeeIdCardPreviewAction({
+                      userId: user.id,
+                      employeeId: linkedEmployeeId || undefined,
+                    });
+                    if (!opened.success || !opened.preview) toast.error(opened.error ?? "เปิดรูปบัตรไม่สำเร็จ");
+                    else setPreview(opened.preview);
+                  }}
+                  onRescanStored={async () => {
+                    setScanning(true);
+                    try {
+                      const rescanned = await rescanStoredSupthaveeIdCardAction({
+                        userId: user.id,
+                        employeeId: linkedEmployeeId || undefined,
+                      });
+                      if (!rescanned.success || !rescanned.ocr) toast.error(rescanned.error ?? "อ่านค่าจากรูปบัตรเดิมไม่สำเร็จ");
+                      else applyOcr(rescanned.ocr);
+                    } finally {
+                      setScanning(false);
+                    }
+                  }}
+                />
+                <div className="space-y-1.5">
+                  <Label htmlFor={`profile-citizen-${user.id}`}>เลขบัตรประชาชน 13 หลัก</Label>
+                  <Input id={`profile-citizen-${user.id}`} value={citizenId} disabled={isSubmitting} onChange={(event) => setCitizenId(event.target.value)} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor={`profile-phone-${user.id}`}>เบอร์โทรศัพท์</Label>
+                  <Input id={`profile-phone-${user.id}`} value={phone} disabled={isSubmitting} onChange={(event) => setPhone(event.target.value)} />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor={`profile-birth-${user.id}`}>วันเกิด</Label>
+                    <Input id={`profile-birth-${user.id}`} type="date" value={birthDate} disabled={isSubmitting} onChange={(event) => setBirthDate(event.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor={`profile-expiry-${user.id}`}>วันหมดอายุบัตร</Label>
+                    <Input id={`profile-expiry-${user.id}`} type="date" value={expiryDate} disabled={isSubmitting || lifetimeCard} onChange={(event) => setExpiryDate(event.target.value)} />
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={lifetimeCard} disabled={isSubmitting} onChange={(event) => setLifetimeCard(event.target.checked)} />
+                  บัตรตลอดชีพ
+                </label>
+                <div className="space-y-1.5">
+                  <Label htmlFor={`profile-address-${user.id}`}>ที่อยู่ตามบัตรประชาชน</Label>
+                  <Input id={`profile-address-${user.id}`} value={address} disabled={isSubmitting} onChange={(event) => setAddress(event.target.value)} />
                 </div>
               </div>
 
@@ -369,6 +501,40 @@ export function UserProfileFormSheet({
           </form>
         ) : null}
       </SheetContent>
+      <KycDocumentViewerModal preview={preview} onClose={() => setPreview(null)} />
     </Sheet>
+  );
+}
+
+export function SupthaveeIdCardStatusCell({
+  userId,
+  hasIdCardImage,
+  citizenIdMasked,
+}: {
+  userId: string;
+  hasIdCardImage: boolean;
+  citizenIdMasked: string | null;
+}) {
+  const [preview, setPreview] = useState<HrKycVaultPreview | null>(null);
+  return (
+    <div className="mt-1 space-y-1">
+      {citizenIdMasked ? <p className="text-[11px] text-slate-500">{citizenIdMasked}</p> : null}
+      {hasIdCardImage ? (
+        <button
+          type="button"
+          className="text-[11px] font-semibold text-emerald-800"
+          onClick={async () => {
+            const opened = await openSupthaveeEmployeeIdCardPreviewAction({ userId });
+            if (!opened.success || !opened.preview) toast.error(opened.error ?? "เปิดรูปบัตรไม่สำเร็จ");
+            else setPreview(opened.preview);
+          }}
+        >
+          🪪 มีรูปบัตรแล้ว
+        </button>
+      ) : (
+        <p className="text-[11px] text-slate-400">⚪ รอแนบบัตร</p>
+      )}
+      <KycDocumentViewerModal preview={preview} onClose={() => setPreview(null)} />
+    </div>
   );
 }

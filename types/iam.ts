@@ -86,6 +86,10 @@ export type FnbEmployeeCard = {
   bankAccountName: string;
   hasIdCard: boolean;
   hasBankBook: boolean;
+  titleTh?: string;
+  birthDate?: string;
+  idCardExpiryDate?: string;
+  isLifetimeIdCard?: boolean;
   bankBookPending: boolean;
   scheduledLastWorkDate: string | null;
   exitUniformReturned: boolean;

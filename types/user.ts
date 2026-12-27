@@ -27,6 +27,16 @@ export type SupthaveeEmployeeLinkOption = {
   department_type: string;
   is_active: boolean;
   linked_user_id: string | null;
+  citizen_id_masked: string | null;
+  has_citizen_id: boolean;
+  birth_date: string | null;
+  id_card_expiry_date: string | null;
+  is_lifetime_id_card: boolean;
+  address: string | null;
+  phone: string | null;
+  first_name_en: string | null;
+  last_name_en: string | null;
+  has_id_card_image: boolean;
 };
 
 export type SupthaveeUserGrantMeta = {
@@ -45,6 +55,13 @@ export type SupthaveeUserGrantMeta = {
   linkedEmployeeId: string | null;
   linkedEmpCode: string | null;
   positionTitle: string | null;
+  citizenIdMasked: string | null;
+  hasIdCardImage: boolean;
+  birthDate: string | null;
+  idCardExpiryDate: string | null;
+  isLifetimeIdCard: boolean;
+  address: string | null;
+  phone: string | null;
 };
 
 /** Row shape for `public.user_profiles` (RBAC + Soft Delete + PIN + ABAC). */
@@ -116,6 +133,15 @@ export type UpdateUserProfileInput = UserAbacInput & {
   can_view_cost_price?: boolean;
   default_landing_path?: string | null;
   linked_employee_id?: string | null;
+  citizen_id?: string | null;
+  title_th?: string | null;
+  birth_date?: string | null;
+  id_card_expiry_date?: string | null;
+  is_lifetime_id_card?: boolean;
+  address?: string | null;
+  phone?: string | null;
+  staged_id_card_storage_path?: string | null;
+  auto_create_employee_if_unlinked?: boolean;
 };
 
 export type CreateUserIdentityInput = {
@@ -125,6 +151,15 @@ export type CreateUserIdentityInput = {
   canViewCostPrice?: boolean;
   defaultLandingPath?: string | null;
   linkedEmployeeId?: string | null;
+  citizenId?: string | null;
+  titleTh?: string | null;
+  birthDate?: string | null;
+  idCardExpiryDate?: string | null;
+  isLifetimeIdCard?: boolean;
+  address?: string | null;
+  phone?: string | null;
+  stagedIdCardStoragePath?: string | null;
+  autoCreateEmployeeIfUnlinked?: boolean;
 };
 
 /** URL-driven User Profile Form on `/settings/users` (`?profile_user_id=`). */

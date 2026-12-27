@@ -10,7 +10,8 @@ import {
   submitFnbPayrollAction,
 } from "@/lib/actions/fnb-people";
 import { EmployeeEditor, LinkDialog, OnboardingQueue, ResignDialog, VaultOverlay, openVault } from "@/components/fnb/people/onboarding-desk";
-import type { FnbOnboardingMode, FnbVaultPreview } from "@/types/fnb-onboarding";
+import type { FnbOnboardingMode } from "@/types/fnb-onboarding";
+import type { HrKycVaultPreview } from "@/types/iam-kyc";
 import { payrollAmounts } from "@/lib/fnb/payroll-math";
 import { formatFnbDateTH } from "@/lib/utils/fnb-format";
 import type { FnbEmployeeCard, FnbPayrollDraftLine, FnbPeoplePayload } from "@/types/iam";
@@ -60,7 +61,7 @@ function PeopleTab({ payload, activeBrand, scopeBranch }: { payload: FnbPeoplePa
   const [editing, setEditing] = useState<FnbEmployeeCard | null>(null);
   const [link, setLink] = useState<{ mode: FnbOnboardingMode; employee: FnbEmployeeCard | null } | null>(null);
   const [resigning, setResigning] = useState<FnbEmployeeCard | null>(null);
-  const [preview, setPreview] = useState<FnbVaultPreview | null>(null);
+  const [preview, setPreview] = useState<HrKycVaultPreview | null>(null);
   const brand = activeBrand;
   useEffect(() => {
     if (editing && editing.brandCode !== brand) {

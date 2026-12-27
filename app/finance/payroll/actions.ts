@@ -3,6 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { requireSessionUserId } from "@/lib/auth/current-user";
 import { buildPayrollWorkbook } from "@/lib/finance/payroll-excel";
+import {
+  parseJpegOrImageBase64,
+  resolveUnifiedHrKycDocSignedUrl,
+  uploadUnifiedHrKycDoc,
+} from "@/lib/system/iam/hr-kyc-vault";
 import { createClient } from "@/lib/supabase/server-admin";
 import type {
   EmployeeMasterPayload,
@@ -48,6 +53,8 @@ interface PayrollAdmin {
 
 const SALARY_CATEGORY_NAME = "ค่าจ้างและเงินเดือน";
 const EMPLOYEE_COLUMNS =
+  "id, emp_code, full_name, citizen_id, position_title, payroll_channel, base_salary, is_sso_enrolled, bank_name, bank_account_no, bank_account_name, is_active, address, id_card_attachment_url, bank_book_attachment_url, id_card_storage_path";
+const EMPLOYEE_COLUMNS_FALLBACK =
   "id, emp_code, full_name, citizen_id, position_title, payroll_channel, base_salary, is_sso_enrolled, bank_name, bank_account_no, bank_account_name, is_active, address, id_card_attachment_url, bank_book_attachment_url";
 const SSO_WAGE_FLOOR = 1650;
 const SSO_WAGE_CEILING = 15000;
@@ -84,7 +91,7 @@ function mapEmployee(row: Row | null | undefined): PayrollEmployee {
     bankAccountNo: text(row?.bank_account_no),
     bankAccountName: text(row?.bank_account_name),
     address: text(row?.address),
-    idCardAttachmentUrl: text(row?.id_card_attachment_url),
+    idCardAttachmentUrl: text(row?.id_card_storage_path) || text(row?.id_card_attachment_url),
     bankBookAttachmentUrl: text(row?.bank_book_attachment_url),
     isActive: row?.is_active !== false,
   };
@@ -153,6 +160,20 @@ async function fail(error: string): Promise<PayrollActionResult<never>> {
   return { ok: false, error };
 }
 
+async function signPayrollIdCardUrl(pathOrUrl: string): Promise<string> {
+  const raw = pathOrUrl.trim();
+  if (!raw) return "";
+  const resolved = await resolveUnifiedHrKycDocSignedUrl([
+    { preferredBucket: "hr_private_docs", pathOrUrl: raw },
+    { preferredBucket: "document_attachments", pathOrUrl: raw },
+  ]);
+  return resolved.signedUrl || raw;
+}
+
+function vaultPathFromUri(value: string): string {
+  return value.replace(/^vault:\/\/hr_private_docs\//, "").trim();
+}
+
 async function loadPeriodBundle(
   admin: PayrollAdmin,
   periodId: string,
@@ -165,20 +186,41 @@ async function loadPeriodBundle(
   if (periodResult.error || !periodResult.data) {
     throw new Error(periodResult.error?.message ?? "ไม่พบงวดเงินเดือน");
   }
-  const itemResult = await admin
+  let itemResult = await admin
     .from("hr_payroll_items")
     .select(`*, mst_employees(${EMPLOYEE_COLUMNS})`)
     .eq("payroll_period_id", periodId);
+  if (itemResult.error) {
+    itemResult = await admin
+      .from("hr_payroll_items")
+      .select(`*, mst_employees(${EMPLOYEE_COLUMNS_FALLBACK})`)
+      .eq("payroll_period_id", periodId);
+  }
   if (itemResult.error) throw new Error(itemResult.error.message);
-  const employeeResult = await admin
+  let employeeResult = await admin
     .from("mst_employees")
     .select(EMPLOYEE_COLUMNS)
     .order("emp_code", { ascending: true });
+  if (employeeResult.error) {
+    employeeResult = await admin
+      .from("mst_employees")
+      .select(EMPLOYEE_COLUMNS_FALLBACK)
+      .order("emp_code", { ascending: true });
+  }
   if (employeeResult.error) throw new Error(employeeResult.error.message);
 
-  const items = (itemResult.data ?? [])
-    .map(mapItem)
-    .sort((a, b) => a.employee.empCode.localeCompare(b.employee.empCode, "en"));
+  const items = await Promise.all(
+    (itemResult.data ?? [])
+      .map(mapItem)
+      .sort((a, b) => a.employee.empCode.localeCompare(b.employee.empCode, "en"))
+      .map(async (item) => ({
+        ...item,
+        employee: {
+          ...item.employee,
+          idCardAttachmentUrl: await signPayrollIdCardUrl(item.employee.idCardAttachmentUrl),
+        },
+      })),
+  );
   const period = periodResult.data;
   return {
     id: text(period.id),
@@ -208,7 +250,15 @@ async function loadPeriodBundle(
     paidCount: items.filter((item) => item.paymentStatus === "PAID").length,
     headcount: items.length,
     items,
-    employees: (employeeResult.data ?? []).map((row) => mapEmployee(row)),
+    employees: await Promise.all(
+      (employeeResult.data ?? []).map(async (row) => {
+        const employee = mapEmployee(row);
+        return {
+          ...employee,
+          idCardAttachmentUrl: await signPayrollIdCardUrl(employee.idCardAttachmentUrl),
+        };
+      }),
+    ),
   };
 }
 
@@ -329,16 +379,18 @@ export async function uploadEmployeeIdCardAction(
   if (!session.ok) return fail(session.error);
   const safeCode = empCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, "") || "EMP";
   try {
-    const admin = adminClient();
-    const buffer = jpegBuffer(jpegBase64, "สำเนาบัตรประชาชน");
-    const path = `employee-id-cards/${safeCode}-${Date.now()}.jpg`;
-    const uploaded = await admin.storage.from("document_attachments").upload(path, buffer, {
-      contentType: "image/jpeg",
-      upsert: false,
+    const parsed = parseJpegOrImageBase64(jpegBase64);
+    const uploaded = await uploadUnifiedHrKycDoc({
+      workspace: "supthavee",
+      ownerToken: safeCode,
+      kind: "idcard",
+      buffer: parsed.buffer,
+      mimeType: parsed.mimeType,
+      ext: parsed.ext,
+      targetName: safeCode,
     });
-    if (uploaded.error) return fail(uploaded.error.message);
-    const url = admin.storage.from("document_attachments").getPublicUrl(path).data.publicUrl;
-    return { ok: true, data: { url } };
+    if (!uploaded.vaultUri) return fail(uploaded.error ?? "อัปโหลดสำเนาบัตรประชาชนไม่สำเร็จ");
+    return { ok: true, data: { url: uploaded.vaultUri } };
   } catch (error) {
     return fail(error instanceof Error ? error.message : "อัปโหลดสำเนาบัตรประชาชนไม่สำเร็จ");
   }
@@ -358,6 +410,13 @@ export async function updateEmployeeIdCardAction(
     p_id_card_url: url,
   });
   if (saved.error) return fail(saved.error.message);
+  if (url.startsWith("vault://hr_private_docs/")) {
+    await admin.from("mst_employees").update({
+      id_card_storage_path: vaultPathFromUri(url),
+      id_card_attachment_url: url,
+      updated_at: new Date().toISOString(),
+    }).eq("id", employeeId);
+  }
   revalidatePath("/finance/payroll");
   return { ok: true, data: { employeeId } };
 }
@@ -768,7 +827,8 @@ export async function upsertEmployeeMasterAction(
   if (payload.baseSalary < 0) return fail("เงินเดือนฐานต้องไม่ติดลบ");
   const channel = asChannel(payload.payrollChannel);
   const enrolled = channel === "CORPORATE_OFFICIAL" && payload.isSsoEnrolled;
-  const row = {
+  const idCardUrl = payload.idCardAttachmentUrl.trim();
+  const row: Row = {
     emp_code: empCode,
     full_name: fullName,
     citizen_id: payload.citizenId.replace(/\D/g, "") || null,
@@ -780,11 +840,14 @@ export async function upsertEmployeeMasterAction(
     bank_account_no: payload.bankAccountNo.replace(/\s/g, "") || null,
     bank_account_name: payload.bankAccountName.trim() || fullName,
     address: payload.address.trim() || null,
-    id_card_attachment_url: payload.idCardAttachmentUrl.trim() || null,
+    id_card_attachment_url: idCardUrl || null,
     bank_book_attachment_url: payload.bankBookAttachmentUrl.trim() || null,
     is_active: true,
     updated_at: new Date().toISOString(),
   };
+  if (idCardUrl.startsWith("vault://hr_private_docs/")) {
+    row.id_card_storage_path = vaultPathFromUri(idCardUrl);
+  }
   const admin = adminClient();
   try {
     let employeeId = payload.id;
@@ -807,7 +870,7 @@ export async function upsertEmployeeMasterAction(
       empCode,
       fullName,
       citizenId: payload.citizenId.replace(/\D/g, ""),
-      positionTitle: row.position_title,
+      positionTitle: text(row.position_title),
       payrollChannel: channel,
       baseSalary: num(payload.baseSalary),
       isSsoEnrolled: enrolled,

@@ -9,19 +9,20 @@ import {
   getFnbOaOnboardingStatusAction,
   listFnbOaKnownUsersAction,
   listFnbOnboardingQueueAction,
-  openEmployeeVaultPreviewAction,
   rehireFnbEmployeeAction,
   previewStaffUsernameAction,
   scanFnbBankBookAction,
   scanFnbIdCardAction,
   sendOnboardingLinkViaLineOaAction,
 } from "@/app/actions/fnb/employee-onboarding-actions";
-import { saveFnbEmployeeAction } from "@/lib/actions/fnb-people";
+import { openFnbEmployeeKycPreviewAction, rescanStoredFnbEmployeeIdCardAction, saveFnbEmployeeAction } from "@/lib/actions/fnb-people";
+import { KycDocumentViewerModal } from "@/components/shared/kyc/kyc-document-viewer-modal";
 import { blockWindowFileDrop } from "@/lib/fnb/client-webp";
 import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
 import { sanitizeStaffUsername, staffUsernameBase, stripEnglishHonorific, thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
 import type { FnbEmployeeCard, FnbPeoplePayload } from "@/types/iam";
-import type { FnbIdentityCheck, FnbOaChannelStatus, FnbOaKnownUser, FnbOnboardingLinkCard, FnbOnboardingMode, FnbOnboardingQueueItem, FnbVaultPreview } from "@/types/fnb-onboarding";
+import type { FnbIdentityCheck, FnbOaChannelStatus, FnbOaKnownUser, FnbOnboardingLinkCard, FnbOnboardingMode, FnbOnboardingQueueItem } from "@/types/fnb-onboarding";
+import type { HrKycVaultPreview } from "@/types/iam-kyc";
 import { FNB_REHIRE_LABEL } from "@/types/fnb-onboarding";
 
 function stopDrag(event: React.DragEvent) {
@@ -40,21 +41,8 @@ async function uploadVault(blob: Blob, kind: "idcard" | "bankbook", brand: strin
   return json.storagePath;
 }
 
-export function VaultOverlay({ preview, onClose }: { preview: FnbVaultPreview; onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
-      <div className="relative max-h-[92vh] max-w-3xl overflow-hidden rounded-2xl bg-white" onClick={(event) => event.stopPropagation()}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={preview.url} alt="เอกสารบุคคล" className="max-h-[84vh] w-full object-contain" />
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <p className="-rotate-12 px-6 text-center text-2xl font-bold leading-snug text-red-700/35">
-            {preview.watermark}<br />{preview.viewer_name} · {preview.opened_at}
-          </p>
-        </div>
-        <button type="button" className="absolute right-3 top-3 rounded-full bg-white px-3 py-1 text-sm shadow" onClick={onClose}>ปิด</button>
-      </div>
-    </div>
-  );
+export function VaultOverlay({ preview, onClose }: { preview: HrKycVaultPreview; onClose: () => void }) {
+  return <KycDocumentViewerModal preview={preview} onClose={onClose} />;
 }
 
 export function OnboardingQueue({ brand }: { brand: string }) {
@@ -278,6 +266,8 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
   const [deferBank, setDeferBank] = useState(editing?.bankBookPending ?? false);
   const [idPath, setIdPath] = useState("");
   const [bankPath, setBankPath] = useState("");
+  const [lifetimeCard, setLifetimeCard] = useState(editing?.isLifetimeIdCard === true);
+  const [kycPreview, setKycPreview] = useState<HrKycVaultPreview | null>(null);
   const [suffix, setSuffix] = useState("");
   const [manualUsername, setManualUsername] = useState(Boolean(editing?.username));
   const [editingUsername, setEditingUsername] = useState(false);
@@ -289,9 +279,9 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
     last_name_en: editing?.lastNameEn ?? "",
     username: editing?.username ?? "",
     national_id: editing?.nationalId ?? "",
-    title_th: "",
-    birth_date: "",
-    id_card_expiry_date: "",
+    title_th: editing?.titleTh ?? "",
+    birth_date: editing?.birthDate ?? "",
+    id_card_expiry_date: editing?.idCardExpiryDate ?? "",
     registered_address: editing?.registeredAddress ?? "",
     phone: editing?.phone ?? "",
     email: editing?.email ?? "",
@@ -394,6 +384,7 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
           id_card_expiry_date: read.data.id_card_expiry_date,
           registered_address: read.data.registered_address || form.registered_address,
         };
+        setLifetimeCard(read.data.is_lifetime_id_card);
         setForm(next);
         setSuffix("");
         if (!editing) setManualUsername(false);
@@ -478,12 +469,62 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
       <div className="grid gap-3 md:col-span-2 md:grid-cols-2">
         <label className="rounded-xl border border-dashed p-3 text-sm" onDragOver={stopDrag} onDrop={(event) => { stopDrag(event); const file = event.dataTransfer.files[0]; if (file) void scan("idcard", file); }}>
           🪪 สแกนบัตรประชาชน
+          {(editing?.hasIdCard || idPath) ? (
+            <span className="mt-2 block rounded-lg bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-800">✅ มีรูปบัตรประชาชนเก็บในคลังนิรภัยแล้ว</span>
+          ) : (
+            <span className="mt-2 block text-xs text-slate-500">⚪ ยังไม่มีรูปบัตรประชาชนในระบบ</span>
+          )}
           <input type="file" accept="image/*" className="mt-2 block text-xs" onChange={(event) => { const file = event.target.files?.[0]; if (file) void scan("idcard", file); }} />
           {scanning === "idcard" ? <span className="text-xs text-slate-500">กำลังสแกน...</span> : null}
+          {(editing?.hasIdCard || idPath) && editing?.id ? (
+            <span className="mt-2 flex flex-wrap gap-2">
+              <button type="button" className="text-xs text-blue-700" onClick={async () => {
+                const opened = await openFnbEmployeeKycPreviewAction(editing.id, "idcard");
+                if (!opened.success || !opened.preview) toast.error(opened.error ?? "เปิดรูปบัตรไม่สำเร็จ");
+                else setKycPreview(opened.preview);
+              }}>👁️ ดูรูปบัตร</button>
+              <button type="button" className="text-xs text-amber-800" onClick={async () => {
+                setScanning("idcard");
+                try {
+                  const rescanned = await rescanStoredFnbEmployeeIdCardAction(editing.id);
+                  if (!rescanned.success || !rescanned.ocr) throw new Error(rescanned.error || "อ่านค่าจากรูปบัตรเดิมไม่สำเร็จ");
+                  const next = {
+                    ...form,
+                    national_id: rescanned.ocr.national_id || form.national_id,
+                    title_th: rescanned.ocr.title_th || form.title_th,
+                    full_name_th: rescanned.ocr.full_name_th || form.full_name_th,
+                    first_name_en: stripEnglishHonorific(rescanned.ocr.first_name_en || form.first_name_en),
+                    last_name_en: stripEnglishHonorific(rescanned.ocr.last_name_en || form.last_name_en),
+                    birth_date: rescanned.ocr.birth_date || form.birth_date,
+                    id_card_expiry_date: rescanned.ocr.id_card_expiry_date || form.id_card_expiry_date,
+                    registered_address: rescanned.ocr.registered_address || form.registered_address,
+                  };
+                  setForm(next);
+                  setLifetimeCard(rescanned.ocr.is_lifetime_id_card);
+                  setChecksum(rescanned.ocr.checksum_ok);
+                  await inspect(next.national_id, next.full_name_th);
+                } catch (error) {
+                  toast.error(error instanceof Error ? error.message : "อ่านค่าจากรูปบัตรเดิมไม่สำเร็จ");
+                } finally {
+                  setScanning("");
+                }
+              }}>✨ อ่านค่าจากรูปบัตรเดิมที่เก็บไว้</button>
+            </span>
+          ) : null}
         </label>
         <label className="rounded-xl border border-dashed p-3 text-sm" onDragOver={stopDrag} onDrop={(event) => { stopDrag(event); const file = event.dataTransfer.files[0]; if (file) void scan("bankbook", file); }}>
           🏦 สแกนสมุดบัญชี
+          {(editing?.hasBankBook || bankPath) ? (
+            <span className="mt-2 block rounded-lg bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-800">✅ มีรูปสมุดบัญชีเก็บในคลังนิรภัยแล้ว</span>
+          ) : null}
           <input type="file" accept="image/*" className="mt-2 block text-xs" disabled={deferBank} onChange={(event) => { const file = event.target.files?.[0]; if (file) void scan("bankbook", file); }} />
+          {(editing?.hasBankBook || bankPath) && editing?.id ? (
+            <button type="button" className="mt-2 text-xs text-blue-700" onClick={async () => {
+              const opened = await openFnbEmployeeKycPreviewAction(editing.id, "bankbook");
+              if (!opened.success || !opened.preview) toast.error(opened.error ?? "เปิดสมุดบัญชีไม่สำเร็จ");
+              else setKycPreview(opened.preview);
+            }}>👁️ ดูสมุดบัญชี</button>
+          ) : null}
           <span className="mt-2 flex items-center gap-2 text-xs"><input type="checkbox" checked={deferBank} onChange={(event) => setDeferBank(event.target.checked)} />ส่งสมุดบัญชีตามทีหลัง</span>
           {bankWarn ? <span className="mt-1 block text-xs text-amber-700">{bankWarn}</span> : null}
         </label>
@@ -545,6 +586,8 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
         {usernameHint ? <p className="text-xs text-amber-700">{usernameHint}</p> : null}
       </div>
       <label className="text-sm">เลขบัตรประชาชน<input value={form.national_id} onChange={(event) => setField("national_id", event.target.value)} onBlur={() => void inspect()} className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
+      <label className="text-sm">วันเกิด<input type="date" value={form.birth_date} onChange={(event) => setField("birth_date", event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
+      <label className="text-sm">วันบัตรหมดอายุ<input type="date" value={form.id_card_expiry_date} disabled={lifetimeCard} onChange={(event) => setField("id_card_expiry_date", event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
       <label className="text-sm">เบอร์ติดต่อ<input value={form.phone} onChange={(event) => setField("phone", event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
       <label className="text-sm">อีเมล<input value={form.email} onChange={(event) => setField("email", event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
       <label className="text-sm md:col-span-2">ที่อยู่ตามบัตรประชาชน<textarea value={form.registered_address} onChange={(event) => setField("registered_address", event.target.value)} className="mt-1 w-full rounded-lg border px-3 py-2" /></label>
@@ -600,7 +643,7 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
         </>
       )}
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="is_sso_enrolled" value="true" defaultChecked={editing?.isSsoEnrolled !== false} />เข้าประกันสังคม ม.33</label>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="is_lifetime_id_card" value="true" />บัตรตลอดชีพ</label>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="is_lifetime_id_card" value="true" checked={lifetimeCard} onChange={(event) => setLifetimeCard(event.target.checked)} />บัตรตลอดชีพ</label>
       {payload.canSetTier ? (
         <label className="text-sm">ชั้นความลับค่าตอบแทน
           <select name="compensation_tier" defaultValue={editing?.compensationTier || "GENERAL_STAFF"} className="mt-1 w-full rounded-lg border px-3 py-2">
@@ -617,6 +660,7 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
         {suffix ? <button className="rounded-lg border px-4 py-2 text-sm" type="button" disabled={pending} onClick={() => void submit(true)}>ยืนยันชื่อผู้ใช้ {suffix}</button> : null}
         <button className="rounded-lg border px-4 py-2 text-sm" type="button" onClick={onClose}>ปิด</button>
       </div>
+      {kycPreview ? <KycDocumentViewerModal preview={kycPreview} onClose={() => setKycPreview(null)} /> : null}
     </form>
   );
 }
@@ -685,8 +729,8 @@ export function ResignDialog({ employee, onClose }: { employee: FnbEmployeeCard;
   );
 }
 
-export async function openVault(employeeId: string, kind: "idcard" | "bankbook", setPreview: (preview: FnbVaultPreview) => void) {
-  const opened = await openEmployeeVaultPreviewAction(employeeId, kind);
-  if (!opened.data) toast.error(opened.error ?? "ไม่มีไฟล์");
-  else setPreview(opened.data);
+export async function openVault(employeeId: string, kind: "idcard" | "bankbook", setPreview: (preview: HrKycVaultPreview) => void) {
+  const opened = await openFnbEmployeeKycPreviewAction(employeeId, kind);
+  if (!opened.preview) toast.error(opened.error ?? "ไม่มีไฟล์");
+  else setPreview(opened.preview);
 }
