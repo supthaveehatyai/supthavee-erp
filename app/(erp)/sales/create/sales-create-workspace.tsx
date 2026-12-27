@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import Link from "next/link";
 import { FilePlus2, Receipt, ShoppingCart, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { SalesShippingFields } from "@/components/sales/sales-shipping-fields";
@@ -76,6 +77,9 @@ import type { Contact } from "@/app/contacts/contacts";
 import QuickEditContactButton from "@/components/contacts/QuickEditContactButton";
 import ContactPersonCombobox from "./contact-person-combobox";
 import CustomerCombobox from "./customer-combobox";
+import { MobilePosDraftQueueDrawer } from "@/components/sales/mobile-pos-draft-queue-drawer";
+import { listPendingMobilePosDraftsAction } from "@/lib/actions/mobile-retail-pos-actions";
+import type { MobilePosPendingQueue } from "@/types/mobile-retail-pos";
 import SalesChannelFields, {
   INITIAL_SALES_CHANNEL_FIELDS,
   type SalesChannelFieldsValue,
@@ -467,6 +471,8 @@ export default function SalesCreateWorkspace({
   const [shippingFee, setShippingFee] = useState("0");
   const [shippingMethod, setShippingMethod] = useState("");
   const [isPending, startTransition] = useTransition();
+  const [mobilePosQueueOpen, setMobilePosQueueOpen] = useState(false);
+  const [mobilePosQueue, setMobilePosQueue] = useState<MobilePosPendingQueue | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [restoredNotice, setRestoredNotice] = useState(false);
   const [autosaveReady, setAutosaveReady] = useState(false);
@@ -733,6 +739,12 @@ export default function SalesCreateWorkspace({
       ),
     [lineItems],
   );
+
+  useEffect(() => {
+    void listPendingMobilePosDraftsAction().then((result) => {
+      if (result.data) setMobilePosQueue(result.data);
+    });
+  }, []);
 
   useEffect(() => {
     if (!contactId) {
@@ -1287,6 +1299,23 @@ export default function SalesCreateWorkspace({
             <ShoppingCart className="size-4" />
             นำเข้า Shopee / Lazada
           </button>
+          <Link
+            href="/sales/mobile-pos"
+            className="inline-flex h-10 items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-semibold text-blue-900 hover:bg-blue-100"
+          >
+            📱 หน้าขายปลีกมือถือ
+          </Link>
+          <button
+            type="button"
+            onClick={() => setMobilePosQueueOpen(true)}
+            className={`inline-flex h-10 items-center gap-2 rounded-lg border px-3 text-sm font-semibold ${
+              (mobilePosQueue?.drafts.length ?? 0) > 0
+                ? "border-orange-300 bg-orange-50 text-orange-950"
+                : "border-slate-200 bg-white text-slate-700"
+            }`}
+          >
+            📋 ร่างบิลมือถือรอออกเลข ({mobilePosQueue?.drafts.length ?? 0})
+          </button>
           {lastSavedDocNo ? (
             <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
               ล่าสุด: {lastSavedDocNo}
@@ -1294,6 +1323,16 @@ export default function SalesCreateWorkspace({
           ) : null}
         </div>
       </div>
+
+      {mobilePosQueue?.hasPreviousDay ? (
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950">
+          ⚠️ มีร่างบิลมือถือค้างจากวันก่อนหน้า — แนะนำให้ออกเลข ABB ของวันก่อนหน้าให้ครบก่อน
+        </div>
+      ) : (mobilePosQueue?.drafts.length ?? 0) > 0 ? (
+        <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-semibold text-orange-950">
+          มีร่างบิลขายปลีกมือถือรอออกเลข {mobilePosQueue?.drafts.length ?? 0} บิล
+        </div>
+      ) : null}
 
       {ocrOpen ? (
         <HandwrittenBillDropzone disabled={formLocked} onScanned={applyHandwrittenScan} />
@@ -2008,6 +2047,11 @@ export default function SalesCreateWorkspace({
           </div>
         </CardContent>
       </Card>
+      <MobilePosDraftQueueDrawer
+        open={mobilePosQueueOpen}
+        onOpenChange={setMobilePosQueueOpen}
+        onQueueChanged={setMobilePosQueue}
+      />
     </div>
   );
 }

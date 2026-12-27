@@ -733,6 +733,10 @@ export async function parseTransferSlipOcr(formData: FormData): Promise<{
     amount: number | null;
     payee_name: string | null;
     payee_account: string | null;
+    transfer_time?: string | null;
+    sender_name?: string | null;
+    sender_bank?: string | null;
+    sender_account?: string | null;
   } | null;
   error: string | null;
 }> {
@@ -752,7 +756,17 @@ export async function parseTransferSlipOcr(formData: FormData): Promise<{
       return { data: null, error: "รองรับเฉพาะรูป JPG, PNG, WEBP หรือ PDF" };
     }
 
-    const generated = await readGeminiText(transferSlipPrompt(), file, mimeType);
+    const generated = await readGeminiText(
+      `${transferSlipPrompt()}
+Also extract these extra fields in the SAME JSON object:
+transfer_time is the transfer clock time on the slip in 24-hour "HH:mm" such as "14:35". Use "" if absent.
+sender_name is the payer / sender account name exactly as printed. Use "" if absent.
+sender_bank is the sender bank code or name such as KBANK, SCB, KTB, BBL, GSB, TTB, BAY, BAAC. Use "" if absent.
+sender_account is the sender account number exactly as printed, for example "xxx-x-x2405-x". Use "" if absent.
+The JSON MUST include transfer_time, sender_name, sender_bank, and sender_account together with the original fields.`,
+      file,
+      mimeType,
+    );
     if ("error" in generated) return { data: null, error: generated.error };
 
     const parsed = parseJsonObject(generated.text);
@@ -765,6 +779,14 @@ export async function parseTransferSlipOcr(formData: FormData): Promise<{
         : null;
     const payeeName = String(parsed.payee_name ?? "").trim().slice(0, 120);
     const payeeAccount = String(parsed.payee_account ?? "").trim().slice(0, 40);
+    const transferTimeRaw = String(parsed.transfer_time ?? "").trim();
+    const transferTimeMatch = transferTimeRaw.match(/^([01]?\d|2[0-3]):([0-5]\d)/);
+    const transferTime = transferTimeMatch
+      ? `${transferTimeMatch[1].padStart(2, "0")}:${transferTimeMatch[2]}`
+      : null;
+    const senderName = String(parsed.sender_name ?? "").trim().slice(0, 120);
+    const senderBank = String(parsed.sender_bank ?? "").trim().slice(0, 40);
+    const senderAccount = String(parsed.sender_account ?? "").trim().slice(0, 40);
 
     return {
       data: {
@@ -773,6 +795,10 @@ export async function parseTransferSlipOcr(formData: FormData): Promise<{
         amount,
         payee_name: payeeName || null,
         payee_account: payeeAccount || null,
+        transfer_time: transferTime,
+        sender_name: senderName || null,
+        sender_bank: senderBank || null,
+        sender_account: senderAccount || null,
       },
       error: null,
     };
