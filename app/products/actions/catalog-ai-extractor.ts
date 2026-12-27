@@ -177,6 +177,34 @@ function mimeForGemini(mimeType: string): string {
   return mimeType === "image/jpg" ? "image/jpeg" : mimeType;
 }
 
+function canonicalizeExtractedSizeLabel(label: string): string {
+  const raw = text(label).toUpperCase().replace(/\s+/g, "");
+  if (raw === "XXL") return "2XL";
+  if (raw === "XXXL") return "3XL";
+  if (raw === "XXXXL") return "4XL";
+  return text(label);
+}
+
+function sanitizeExtractedCatalogSizes(
+  rows: Array<{ sizeLabel: string; retailPrice: number }>,
+): Array<{ sizeLabel: string; retailPrice: number }> {
+  const byLabel = new Map<string, { sizeLabel: string; retailPrice: number }>();
+  for (const row of rows) {
+    const sizeLabel = canonicalizeExtractedSizeLabel(row.sizeLabel);
+    if (!sizeLabel) continue;
+    const key = sizeLabel.trim().toUpperCase();
+    const current = byLabel.get(key);
+    if (!current) {
+      byLabel.set(key, { sizeLabel, retailPrice: row.retailPrice });
+      continue;
+    }
+    if (current.retailPrice <= 0 && row.retailPrice > 0) {
+      byLabel.set(key, { sizeLabel, retailPrice: row.retailPrice });
+    }
+  }
+  return [...byLabel.values()];
+}
+
 function matchBrand(
   brands: MasterBrandRow[],
   selectedBrandId: string,
@@ -378,7 +406,8 @@ export async function extractProductCatalogAiAction(
       "กติกา:",
       "- ถ้าสีบนภาพมีตัวเลขกำกับเรียงเป็นเบอร์ เช่น 01 ครีม .. 68 บริค หรือ #03 ทราย .. #65 เบจ ให้ตั้ง isNumberedColorChart = true ตัดเครื่องหมาย # ออก ให้ brandColorCode เป็นเลข 2 หลัก 01-99 และระบุ colorFamily จาก 14 ตระกูล WHITE BLACK GREY NAVY BLUE SKY RED PINK ORANGE YELLOW GREEN PURPLE BROWN OTHER พร้อม swatchHex #RRGGBB ตามสีเสื้อจริงบนภาพ",
       "- ถ้าสีบนภาพใช้รหัสตัวอักษรหรือผสม เช่น AA CC RO Y2 YY MN LMG OO หรือชื่อสีทั่วไป ให้ตั้ง isNumberedColorChart = false เลือก suggestedMasterColorCode จากรายการแม่สีมาตรฐานด้านล่าง ห้ามใช้ suggestedMasterColorCode ซ้ำกันในรุ่นเดียวกันเด็ดขาด หากมีคู่สีที่เฉดใกล้กันมากในโทนเดียวกัน เช่น Y2 กับ YY, E2 กับ EE, RO กับ RR, V1 กับ VV ให้ตั้ง isCloseShadeWarning = true ทั้งคู่",
-      "- อ่านตารางไซส์และราคาขายปลีกตามช่วงไซส์ เช่น XS-3L = 299, 5L-7L = 399 แล้วแตกออกเป็นรายไซส์ให้ครบ",
+      "- กติกาการอ่านไซส์ (สำคัญมาก): หากบนภาพมีตารางสัดส่วนเสื้อ (เช่น ตาราง SIZE / รอบอก CHEST / ความยาว LENGTH) ต้องดึงเฉพาะไซส์ที่มีคอลัมน์ระบุอยู่ในตารางสัดส่วนจริงเท่านั้น ห้ามเดาหรือเติมไซส์คั่นกลางที่ไม่มีในตารางขึ้นมาเองเด็ดขาด! ตัวอย่างเช่น หัวป้ายเขียนว่า SIZE S-5L หรือ XXL-5L ราคา 155.- แต่ในตารางรอบอกมีเฉพาะคอลัมน์ S, M, L, XL, XXL, 3L, 5L (ไม่มีคอลัมน์ 4L) ให้ส่งกลับเฉพาะ S, M, L, XL, 2XL, 3L, 5L เท่านั้น ห้ามสร้าง 4L เด็ดขาด (เฉพาะกรณีที่บนภาพไม่มีตารางสัดส่วนเลย มีแต่ข้อความช่วงไซส์ล้วนๆ จึงค่อยแตกไซส์มาตรฐานในช่วงนั้น)",
+      "- กติกาชื่อไซส์และราคา: หากตารางพิมพ์ XXL ให้แปลงเป็น 2XL (และ XXXL เป็น 3XL) เพื่อให้ตรงรหัสมาตรฐาน แต่ถ้าตารางพิมพ์ตระกูล L เช่น 2L, 3L, 5L, 7L ให้คงเป็น 2L, 3L, 5L, 7L ตามตารางจริง และให้นำราคาขายปลีกตามช่วงไซส์ (เช่น ปกติ 145.- และ XXL-5L ราคา 155.-) ไปผูกใส่ retailPrice ของแต่ละไซส์ที่มีอยู่ในตารางจริงให้ครบทุกไซส์ ห้ามปล่อย retailPrice เป็น 0 หากบนภาพมีราคาแจ้งไว้",
       "- suggestedModelCode6 ต้องยาว 6 ตัวอักษรถ้าเดาได้",
       "- brandColorName ต้องเป็นชื่อสีภาษาไทยล้วนเท่านั้น ห้ามใส่วงเล็บคำแปลภาษาอังกฤษต่อท้าย เช่น ให้ใช้ \"เลือดหมู\" ห้ามใช้ \"เลือดหมู (Maroon)\"",
       `แม่สีมาตรฐาน: ${masterCatalogText}`,
@@ -549,16 +578,18 @@ export async function extractProductCatalogAiAction(
       }
     }
 
-    const sizes = (Array.isArray(parsed.sizes) ? parsed.sizes : [])
-      .map((entry) => {
-        const row = asRecord(entry) ?? {};
-        const retailPrice = Number(row.retailPrice);
-        return {
-          sizeLabel: text(row.sizeLabel),
-          retailPrice: Number.isFinite(retailPrice) ? retailPrice : 0,
-        };
-      })
-      .filter((row) => row.sizeLabel);
+    const sizes = sanitizeExtractedCatalogSizes(
+      (Array.isArray(parsed.sizes) ? parsed.sizes : [])
+        .map((entry) => {
+          const row = asRecord(entry) ?? {};
+          const retailPrice = Number(row.retailPrice);
+          return {
+            sizeLabel: text(row.sizeLabel),
+            retailPrice: Number.isFinite(retailPrice) ? retailPrice : 0,
+          };
+        })
+        .filter((row) => row.sizeLabel),
+    );
 
     const suggestedModelCode6 = text(parsed.suggestedModelCode6)
       .toUpperCase()

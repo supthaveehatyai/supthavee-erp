@@ -606,9 +606,6 @@ const SIZE_SORT_ORDER: Record<string, number> = {
   F: 22,
 };
 
-/** Service / Custom sizes in `mst_sizes` (A3, A4, A5, LOGO, …) */
-const SERVICE_CUSTOM_SIZE_SORT_MIN = 900;
-
 const SERVICE_CUSTOM_SIZE_GROUP_TITLE =
   "ขนาดงานบริการและงานสั่งทำ (Service/Custom Sizes)";
 
@@ -639,46 +636,59 @@ function compareSizeLabels(
 }
 
 function isKidsApparelSizeLabel(label: string): boolean {
-  return /^[KJ]/i.test(label.trim());
+  return /^[KJ](?:\d*S|S|M|L|\d*XL|F)$/i.test(label.trim());
 }
 
-function isServiceCustomSize(size: { sort_order: number }): boolean {
-  return Number(size.sort_order) >= SERVICE_CUSTOM_SIZE_SORT_MIN;
+function isAdultApparelSizeLabel(label: string): boolean {
+  return /^(?:\d+S|XS|X\d+S|S|M|L|XL|\d+XL|\d+L|F|\d+F|M\/L|FREE|X{2,4}L)$/i.test(
+    label.trim(),
+  );
+}
+
+function isNumericApparelSizeLabel(label: string): boolean {
+  const key = label.trim();
+  return /^\d{1,3}$/.test(key) && key !== "00";
 }
 
 /**
  * Group Global Size catalog for Product Matrix Step 2.
- * Apparel → Kids / Adult; Service/Custom (sort_order ≥ 900) → separate list.
+ * Kids / Adult apparel by label pattern; leftover custom sizes stay in Service/Custom.
  */
 function partitionGlobalSizes(catalog: Size[]): {
   kids: Size[];
   adults: Size[];
   serviceCustom: Size[];
 } {
-  const sorted = [...catalog]
-    .map((size) => ({
-      ...size,
-      sort_order: Number(size.sort_order ?? 0),
-    }))
-    .sort((left, right) => left.sort_order - right.sort_order);
-
   const kids: Size[] = [];
-  const adults: Size[] = [];
+  const adultApparel: Size[] = [];
+  const adultNumeric: Size[] = [];
   const serviceCustom: Size[] = [];
 
-  for (const size of sorted) {
-    if (isServiceCustomSize(size)) {
-      serviceCustom.push(size);
-      continue;
-    }
-    if (isKidsApparelSizeLabel(size.size_label)) {
+  for (const size of catalog) {
+    const label = size.size_label.trim();
+    if (isKidsApparelSizeLabel(label)) {
       kids.push(size);
       continue;
     }
-    adults.push(size);
+    if (isAdultApparelSizeLabel(label)) {
+      adultApparel.push(size);
+      continue;
+    }
+    if (isNumericApparelSizeLabel(label)) {
+      adultNumeric.push(size);
+      continue;
+    }
+    serviceCustom.push(size);
   }
 
-  return { kids, adults, serviceCustom };
+  const byLabel = (left: Size, right: Size) =>
+    compareSizeLabels(left.size_label, right.size_label);
+
+  return {
+    kids: kids.sort(byLabel),
+    adults: [...adultApparel.sort(byLabel), ...adultNumeric.sort(byLabel)],
+    serviceCustom: serviceCustom.sort(byLabel),
+  };
 }
 
 function createEmptyForm(vendorId = ""): MatrixForm {
@@ -2745,18 +2755,31 @@ export default function ProductsClient() {
           )
         : new Map();
       if (matchedSizes.length > 0) {
-        setSizes((current) => {
-          const map = new Map(current.map((size) => [size.id, size]));
-          for (const size of matchedSizes) map.set(size.id, size);
-          return [...map.values()].sort((left, right) => left.sort_order - right.sort_order);
-        });
-        setForm((current) => ({
-          ...current,
-          sizeIds: [...new Set([...current.sizeIds, ...matchedSizes.map((size) => size.id)])],
-        }));
+        const scanSizes = [...matchedSizes].sort(
+          (left, right) => left.sort_order - right.sort_order,
+        );
+        if (!matchedModel) {
+          setSizes(scanSizes);
+          setForm((current) => ({
+            ...current,
+            sizeIds: scanSizes.map((size) => size.id),
+          }));
+        } else {
+          setSizes((current) => {
+            const map = new Map(current.map((size) => [size.id, size]));
+            for (const size of scanSizes) map.set(size.id, size);
+            return [...map.values()].sort((left, right) => left.sort_order - right.sort_order);
+          });
+          setForm((current) => ({
+            ...current,
+            sizeIds: [...new Set([...current.sizeIds, ...scanSizes.map((size) => size.id)])],
+          }));
+        }
         setSizePricing((current) => {
-          const byId = new Map(current.map((row) => [row.sizeId, row]));
-          for (const size of matchedSizes) {
+          const byId = matchedModel
+            ? new Map(current.map((row) => [row.sizeId, row]))
+            : new Map<string, SizePricingRow>();
+          for (const size of scanSizes) {
             const extracted = result.sizes.find((row) => {
               const needle = row.sizeLabel.trim().toUpperCase();
               return (
@@ -3132,42 +3155,18 @@ export default function ProductsClient() {
         toast.error(`ข้ามไซส์ที่ไม่มีในระบบ: ${missing.join(", ")}`);
       }
 
-      setSizes((current) => {
-        const map = new Map(current.map((size) => [size.id, size]));
-        for (const size of matched) map.set(size.id, size);
-        return [...map.values()].sort(
-          (left, right) => left.sort_order - right.sort_order,
-        );
-      });
+      const selected = [...matched].sort(
+        (left, right) => left.sort_order - right.sort_order,
+      );
+      const nextSizeIds = selected.map((size) => size.id);
 
-      const nextSizeIds = [...form.sizeIds];
-      for (const size of matched) {
-        if (!nextSizeIds.includes(size.id)) nextSizeIds.push(size.id);
-      }
-
+      setSizes(selected);
       setForm((current) => ({ ...current, sizeIds: nextSizeIds }));
       setSizePricing((current) => {
         const byId = new Map(current.map((row) => [row.sizeId, row]));
-        const sizeById = new Map(matched.map((size) => [size.id, size]));
-        for (const size of sizes) sizeById.set(size.id, size);
-        for (const size of matched) sizeById.set(size.id, size);
-
-        return nextSizeIds.map((sizeId) => {
-          const existing = byId.get(sizeId);
+        return selected.map((size) => {
+          const existing = byId.get(size.id);
           if (existing) return existing;
-          const size = sizeById.get(sizeId);
-          if (!size) {
-            return {
-              sizeId,
-              sizeCode: "",
-              sizeLabel: "?",
-              retailPrice: "",
-              wholesalePrice: "",
-              discountType: "PERCENT" as const,
-              discountValue: "",
-              costPrice: "",
-            };
-          }
           const base = createEmptySizePricing(size);
           return form.isRawMaterial
             ? applyRawMaterialPricingRow(base)
@@ -3177,7 +3176,7 @@ export default function ProductsClient() {
 
       setQuickSizeLabels([]);
       setIsStandardSizePanelOpen(false);
-      toast.success(`เพิ่ม ${matched.length} ไซส์เข้า Matrix แล้ว`);
+      toast.success(`อัปเดตรายการไซส์ใน Matrix เป็น ${selected.length} ไซส์แล้ว`);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "เพิ่มไซส์เข้า Matrix ไม่สำเร็จ";
@@ -3213,6 +3212,13 @@ export default function ProductsClient() {
         form.isRawMaterial ? applyRawMaterialPricingRow(base) : base,
       ];
     });
+    if (isStandardSizePanelOpen && size) {
+      setQuickSizeLabels((current) =>
+        current.includes(size.size_label)
+          ? current.filter((label) => label !== size.size_label)
+          : current,
+      );
+    }
   }
 
   function updateSizePricing(
@@ -3736,6 +3742,57 @@ export default function ProductsClient() {
         return;
       }
       toast.success(`ลบ ${colorName} แล้ว`);
+      await loadProducts();
+    } finally {
+      setSkuDeleteKey(null);
+    }
+  }
+
+  async function deleteSizeAcrossModelInBatchEdit(sizeLabel: string) {
+    if (!editTarget || skuDeleteKey) return;
+    const needle = sizeLabel.trim().toUpperCase();
+    const skus = [
+      ...new Set(
+        editTarget.products
+          .filter((product) => (product.size ?? "").trim().toUpperCase() === needle)
+          .map((product) => product.sku.trim())
+          .filter(Boolean),
+      ),
+    ];
+    if (skus.length === 0) {
+      toast.error(`ไม่พบ SKU ของไซส์ ${sizeLabel}`);
+      return;
+    }
+    const confirmed = window.confirm(
+      `ยืนยันการลบไซส์ ${sizeLabel} ออกจากทุกสีในรุ่นนี้ จำนวน ${skus.length} SKU หรือไม่? ระบบจะลบเฉพาะกรณีที่ยังไม่มีสต็อกและยังไม่เคยออกบิลเท่านั้น`,
+    );
+    if (!confirmed) return;
+
+    setSkuDeleteKey(`batch-size:${needle}`);
+    try {
+      const result = await deleteSkusSafelyAction(skus);
+      if (result.error) {
+        toast.error(result.error);
+        return;
+      }
+      const removed = new Set(skus);
+      setEditTarget((current) =>
+        current
+          ? {
+              ...current,
+              products: current.products.filter(
+                (product) => !removed.has(product.sku.trim()),
+              ),
+            }
+          : current,
+      );
+      setEditForm((current) => {
+        if (!current) return current;
+        const nextPrices = { ...current.prices };
+        delete nextPrices[sizeLabel];
+        return { ...current, prices: nextPrices };
+      });
+      toast.success(`ลบไซส์ ${sizeLabel} ออกจากทุกสีในรุ่นนี้แล้ว`);
       await loadProducts();
     } finally {
       setSkuDeleteKey(null);
@@ -6079,6 +6136,7 @@ export default function ProductsClient() {
                                       key={size.id}
                                       aria-pressed={checked}
                                       onClick={() => toggleSize(size.id)}
+                                      title="คลิกเพื่อเอาไซส์นี้ออกจาก Matrix"
                                       className={`inline-flex min-w-16 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                                         checked
                                           ? "border-blue-600 bg-blue-600 text-white shadow-sm"
@@ -6092,6 +6150,11 @@ export default function ProductsClient() {
                                         />
                                       )}
                                       {size.size_label}
+                                      {checked ? (
+                                        <span aria-hidden="true" className="text-sm leading-none">
+                                          ×
+                                        </span>
+                                      ) : null}
                                     </button>
                                   );
                                 })}
@@ -6104,6 +6167,11 @@ export default function ProductsClient() {
                               </div>
                             )
                           )}
+                          {form.sizeIds.length > 0 ? (
+                            <p className="text-[11px] text-slate-500">
+                              คลิกที่ป้ายไซส์เพื่อเอาไซส์ที่ไม่ต้องการออก หรือกด + เพิ่มไซส์ เพื่อเลือกใหม่
+                            </p>
+                          ) : null}
 
                           {isStandardSizePanelOpen && (
                             <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-4">
@@ -6185,7 +6253,7 @@ export default function ProductsClient() {
                                   {adultSizes.length > 0 ? (
                                     <div>
                                       <p className="mb-2 text-[11px] font-bold tracking-wide text-slate-500">
-                                        ไซส์ผู้ใหญ่
+                                        ไซส์เสื้อผู้ใหญ่ & ไซส์ตัวเลข
                                       </p>
                                       <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
                                         {adultSizes.map((size) => {
@@ -6220,15 +6288,13 @@ export default function ProductsClient() {
                                     </div>
                                   ) : null}
 
-                                  {/* 3rd category — Service/Custom (sort_order >= 900) from DB only */}
                                   <div>
                                     <p className="mb-2 text-[11px] font-bold tracking-wide text-slate-500">
                                       {SERVICE_CUSTOM_SIZE_GROUP_TITLE}
                                     </p>
                                     {serviceCustomSizes.length === 0 ? (
                                       <div className="rounded-xl border border-dashed border-slate-200 bg-white/70 px-3 py-4 text-center text-[11px] text-slate-400">
-                                        ยังไม่มีไซส์งานบริการในระบบ (sort_order ≥
-                                        900)
+                                        ยังไม่มีขนาดงานบริการและงานสั่งทำในระบบ
                                       </div>
                                     ) : (
                                       <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
@@ -6267,9 +6333,22 @@ export default function ProductsClient() {
                               )}
 
                               <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-                                <p className="text-[11px] text-slate-500">
-                                  เลือกแล้ว {quickSizeLabels.length} ไซส์
-                                </p>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <p className="text-[11px] text-slate-500">
+                                    เลือกแล้ว {quickSizeLabels.length} ไซส์
+                                  </p>
+                                  <button
+                                    type="button"
+                                    onClick={() => setQuickSizeLabels([])}
+                                    disabled={
+                                      quickSizeLabels.length === 0 ||
+                                      isQuickSizeSaving
+                                    }
+                                    className="text-[11px] font-semibold text-slate-500 underline-offset-2 hover:text-red-600 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                                  >
+                                    ล้างไซส์ที่เลือกทั้งหมด
+                                  </button>
+                                </div>
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -6283,8 +6362,8 @@ export default function ProductsClient() {
                                   className="inline-flex h-9 items-center justify-center rounded-xl bg-blue-600 px-4 text-xs font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-300"
                                 >
                                   {isQuickSizeSaving
-                                    ? "กำลังเพิ่ม..."
-                                    : `ยืนยันเพิ่ม ${quickSizeLabels.length} ไซส์`}
+                                    ? "กำลังอัปเดต..."
+                                    : `ยืนยันใช้ ${quickSizeLabels.length} ไซส์ที่เลือก`}
                                 </button>
                               </div>
                             </div>
@@ -6498,6 +6577,11 @@ export default function ProductsClient() {
                                 ? "ราคาทุนซื้อตามบิล (รวม VAT 7%)"
                                 : "ราคาต้นทุน"}
                             </th>
+                            {!matrixUsesNaSizeOnlyFlag && form.sizeIds.length > 1 ? (
+                              <th className="px-4 py-3 text-right text-xs font-semibold text-slate-500">
+                                ลบ
+                              </th>
+                            ) : null}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -6622,6 +6706,18 @@ export default function ProductsClient() {
                                       </p>
                                     ) : null}
                                   </td>
+                                  {!matrixUsesNaSizeOnlyFlag && form.sizeIds.length > 1 ? (
+                                    <td className="px-4 py-3 text-right">
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleSize(size.id)}
+                                        title={`เอาไซส์ ${size.size_label} ออกจาก Matrix`}
+                                        className="inline-flex size-8 items-center justify-center rounded-lg text-sm text-red-400 transition hover:bg-red-50 hover:text-red-600"
+                                      >
+                                        ×
+                                      </button>
+                                    </td>
+                                  ) : null}
                                 </tr>
                               );
                             })}
@@ -7608,7 +7704,19 @@ export default function ProductsClient() {
                           return (
                             <tr key={sizeLabel}>
                               <td className="px-4 py-3 font-semibold text-slate-800">
-                                {sizeLabel}
+                                <div className="flex items-center justify-between gap-2">
+                                  <span>{sizeLabel}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void deleteSizeAcrossModelInBatchEdit(sizeLabel)
+                                    }
+                                    disabled={Boolean(skuDeleteKey)}
+                                    className="rounded-lg px-2 py-1 text-[11px] font-semibold text-red-500 transition hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+                                  >
+                                    🗑️ ลบไซส์นี้ทุกสี
+                                  </button>
+                                </div>
                               </td>
                               <td className="px-4 py-3">
                                 <PriceInput
