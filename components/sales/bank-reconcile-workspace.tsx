@@ -5,11 +5,13 @@ import Link from "next/link";
 import { Landmark, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  approveMobileDraftAndConfirmMatchAction,
   autoMatchUniqueDeposits,
   confirmBankMatch,
   confirmWithdrawalRecord,
   importKtbStatement,
   listBankStatementLines,
+  markStatementDepositSuspenseAction,
   reclassifyDocumentPaymentChannel,
   searchOpenPurchaseBills,
   searchOpenSalesBills,
@@ -41,7 +43,42 @@ function roundMoney(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-type LineScope = "deposits" | "matched" | "withdrawals" | "all";
+type LineScope = "deposits" | "direct" | "qr" | "suspense" | "matched" | "withdrawals" | "all";
+
+function isSuspenseLine(line: BankStatementLineView): boolean {
+  return (
+    line.reconcile_status === "SUSPENSE" ||
+    String(line.expense_memo ?? "").startsWith("[SUSPENSE]")
+  );
+}
+
+function flowBadge(line: BankStatementLineView): { label: string; className: string } | null {
+  if (line.flow_group === "MERCHANT_QR") {
+    if (line.tx_code === "NMPSDP") {
+      return { label: "📱 QR ถุงเงิน KTB", className: "bg-violet-50 text-violet-800" };
+    }
+    const bank = [line.sender_bank_label, line.sender_bank_code && line.sender_account_no ? `${line.sender_bank_code}-${line.sender_account_no}` : line.sender_account_no]
+      .filter(Boolean)
+      .join(" ");
+    return {
+      label: `📱 QR ถุงเงิน${bank ? ` · ${bank}` : ""}`,
+      className: "bg-sky-50 text-sky-800",
+    };
+  }
+  if (line.flow_group === "PLATFORM_BATCH") {
+    return {
+      label: `📦 แพลตฟอร์ม · ${line.sender_name || line.payer_hint || "แพลตฟอร์ม"}`,
+      className: "bg-indigo-50 text-indigo-800",
+    };
+  }
+  if (line.flow_group === "DIRECT_TRANSFER" && (line.sender_name || line.sender_account_no)) {
+    return {
+      label: `🏦 โอนบัญชี · ${line.sender_name || `${line.sender_bank_label ?? ""} ${line.sender_account_no ?? ""}`.trim()}`,
+      className: "bg-indigo-50 text-indigo-800",
+    };
+  }
+  return null;
+}
 
 function lineSettlement(line: BankStatementLineView): {
   allocatedAmount: number;
@@ -134,6 +171,18 @@ function MatchStatusCell({ line }: { line: BankStatementLineView }) {
     line.matched_doc_nos || documents.map((doc) => doc.doc_no).filter(Boolean).join(", ");
   const customers = [...new Set(documents.map((doc) => doc.customer_name).filter(Boolean))];
   const settlement = lineSettlement(line);
+  if (isSuspenseLine(line)) {
+    return (
+      <div className="max-w-[220px]">
+        <span className="inline-flex rounded-md bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800">
+          ⏸️ SUSPENSE
+        </span>
+        <div className="mt-0.5 text-[11px] font-medium text-amber-900">
+          {(line.notes || line.expense_memo).replace(/^\[SUSPENSE\]\s*/, "")}
+        </div>
+      </div>
+    );
+  }
   if (settlement.isMatched && !docNos && line.expense_memo.trim()) {
     return (
       <div className="max-w-[220px]">
@@ -194,19 +243,54 @@ export default function BankReconcileWorkspace() {
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const [fee, setFee] = useState(0);
   const [expenseMemo, setExpenseMemo] = useState("");
+  const [suspenseNote, setSuspenseNote] = useState("");
   const [isWorking, setIsWorking] = useState(false);
 
   const visibleLines = useMemo(() => {
     if (scope === "deposits") {
       return lines.filter(
-        (line) => line.deposit_amount > 0 && !lineSettlement(line).isMatched,
+        (line) =>
+          line.deposit_amount > 0 &&
+          !lineSettlement(line).isMatched &&
+          !isSuspenseLine(line),
       );
     }
+    if (scope === "direct") {
+      return lines.filter(
+        (line) =>
+          line.deposit_amount > 0 &&
+          !lineSettlement(line).isMatched &&
+          !isSuspenseLine(line) &&
+          (line.flow_group === "DIRECT_TRANSFER" || line.flow_group === "PLATFORM_BATCH"),
+      );
+    }
+    if (scope === "qr") {
+      return lines.filter(
+        (line) =>
+          line.deposit_amount > 0 &&
+          !lineSettlement(line).isMatched &&
+          !isSuspenseLine(line) &&
+          line.flow_group === "MERCHANT_QR",
+      );
+    }
+    if (scope === "suspense") {
+      return lines.filter((line) => isSuspenseLine(line));
+    }
     if (scope === "matched") {
-      return lines.filter((line) => lineSettlement(line).isMatched);
+      return lines.filter((line) => lineSettlement(line).isMatched && !isSuspenseLine(line));
+    }
+    if (scope === "withdrawals") {
+      return lines.filter((line) => line.withdrawal_amount > 0);
     }
     return lines;
   }, [lines, scope]);
+  const previousMonthSuspense = useMemo(() => {
+    const now = new Date();
+    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    return lines.some(
+      (line) => isSuspenseLine(line) && line.tx_date.slice(0, 7) < currentMonth,
+    );
+  }, [lines]);
   const selected = lines.find((line) => line.id === selectedId) ?? null;
   const selectedSettlement = selected ? lineSettlement(selected) : null;
   const paying = selected ? isWithdrawal(selected) : false;
@@ -258,8 +342,8 @@ export default function BankReconcileWorkspace() {
     setFee(roundMoney(Math.max(0, pickedTotal - room)));
   }, [pickedTotal, room]);
 
-  async function loadLines(nextScope: LineScope) {
-    const result = await listBankStatementLines(nextScope);
+  async function loadLines(_nextScope?: LineScope) {
+    const result = await listBankStatementLines("all");
     setLines(result.data);
     setListError(result.error);
   }
@@ -335,16 +419,22 @@ export default function BankReconcileWorkspace() {
     if (!selected) return;
     setIsWorking(true);
     try {
-      const result = await confirmBankMatch({
-        statement_line_id: selected.id,
-        allocations: [
-          {
-            document_id: suggestion.id,
-            allocated_amount: suggestion.suggested_amount,
-          },
-        ],
-        platform_fee_diff: suggestion.suggested_fee,
-      });
+      const result = suggestion.is_draft
+        ? await approveMobileDraftAndConfirmMatchAction({
+            statement_line_id: selected.id,
+            draft_document_id: suggestion.id,
+            platform_fee_diff: suggestion.suggested_fee,
+          })
+        : await confirmBankMatch({
+            statement_line_id: selected.id,
+            allocations: [
+              {
+                document_id: suggestion.id,
+                allocated_amount: suggestion.suggested_amount,
+              },
+            ],
+            platform_fee_diff: suggestion.suggested_fee,
+          });
       if (result.error || !result.data) {
         toast.error(result.error ?? "ยืนยันการชนยอดไม่สำเร็จ");
         return;
@@ -388,14 +478,26 @@ export default function BankReconcileWorkspace() {
     if (!selected || paying || !canConfirm) return;
     setIsWorking(true);
     try {
-      const result = await confirmBankMatch({
-        statement_line_id: selected.id,
-        allocations: pickedBills.map((bill) => ({
-          document_id: bill.id,
-          allocated_amount: bill.linkable_amount,
-        })),
-        platform_fee_diff: fee,
-      });
+      const draftBills = pickedBills.filter((bill) => bill.is_draft);
+      if (draftBills.length > 0 && (draftBills.length !== 1 || pickedBills.length !== 1)) {
+        toast.error("ร่างบิลขายปลีกมือถือให้ออกเลขและชนยอดทีละใบ");
+        return;
+      }
+      const result =
+        draftBills.length === 1
+          ? await approveMobileDraftAndConfirmMatchAction({
+              statement_line_id: selected.id,
+              draft_document_id: draftBills[0].id,
+              platform_fee_diff: fee,
+            })
+          : await confirmBankMatch({
+              statement_line_id: selected.id,
+              allocations: pickedBills.map((bill) => ({
+                document_id: bill.id,
+                allocated_amount: bill.linkable_amount,
+              })),
+              platform_fee_diff: fee,
+            });
       if (result.error || !result.data) {
         toast.error(result.error ?? "ยืนยันการชนยอดไม่สำเร็จ");
         return;
@@ -454,7 +556,7 @@ export default function BankReconcileWorkspace() {
   }
 
   async function unmatchSelected() {
-    if (!selected || !lineSettlement(selected).isMatched) return;
+    if (!selected || (!lineSettlement(selected).isMatched && !isSuspenseLine(selected))) return;
     setIsWorking(true);
     try {
       const result = await unmatchBankStatementLine(selected.id);
@@ -487,7 +589,7 @@ export default function BankReconcileWorkspace() {
       toast.success(
         mode === "replace" ? "ปลดคู่แล้ว เลือกบิลใหม่ได้ทันที" : "ยกเลิกการชนยอดของบิลนี้แล้ว",
       );
-      const refreshed = await listBankStatementLines(scope);
+      const refreshed = await listBankStatementLines("all");
       setLines(refreshed.data);
       setListError(refreshed.error);
       const next = refreshed.data.find((line) => line.id === lineId) ?? null;
@@ -554,17 +656,33 @@ export default function BankReconcileWorkspace() {
 
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 p-4 sm:p-6">
-      <div className="flex items-start gap-3">
-        <div className="grid size-11 place-items-center rounded-xl bg-sky-50 text-sky-700">
-          <Landmark className="size-5" />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <div className="grid size-11 place-items-center rounded-xl bg-sky-50 text-sky-700">
+            <Landmark className="size-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900">
+              ชนยอด Statement ธนาคารกรุงไทย
+            </h1>
+            <p className="mt-0.5 text-sm text-slate-500">
+              นำเข้าไฟล์เดินบัญชีแล้วจับคู่เงินฝากกับบิลขาย INV_DO, TAX_INV, CS_TAX และ ABB
+            </p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-slate-900">
-            ชนยอด Statement ธนาคารกรุงไทย
-          </h1>
-          <p className="mt-0.5 text-sm text-slate-500">
-            นำเข้าไฟล์เดินบัญชีแล้วจับคู่เงินฝากกับบิลขาย INV_DO, TAX_INV, CS_TAX และ ABB
-          </p>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/sales/mobile-pos"
+            className="inline-flex h-9 items-center rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-900"
+          >
+            📱 หน้าขายปลีกมือถือ
+          </Link>
+          <Link
+            href="/sales/create"
+            className="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700"
+          >
+            เปิดบิลขาย
+          </Link>
         </div>
       </div>
 
@@ -625,6 +743,12 @@ export default function BankReconcileWorkspace() {
         </p>
       ) : null}
 
+      {previousMonthSuspense ? (
+        <p className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950">
+          ⚠️ มีรายการพักรอพิสูจน์ผู้โอนของเดือนก่อนหน้า — ตรวจสอบก่อนปิดงวดยื่นแบบ ภ.พ.30
+        </p>
+      ) : null}
+
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
         <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
           <div className="flex flex-col gap-2 border-b border-slate-100 px-4 py-3">
@@ -632,10 +756,12 @@ export default function BankReconcileWorkspace() {
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
-                  ["deposits", "🟢 เงินฝากรอชน"],
+                  ["deposits", "🟢 เงินฝากรอชน (ทั้งหมด)"],
+                  ["direct", "🏦 โอนเลขบัญชีตรง (ลูกค้าเงินเชื่อ / แชท)"],
+                  ["qr", "📱 สแกนป้าย QR ถุงเงินหน้าร้าน"],
+                  ["suspense", "⏸️ พักรอพิสูจน์ผู้โอน (Suspense)"],
                   ["matched", "✅ ชนยอดแล้ว (Matched)"],
                   ["withdrawals", "🔴 รายการจ่าย/ถอนเงิน"],
-                  ["all", "📋 ทั้งหมด (รับ + จ่าย)"],
                 ] as const
               ).map(([value, label]) => (
                 <button
@@ -707,9 +833,15 @@ export default function BankReconcileWorkspace() {
                       </td>
                       <td className="max-w-[240px] px-3 py-2">
                         <div className="truncate">{line.description || "—"}</div>
-                        <div className="truncate text-[11px] text-slate-400">
-                          {line.payer_hint || line.tx_code}
-                        </div>
+                        {flowBadge(line) ? (
+                          <span className={`mt-1 inline-flex rounded px-1.5 py-0.5 text-[10px] font-semibold ${flowBadge(line)?.className}`}>
+                            {flowBadge(line)?.label}
+                          </span>
+                        ) : (
+                          <div className="truncate text-[11px] text-slate-400">
+                            {line.payer_hint || line.tx_code}
+                          </div>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2 text-right">
                         {isWithdrawal(line) ? (
@@ -752,7 +884,7 @@ export default function BankReconcileWorkspace() {
             </p>
           ) : (
             <>
-              {selected.matched_documents.length > 0 || selectedSettlement?.isMatched ? (
+              {!isSuspenseLine(selected) && (selected.matched_documents.length > 0 || selectedSettlement?.isMatched) ? (
                 <div className="space-y-3 rounded-2xl border-2 border-emerald-400 bg-emerald-50/70 p-3">
                   <h3 className="text-sm font-semibold text-emerald-800">
                     ✅ เอกสารที่ชนยอดกับรายการนี้แล้ว
@@ -863,16 +995,40 @@ export default function BankReconcileWorkspace() {
                       key={suggestion.id}
                       className={cn(
                         "flex items-center justify-between gap-2 rounded-xl border px-3 py-2",
-                        suggestion.same_amount_count > 1
-                          ? "border-amber-200 bg-amber-50"
-                          : "border-emerald-100 bg-emerald-50/60",
+                        suggestion.is_draft
+                          ? "border-sky-300 bg-sky-50"
+                          : suggestion.same_amount_count > 1
+                            ? "border-amber-200 bg-amber-50"
+                            : "border-emerald-100 bg-emerald-50/60",
                       )}
                     >
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-medium">{suggestion.doc_no}</div>
+                        {suggestion.is_draft ? (
+                          <div className="text-sm font-semibold text-sky-900">
+                            📱 ร่างบิลขายปลีกมือถือ ({suggestion.staff_name || "หน้าร้าน"})
+                            {suggestion.transfer_time_hhmm ? ` · ${suggestion.transfer_time_hhmm} น.` : ""}
+                          </div>
+                        ) : (
+                          <div className="truncate text-sm font-medium">{suggestion.doc_no}</div>
+                        )}
                         <div className="truncate text-[11px] text-slate-500">
                           {suggestion.reason} · {billCaption(suggestion)}
                         </div>
+                        {suggestion.suggested_wht_rate ? (
+                          <div className="text-[11px] text-slate-600">
+                            ฐานก่อน VAT ฿{money(suggestion.net_before_vat || suggestion.grand_total / 1.07)} · หัก ณ ที่จ่าย {suggestion.suggested_wht_rate}% = ฿{money(suggestion.suggested_fee)}
+                          </div>
+                        ) : null}
+                        {suggestion.slip_url ? (
+                          <a
+                            href={suggestion.slip_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[11px] text-blue-700 underline"
+                          >
+                            ดูรูปสลิป
+                          </a>
+                        ) : null}
                       </div>
                       <Button
                         size="sm"
@@ -881,7 +1037,7 @@ export default function BankReconcileWorkspace() {
                           void confirmSuggestion(suggestion);
                         }}
                       >
-                        ยืนยัน
+                        {suggestion.is_draft ? "✅ ออกเลข ABB & ชนยอดทันที" : "ยืนยัน"}
                       </Button>
                     </div>
                   ))}
@@ -1023,6 +1179,54 @@ export default function BankReconcileWorkspace() {
                 ยืนยันการชนยอด
               </Button>
               )}
+              {!paying && selected && !isSuspenseLine(selected) ? (
+                <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+                  <p className="text-xs font-semibold text-amber-950">
+                    ⏸️ กรณีลูกค้าไม่ส่งสลิปและยังหาบิลไม่เจอ (ห้ามเปิดบิล ABB สุ่มสินค้า)
+                  </p>
+                  <input
+                    value={suspenseNote}
+                    onChange={(event) => setSuspenseNote(event.target.value)}
+                    placeholder="เช่น โอนจาก SCB x0228 รอเช็กลูกค้าเงินเชื่อ"
+                    className="h-10 w-full rounded-md border border-amber-200 bg-white px-3 text-sm"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={isWorking}
+                    onClick={() => {
+                      if (!selected) return;
+                      setIsWorking(true);
+                      void markStatementDepositSuspenseAction({
+                        statement_line_id: selected.id,
+                        suspense_note: suspenseNote,
+                      }).then(async (result) => {
+                        setIsWorking(false);
+                        if (result.error || !result.data) {
+                          toast.error(result.error ?? "พักรายการไม่สำเร็จ");
+                          return;
+                        }
+                        toast.success("พักเป็นเงินรับรอพิสูจน์ผู้โอนแล้ว");
+                        setSelectedId(null);
+                        setSuspenseNote("");
+                        await loadLines();
+                      });
+                    }}
+                  >
+                    ⏸️ พักเป็นเงินรับรอพิสูจน์ผู้โอน (Suspense)
+                  </Button>
+                </div>
+              ) : null}
+              {!paying && selected && isSuspenseLine(selected) ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isWorking}
+                  onClick={() => void unmatchSelected()}
+                >
+                  🔄 ปลดจากบัญชีพักเพื่อเลือกบิลตัดหนี้จริง
+                </Button>
+              ) : null}
             </>
           )}
         </section>

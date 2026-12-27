@@ -13,10 +13,10 @@ const HEADER_ALIASES: Record<string, string[]> = {
     "รายละเอียดรายการ",
     "รายละเอียด",
     "คำอธิบาย",
-    "รายการ",
     "description",
     "narrative",
   ],
+  channel: ["ช่องทาง", "channel"],
   withdrawal: ["จำนวนเงินถอน", "ยอดเงินถอน", "ยอดถอน", "ถอนเงิน", "ถอน", "withdrawal", "debit"],
   deposit: ["จำนวนเงินฝาก", "ยอดเงินฝาก", "ยอดฝาก", "ฝากเงิน", "ฝาก", "deposit", "credit"],
   balance: ["ยอดเงินคงเหลือ", "ยอดคงเหลือ", "คงเหลือ", "balance"],
@@ -245,6 +245,127 @@ export function statementRowHash(line: {
   ].join("|");
 }
 
+const BOT_BANK_LABELS: Record<string, string> = {
+  "002": "BBL",
+  "004": "KBANK",
+  "006": "KTB",
+  "011": "TTB",
+  "014": "SCB",
+  "025": "BAY",
+  "030": "GSB",
+  "034": "BAAC",
+  "069": "KKP",
+  "071": "TCRB",
+  "073": "LHBANK",
+};
+
+export type KtbCounterpartyMeta = {
+  sender_bank_code: string | null;
+  sender_bank_label: string | null;
+  sender_account_no: string | null;
+  sender_name: string | null;
+  flow_group: "MERCHANT_QR" | "DIRECT_TRANSFER" | "PLATFORM_BATCH";
+  payer_hint: string;
+};
+
+export function extractKtbCounterpartyMeta(
+  txCode: string,
+  description: string,
+  channel?: string | null,
+): KtbCounterpartyMeta {
+  const code = txCode.trim().toUpperCase();
+  const raw = description.replace(/\s+/g, " ").trim();
+  const head = raw.split("~")[0]?.trim() ?? raw;
+  const empty: KtbCounterpartyMeta = {
+    sender_bank_code: null,
+    sender_bank_label: null,
+    sender_account_no: null,
+    sender_name: null,
+    flow_group: "DIRECT_TRANSFER",
+    payer_hint: "",
+  };
+
+  if (code === "NMPSDP") {
+    return {
+      ...empty,
+      flow_group: "MERCHANT_QR",
+      payer_hint: "สแกนป้าย QR ถุงเงิน (แอปกรุงไทย)",
+    };
+  }
+
+  if (code === "PBSDT") {
+    const match = /^TR\s+fr\s+(\d{10})\s+(.+)$/i.exec(head);
+    const account = match?.[1] ?? null;
+    const name = match?.[2]?.trim() || null;
+    return {
+      sender_bank_code: "006",
+      sender_bank_label: "KTB",
+      sender_account_no: account,
+      sender_name: name,
+      flow_group: "DIRECT_TRANSFER",
+      payer_hint: name && account ? `${name} (KTB ${account})` : name || (account ? `KTB ${account}` : ""),
+    };
+  }
+
+  if (code === "BSD22") {
+    const parts = head.split("/").map((part) => part.trim()).filter(Boolean);
+    const name = parts.length >= 3 ? parts[2] : parts[parts.length - 1] || null;
+    const platform = /lazada|shopee/i.test(name ?? head);
+    return {
+      sender_bank_code: parts[1] && /^\d{3}$/.test(parts[1]) ? parts[1] : null,
+      sender_bank_label: parts[1] && BOT_BANK_LABELS[parts[1]] ? BOT_BANK_LABELS[parts[1]] : null,
+      sender_account_no: null,
+      sender_name: name,
+      flow_group: platform ? "PLATFORM_BATCH" : "DIRECT_TRANSFER",
+      payer_hint: name ?? "",
+    };
+  }
+
+  if (code === "NBSDT") {
+    const match = /(\d{10})/.exec(head);
+    const account = match?.[1] ?? null;
+    return {
+      sender_bank_code: "006",
+      sender_bank_label: "KTB",
+      sender_account_no: account,
+      sender_name: null,
+      flow_group: "DIRECT_TRANSFER",
+      payer_hint: account ? `KTB ${account}` : "",
+    };
+  }
+
+  if (code === "IORSDT" || code === "MORPSD") {
+    const match = /^(\d{3})-(\d+)$/.exec(head);
+    const bankCode = match?.[1] ?? null;
+    const account = match?.[2] ?? null;
+    const label = bankCode ? BOT_BANK_LABELS[bankCode] ?? bankCode : null;
+    return {
+      sender_bank_code: bankCode,
+      sender_bank_label: label,
+      sender_account_no: account,
+      sender_name: null,
+      flow_group: code === "MORPSD" ? "MERCHANT_QR" : "DIRECT_TRANSFER",
+      payer_hint: label && account ? `${label} ${account}` : "",
+    };
+  }
+
+  if (code === "ATSDT") {
+    const match = /^([A-Z0-9]+)-(\d+)$/i.exec(head);
+    const account = match?.[2] ?? null;
+    return {
+      sender_bank_code: "ATM",
+      sender_bank_label: "ATM",
+      sender_account_no: account,
+      sender_name: null,
+      flow_group: "DIRECT_TRANSFER",
+      payer_hint: account ? `ATM ${account}` : "",
+    };
+  }
+
+  void channel;
+  return empty;
+}
+
 function payerHintFromText(description: string, explicit: string): string {
   const given = explicit.trim();
   if (given) return given.slice(0, 120);
@@ -264,6 +385,7 @@ function finalizeLine(input: {
   withdrawal_amount?: number | null;
   deposit_amount?: number | null;
   balance_amount?: number | null;
+  channel?: string | null;
 }): ParsedKtbLine | null {
   const split = splitDateAndTime(input.tx_date);
   const txDate = normalizeIsoDate(split.date);
@@ -283,18 +405,32 @@ function finalizeLine(input: {
       ? null
       : roundMoney(input.balance_amount);
   if (withdrawal <= 0 && deposit <= 0) return null;
+  const txCode = (input.tx_code ?? "").trim().slice(0, 40);
+  const channel = (input.channel ?? "").trim().slice(0, 100) || null;
+  const meta = extractKtbCounterpartyMeta(txCode, description, channel);
   const line = {
     tx_date: txDate,
     tx_time: txTime,
-    tx_code: (input.tx_code ?? "").trim().slice(0, 40),
+    tx_code: txCode,
     description,
-    payer_hint: payerHintFromText(description, input.payer_hint ?? ""),
+    payer_hint: payerHintFromText(description, input.payer_hint || meta.payer_hint),
     withdrawal_amount: withdrawal,
     deposit_amount: deposit,
     balance_amount: balance,
     tx_direction: (withdrawal > 0 && deposit <= 0 ? "OUT" : "IN") as "IN" | "OUT",
+    channel,
+    sender_bank_code: meta.sender_bank_code,
+    sender_bank_label: meta.sender_bank_label,
+    sender_account_no: meta.sender_account_no,
+    sender_name: meta.sender_name,
+    flow_group: meta.flow_group,
   };
-  return { ...line, row_hash: statementRowHash(line) };
+  const legacyDescription = [txCode, description].filter(Boolean).join(" ");
+  return {
+    ...line,
+    row_hash: statementRowHash(line),
+    legacy_row_hash: statementRowHash({ ...line, description: legacyDescription }),
+  };
 }
 
 function rowsToLines(rows: string[][]): ParsedKtbLine[] {
@@ -313,9 +449,16 @@ function rowsToLines(rows: string[][]): ParsedKtbLine[] {
   const headers = rows[headerIndex];
   const dateCol = pickColumn(headers, HEADER_ALIASES.date);
   const timeCol = pickColumn(headers, HEADER_ALIASES.time);
-  const codeCol = pickColumn(headers, [...HEADER_ALIASES.cheque, ...HEADER_ALIASES.code]);
-  const descriptionCol = pickColumn(headers, HEADER_ALIASES.description);
   const listCol = headers.findIndex((header) => headerKey(header) === "รายการ");
+  const detailCol = headers.findIndex((header) => headerKey(header) === "รายละเอียด");
+  const hasSplitItemDetail = listCol >= 0 && detailCol >= 0 && listCol !== detailCol;
+  const codeCol = hasSplitItemDetail
+    ? listCol
+    : pickColumn(headers, HEADER_ALIASES.code);
+  const descriptionCol = hasSplitItemDetail
+    ? detailCol
+    : pickColumn(headers, HEADER_ALIASES.description);
+  const channelCol = pickColumn(headers, HEADER_ALIASES.channel);
   const signedCol = pickColumn(headers, HEADER_ALIASES.signed);
   const withdrawalCol =
     signedCol >= 0 ? -1 : pickColumn(headers, HEADER_ALIASES.withdrawal);
@@ -329,8 +472,10 @@ function rowsToLines(rows: string[][]): ParsedKtbLine[] {
     if (SUMMARY_ROW.test(rowText)) continue;
     const description = descriptionCol >= 0 ? row[descriptionCol] ?? "" : "";
     const itemText =
-      listCol >= 0 && listCol !== descriptionCol ? row[listCol] ?? "" : "";
-    const narrative = [itemText, description].filter(Boolean).join(" ").trim();
+      !hasSplitItemDetail && listCol >= 0 && listCol !== descriptionCol ? row[listCol] ?? "" : "";
+    const narrative = hasSplitItemDetail
+      ? description.trim()
+      : [itemText, description].filter(Boolean).join(" ").trim();
     const signed = signedCol >= 0 ? parseAmount(row[signedCol] ?? "") : null;
     const depositAmount =
       signed != null ? (signed > 0 ? signed : 0) : depositCol >= 0 ? parseAmount(row[depositCol] ?? "") : null;
@@ -350,6 +495,7 @@ function rowsToLines(rows: string[][]): ParsedKtbLine[] {
       withdrawal_amount: withdrawalAmount,
       deposit_amount: depositAmount,
       balance_amount: balanceCol >= 0 ? parseAmount(row[balanceCol] ?? "") : null,
+      channel: channelCol >= 0 ? row[channelCol] ?? "" : "",
     });
     if (!line || seen.has(line.row_hash)) continue;
     seen.add(line.row_hash);
@@ -404,6 +550,7 @@ export function linesFromOcrJson(root: Record<string, unknown>): {
       deposit_amount: Number(item.deposit_amount) || 0,
       balance_amount:
         balanceRaw == null || balanceRaw === "" ? null : Number(balanceRaw),
+      channel: String(item.channel ?? ""),
     });
     if (!line || seen.has(line.row_hash)) continue;
     seen.add(line.row_hash);

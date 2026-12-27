@@ -4,13 +4,17 @@ import { revalidatePath } from "next/cache";
 import { GeminiQuotaExhaustedError } from "@/lib/ai/gemini-client";
 import { runUnifiedOcrGenerate } from "@/lib/ai/ocr-gateway";
 import { requireSessionUserId } from "@/lib/auth/current-user";
+import { issueDocument } from "@/lib/actions/document-actions";
 import {
+  extractKtbCounterpartyMeta,
   ktbStatementOcrPrompt,
   linesFromOcrJson,
   parseKtbSpreadsheet,
 } from "@/lib/sales/ktb-statement-parse";
 import { parseJsonObject } from "@/lib/sales/sales-ocr-parse";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { fetchAllPages } from "@/lib/supabase/fetch-all-pages";
+import { scoreMaskedAccountMatch } from "@/lib/system/pure/masked-account-match";
 import type {
   BankMatchAllocationInput,
   BankStatementLineView,
@@ -174,56 +178,79 @@ async function upsertLines(
 ): Promise<{ inserted: number; skipped: number; error: string | null }> {
   let inserted = 0;
   let skipped = 0;
-  const baseRows = lines.map((line) => ({
-    import_id: importId,
-    tx_date: line.tx_date,
-    tx_time: line.tx_time,
-    tx_code: line.tx_code || null,
-    description: line.description || null,
-    payer_hint: line.payer_hint || null,
-    withdrawal_amount: line.withdrawal_amount,
-    deposit_amount: line.deposit_amount,
-    tx_direction: line.tx_direction,
-    balance_amount: line.balance_amount,
-    row_hash: line.row_hash,
-    reconcile_status: "UNMATCHED",
-    matched_amount: 0,
-  }));
+  const existing = await fetchAllPages<{
+    id: string;
+    row_hash: string | null;
+    tx_code: string | null;
+    channel: string | null;
+    payer_hint: string | null;
+  }>((from, to) =>
+    supabase
+      .from("bank_statement_lines")
+      .select("id, row_hash, tx_code, channel, payer_hint")
+      .order("id", { ascending: true })
+      .range(from, to),
+  );
+  if (existing.error && !isSchemaMiss(existing.error.message)) {
+    return { inserted, skipped, error: existing.error.message };
+  }
+  const byHash = new Map<string, (typeof existing.data)[number]>();
+  for (const row of existing.data) {
+    const hash = String(row.row_hash ?? "").trim();
+    if (hash) byHash.set(hash, row);
+  }
 
-  for (let index = 0; index < baseRows.length; index += 80) {
-    let chunk = baseRows.slice(index, index + 80).map((row) => ({ ...row }));
-    let saved = false;
-    for (let attempt = 0; attempt < 8 && !saved; attempt += 1) {
-      const { data, error } = await supabase
-        .from("bank_statement_lines")
-        .upsert(chunk, { onConflict: "row_hash", ignoreDuplicates: true })
-        .select("id");
-      if (!error) {
-        const wrote = data?.length ?? 0;
-        inserted += wrote;
-        skipped += chunk.length - wrote;
-        saved = true;
-        break;
+  for (const line of lines) {
+    const hashes = [line.row_hash, line.legacy_row_hash].filter(
+      (value): value is string => Boolean(value && value.trim()),
+    );
+    const found = hashes.map((hash) => byHash.get(hash)).find(Boolean);
+    if (found) {
+      skipped += 1;
+      const patch: Record<string, unknown> = {};
+      if (!String(found.tx_code ?? "").trim() && line.tx_code) patch.tx_code = line.tx_code;
+      if (!String(found.channel ?? "").trim() && line.channel) patch.channel = line.channel;
+      if (!String(found.payer_hint ?? "").trim() && line.payer_hint) patch.payer_hint = line.payer_hint;
+      if (Object.keys(patch).length > 0) {
+        await supabase.from("bank_statement_lines").update(patch as never).eq("id", found.id);
       }
-      if (/no unique|exclusion constraint|ON CONFLICT/i.test(error.message)) {
-        return {
-          inserted,
-          skipped,
-          error: "ตาราง bank_statement_lines ต้องมี unique ที่คอลัมน์ row_hash",
-        };
-      }
-      const missing = isMissingColumn(error.message);
-      if (missing) {
-        chunk = chunk.map((row) => {
-          const next = { ...row };
-          delete next[missing as keyof typeof next];
-          return next;
-        });
+      continue;
+    }
+
+    const payload: Record<string, unknown> = {
+      import_id: importId,
+      tx_date: line.tx_date,
+      tx_time: line.tx_time,
+      tx_code: line.tx_code || null,
+      description: line.description || null,
+      payer_hint: line.payer_hint || null,
+      withdrawal_amount: line.withdrawal_amount,
+      deposit_amount: line.deposit_amount,
+      tx_direction: line.tx_direction,
+      balance_amount: line.balance_amount,
+      row_hash: line.row_hash,
+      channel: line.channel || null,
+      reconcile_status: "UNMATCHED",
+      matched_amount: 0,
+    };
+    const saved = await insertFlexible(supabase, "bank_statement_lines", payload);
+    if (saved.error) {
+      if (/duplicate|unique|row_hash/i.test(saved.error)) {
+        skipped += 1;
         continue;
       }
-      return { inserted, skipped, error: error.message };
+      return { inserted, skipped, error: saved.error };
     }
-    if (!saved) return { inserted, skipped, error: "บันทึกรายการเดินบัญชีไม่สำเร็จ" };
+    inserted += 1;
+    if (saved.id) {
+      byHash.set(line.row_hash, {
+        id: saved.id,
+        row_hash: line.row_hash,
+        tx_code: line.tx_code,
+        channel: line.channel ?? null,
+        payer_hint: line.payer_hint,
+      });
+    }
   }
   return { inserted, skipped, error: null };
 }
@@ -231,13 +258,17 @@ async function upsertLines(
 function mapLine(row: Record<string, unknown>): BankStatementLineView {
   const balance = row.balance_amount;
   const matchedDocuments = parseMatchedDocuments(row.matched_documents);
+  const txCode = String(row.tx_code ?? "");
+  const description = String(row.description ?? "");
+  const channel = String(row.channel ?? "").trim() || null;
+  const meta = extractKtbCounterpartyMeta(txCode, description, channel);
   return {
     id: String(row.id ?? ""),
     tx_date: String(row.tx_date ?? "").slice(0, 10),
     tx_time: String(row.tx_time ?? ""),
-    tx_code: String(row.tx_code ?? ""),
-    description: String(row.description ?? ""),
-    payer_hint: String(row.payer_hint ?? ""),
+    tx_code: txCode,
+    description,
+    payer_hint: String(row.payer_hint ?? "") || meta.payer_hint,
     withdrawal_amount: roundMoney(Number(row.withdrawal_amount ?? 0)),
     deposit_amount: roundMoney(Number(row.deposit_amount ?? 0)),
     balance_amount:
@@ -254,6 +285,14 @@ function mapLine(row: Record<string, unknown>): BankStatementLineView {
     allocated_total: roundMoney(Number(row.allocated_total ?? row.matched_amount ?? 0)),
     matched_documents: matchedDocuments,
     matched_doc_nos: matchedDocNos(row.matched_doc_nos, matchedDocuments),
+    channel,
+    sender_bank_code: meta.sender_bank_code,
+    sender_bank_label: meta.sender_bank_label,
+    sender_account_no: meta.sender_account_no,
+    sender_name: meta.sender_name,
+    flow_group: meta.flow_group,
+    match_type: row.match_type ? String(row.match_type) : null,
+    notes: row.notes ? String(row.notes) : null,
   };
 }
 
@@ -343,9 +382,16 @@ export async function importKtbStatement(
   }
 }
 
+function isSuspenseLine(line: BankStatementLineView): boolean {
+  return (
+    line.reconcile_status === "SUSPENSE" ||
+    String(line.expense_memo ?? "").startsWith("[SUSPENSE]")
+  );
+}
+
 function filterStatementLines(
   lines: BankStatementLineView[],
-  scope: "deposits" | "withdrawals" | "all" | "matched",
+  scope: "deposits" | "withdrawals" | "all" | "matched" | "direct" | "qr" | "suspense",
 ): BankStatementLineView[] {
   const sorted = [...lines].sort((left, right) => right.tx_date.localeCompare(left.tx_date));
   if (scope === "withdrawals") {
@@ -353,6 +399,24 @@ function filterStatementLines(
   }
   if (scope === "deposits") {
     return sorted.filter((line) => line.deposit_amount > 0).slice(0, 400);
+  }
+  if (scope === "direct") {
+    return sorted
+      .filter(
+        (line) =>
+          line.deposit_amount > 0 &&
+          !isSuspenseLine(line) &&
+          (line.flow_group === "DIRECT_TRANSFER" || line.flow_group === "PLATFORM_BATCH"),
+      )
+      .slice(0, 400);
+  }
+  if (scope === "qr") {
+    return sorted
+      .filter((line) => line.deposit_amount > 0 && !isSuspenseLine(line) && line.flow_group === "MERCHANT_QR")
+      .slice(0, 400);
+  }
+  if (scope === "suspense") {
+    return sorted.filter((line) => isSuspenseLine(line)).slice(0, 400);
   }
   return sorted.slice(0, 400);
 }
@@ -487,8 +551,47 @@ async function attachMatchedDocuments(
   });
 }
 
+async function enrichStatementLineExtras(
+  supabase: Db,
+  lines: BankStatementLineView[],
+): Promise<BankStatementLineView[]> {
+  if (lines.length === 0) return lines;
+  const extras = new Map<string, Record<string, unknown>>();
+  const lineIds = lines.map((line) => line.id);
+  for (let index = 0; index < lineIds.length; index += 80) {
+    const slice = lineIds.slice(index, index + 80);
+    const { data, error } = await supabase
+      .from("bank_statement_lines")
+      .select("id, tx_time, tx_code, description, payer_hint, channel, match_type, notes, expense_memo, reconcile_status, match_status")
+      .in("id", slice);
+    if (error) {
+      if (isSchemaMiss(error.message) || isMissingColumn(error.message)) return lines;
+      throw new Error(error.message);
+    }
+    for (const row of data ?? []) extras.set(String(row.id), row as Record<string, unknown>);
+  }
+  return lines.map((line) => {
+    const extra = extras.get(line.id);
+    if (!extra) return line;
+    return mapLine({
+      ...line,
+      ...extra,
+      matched_documents: line.matched_documents,
+      matched_doc_nos: line.matched_doc_nos,
+      allocated_amount: line.allocated_amount,
+      allocated_total: line.allocated_total,
+      matched_amount: line.matched_amount,
+      deposit_amount: line.deposit_amount,
+      withdrawal_amount: line.withdrawal_amount,
+      balance_amount: line.balance_amount,
+      tx_date: line.tx_date,
+      tx_direction: line.tx_direction,
+    });
+  });
+}
+
 export async function listBankStatementLines(
-  scope: "deposits" | "withdrawals" | "all" | "matched" = "deposits",
+  scope: "deposits" | "withdrawals" | "all" | "matched" | "direct" | "qr" | "suspense" = "deposits",
 ): Promise<ListBankLinesResult> {
   try {
     const owner = await requireSessionUserId();
@@ -508,7 +611,8 @@ export async function listBankStatementLines(
         (row) => "matched_documents" in row || "matched_doc_nos" in row,
       );
       const withMatches = hasMatchPayload ? mapped : await attachMatchedDocuments(supabase, mapped);
-      return { data: filterStatementLines(withMatches, scope), error: null };
+      const enriched = await enrichStatementLineExtras(supabase, withMatches);
+      return { data: filterStatementLines(enriched, scope), error: null };
     }
     if (!isMissingFunction(rpc.error.message) && !isSchemaMiss(rpc.error.message)) {
       return { data: [], error: rpc.error.message };
@@ -517,11 +621,11 @@ export async function listBankStatementLines(
     let query = supabase
       .from("bank_statement_lines")
       .select(
-        "id, tx_date, tx_time, tx_code, description, payer_hint, withdrawal_amount, deposit_amount, balance_amount, tx_direction, expense_memo, reconcile_status, matched_amount",
+        "id, tx_date, tx_time, tx_code, description, payer_hint, withdrawal_amount, deposit_amount, balance_amount, tx_direction, expense_memo, reconcile_status, matched_amount, channel, match_type, notes",
       )
       .order("tx_date", { ascending: false })
       .limit(scope === "withdrawals" ? 200 : 400);
-    if (scope === "deposits") {
+    if (scope === "deposits" || scope === "direct" || scope === "qr" || scope === "suspense") {
       query = query.gt("deposit_amount", 0);
     } else if (scope === "withdrawals") {
       query = query.gt("withdrawal_amount", 0);
@@ -536,7 +640,8 @@ export async function listBankStatementLines(
       };
     }
     const mapped = (data ?? []).map((row) => mapLine(row as Record<string, unknown>));
-    return { data: await attachMatchedDocuments(supabase, mapped), error: null };
+    const withMatches = await attachMatchedDocuments(supabase, mapped);
+    return { data: await enrichStatementLineExtras(supabase, withMatches), error: null };
   } catch (error) {
     return {
       data: [],
@@ -563,6 +668,10 @@ type RawBill = {
   wht_amount: number;
   created_at: string;
   reference_no: string;
+  net_before_vat: number;
+  vat_type: string | null;
+  attachments: unknown;
+  original_receipt_url: string | null;
 };
 
 async function loadAllocatedSums(
@@ -673,6 +782,11 @@ function toOpenBill(row: RawBill, allocated: number, customer: string | null): O
     created_at: row.created_at,
     reference_no: row.reference_no,
     same_amount_count: 1,
+    is_draft: row.status === "DRAFT",
+    contact_id: row.contact_id,
+    net_before_vat: roundMoney(Number(row.net_before_vat ?? 0)),
+    vat_type: row.vat_type,
+    slip_url: row.original_receipt_url,
   };
 }
 
@@ -710,6 +824,10 @@ function asRawBill(row: Record<string, unknown>): RawBill {
     wht_amount: Number(row.wht_amount ?? 0),
     created_at: String(row.created_at ?? ""),
     reference_no: String(row.reference_no ?? "").trim(),
+    net_before_vat: Number(row.net_before_vat ?? 0),
+    vat_type: row.vat_type ? String(row.vat_type) : null,
+    attachments: row.attachments ?? null,
+    original_receipt_url: row.original_receipt_url ? String(row.original_receipt_url) : null,
   };
 }
 
@@ -794,8 +912,9 @@ async function loadReconcileCandidates(
       if (rpcAmount != null) bill.linkable_amount = rpcAmount;
     }
     const bills = await hideConvertedSalesOrders(supabase, hydrated);
+    const enriched = await enrichOpenBillsFromDocuments(supabase, bills);
     return {
-      bills: bills.filter((bill) => bill.linkable_amount > MONEY_EPSILON),
+      bills: enriched.filter((bill) => bill.linkable_amount > MONEY_EPSILON),
       error: null,
     };
   }
@@ -829,10 +948,226 @@ function isCompanyBankReceipt(row: RawBill): boolean {
   return row.payment_channel === "COMPANY_BANK" || row.is_swept_to_company === true;
 }
 
+async function enrichOpenBillsFromDocuments(
+  supabase: Db,
+  bills: OpenSalesBill[],
+): Promise<OpenSalesBill[]> {
+  if (bills.length === 0) return bills;
+  const extras = new Map<string, Record<string, unknown>>();
+  const ids = bills.map((bill) => bill.id);
+  for (let index = 0; index < ids.length; index += 80) {
+    const slice = ids.slice(index, index + 80);
+    const { data, error } = await supabase
+      .from("documents")
+      .select("id, net_before_vat, vat_type, attachments, original_receipt_url, status, contact_id")
+      .in("id", slice);
+    if (error) {
+      if (isSchemaMiss(error.message) || isMissingColumn(error.message)) return bills;
+      throw new Error(error.message);
+    }
+    for (const row of data ?? []) extras.set(String(row.id), row as Record<string, unknown>);
+  }
+  return bills.map((bill) => {
+    const extra = extras.get(bill.id);
+    if (!extra) return bill;
+    const meta = readMobilePosMeta(extra.attachments);
+    return {
+      ...bill,
+      contact_id: extra.contact_id ? String(extra.contact_id) : bill.contact_id ?? null,
+      net_before_vat: roundMoney(Number(extra.net_before_vat ?? bill.net_before_vat ?? 0)),
+      vat_type: extra.vat_type ? String(extra.vat_type) : bill.vat_type ?? null,
+      slip_url: extra.original_receipt_url
+        ? String(extra.original_receipt_url)
+        : bill.slip_url ?? null,
+      is_draft: String(extra.status ?? "") === "DRAFT" || bill.is_draft === true,
+      staff_name: bill.staff_name ?? meta.staff_name,
+      transfer_time_hhmm: bill.transfer_time_hhmm ?? meta.transfer_time_hhmm,
+      sender_account_masked: bill.sender_account_masked ?? meta.sender_account_masked,
+    };
+  });
+}
+
 const BILL_SELECT =
-  "id, doc_no, doc_type, doc_date, created_at, reference_no, sales_channel, contact_id, ecommerce_order_no, grand_total, paid_amount, deposit_deducted, wht_amount, payment_status, status, payment_channel, is_swept_to_company";
+  "id, doc_no, doc_type, doc_date, created_at, reference_no, sales_channel, contact_id, ecommerce_order_no, grand_total, paid_amount, deposit_deducted, wht_amount, payment_status, status, payment_channel, is_swept_to_company, net_before_vat, vat_type, attachments, original_receipt_url";
 const CONVERTED_CHILD_DOC_TYPES = ["CS_TAX", "TAX_INV", "INV_DO", "ABB"] as const;
 const PURCHASE_DOC_TYPES = ["PO", "AP_TAX", "AP_INV", "AP_CASH", "DEP_OUT", "PAY"] as const;
+
+function digitsOnly(value: string | null | undefined): string {
+  return String(value ?? "").replace(/\D/g, "");
+}
+
+function readMobilePosMeta(attachments: unknown): {
+  staff_name: string | null;
+  transfer_time_hhmm: string | null;
+  sender_account_masked: string | null;
+} {
+  if (!Array.isArray(attachments)) {
+    return { staff_name: null, transfer_time_hhmm: null, sender_account_masked: null };
+  }
+  for (const item of attachments) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    if (row.kind !== "MOBILE_POS_META") continue;
+    return {
+      staff_name: String(row.staff_name ?? "").trim() || null,
+      transfer_time_hhmm: String(row.transfer_time_hhmm ?? "").trim() || null,
+      sender_account_masked: String(row.sender_account_masked ?? "").trim() || null,
+    };
+  }
+  return { staff_name: null, transfer_time_hhmm: null, sender_account_masked: null };
+}
+
+function minutesBetween(left: string, right: string): number | null {
+  const parse = (value: string) => {
+    const match = /(\d{1,2}):(\d{2})/.exec(value);
+    if (!match) return null;
+    return Number(match[1]) * 60 + Number(match[2]);
+  };
+  const a = parse(left);
+  const b = parse(right);
+  if (a == null || b == null) return null;
+  return Math.abs(a - b);
+}
+
+function billDateFits(bill: OpenSalesBill, txDate: string): boolean {
+  if (bill.doc_date > shiftIso(txDate, 7)) return false;
+  const credit = bill.doc_type === "TAX_INV" || bill.doc_type === "INV_DO" || bill.doc_type === "SO";
+  const lookback = credit ? 90 : 7;
+  return bill.doc_date >= shiftIso(txDate, -lookback);
+}
+
+function baseBeforeVat(bill: OpenSalesBill): number {
+  if (Number(bill.net_before_vat) > 0) return roundMoney(Number(bill.net_before_vat));
+  if (bill.vat_type === "INCLUSIVE" || bill.vat_type === "EXCLUSIVE") {
+    return roundMoney(bill.grand_total / 1.07);
+  }
+  return roundMoney(bill.grand_total);
+}
+
+async function loadMobilePosDraftBills(
+  supabase: Db,
+  txDate: string,
+): Promise<OpenSalesBill[]> {
+  const from = shiftIso(txDate, -7);
+  const to = shiftIso(txDate, 7);
+  const { data, error } = await supabase
+    .from("documents")
+    .select(BILL_SELECT)
+    .eq("doc_type", "ABB")
+    .eq("status", "DRAFT")
+    .eq("sales_channel", "STORE")
+    .eq("payment_channel", "COMPANY_BANK")
+    .gte("doc_date", from)
+    .lte("doc_date", to)
+    .order("created_at", { ascending: true })
+    .limit(80);
+  if (error || !data) return [];
+  const rows = data.map((row) => asRawBill(row as Record<string, unknown>));
+  const hydrated = await hydrateBills(supabase, rows);
+  return hydrated.map((bill, index) => {
+    const meta = readMobilePosMeta(rows[index]?.attachments);
+    return {
+      ...bill,
+      is_draft: true,
+      staff_name: meta.staff_name,
+      transfer_time_hhmm: meta.transfer_time_hhmm,
+      sender_account_masked: meta.sender_account_masked,
+      slip_url: rows[index]?.original_receipt_url ?? bill.slip_url ?? null,
+      linkable_amount: bill.grand_total,
+    };
+  });
+}
+
+async function findRememberedContactIds(
+  supabase: Db,
+  line: BankStatementLineView,
+): Promise<{ contactId: string; label: string }[]> {
+  const hits: { contactId: string; label: string }[] = [];
+  const account = digitsOnly(line.sender_account_no);
+  if (account) {
+    const accounts = await fetchAllPages<{
+      contact_id: string;
+      account_no: string | null;
+    }>((from, to) =>
+      supabase
+        .from("contact_bank_accounts")
+        .select("contact_id, account_no")
+        .eq("is_active", true)
+        .order("id", { ascending: true })
+        .range(from, to),
+    );
+    for (const row of accounts.data) {
+      if (digitsOnly(row.account_no) === account || digitsOnly(row.account_no).endsWith(account) || account.endsWith(digitsOnly(row.account_no))) {
+        hits.push({ contactId: String(row.contact_id), label: account });
+      }
+    }
+  }
+  const senderName = String(line.sender_name ?? "").trim();
+  if (senderName) {
+    const { data } = await supabase
+      .from("contacts")
+      .select("id, company_name, nickname")
+      .eq("is_active", true)
+      .ilike("company_name", `%${senderName.replace(/[%_]/g, " ")}%`)
+      .limit(8);
+    for (const row of data ?? []) {
+      hits.push({
+        contactId: String(row.id),
+        label: String(row.nickname ?? "").trim() || String(row.company_name ?? senderName),
+      });
+    }
+  }
+  const unique = new Map<string, string>();
+  for (const hit of hits) unique.set(hit.contactId, hit.label);
+  return [...unique.entries()].map(([contactId, label]) => ({ contactId, label }));
+}
+
+async function loadContactOpenBills(
+  supabase: Db,
+  contactId: string,
+  txDate: string,
+): Promise<OpenSalesBill[]> {
+  const { data, error } = await supabase
+    .from("documents")
+    .select(BILL_SELECT)
+    .eq("contact_id", contactId)
+    .in("doc_type", [...SALES_DOC_TYPES])
+    .in("status", [...OPEN_DOC_STATUSES])
+    .gte("doc_date", shiftIso(txDate, -120))
+    .lte("doc_date", shiftIso(txDate, 7))
+    .order("doc_date", { ascending: true })
+    .limit(40);
+  if (error || !data) return [];
+  const bills = await hydrateBills(
+    supabase,
+    data.map((row) => asRawBill(row as Record<string, unknown>)),
+  );
+  return bills.filter((bill) => bill.linkable_amount > MONEY_EPSILON);
+}
+
+function findCombo(
+  bills: OpenSalesBill[],
+  remaining: number,
+): OpenSalesBill[] | null {
+  for (let i = 0; i < bills.length; i += 1) {
+    for (let j = i + 1; j < bills.length; j += 1) {
+      if (sameMoney(bills[i].linkable_amount + bills[j].linkable_amount, remaining)) {
+        return [bills[i], bills[j]];
+      }
+      for (let k = j + 1; k < bills.length; k += 1) {
+        if (
+          sameMoney(
+            bills[i].linkable_amount + bills[j].linkable_amount + bills[k].linkable_amount,
+            remaining,
+          )
+        ) {
+          return [bills[i], bills[j], bills[k]];
+        }
+      }
+    }
+  }
+  return null;
+}
 
 export async function suggestBillMatches(
   statementLineId: string,
@@ -844,7 +1179,7 @@ export async function suggestBillMatches(
     const { data: lineRow, error: lineError } = await supabase
       .from("bank_statement_lines")
       .select(
-        "id, tx_date, description, payer_hint, deposit_amount, matched_amount, reconcile_status",
+        "id, tx_date, tx_time, tx_code, description, payer_hint, deposit_amount, matched_amount, reconcile_status, channel",
       )
       .eq("id", statementLineId)
       .maybeSingle();
@@ -855,13 +1190,14 @@ export async function suggestBillMatches(
     const remaining = roundMoney(line.deposit_amount - line.matched_amount);
     if (remaining <= MONEY_EPSILON) return { data: [], error: null };
 
-    const from = shiftIso(line.tx_date, -7);
-    const to = shiftIso(line.tx_date, 7);
     const loaded = await loadReconcileCandidates(supabase);
     if (loaded.error) return { data: [], error: loaded.error };
-    const data = loaded.bills.filter(
-      (bill) => bill.doc_date >= from && bill.doc_date <= to,
-    );
+    const drafts = await loadMobilePosDraftBills(supabase, line.tx_date);
+    const remembered = await findRememberedContactIds(supabase, line);
+    const rememberedBills: OpenSalesBill[] = [];
+    for (const hit of remembered) {
+      rememberedBills.push(...(await loadContactOpenBills(supabase, hit.contactId, line.tx_date)));
+    }
 
     const refs = [
       ...(line.description.match(/[A-Z]{2,6}-\d{4}-\d{3,5}/g) ?? []),
@@ -885,51 +1221,99 @@ export async function suggestBillMatches(
       )
     ).filter((bill) => bill.linkable_amount > MONEY_EPSILON);
     const merged = new Map<string, OpenSalesBill>();
-    for (const bill of [...data, ...extraBills]) merged.set(bill.id, bill);
+    for (const bill of [...rememberedBills, ...drafts, ...loaded.bills, ...extraBills]) {
+      merged.set(bill.id, bill);
+    }
     const bills = stampDuplicateCounts(
       orderCandidateBills([...merged.values()], line.description),
     );
 
     const suggestions: BillMatchSuggestion[] = [];
+    const rememberedIds = new Set(rememberedBills.map((bill) => bill.id));
+    const rememberedLabel = remembered[0]?.label ?? "";
+
+    for (const hit of remembered) {
+      const contactBills = rememberedBills.filter((bill) => bill.contact_id === hit.contactId);
+      const combo = findCombo(contactBills, remaining);
+      if (combo) {
+        for (const bill of combo) {
+          suggestions.push({
+            ...bill,
+            reason: `📌 จำบัญชีผู้โอนได้ (${hit.label}) · ชุด ${combo.length} บิลรวมยอดตรง`,
+            suggested_amount: bill.linkable_amount,
+            suggested_fee: 0,
+          });
+        }
+      }
+    }
+
     for (const bill of bills) {
-      const dated = withinDays(bill.doc_date, line.tx_date, 7);
+      if (suggestions.some((row) => row.id === bill.id)) continue;
+      const dated = billDateFits(bill, line.tx_date);
       const docHit = line.description.includes(bill.doc_no);
+      const memoryPrefix = rememberedIds.has(bill.id)
+        ? `📌 จำบัญชีผู้โอนได้ (${rememberedLabel}) · `
+        : "";
+      if (bill.is_draft) {
+        const amountHit = sameMoney(bill.linkable_amount, remaining);
+        const accountScore = scoreMaskedAccountMatch(
+          line.sender_account_no,
+          bill.sender_account_masked,
+        );
+        const timeGap = minutesBetween(line.tx_time, bill.transfer_time_hhmm ?? "");
+        if (amountHit || accountScore > 0 || (timeGap != null && timeGap <= 20)) {
+          suggestions.push({
+            ...bill,
+            reason: `📱 ร่างบิลขายปลีกมือถือ (${bill.staff_name || "หน้าร้าน"})${
+              bill.transfer_time_hhmm ? ` · ${bill.transfer_time_hhmm} น.` : ""
+            }`,
+            suggested_amount: bill.linkable_amount,
+            suggested_fee: 0,
+          });
+        }
+        continue;
+      }
       if (dated && sameMoney(bill.linkable_amount, remaining)) {
         suggestions.push({
           ...bill,
           reason:
-            bill.same_amount_count > 1
+            memoryPrefix +
+            (bill.same_amount_count > 1
               ? `ยอด ${bill.linkable_amount.toFixed(2)} ซ้ำ ${bill.same_amount_count} บิลในวันนี้ — ยืนยันเอง`
-              : "ยอดตรงกับเงินฝาก",
+              : "ยอดตรงกับเงินฝาก"),
           suggested_amount: bill.linkable_amount,
           suggested_fee: 0,
         });
         continue;
       }
-      const net1 = roundMoney(bill.linkable_amount * 0.99);
-      const net3 = roundMoney(bill.linkable_amount * 0.97);
-      if (dated && sameMoney(net1, remaining)) {
-        suggestions.push({
-          ...bill,
-          reason: "ตรงหลังหัก ณ ที่จ่าย 1%",
-          suggested_amount: bill.linkable_amount,
-          suggested_fee: roundMoney(bill.linkable_amount - remaining),
-        });
-        continue;
+      if (dated) {
+        const base = baseBeforeVat(bill);
+        let whtHit = false;
+        for (const rate of [1, 2, 3, 5]) {
+          const whtAmount = roundMoney(base * (rate / 100));
+          const expectedTransfer = roundMoney(bill.linkable_amount - whtAmount);
+          if (sameMoney(expectedTransfer, remaining)) {
+            suggestions.push({
+              ...bill,
+              reason:
+                memoryPrefix +
+                `ตรงยอดบิลหลังหัก ณ ที่จ่าย ${rate}% (ฐานก่อน VAT ฿${base.toFixed(2)} · หัก ฿${whtAmount.toFixed(2)})`,
+              suggested_amount: bill.linkable_amount,
+              suggested_fee: whtAmount,
+              suggested_wht_rate: rate,
+            });
+            whtHit = true;
+            break;
+          }
+        }
+        if (whtHit) continue;
       }
-      if (dated && sameMoney(net3, remaining)) {
+      if (docHit || rememberedIds.has(bill.id)) {
         suggestions.push({
           ...bill,
-          reason: "ตรงหลังหัก ณ ที่จ่าย 3%",
-          suggested_amount: bill.linkable_amount,
-          suggested_fee: roundMoney(bill.linkable_amount - remaining),
-        });
-        continue;
-      }
-      if (docHit) {
-        suggestions.push({
-          ...bill,
-          reason: "เลขที่เอกสารอยู่ในรายการเดินบัญชี",
+          reason: rememberedIds.has(bill.id)
+            ? `📌 จำบัญชีผู้โอนได้ (${rememberedLabel})`
+            : "เลขที่เอกสารอยู่ในรายการเดินบัญชี",
           suggested_amount: Math.min(bill.linkable_amount, remaining),
           suggested_fee: 0,
         });
@@ -937,10 +1321,11 @@ export async function suggestBillMatches(
     }
 
     suggestions.sort((left, right) => {
-      const rank = (reason: string) => (reason.startsWith("ยอดตรง") ? 0 : reason.includes("หัก") ? 1 : 2);
+      const rank = (reason: string) =>
+        reason.startsWith("📌") ? 0 : reason.startsWith("📱") ? 1 : reason.includes("ยอดตรง") ? 2 : reason.includes("หัก") ? 3 : 4;
       return rank(left.reason) - rank(right.reason);
     });
-    return { data: suggestions.slice(0, 8), error: null };
+    return { data: suggestions.slice(0, 12), error: null };
   } catch (error) {
     return {
       data: [],
@@ -961,9 +1346,12 @@ export async function searchOpenSalesBills(
     const loaded = await loadReconcileCandidates(supabase);
     if (loaded.error) return { data: [], error: loaded.error };
     const txDate = input.tx_date?.slice(0, 10) ?? "";
+    const drafts = /^\d{4}-\d{2}-\d{2}$/.test(txDate)
+      ? await loadMobilePosDraftBills(supabase, txDate)
+      : [];
     const from = /^\d{4}-\d{2}-\d{2}$/.test(txDate) ? shiftIso(txDate, -31) : "";
     const to = /^\d{4}-\d{2}-\d{2}$/.test(txDate) ? shiftIso(txDate, 31) : "";
-    const bills = loaded.bills.filter((bill) => {
+    const bills = [...drafts, ...loaded.bills].filter((bill) => {
       if (channel === "STORE") {
         if (!["STORE", "DIRECT", "RETAIL", "WHOLESALE"].includes(bill.sales_channel ?? "")) {
           return false;
@@ -973,7 +1361,7 @@ export async function searchOpenSalesBills(
       }
       if (!keyword && from && (bill.doc_date < from || bill.doc_date > to)) return false;
       if (!keyword) return true;
-      const haystack = `${bill.doc_no} ${bill.reference_no} ${bill.customer_label ?? ""} ${bill.doc_type}`.toLowerCase();
+      const haystack = `${bill.doc_no} ${bill.reference_no} ${bill.customer_label ?? ""} ${bill.doc_type} ${bill.staff_name ?? ""}`.toLowerCase();
       return haystack.includes(keyword);
     });
     return {
@@ -1106,7 +1494,12 @@ export async function unmatchBankStatementLine(
     if (!lineId) return { data: null, error: "ไม่พบรายการเดินบัญชี" };
     const supabase = createSupabaseServerClient();
     const released = await callUnmatchAllocationRpc(supabase, lineId, null);
-    if (released.handled) return released.result;
+    if (released.handled) {
+      if (released.result.error) return released.result;
+      const clearError = await clearStatementMatchFlags(supabase, lineId);
+      if (clearError) return { data: null, error: clearError };
+      return released.result;
+    }
     const { data: allocations, error: allocationError } = await supabase
       .from("bank_reconciliation_allocations")
       .select("id, document_id, allocated_amount")
@@ -1174,15 +1567,8 @@ export async function unmatchBankStatementLine(
       }
     }
 
-    const { error: lineError } = await supabase
-      .from("bank_statement_lines")
-      .update({
-        matched_amount: 0,
-        reconcile_status: "UNMATCHED",
-        expense_memo: null,
-      })
-      .eq("id", lineId);
-    if (lineError) return { data: null, error: lineError.message };
+    const lineError = await clearStatementMatchFlags(supabase, lineId);
+    if (lineError) return { data: null, error: lineError };
 
     revalidatePath("/sales");
     revalidatePath("/sales/reconcile");
@@ -1219,6 +1605,28 @@ export async function unmatchStatementLineAllocation(
       error: error instanceof Error ? error.message : "ยกเลิกการชนยอดไม่สำเร็จ",
     };
   }
+}
+
+async function clearStatementMatchFlags(supabase: Db, lineId: string): Promise<string | null> {
+  const unmatchPatch: Record<string, unknown> = {
+    matched_amount: 0,
+    reconcile_status: "UNMATCHED",
+    match_status: "UNMATCHED",
+    match_type: null,
+    notes: null,
+    expense_memo: null,
+  };
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const updated = await supabase.from("bank_statement_lines").update(unmatchPatch as never).eq("id", lineId);
+    if (!updated.error) return null;
+    const missing = isMissingColumn(updated.error.message);
+    if (missing && missing in unmatchPatch) {
+      delete unmatchPatch[missing];
+      continue;
+    }
+    return updated.error.message;
+  }
+  return "ปลดสถานะรายการเดินบัญชีไม่สำเร็จ";
 }
 
 async function callUnmatchAllocationRpc(
@@ -1428,7 +1836,7 @@ export async function confirmBankMatch(
     const supabase = createSupabaseServerClient();
     const { data: lineRow, error: lineError } = await supabase
       .from("bank_statement_lines")
-      .select("id, deposit_amount, matched_amount, reconcile_status")
+      .select("id, deposit_amount, matched_amount, reconcile_status, expense_memo")
       .eq("id", lineId)
       .maybeSingle();
     if (lineError || !lineRow) {
@@ -1441,10 +1849,13 @@ export async function confirmBankMatch(
     if (status === "MATCHED" || deposit - matched <= MONEY_EPSILON) {
       return { data: null, error: "รายการนี้ชนยอดครบแล้ว" };
     }
+    if (status === "SUSPENSE" || String(lineRow.expense_memo ?? "").startsWith("[SUSPENSE]")) {
+      return { data: null, error: "รายการนี้พักรอพิสูจน์ผู้โอนอยู่ — ปลดจากบัญชีพักก่อนชนบิล" };
+    }
 
     const { data: docs, error: docsError } = await supabase
       .from("documents")
-      .select("id, doc_no, doc_type, status, grand_total, paid_amount, deposit_deducted, payment_status")
+      .select("id, doc_no, doc_type, status, grand_total, paid_amount, deposit_deducted, payment_status, contact_id")
       .in(
         "id",
         allocations.map((row) => row.document_id),
@@ -1581,6 +1992,8 @@ export async function confirmBankMatch(
       if (headerError) warnings.push(`${row.bill.doc_no}: ${headerError}`);
     }
 
+    await rememberPayerAccounts(supabase, lineId, allocations.map((row) => row.document_id));
+
     revalidatePath("/sales");
     revalidatePath("/sales/reconcile");
     return {
@@ -1595,6 +2008,162 @@ export async function confirmBankMatch(
     return {
       data: null,
       error: error instanceof Error ? error.message : "ยืนยันการชนยอดไม่สำเร็จ",
+    };
+  }
+}
+
+async function rememberPayerAccounts(
+  supabase: Db,
+  lineId: string,
+  documentIds: string[],
+): Promise<void> {
+  const { data: lineRow } = await supabase
+    .from("bank_statement_lines")
+    .select("tx_code, description, channel")
+    .eq("id", lineId)
+    .maybeSingle();
+  if (!lineRow) return;
+  const meta = extractKtbCounterpartyMeta(
+    String(lineRow.tx_code ?? ""),
+    String(lineRow.description ?? ""),
+    String(lineRow.channel ?? ""),
+  );
+  if (!meta.sender_account_no) return;
+  if (String(lineRow.tx_code ?? "").toUpperCase() === "NMPSDP") return;
+  if (/lazada|shopee/i.test(meta.sender_name ?? "")) return;
+
+  for (const documentId of documentIds) {
+    const { data: doc } = await supabase
+      .from("documents")
+      .select("contact_id")
+      .eq("id", documentId)
+      .maybeSingle();
+    const contactId = String(doc?.contact_id ?? "").trim();
+    if (!contactId) continue;
+    const { data: contact } = await supabase
+      .from("contacts")
+      .select("id, company_name, nickname, is_walkin_default")
+      .eq("id", contactId)
+      .maybeSingle();
+    if (!contact || contact.is_walkin_default === true) continue;
+    const { data: existing } = await supabase
+      .from("contact_bank_accounts")
+      .select("id, account_no")
+      .eq("contact_id", contactId)
+      .eq("is_active", true);
+    const already = (existing ?? []).some(
+      (row) => digitsOnly(String(row.account_no ?? "")) === digitsOnly(meta.sender_account_no),
+    );
+    if (already) continue;
+    const customerName =
+      String(contact.nickname ?? "").trim() || String(contact.company_name ?? "").trim();
+    await supabase.from("contact_bank_accounts").insert({
+      contact_id: contactId,
+      account_category: "CUSTOMER_PAYER",
+      bank_code: meta.sender_bank_label || "OTHER",
+      bank_name: meta.sender_bank_label || "บัญชีผู้โอนลูกค้า",
+      account_no: meta.sender_account_no,
+      account_name: meta.sender_name || customerName || meta.sender_account_no,
+      is_default: false,
+      is_active: true,
+      notes: "จำอัตโนมัติจากการชนยอด Statement KTB",
+    } as never);
+  }
+}
+
+export async function approveMobileDraftAndConfirmMatchAction(input: {
+  statement_line_id: string;
+  draft_document_id: string;
+  platform_fee_diff?: number;
+}): Promise<ConfirmBankMatchResult> {
+  try {
+    const owner = await requireSessionUserId();
+    if (!owner.ok) return { data: null, error: owner.error };
+    const draftId = input.draft_document_id.trim();
+    const lineId = input.statement_line_id.trim();
+    if (!draftId || !lineId) return { data: null, error: "ไม่พบร่างบิลหรือรายการเดินบัญชี" };
+    const issued = await issueDocument(draftId);
+    if (issued.error || !issued.data) {
+      return { data: null, error: issued.error ?? "ออกเลข ABB ไม่สำเร็จ" };
+    }
+    const supabase = createSupabaseServerClient();
+    const { data: doc } = await supabase
+      .from("documents")
+      .select("id, grand_total")
+      .eq("id", draftId)
+      .maybeSingle();
+    const amount = roundMoney(Number(doc?.grand_total ?? 0));
+    return confirmBankMatch({
+      statement_line_id: lineId,
+      allocations: [{ document_id: draftId, allocated_amount: amount }],
+      platform_fee_diff: roundMoney(Number(input.platform_fee_diff ?? 0)),
+    });
+  } catch (error) {
+    return {
+      data: null,
+      error: error instanceof Error ? error.message : "ออกเลขและชนยอดไม่สำเร็จ",
+    };
+  }
+}
+
+export async function markStatementDepositSuspenseAction(input: {
+  statement_line_id: string;
+  suspense_note: string;
+}): Promise<ConfirmBankMatchResult> {
+  try {
+    const owner = await requireSessionUserId();
+    if (!owner.ok) return { data: null, error: owner.error };
+    const lineId = input.statement_line_id.trim();
+    if (!lineId) return { data: null, error: "ไม่พบรายการเดินบัญชี" };
+    const supabase = createSupabaseServerClient();
+    const { data: line, error: lineError } = await supabase
+      .from("bank_statement_lines")
+      .select("id, deposit_amount, matched_amount, reconcile_status")
+      .eq("id", lineId)
+      .maybeSingle();
+    if (lineError || !line) return { data: null, error: lineError?.message ?? "ไม่พบรายการเดินบัญชี" };
+    if (roundMoney(Number(line.deposit_amount ?? 0)) <= 0) {
+      return { data: null, error: "พักได้เฉพาะรายการเงินฝาก" };
+    }
+    if (roundMoney(Number(line.matched_amount ?? 0)) > MONEY_EPSILON) {
+      return { data: null, error: "รายการนี้ชนบิลไปแล้ว" };
+    }
+    const note = input.suspense_note.trim() || "เงินรับรอพิสูจน์ผู้โอน (ห้ามเปิดบิลขายสุ่ม)";
+    const patch: Record<string, unknown> = {
+      reconcile_status: "SUSPENSE",
+      match_status: "SUSPENSE",
+      match_type: "SUSPENSE_UNIDENTIFIED",
+      notes: note,
+      reconciled_by: owner.userId,
+      reconciled_at: new Date().toISOString(),
+      expense_memo: `[SUSPENSE] ${note}`,
+    };
+    let saved = false;
+    let lastError = "";
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const updated = await supabase.from("bank_statement_lines").update(patch as never).eq("id", lineId);
+      if (!updated.error) {
+        saved = true;
+        break;
+      }
+      lastError = updated.error.message;
+      const missing = isMissingColumn(updated.error.message);
+      if (missing && missing in patch) {
+        delete patch[missing];
+        continue;
+      }
+      break;
+    }
+    if (!saved) return { data: null, error: lastError || "พักรายการไม่สำเร็จ" };
+    revalidatePath("/sales/reconcile");
+    return {
+      data: { reconcile_status: "SUSPENSE", matched_amount: 0, warnings: [] },
+      error: null,
+    };
+  } catch (error) {
+    return {
+      data: null,
+      error: error instanceof Error ? error.message : "พักรายการไม่สำเร็จ",
     };
   }
 }

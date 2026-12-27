@@ -32,6 +32,15 @@ export type BankStatementLineView = {
   allocated_total: number;
   matched_doc_nos: string;
   matched_documents: MatchedStatementDocument[];
+  channel?: string | null;
+  legacy_row_hash?: string | null;
+  sender_bank_code?: string | null;
+  sender_bank_label?: string | null;
+  sender_account_no?: string | null;
+  sender_name?: string | null;
+  flow_group?: "MERCHANT_QR" | "DIRECT_TRANSFER" | "PLATFORM_BATCH";
+  match_type?: string | null;
+  notes?: string | null;
 };
 
 export type ParsedKtbLine = {
@@ -45,6 +54,15 @@ export type ParsedKtbLine = {
   balance_amount: number | null;
   tx_direction: "IN" | "OUT";
   row_hash: string;
+  channel?: string | null;
+  legacy_row_hash?: string | null;
+  sender_bank_code?: string | null;
+  sender_bank_label?: string | null;
+  sender_account_no?: string | null;
+  sender_name?: string | null;
+  flow_group?: "MERCHANT_QR" | "DIRECT_TRANSFER" | "PLATFORM_BATCH";
+  match_type?: string | null;
+  notes?: string | null;
 };
 
 export type ImportKtbStatementResult = {
@@ -80,6 +98,15 @@ export type OpenSalesBill = {
   reference_no: string;
   /** Bills on the same date with the same reconcilable amount. */
   same_amount_count: number;
+  is_draft?: boolean;
+  contact_id?: string | null;
+  net_before_vat?: number;
+  vat_type?: string | null;
+  slip_url?: string | null;
+  staff_name?: string | null;
+  transfer_time_hhmm?: string | null;
+  sender_account_masked?: string | null;
+  suggested_wht_rate?: number;
 };
 
 export type BillMatchSuggestion = OpenSalesBill & {
