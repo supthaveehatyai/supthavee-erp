@@ -584,10 +584,13 @@ export async function generateSkusFromModel(
     modelId = modelRow.id as string;
   }
 
+  const allowOverwriteExistingColorLabels =
+    (input as { allowOverwriteExistingColorLabels?: boolean }).allowOverwriteExistingColorLabels === true;
+
   // Which SKUs already exist? (for skipped count + safe color-alias enrichment)
   const { data: existingRows, error: checkError } = await supabase
     .from("products")
-    .select("sku, model_id")
+    .select("sku, model_id, color, brand_color_code, brand_color_name, color_id")
     .in("sku", skuList);
 
   if (checkError) {
@@ -602,10 +605,18 @@ export async function generateSkusFromModel(
     short_name: string | null;
     size: string | null;
     name: string | null;
+    color_id: string | null;
+    brand_color_code: string | null;
+    brand_color_name: string | null;
+    color_family_override: string | null;
+    color_family_th_override: string | null;
+    swatch_hex: string | null;
   }>((from, to) =>
     supabase
       .from("products")
-      .select("id, sku, color, description, short_name, size, name")
+      .select(
+        "id, sku, color, description, short_name, size, name, color_id, brand_color_code, brand_color_name, color_family_override, color_family_th_override, swatch_hex",
+      )
       .eq("model_id", modelId)
       .range(from, to),
   );
@@ -644,6 +655,29 @@ export async function generateSkusFromModel(
       .filter((row) => String(row.model_id ?? "") === String(modelId))
       .map((row) => String(row.sku)),
   );
+  const existingColorBySku = new Map(
+    (existingRows ?? [])
+      .filter((row) => String(row.model_id ?? "") === String(modelId))
+      .map((row) => [String(row.sku), row] as const),
+  );
+  const siblingByColorCode = new Map<string, (typeof modelProductsPage.data)[number]>();
+  for (const sibling of modelProductsPage.data) {
+    const code = skuColorCode(sibling.sku);
+    if (!code || siblingByColorCode.has(code)) continue;
+    siblingByColorCode.set(code, sibling);
+  }
+  const lockedModelColorNames = new Map<string, string>();
+  for (const sibling of modelProductsPage.data) {
+    const brandCode = String(sibling.brand_color_code ?? "").trim().toUpperCase();
+    const numbered = skuColorCode(sibling.sku);
+    const name = String(sibling.brand_color_name ?? sibling.color ?? "").trim();
+    if (!name) continue;
+    if (brandCode) lockedModelColorNames.set(brandCode, name);
+    if (numbered) {
+      lockedModelColorNames.set(numbered, name);
+      if (/^C\d{2}$/.test(numbered)) lockedModelColorNames.set(numbered.slice(1), name);
+    }
+  }
   const skipped = input.skus.filter((row) => existingSkuSet.has(row.sku)).length;
 
   let baseUomLabel = "ตัว";
@@ -661,29 +695,39 @@ export async function generateSkusFromModel(
     }
   }
 
-  const productRows = input.skus.map((row) => ({
+  const productRows = input.skus.map((row) => {
+    const sibling = !allowOverwriteExistingColorLabels
+      ? siblingByColorCode.get(skuColorCode(row.sku))
+      : undefined;
+    const inheritedColor = sibling && !existingSkuSet.has(row.sku) ? sibling : null;
+    const color = inheritedColor?.color?.trim() || row.color;
+    const cleanColor = String(color ?? "").replace(/^สี\s*/u, "").trim();
+    return {
     model_id: modelId,
     sku: row.sku,
-    name: row.name,
+    name: inheritedColor
+      ? `${row.description} สี${cleanColor} ไซส์ ${row.size}`
+      : row.name,
     short_name: row.shortName,
     description: row.description,
     category: row.category,
-    color: row.color,
+    color,
     size: row.size,
     gender: row.gender,
     tax_type: normalizeTaxType(row.taxType),
-    color_id: toNullableUuid(row.colorId ?? ""),
-    brand_color_code: row.brandColorCode?.trim() || null,
-    brand_color_name: row.brandColorName?.trim() || null,
-    color_family_override: row.colorFamilyOverride?.trim() || null,
-    color_family_th_override: row.colorFamilyThOverride?.trim() || null,
-    swatch_hex: row.swatchHex?.trim() || null,
+    color_id: toNullableUuid(inheritedColor?.color_id ?? row.colorId ?? ""),
+    brand_color_code: inheritedColor?.brand_color_code?.trim() || row.brandColorCode?.trim() || null,
+    brand_color_name: inheritedColor?.brand_color_name?.trim() || row.brandColorName?.trim() || null,
+    color_family_override: inheritedColor?.color_family_override?.trim() || row.colorFamilyOverride?.trim() || null,
+    color_family_th_override: inheritedColor?.color_family_th_override?.trim() || row.colorFamilyThOverride?.trim() || null,
+    swatch_hex: inheritedColor?.swatch_hex?.trim() || row.swatchHex?.trim() || null,
     base_uom: baseUomLabel,
     ...persistEnteredCost(row.costPrice, normalizeTaxType(row.taxType)),
     retail_price: row.retailPrice,
     wholesale_price: row.wholesalePrice,
     is_active: true,
-  }));
+    };
+  });
 
   // Safe insert: existing SKUs ignored; only net-new rows are written
   const { error: productError } = await supabase
@@ -706,23 +750,33 @@ export async function generateSkusFromModel(
     );
   });
   for (const row of enrichRows) {
+    const existing = existingColorBySku.get(row.sku);
+    const existingColor = String(existing?.color ?? "").trim();
+    const lockExistingLabels = Boolean(existingColor) && !allowOverwriteExistingColorLabels;
+    const patch: Record<string, unknown> = {
+      short_name: row.shortName,
+      description: row.description,
+    };
+    if (lockExistingLabels) {
+      if (!String(existing?.brand_color_code ?? "").trim() && row.brandColorCode?.trim()) {
+        patch.brand_color_code = row.brandColorCode.trim();
+      }
+      if (!String(existing?.color_id ?? "").trim() && row.colorId?.trim()) {
+        patch.color_id = toNullableUuid(row.colorId);
+      }
+    } else {
+      patch.color = row.color;
+      patch.name = row.name;
+      patch.color_id = toNullableUuid(row.colorId ?? "");
+      patch.brand_color_code = row.brandColorCode?.trim() || null;
+      patch.brand_color_name = row.brandColorName?.trim() || null;
+      patch.color_family_override = row.colorFamilyOverride?.trim() || null;
+      patch.color_family_th_override = row.colorFamilyThOverride?.trim() || null;
+      patch.swatch_hex = row.swatchHex?.trim() || null;
+    }
     const { error: enrichError, count } = await supabase
       .from("products")
-      .update(
-        {
-          color: row.color,
-          name: row.name,
-          short_name: row.shortName,
-          description: row.description,
-          color_id: toNullableUuid(row.colorId ?? ""),
-          brand_color_code: row.brandColorCode?.trim() || null,
-          brand_color_name: row.brandColorName?.trim() || null,
-          color_family_override: row.colorFamilyOverride?.trim() || null,
-          color_family_th_override: row.colorFamilyThOverride?.trim() || null,
-          swatch_hex: row.swatchHex?.trim() || null,
-        },
-        { count: "exact" },
-      )
+      .update(patch, { count: "exact" })
       .eq("model_id", modelId)
       .eq("sku", row.sku);
     if (enrichError) {
@@ -825,7 +879,13 @@ export async function generateSkusFromModel(
 
   const brandId = toNullableUuid(input.model.brandId ?? "");
   if (brandId) {
-    const dictionaryError = await upsertBrandColorDictionary(supabase, brandId, input.skus);
+    const dictionaryError = await upsertBrandColorDictionary(
+      supabase,
+      brandId,
+      input.skus,
+      allowOverwriteExistingColorLabels,
+      lockedModelColorNames,
+    );
     if (dictionaryError) {
       return { ok: false, modelId, error: dictionaryError };
     }
@@ -844,6 +904,8 @@ async function upsertBrandColorDictionary(
   supabase: ReturnType<typeof createSupabaseServerClient>,
   brandId: string,
   skus: GenerateSkuRow[],
+  allowOverwriteExistingColorLabels = true,
+  lockedModelColorNames?: Map<string, string>,
 ): Promise<string | null> {
   const rows = [];
   const seen = new Set<string>();
@@ -853,6 +915,14 @@ async function upsertBrandColorDictionary(
       ? rawBrandColorCode.padStart(2, "0")
       : rawBrandColorCode;
     if (!brandColorCode || seen.has(brandColorCode)) continue;
+    if (
+      !allowOverwriteExistingColorLabels &&
+      lockedModelColorNames &&
+      (lockedModelColorNames.has(brandColorCode) ||
+        lockedModelColorNames.has(skuColorCode(row.sku)))
+    ) {
+      continue;
+    }
     seen.add(brandColorCode);
     const skuColorSegment = skuColorCode(row.sku);
     rows.push({

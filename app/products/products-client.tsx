@@ -773,6 +773,30 @@ function skuColorCode(sku: string): string {
   return upper.length >= 5 ? upper.slice(-5, -2) : "";
 }
 
+type ExistingModelColorMeta = {
+  colorDisplay: string;
+  brandCode: string;
+  brandName: string;
+  colorId: string | null;
+  colorFamily: string;
+  colorFamilyTh: string;
+  swatchHex: string;
+  existingSizes: string[];
+  skuCount: number;
+};
+
+function extractModelBrandColorName(
+  colorDisplay: string,
+  brandColorName?: string | null,
+): string {
+  const named = String(brandColorName ?? "").trim();
+  if (named) return named;
+  return String(colorDisplay ?? "")
+    .replace(/^สี\s*/u, "")
+    .replace(/^#?\d{1,2}\s*/u, "")
+    .trim();
+}
+
 function normalizeThaiColorName(value: string): string {
   return stripEnglishParenFromThaiText(value)
     .replace(/^สี\s*/u, "")
@@ -1435,6 +1459,21 @@ export default function ProductsClient() {
   const [useFirstCatalogAsMain, setUseFirstCatalogAsMain] = useState(true);
   const [pimOpen, setPimOpen] = useState(false);
   const pendingCatalogScanModelIdRef = useRef<string | null>(null);
+  const pendingPreselectColorCodeRef = useRef<string | null>(null);
+  const [allowOverwriteExistingColorLabels, setAllowOverwriteExistingColorLabels] =
+    useState(false);
+  const [existingModelAliasRows, setExistingModelAliasRows] = useState<
+    Array<{
+      sku: string;
+      color: string | null;
+      color_id: string | null;
+      brand_color_code: string | null;
+      brand_color_name: string | null;
+      color_family_override: string | null;
+      color_family_th_override: string | null;
+      swatch_hex: string | null;
+    }>
+  >([]);
 
   useEffect(() => {
     if (!isDialogOpen) return;
@@ -1986,6 +2025,54 @@ export default function ProductsClient() {
   const existingModelColorCodes = new Set(
     linkedModelProducts.map((product) => skuColorCode(product.sku)).filter(Boolean),
   );
+  const existingModelColorMetaByCode = useMemo(() => {
+    const map = new Map<string, ExistingModelColorMeta>();
+    const sourceRows =
+      existingModelAliasRows.length > 0
+        ? existingModelAliasRows
+        : linkedModelProducts.map((product) => ({
+            sku: product.sku,
+            color: product.color,
+            color_id: null as string | null,
+            brand_color_code: null as string | null,
+            brand_color_name: null as string | null,
+            color_family_override: null as string | null,
+            color_family_th_override: null as string | null,
+            swatch_hex: null as string | null,
+          }));
+    for (const row of sourceRows) {
+      const skuCode = skuColorCode(row.sku);
+      if (!skuCode) continue;
+      const current = map.get(skuCode);
+      const size = linkedModelProducts.find((product) => product.sku === row.sku)?.size
+        ?? products.find((product) => product.sku === row.sku)?.size
+        ?? "";
+      const brandName = extractModelBrandColorName(String(row.color ?? ""), row.brand_color_name);
+      const next: ExistingModelColorMeta = current
+        ? {
+            ...current,
+            existingSizes: size && !current.existingSizes.includes(size)
+              ? [...current.existingSizes, size]
+              : current.existingSizes,
+            skuCount: current.skuCount + 1,
+          }
+        : {
+            colorDisplay: String(row.color ?? "").trim(),
+            brandCode: String(row.brand_color_code ?? "").trim() || (/^C\d{2}$/.test(skuCode) ? skuCode.slice(1) : skuCode),
+            brandName,
+            colorId: row.color_id,
+            colorFamily: String(row.color_family_override ?? "").trim(),
+            colorFamilyTh: String(row.color_family_th_override ?? "").trim(),
+            swatchHex: String(row.swatch_hex ?? "").trim(),
+            existingSizes: size ? [size] : [],
+            skuCount: 1,
+          };
+      map.set(skuCode, next);
+      if (/^C\d{2}$/.test(skuCode)) map.set(skuCode.slice(1), next);
+      if (next.brandCode) map.set(next.brandCode.toUpperCase(), next);
+    }
+    return map;
+  }, [draftModelId, existingModelAliasRows, linkedModelProducts, products]);
   const unmatchedExistingMasterColors = masterData.colors.filter(
     (color) =>
       existingModelColorCodes.has(color.color_code.trim().toUpperCase()) &&
@@ -2224,6 +2311,8 @@ export default function ProductsClient() {
     setCatalogScanSeconds(0);
     setUseFirstCatalogAsMain(true);
     setColorAliases({});
+    setAllowOverwriteExistingColorLabels(false);
+    setExistingModelAliasRows([]);
     setIsDialogOpen(true);
     setIsMasterLoading(true);
     setIsLoadableModelsLoading(true);
@@ -2408,7 +2497,58 @@ export default function ProductsClient() {
     );
   }
 
+  function lookupExistingModelColor(code: string): ExistingModelColorMeta | undefined {
+    const raw = code.trim().toUpperCase();
+    if (!raw) return undefined;
+    return (
+      existingModelColorMetaByCode.get(raw) ??
+      existingModelColorMetaByCode.get(padNumberedColorCode(raw)) ??
+      existingModelColorMetaByCode.get(`C${padNumberedColorCode(raw)}`)
+    );
+  }
+
+  function selectedMatrixSizeLabels(): string[] {
+    return form.sizeIds
+      .map(
+        (sizeId) =>
+          sizes.find((size) => size.id === sizeId)?.size_label ??
+          globalSizeCatalog.find((size) => size.id === sizeId)?.size_label ??
+          "",
+      )
+      .filter(Boolean);
+  }
+
+  function colorHasIncompleteSizes(code: string): boolean {
+    const meta = lookupExistingModelColor(code);
+    if (!meta) return false;
+    const selected = selectedMatrixSizeLabels();
+    if (selected.length === 0) return false;
+    return selected.some((label) => !meta.existingSizes.includes(label));
+  }
+
   function applyMasterAliasMemory(colorId: string, brandCode: string) {
+    const masterCode =
+      masterData.colors.find((color) => color.id === colorId)?.color_code ?? "";
+    const modelColor =
+      lookupExistingModelColor(brandCode) ?? lookupExistingModelColor(masterCode);
+    if (modelColor) {
+      setColorAliases((current) => ({
+        ...current,
+        [colorId]: {
+          brandCode: current[colorId]?.brandCode || modelColor.brandCode || brandCode,
+          brandName: modelColor.brandName || current[colorId]?.brandName || "",
+        },
+      }));
+      setAliasMemoryNotes((current) => ({
+        ...current,
+        [colorId]: {
+          status: "MATCHED",
+          note: "มีในรุ่นนี้แล้ว (ยึดชื่อสีเดิมของรุ่น)",
+          closeShade: false,
+        },
+      }));
+      return;
+    }
     const memory = lookupBrandMemory(brandCode);
     if (!memory) {
       setAliasMemoryNotes((current) => ({
@@ -2547,10 +2687,22 @@ export default function ProductsClient() {
   }
 
   function applyNumberedMemory(rowKey: string, numberTwo: string) {
+    const modelColor = lookupExistingModelColor(numberTwo);
     const memory = lookupBrandMemory(numberTwo);
     setNumberedRows((current) =>
       current.map((row) => {
         if (row.key !== rowKey) return row;
+        if (modelColor) {
+          return {
+            ...row,
+            brandName: modelColor.brandName || row.brandName,
+            colorFamily: (modelColor.colorFamily as ColorFamilyCode) || row.colorFamily,
+            colorFamilyTh: modelColor.colorFamilyTh || row.colorFamilyTh,
+            swatchHex: modelColor.swatchHex || row.swatchHex,
+            memoryStatus: "MATCHED",
+            memoryNote: "มีในรุ่นนี้แล้ว (ยึดชื่อสีเดิมของรุ่น)",
+          };
+        }
         if (!memory) {
           return { ...row, memoryStatus: "NONE", memoryNote: "" };
         }
@@ -2886,6 +3038,7 @@ export default function ProductsClient() {
     const hasScannedColors = form.colorIds.length > 0 || numberedRows.length > 0;
 
     setFormError("");
+    setAllowOverwriteExistingColorLabels(false);
     setDraftModelId(model.id);
     setLoadedModelStatus(model.status === "ACTIVE" ? "ACTIVE" : "DRAFT");
     setShortNameTouched(true);
@@ -3009,6 +3162,99 @@ export default function ProductsClient() {
     setColorSkuMode("MASTER");
     setNumberedRows([]);
     setAliasMemoryNotes({});
+    const aliasResult = await getProductModelColorAliases(model.id);
+    const modelProducts = products.filter((product) => product.model_id === model.id);
+    const aliasRows =
+      aliasResult.ok && aliasResult.rows.length > 0
+        ? aliasResult.rows
+        : modelProducts.map((product) => ({
+            sku: product.sku,
+            color: product.color,
+            color_id: null as string | null,
+            brand_color_code: null as string | null,
+            brand_color_name: null as string | null,
+            color_family_override: null as string | null,
+            color_family_th_override: null as string | null,
+            swatch_hex: null as string | null,
+          }));
+    setExistingModelAliasRows(aliasRows);
+    const groups = new Map<string, typeof aliasRows>();
+    for (const row of aliasRows) {
+      const code = skuColorCode(row.sku);
+      if (!code) continue;
+      const bucket = groups.get(code) ?? [];
+      bucket.push(row);
+      groups.set(code, bucket);
+    }
+    const preselect = (pendingPreselectColorCodeRef.current ?? "").trim().toUpperCase();
+    const numberedGroups = [...groups.entries()].filter(([code]) => /^C\d{2}$/.test(code));
+    if (numberedGroups.length > 0) {
+      numberedGroups.sort((left, right) => left[0].localeCompare(right[0], "en", { numeric: true }));
+      setColorSkuMode("NUMBERED");
+      setNumberedRows(
+        numberedGroups.map(([code, rows]) => {
+          const sample = rows[0];
+          const numberTwo = code.slice(1);
+          const brandName = extractModelBrandColorName(
+            String(sample?.color ?? ""),
+            sample?.brand_color_name,
+          );
+          const familyRaw = String(sample?.color_family_override ?? "").toUpperCase();
+          const family = COLOR_FAMILY_OPTIONS.some((option) => option.code === familyRaw)
+            ? (familyRaw as ColorFamilyCode)
+            : "OTHER";
+          const selected = preselect
+            ? preselect === code || preselect === numberTwo || preselect === `C${numberTwo}`
+            : false;
+          return {
+            key: crypto.randomUUID(),
+            selected,
+            numberTwo,
+            brandName,
+            colorFamily: family,
+            colorFamilyTh: String(sample?.color_family_th_override ?? "").trim() || familyLabel(family),
+            swatchHex: String(sample?.swatch_hex ?? "").trim() || "#CBD5E1",
+            memoryStatus: "MATCHED" as const,
+            memoryNote: "มีในรุ่นนี้แล้ว (ยึดชื่อสีเดิมของรุ่น)",
+            isCloseShadeWarning: false,
+          };
+        }),
+      );
+    } else {
+      setColorSkuMode("MASTER");
+      const nextAliases: Record<string, { brandCode: string; brandName: string }> = {};
+      const nextNotes: Record<string, { status: "NONE" | "MATCHED" | "CONFLICT"; note: string; closeShade: boolean }> = {};
+      const selectedIds: string[] = [];
+      for (const [code, rows] of groups) {
+        const sample = rows[0];
+        const colorId =
+          String(sample?.color_id ?? "").trim() ||
+          masterData.colors.find((color) => color.color_code.trim().toUpperCase() === code)?.id ||
+          "";
+        if (!colorId) continue;
+        nextAliases[colorId] = {
+          brandCode: String(sample?.brand_color_code ?? "").trim() || code,
+          brandName: extractModelBrandColorName(String(sample?.color ?? ""), sample?.brand_color_name),
+        };
+        nextNotes[colorId] = {
+          status: "MATCHED",
+          note: "มีในรุ่นนี้แล้ว (ยึดชื่อสีเดิมของรุ่น)",
+          closeShade: false,
+        };
+        if (
+          preselect &&
+          (preselect === code || preselect === String(sample?.brand_color_code ?? "").trim().toUpperCase())
+        ) {
+          selectedIds.push(colorId);
+        }
+      }
+      setColorAliases(nextAliases);
+      setAliasMemoryNotes(nextNotes);
+      if (selectedIds.length > 0) {
+        setForm((current) => ({ ...current, colorIds: selectedIds }));
+      }
+    }
+    if (preselect) pendingPreselectColorCodeRef.current = null;
     }
 
     if (model.is_manufactured === true) {
@@ -3533,6 +3779,7 @@ export default function ProductsClient() {
 
     const result = await generateSkusFromModel({
       modelId: draftModelId,
+      allowOverwriteExistingColorLabels,
       vendorId: identity.data.vendor_id ?? "",
       model: {
         vendorId: identity.data.vendor_id ?? "",
@@ -3581,7 +3828,7 @@ export default function ProductsClient() {
         wholesalePrice: toPrice(row.prices.wholesale),
         };
       }),
-    });
+    } as Parameters<typeof generateSkusFromModel>[0]);
 
     if (!result.ok) {
       if (result.error?.includes("SKU ซ้ำ")) {
@@ -3715,6 +3962,17 @@ export default function ProductsClient() {
   function colorDisplayName(color: string): string {
     const name = color.trim();
     return name.startsWith("สี") ? name : `สี${name}`;
+  }
+
+  function openAddSizeForExistingColor(group: ProductGroup, colorGroup: ColorSubGroup) {
+    const modelId = group.modelId || colorGroup.products[0]?.model_id || "";
+    if (!modelId) {
+      toast.error("ไม่พบรหัสรุ่นของสีนี้");
+      return;
+    }
+    pendingPreselectColorCodeRef.current = skuColorCode(colorGroup.products[0]?.sku ?? "");
+    pendingCatalogScanModelIdRef.current = modelId;
+    void openDialog();
   }
 
   async function deleteColorSkus(colorGroup: ColorSubGroup, pendingKey: string) {
@@ -4760,6 +5018,13 @@ export default function ProductsClient() {
                                 <td className="px-5 py-3 text-right">
                                   <button
                                     type="button"
+                                    onClick={() => openAddSizeForExistingColor(group, colorGroup)}
+                                    className="mr-2 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                                  >
+                                    + เพิ่มไซส์สีนี้
+                                  </button>
+                                  <button
+                                    type="button"
                                     disabled={skuDeleteKey === colorKey}
                                     onClick={() => {
                                       void deleteColorSkus(colorGroup, colorKey);
@@ -4905,6 +5170,16 @@ export default function ProductsClient() {
 
             <form
               onSubmit={handleSubmit}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                const target = event.target as HTMLElement | null;
+                if (!target) return;
+                const tag = target.tagName.toUpperCase();
+                if (tag === "INPUT" || tag === "SELECT") {
+                  event.preventDefault();
+                  (target as HTMLInputElement).blur();
+                }
+              }}
               className="flex min-h-0 flex-1 flex-col"
             >
               <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
@@ -5474,6 +5749,23 @@ export default function ProductsClient() {
                     description="เลือกตัวเลือกที่ต้องการ ระบบจะจับคู่เป็น Matrix ให้อัตโนมัติ"
                   />
                   <div className="flex flex-col gap-4">
+                    {draftModelId ? (
+                      <div className="rounded-xl border border-sky-200 bg-sky-50 px-3 py-2.5">
+                        <p className="text-xs font-semibold text-sky-800">
+                          🔒 ล็อกชื่อป้ายสีเดิมของรุ่นนี้ (ปลอดภัยสำหรับการเพิ่มไซส์หรือเพิ่มสีใหม่)
+                        </p>
+                        <label className="mt-2 flex items-center gap-2 text-[11px] font-medium text-sky-900">
+                          <input
+                            type="checkbox"
+                            checked={allowOverwriteExistingColorLabels}
+                            onChange={(event) =>
+                              setAllowOverwriteExistingColorLabels(event.target.checked)
+                            }
+                          />
+                          อนุญาตให้แก้ไขเขียนทับชื่อป้ายสีของ SKU เดิมที่มีอยู่แล้ว
+                        </label>
+                      </div>
+                    ) : null}
                     <div className="order-3">
                       {(() => {
                         const totalCount =
@@ -5567,6 +5859,78 @@ export default function ProductsClient() {
                       >
                       {colorSkuMode === "MASTER" ? (
                         <>
+                      {draftModelId && existingModelColorCodes.size > 0 ? (
+                        <div className="mb-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                          <p className="mb-2 text-[11px] font-semibold text-slate-700">
+                            🎨 สีที่มีอยู่ในรุ่นนี้แล้ว — คลิกเพื่อเลือกมาเพิ่มไซส์:
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {[...existingModelColorCodes].map((code) => {
+                              const meta = lookupExistingModelColor(code);
+                              const master = masterData.colors.find(
+                                (color) => color.color_code.trim().toUpperCase() === code,
+                              );
+                              const label = meta?.brandName || master?.color_name || code;
+                              const sizeCount = meta?.existingSizes.length ?? meta?.skuCount ?? 0;
+                              return (
+                                <button
+                                  key={code}
+                                  type="button"
+                                  onClick={() => {
+                                    if (!master) return;
+                                    setForm((current) =>
+                                      current.colorIds.includes(master.id)
+                                        ? current
+                                        : { ...current, colorIds: [...current.colorIds, master.id] },
+                                    );
+                                    if (meta) {
+                                      setColorAliases((current) => ({
+                                        ...current,
+                                        [master.id]: {
+                                          brandCode: meta.brandCode || code,
+                                          brandName: meta.brandName,
+                                        },
+                                      }));
+                                      setAliasMemoryNotes((current) => ({
+                                        ...current,
+                                        [master.id]: {
+                                          status: "MATCHED",
+                                          note: "มีในรุ่นนี้แล้ว (ยึดชื่อสีเดิมของรุ่น)",
+                                          closeShade: false,
+                                        },
+                                      }));
+                                    }
+                                  }}
+                                  className="rounded-full border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-50"
+                                >
+                                  {label} ({sizeCount} ไซส์)
+                                </button>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const incompleteIds = masterData.colors
+                                  .filter(
+                                    (color) =>
+                                      existingModelColorCodes.has(
+                                        color.color_code.trim().toUpperCase(),
+                                      ) &&
+                                      colorHasIncompleteSizes(color.color_code),
+                                  )
+                                  .map((color) => color.id);
+                                setForm((current) => ({
+                                  ...current,
+                                  colorIds: [...new Set([...current.colorIds, ...incompleteIds])],
+                                }));
+                              }}
+                              className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                            >
+                              🎯 เลือกเฉพาะสีที่ไซส์ยังไม่ครบ
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
                       <span className={labelClass}>
                         สี (เลือกได้หลายสี){" "}
                         <span className="text-red-500">*</span>
@@ -5710,6 +6074,13 @@ export default function ProductsClient() {
                                       <td className="px-3 py-2">
                                         <input
                                           value={alias.brandName}
+                                          readOnly={
+                                            Boolean(draftModelId) &&
+                                            !allowOverwriteExistingColorLabels &&
+                                            existingModelColorCodes.has(
+                                              color.color_code.trim().toUpperCase(),
+                                            )
+                                          }
                                           onChange={(event) =>
                                             setColorAliases((current) => ({
                                               ...current,
@@ -5750,7 +6121,7 @@ export default function ProductsClient() {
                                         })()}
                                         {note?.status === "MATCHED" ? (
                                           <span className="mt-1 block rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                                            จำจากมาตรฐานแบรนด์
+                                            {note.note || "จำจากมาตรฐานแบรนด์"}
                                           </span>
                                         ) : null}
                                         {note?.closeShade ? (
@@ -5786,6 +6157,28 @@ export default function ProductsClient() {
                       ) : (
                         <div className="space-y-3">
                           <div className="flex flex-wrap gap-2">
+                            {draftModelId ? (
+                              <button
+                                type="button"
+                                className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-800"
+                                onClick={() =>
+                                  setNumberedRows((current) =>
+                                    current.map((row) => ({
+                                      ...row,
+                                      selected: colorHasIncompleteSizes(row.numberTwo),
+                                    })),
+                                  )
+                                }
+                              >
+                                🎯 เลือกเฉพาะสีที่ไซส์ยังไม่ครบ (
+                                {
+                                  numberedRows.filter((row) =>
+                                    colorHasIncompleteSizes(row.numberTwo),
+                                  ).length
+                                }{" "}
+                                สี)
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold"
@@ -5795,7 +6188,7 @@ export default function ProductsClient() {
                                 )
                               }
                             >
-                              เลือกทั้งหมด
+                              {draftModelId ? "เลือกทุกสีในรุ่น" : "เลือกทั้งหมด"}
                             </button>
                             <button
                               type="button"
@@ -5815,7 +6208,7 @@ export default function ProductsClient() {
                                 setNumberedRows((current) => [...current, emptyNumberedChartRow()])
                               }
                             >
-                              + เพิ่มเบอร์สี
+                              {draftModelId ? "+ เพิ่มเบอร์สีใหม่" : "+ เพิ่มเบอร์สี"}
                             </button>
                           </div>
                           <div className="max-h-[540px] overflow-x-auto overflow-y-auto rounded-xl border border-slate-200">
@@ -5902,6 +6295,11 @@ export default function ProductsClient() {
                                       <td className="px-2 py-2">
                                         <input
                                           value={row.brandName}
+                                          readOnly={
+                                            Boolean(draftModelId) &&
+                                            !allowOverwriteExistingColorLabels &&
+                                            Boolean(lookupExistingModelColor(row.numberTwo))
+                                          }
                                           onChange={(event) =>
                                             setNumberedRows((current) =>
                                               current.map((item) =>
@@ -5955,7 +6353,7 @@ export default function ProductsClient() {
                                       <td className="px-2 py-2 text-[10px]">
                                         {row.memoryStatus === "MATCHED" ? (
                                           <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">
-                                            จำจากมาตรฐานแบรนด์
+                                            {row.memoryNote || "จำจากมาตรฐานแบรนด์"}
                                           </span>
                                         ) : null}
                                         {row.isCloseShadeWarning ? (
