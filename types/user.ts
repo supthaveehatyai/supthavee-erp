@@ -8,13 +8,43 @@ export type AppRoleOption = {
   description: string | null;
 };
 
-export type DataAccessScope = "ALL" | "OWN";
+export const DATA_ACCESS_SCOPES = ["ALL", "TEAM", "OWN"] as const;
 
-export const DATA_ACCESS_SCOPES: DataAccessScope[] = ["ALL", "OWN"];
+export type DataAccessScope = (typeof DATA_ACCESS_SCOPES)[number];
 
 export const DATA_ACCESS_SCOPE_LABELS: Record<DataAccessScope, string> = {
-  ALL: "ทั้งหมด (ALL)",
+  ALL: "ทั้งบริษัท (ALL)",
+  TEAM: "เฉพาะทีม/แผนก (TEAM)",
   OWN: "เฉพาะของตนเอง (OWN)",
+};
+
+export type SupthaveeEmployeeLinkOption = {
+  id: string;
+  emp_code: string;
+  full_name: string;
+  nickname: string | null;
+  position_title: string;
+  department_type: string;
+  is_active: boolean;
+  linked_user_id: string | null;
+};
+
+export type SupthaveeUserGrantMeta = {
+  username: string;
+  nickname: string | null;
+  firstNameEn: string | null;
+  lastNameEn: string | null;
+  mustChangePin: boolean;
+  canViewCostPrice: boolean;
+  defaultLandingPath: string | null;
+  failedLoginCount: number;
+  lockedUntil: string | null;
+  lastLoginAt: string | null;
+  workspaces: string[];
+  isSuperAdmin: boolean;
+  linkedEmployeeId: string | null;
+  linkedEmpCode: string | null;
+  positionTitle: string | null;
 };
 
 /** Row shape for `public.user_profiles` (RBAC + Soft Delete + PIN + ABAC). */
@@ -79,6 +109,22 @@ export type UserAbacInput = {
 /** Update User Profile — Role + ABAC (ITGC / SoD). */
 export type UpdateUserProfileInput = UserAbacInput & {
   role_code?: string;
+  full_name?: string;
+  nickname?: string | null;
+  first_name_en?: string | null;
+  last_name_en?: string | null;
+  can_view_cost_price?: boolean;
+  default_landing_path?: string | null;
+  linked_employee_id?: string | null;
+};
+
+export type CreateUserIdentityInput = {
+  firstNameEn?: string;
+  lastNameEn?: string;
+  nickname?: string | null;
+  canViewCostPrice?: boolean;
+  defaultLandingPath?: string | null;
+  linkedEmployeeId?: string | null;
 };
 
 /** URL-driven User Profile Form on `/settings/users` (`?profile_user_id=`). */

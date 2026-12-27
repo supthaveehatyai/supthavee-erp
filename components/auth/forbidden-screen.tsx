@@ -1,15 +1,22 @@
 import Link from "next/link";
 import { ShieldOff } from "lucide-react";
+import { getCurrentAuthUser } from "@/lib/auth/current-user";
+import { resolveSupthaveeHomePath } from "@/lib/auth/module-access";
 
 export type ForbiddenScreenProps = {
   pathname?: string;
   moduleLabel?: string | null;
 };
 
-export function ForbiddenScreen({
+export async function ForbiddenScreen({
   pathname,
   moduleLabel,
 }: ForbiddenScreenProps) {
+  const user = await getCurrentAuthUser();
+  const homePath = user
+    ? resolveSupthaveeHomePath(user.roleCode, user.accessibleModules)
+    : "/dashboard";
+
   return (
     <div className="mx-auto flex max-w-lg flex-col items-center gap-4 rounded-2xl border border-slate-200 bg-white px-6 py-14 text-center shadow-sm">
       <div className="grid size-14 place-items-center rounded-2xl bg-red-50 text-red-600">
@@ -38,10 +45,10 @@ export function ForbiddenScreen({
         ) : null}
       </p>
       <Link
-        href="/dashboard"
+        href={homePath}
         className="inline-flex h-10 items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700"
       >
-        กลับแดชบอร์ด
+        กลับหน้าหลัก
       </Link>
     </div>
   );

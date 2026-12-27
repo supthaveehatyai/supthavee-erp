@@ -2,8 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Shield, Users } from "lucide-react";
 import { getRolePermissions } from "@/lib/actions/role-permissions";
-import { getAppRoles, getUsers, listSupthaveeGrantMeta } from "@/lib/actions/user.actions";
-import type { ManagedUser } from "@/types/user";
+import {
+  getAppRoles,
+  getUsers,
+  listSupthaveeEmployeesForIamAction,
+  listSupthaveeGrantMeta,
+} from "@/lib/actions/user.actions";
+import type { ManagedUser, SupthaveeUserGrantMeta } from "@/types/user";
 import {
   DATA_ACCESS_SCOPE_LABELS,
   USER_PROFILE_SEARCH_PARAM,
@@ -28,7 +33,7 @@ import {
   PageModeTabs,
   SETTINGS_HUB_TABS,
 } from "@/components/shared/page-mode-tabs";
-import { CreateUserDialog } from "./create-user-dialog";
+import { CreateUserDialog, UnlinkedEmployeeLoginBar } from "./create-user-dialog";
 import { RolePermissionsPanel } from "./role-permissions-panel";
 import { UserProfileFormSheet } from "./user-profile-form-sheet";
 import { UserRowActions } from "./user-row-actions";
@@ -71,12 +76,35 @@ function StatusBadge({ active }: { active: boolean }) {
   );
 }
 
+function isLocked(meta: SupthaveeUserGrantMeta | undefined): boolean {
+  if (!meta) return false;
+  if (meta.lockedUntil && Date.parse(meta.lockedUntil) > Date.now()) return true;
+  return false;
+}
+
+function formatThaiDateTime(value: string | null | undefined): string {
+  if (!value) return "ยังไม่เคยเข้าใช้";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "ยังไม่เคยเข้าใช้";
+  return new Intl.DateTimeFormat("th-TH", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Asia/Bangkok",
+  }).format(date);
+}
+
+function scopeClass(scope: ManagedUser["data_access_scope"]): string {
+  if (scope === "ALL") return "border-blue-200 bg-blue-50 text-blue-800";
+  if (scope === "TEAM") return "border-sky-200 bg-sky-50 text-sky-800";
+  return "border-slate-200 bg-slate-50 text-slate-700";
+}
+
 function UsersTable({
   users,
   meta,
 }: {
   users: ManagedUser[];
-  meta: Record<string, { username: string; mustChangePin: boolean }>;
+  meta: Record<string, SupthaveeUserGrantMeta>;
 }) {
   if (users.length === 0) {
     return (
@@ -87,74 +115,94 @@ function UsersTable({
   }
 
   return (
-    <div className="w-full">
-      <Table className="table-fixed" wrapperClassName="overflow-x-hidden">
+    <div className="w-full overflow-x-auto">
+      <Table>
         <TableHeader>
           <TableRow>
-            <TableHead className="w-[16%]">ชื่อ</TableHead>
-            <TableHead className="w-[14%]">Username</TableHead>
-            <TableHead className="w-[22%]">อีเมล</TableHead>
-            <TableHead className="w-[16%]">สิทธิ์ / Role</TableHead>
-            <TableHead className="w-[14%]">Data Access</TableHead>
-            <TableHead className="w-[12%] text-right">Approval Limit</TableHead>
-            <TableHead className="w-[10%] min-w-[120px]">สถานะ</TableHead>
-            <TableHead className="w-[8%] min-w-[150px] text-right">
-              จัดการ
-            </TableHead>
+            <TableHead>พนักงาน & รหัส EMP</TableHead>
+            <TableHead>Username & ความปลอดภัย PIN</TableHead>
+            <TableHead>บทบาท & หน้าแรก</TableHead>
+            <TableHead>ขอบเขตข้อมูล & สิทธิ์ดูทุน</TableHead>
+            <TableHead className="text-right">เพดานอนุมัติ (บาท)</TableHead>
+            <TableHead>สถานะ</TableHead>
+            <TableHead className="text-right">จัดการ</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {users.map((user) => (
-            <TableRow
-              key={user.id}
-              className={user.is_active ? undefined : "bg-slate-50/80"}
-            >
-              <TableCell className="break-words font-medium text-slate-900">
-                <Link
-                  href={`/settings/users?${USER_PROFILE_SEARCH_PARAM}=${encodeURIComponent(user.id)}`}
-                  className="text-slate-900 hover:text-blue-700 hover:underline"
-                >
-                  {user.full_name}
-                </Link>
-              </TableCell>
-              <TableCell className="text-xs text-slate-700">
-                <p className="font-medium text-slate-900">{meta[user.id]?.username || "—"}</p>
-                <p className={meta[user.id]?.mustChangePin ? "text-amber-700" : "text-emerald-700"}>
-                  {meta[user.id]?.mustChangePin ? "รอเปลี่ยนจาก 555555" : "ตั้งรหัสส่วนตัวแล้ว"}
-                </p>
-              </TableCell>
-              <TableCell className="break-all text-slate-700">
-                {user.email}
-              </TableCell>
-              <TableCell className="break-words">
-                <div className="space-y-0.5">
-                  <p className="text-sm font-medium text-slate-800">
-                    {user.role_name_th}
+          {users.map((user) => {
+            const grant = meta[user.id];
+            const locked = isLocked(grant);
+            return (
+              <TableRow
+                key={user.id}
+                className={user.is_active ? undefined : "bg-slate-50/80"}
+              >
+                <TableCell className="align-top">
+                  <Link
+                    href={`/settings/users?${USER_PROFILE_SEARCH_PARAM}=${encodeURIComponent(user.id)}`}
+                    className="font-medium text-slate-900 hover:text-blue-700 hover:underline"
+                  >
+                    {user.full_name}
+                  </Link>
+                  {grant?.nickname ? (
+                    <p className="mt-1 text-xs text-slate-500">ชื่อเล่น {grant.nickname}</p>
+                  ) : null}
+                  <p className="mt-1">
+                    {grant?.linkedEmpCode ? (
+                      <span className="inline-flex rounded-md bg-sky-50 px-1.5 py-0.5 text-[11px] font-semibold text-sky-800">
+                        {grant.linkedEmpCode}
+                        {grant.positionTitle ? ` · ${grant.positionTitle}` : ""}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">ยังไม่ผูกทะเบียนพนักงาน</span>
+                    )}
                   </p>
-                  <p className="font-mono text-[11px] text-slate-400">
-                    {user.role_code}
+                </TableCell>
+                <TableCell className="align-top text-xs text-slate-700">
+                  <p className="font-semibold text-slate-900">{grant?.username || "—"}</p>
+                  {locked ? (
+                    <p className="font-semibold text-red-700">🔒 ถูกล็อกชั่วคราว</p>
+                  ) : (
+                    <p className={grant?.mustChangePin ? "text-amber-700" : "text-emerald-700"}>
+                      {grant?.mustChangePin ? "รอเปลี่ยนจาก 555555" : "ตั้งรหัสส่วนตัวแล้ว"}
+                    </p>
+                  )}
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    เข้าใช้ล่าสุด {formatThaiDateTime(grant?.lastLoginAt)}
                   </p>
-                </div>
-              </TableCell>
-              <TableCell className="text-sm text-slate-700">
-                {DATA_ACCESS_SCOPE_LABELS[user.data_access_scope]}
-              </TableCell>
-              <TableCell className="text-right font-mono text-sm tabular-nums text-slate-800">
-                {new Intl.NumberFormat("th-TH", {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                }).format(user.approval_limit)}
-              </TableCell>
-              <TableCell className="align-middle">
-                <StatusBadge active={user.is_active} />
-              </TableCell>
-              <TableCell className="min-w-[150px] text-right align-middle">
-                <div className="flex justify-end">
-                  <UserRowActions user={user} />
-                </div>
-              </TableCell>
-            </TableRow>
-          ))}
+                </TableCell>
+                <TableCell className="align-top">
+                  <p className="text-sm font-medium text-slate-800">{user.role_name_th}</p>
+                  <p className="font-mono text-[11px] text-slate-400">{user.role_code}</p>
+                  <p className="mt-1 text-[11px] text-slate-600">
+                    หน้าแรก: {grant?.defaultLandingPath || "ตามบทบาท"}
+                  </p>
+                </TableCell>
+                <TableCell className="align-top">
+                  <span className={`inline-flex rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${scopeClass(user.data_access_scope)}`}>
+                    {DATA_ACCESS_SCOPE_LABELS[user.data_access_scope]}
+                  </span>
+                  <p className="mt-1 text-[11px] text-slate-600">
+                    {grant?.canViewCostPrice ? "👁️ เห็นทุน TAS 2" : "🙈 ซ่อนราคาทุน"}
+                  </p>
+                </TableCell>
+                <TableCell className="text-right font-mono text-sm tabular-nums text-slate-800">
+                  {new Intl.NumberFormat("th-TH", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  }).format(user.approval_limit)}
+                </TableCell>
+                <TableCell className="align-middle">
+                  <StatusBadge active={user.is_active} />
+                </TableCell>
+                <TableCell className="text-right align-middle">
+                  <div className="flex justify-end">
+                    <UserRowActions user={user} locked={locked || (grant?.failedLoginCount ?? 0) > 0} />
+                  </div>
+                </TableCell>
+              </TableRow>
+            );
+          })}
         </TableBody>
       </Table>
     </div>
@@ -167,11 +215,12 @@ export default async function UsersSettingsPage({ searchParams }: PageProps) {
   const requestedTab = readSearchParam(params, "tab");
   const tab = requestedTab === "roles" ? "roles" : "users";
 
-  const [usersResult, rolesResult, permissionsResult, grantMeta] = await Promise.all([
+  const [usersResult, rolesResult, permissionsResult, grantMeta, employees] = await Promise.all([
     getUsers(),
     getAppRoles(),
     getRolePermissions(),
     listSupthaveeGrantMeta(),
+    listSupthaveeEmployeesForIamAction(),
   ]);
   const supthaveeRoles = rolesResult.data.filter((role) => !role.role_code.startsWith("fnb_"));
   const supthaveePermissions = permissionsResult.data.filter((role) => !role.role_code.startsWith("fnb_"));
@@ -190,6 +239,11 @@ export default async function UsersSettingsPage({ searchParams }: PageProps) {
       ? "ไม่พบผู้ใช้ที่ต้องการแก้ไขโปรไฟล์"
       : null;
 
+  const activeUsers = supthaveeUsers.filter((user) => user.is_active).length;
+  const builtinRoles = supthaveePermissions.filter((role) => role.is_system_builtin !== false).length;
+  const pendingPin = supthaveeUsers.filter((user) => grantMeta[user.id]?.mustChangePin).length;
+  const unlinkedEmployees = employees.filter((row) => row.is_active && !row.linked_user_id).length;
+
   return (
     <div className="flex flex-col gap-6 p-6">
       <PageModeTabs
@@ -204,13 +258,39 @@ export default async function UsersSettingsPage({ searchParams }: PageProps) {
             จัดการผู้ใช้งาน
           </h1>
           <p className="text-slate-500">
-            ผู้ใช้งาน (ABAC) และสิทธิ์ระดับบทบาท (Permission Matrix) — เฉพาะ
-            Admin
+            ผู้ใช้งาน ทะเบียนพนักงาน และตารางสิทธิ์ 2 มิติของทรัพย์ทวี — เฉพาะ Admin
           </p>
         </div>
         {tab === "users" ? (
-          <CreateUserDialog roles={supthaveeRoles} />
+          <CreateUserDialog roles={supthaveeRoles} employees={employees} />
         ) : null}
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Card className="border-slate-200 shadow-sm">
+          <CardHeader className="pb-2">
+            <CardDescription>ผู้ใช้ Active</CardDescription>
+            <CardTitle className="text-2xl">{activeUsers}</CardTitle>
+          </CardHeader>
+        </Card>
+        <Card className="border-slate-200 shadow-sm">
+          <CardHeader className="pb-2">
+            <CardDescription>บทบาทมาตรฐาน</CardDescription>
+            <CardTitle className="text-2xl">{builtinRoles || supthaveePermissions.length}</CardTitle>
+          </CardHeader>
+        </Card>
+        <Card className="border-slate-200 shadow-sm">
+          <CardHeader className="pb-2">
+            <CardDescription>รอตั้ง PIN ใหม่</CardDescription>
+            <CardTitle className="text-2xl">{pendingPin}</CardTitle>
+          </CardHeader>
+        </Card>
+        <Card className="border-slate-200 shadow-sm">
+          <CardHeader className="pb-2">
+            <CardDescription>พนักงานยังไม่มีรหัสล็อกอิน</CardDescription>
+            <CardTitle className="text-2xl">{unlinkedEmployees}</CardTitle>
+          </CardHeader>
+        </Card>
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -251,6 +331,8 @@ export default async function UsersSettingsPage({ searchParams }: PageProps) {
             </div>
           ) : null}
 
+          <UnlinkedEmployeeLoginBar employees={employees} roles={supthaveeRoles} />
+
           <Card className="border-slate-200 shadow-sm">
             <CardHeader className="pb-3">
               <CardTitle className="text-base">รายชื่อผู้ใช้งาน</CardTitle>
@@ -275,10 +357,10 @@ export default async function UsersSettingsPage({ searchParams }: PageProps) {
           <Card className="border-slate-200 shadow-sm">
             <CardHeader className="pb-3">
               <CardTitle className="text-base">
-                จัดการสิทธิ์ระดับบทบาท (Role Permissions)
+                ตารางจัดการสิทธิ์ 2 มิติ (Sub-Module Access + Guardrails)
               </CardTitle>
               <CardDescription>
-                เปิด/ปิดการเข้าถึง 5 โมดูลหลัก ต่อบทบาทในตาราง app_roles
+                เปิด/ปิด 16 หน้าจอย่อย และ 7 กฎเหล็กต่อบทบาทในตาราง app_roles
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -292,7 +374,9 @@ export default async function UsersSettingsPage({ searchParams }: PageProps) {
         user={profileUser}
         error={profileError}
         closeHref="/settings/users"
-        roles={rolesResult.data}
+        roles={supthaveeRoles}
+        meta={profileUser ? grantMeta[profileUser.id] ?? null : null}
+        employees={employees}
       />
     </div>
   );

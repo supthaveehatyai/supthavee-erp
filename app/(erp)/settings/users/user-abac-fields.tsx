@@ -23,6 +23,12 @@ export type UserAbacFieldsProps = {
   onApprovalLimitChange: (value: string) => void;
 };
 
+const SCOPE_HELP: Record<DataAccessScope, string> = {
+  ALL: "เห็นเอกสารและการเงินทั้งบริษัท",
+  TEAM: "เห็นเฉพาะงานของทีมหรือแผนกเดียวกัน",
+  OWN: "เห็นเฉพาะเอกสารที่ตนเองสร้าง",
+};
+
 export function UserAbacFields({
   dataAccessScope,
   approvalLimit,
@@ -34,7 +40,7 @@ export function UserAbacFields({
   return (
     <>
       <div className="space-y-1.5">
-        <Label htmlFor={`${idPrefix}-scope`}>Data Access Scope</Label>
+        <Label htmlFor={`${idPrefix}-scope`}>ขอบเขตข้อมูล (Data Access Scope)</Label>
         <Select
           id={`${idPrefix}-scope`}
           value={dataAccessScope}
@@ -50,13 +56,11 @@ export function UserAbacFields({
             </option>
           ))}
         </Select>
-        <p className="text-xs text-slate-500">
-          ALL = เห็นข้อมูลทั้งหมด · OWN = เห็นเฉพาะเอกสารที่ตนเองสร้าง
-        </p>
+        <p className="text-xs text-slate-500">{SCOPE_HELP[dataAccessScope]}</p>
       </div>
 
       <div className="space-y-1.5">
-        <Label htmlFor={`${idPrefix}-limit`}>Approval Limit (บาท)</Label>
+        <Label htmlFor={`${idPrefix}-limit`}>เพดานวงเงินอนุมัติ (บาท)</Label>
         <Input
           id={`${idPrefix}-limit`}
           type="number"

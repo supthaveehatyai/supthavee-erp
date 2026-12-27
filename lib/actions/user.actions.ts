@@ -16,6 +16,7 @@ import { logAuditTrail } from "@/lib/supabase/auditService";
 import type { Database } from "@/src/types/supabase";
 import type {
   AppRoleOption,
+  CreateUserIdentityInput,
   CreateUserWithPinResult,
   DataAccessScope,
   DeactivateUserResult,
@@ -23,6 +24,8 @@ import type {
   GetUsersResult,
   ManagedUser,
   ReactivateUserResult,
+  SupthaveeEmployeeLinkOption,
+  SupthaveeUserGrantMeta,
   UpdateUserAbacResult,
   UpdateUserProfileInput,
   UpdateUserProfileResult,
@@ -94,7 +97,7 @@ function normalizeAbacInput(input: UserAbacInput | undefined): {
     return {
       data_access_scope: "OWN",
       approval_limit: 0,
-      error: "Data Access Scope ต้องเป็น ALL หรือ OWN เท่านั้น",
+      error: "Data Access Scope ต้องเป็น ALL, TEAM หรือ OWN เท่านั้น",
     };
   }
   const limit = Number(input?.approval_limit ?? 0);
@@ -297,7 +300,7 @@ export async function createUserWithPin(
   roleCode: string,
   fullName: string,
   abac?: UserAbacInput,
-  identity?: { firstNameEn?: string; lastNameEn?: string },
+  identity?: CreateUserIdentityInput,
 ): Promise<CreateUserWithPinResult> {
   try {
     const desk = await assertSupthaveeUserDesk();
@@ -447,7 +450,7 @@ export async function createUserWithPin(
     }
 
     const workspaceRole = normalizedRole === "hr" || normalizedRole === "supthavee_hr" ? "SUPTHAVEE_HR" : "SUPTHAVEE_STAFF";
-    const grant = await schemaAdmin().schema("holding").from("user_workspace_grants").insert({
+    const grantPayload: Record<string, unknown> = {
       user_id: userId,
       is_super_admin: false,
       primary_workspace: "supthavee",
@@ -457,15 +460,27 @@ export async function createUserWithPin(
       username,
       first_name_en: firstEn,
       last_name_en: lastEn,
+      staff_nickname: String(identity?.nickname ?? "").trim() || null,
       must_change_pin: true,
       can_view_fnb_reports: false,
-      can_view_cost_price: false,
+      can_view_cost_price: identity?.canViewCostPrice === true,
+      default_landing_path: String(identity?.defaultLandingPath ?? "").trim() || null,
       is_active: true,
-    });
+    };
+    let grant = await schemaAdmin().schema("holding").from("user_workspace_grants").insert(grantPayload);
+    if (grant.error && /default_landing_path|staff_nickname/i.test(grant.error.message ?? "")) {
+      delete grantPayload.default_landing_path;
+      grant = await schemaAdmin().schema("holding").from("user_workspace_grants").insert(grantPayload);
+    }
     if (grant.error) {
       await supabaseAdmin.from("user_profiles").delete().eq("id", userId);
       await supabaseAdmin.auth.admin.deleteUser(userId);
       return { success: false, error: `บันทึกสิทธิ์แยกธุรกิจไม่สำเร็จ: ${grant.error.message}` };
+    }
+
+    const linkedEmployeeId = String(identity?.linkedEmployeeId ?? "").trim();
+    if (linkedEmployeeId) {
+      await linkEmployeeToUser(userId, linkedEmployeeId);
     }
 
     revalidatePath(USERS_PATH);
@@ -489,16 +504,101 @@ export async function previewSupthaveeUsername(firstNameEn: string, lastNameEn: 
   return String(rpc.data ?? "").trim().toLowerCase();
 }
 
-export async function listSupthaveeGrantMeta(): Promise<Record<string, { username: string; mustChangePin: boolean; workspaces: string[] }>> {
+type LooseEmployees = {
+  from: (table: "mst_employees") => {
+    select: (columns: string) => {
+      order: (column: string, options?: { ascending?: boolean }) => Promise<{ data: unknown; error: { message?: string } | null }>;
+      eq: (column: string, value: string) => {
+        maybeSingle: () => Promise<{ data: unknown; error: { message?: string } | null }>;
+      };
+    };
+    update: (values: Record<string, unknown>) => {
+      eq: (column: string, value: string) => Promise<{ data: unknown; error: { message?: string } | null }>;
+    };
+  };
+};
+
+function employeesAdmin(): LooseEmployees {
+  return createSupabaseAdminClient() as unknown as LooseEmployees;
+}
+
+async function linkEmployeeToUser(userId: string, employeeId: string | null): Promise<void> {
+  const employees = employeesAdmin();
+  await employees.from("mst_employees").update({ user_id: null }).eq("user_id", userId);
+  if (!employeeId) return;
+  await employees.from("mst_employees").update({ user_id: userId }).eq("id", employeeId);
+}
+
+export async function listSupthaveeGrantMeta(): Promise<Record<string, SupthaveeUserGrantMeta>> {
   const desk = await assertSupthaveeUserDesk();
   if (!desk.ok) return {};
-  const listed = await schemaAdmin().schema("holding").from("user_workspace_grants").select("user_id, username, must_change_pin, allowed_workspaces");
+  const fullSelect =
+    "user_id, username, staff_nickname, first_name_en, last_name_en, must_change_pin, can_view_cost_price, default_landing_path, failed_login_count, locked_until, last_login_at, allowed_workspaces, is_super_admin";
+  let listed = await schemaAdmin().schema("holding").from("user_workspace_grants").select(fullSelect);
+  if (listed.error) {
+    listed = await schemaAdmin()
+      .schema("holding")
+      .from("user_workspace_grants")
+      .select("user_id, username, staff_nickname, first_name_en, last_name_en, must_change_pin, can_view_cost_price, failed_login_count, locked_until, last_login_at, allowed_workspaces, is_super_admin");
+  }
   const rows = Array.isArray(listed.data) ? listed.data as Record<string, unknown>[] : [];
-  return Object.fromEntries(rows.map((row) => [String(row.user_id), {
-    username: String(row.username ?? ""),
-    mustChangePin: row.must_change_pin === true,
-    workspaces: Array.isArray(row.allowed_workspaces) ? row.allowed_workspaces.map((item) => String(item)) : [],
-  }]));
+  const employees = await listEmployeeRows();
+  const byUser = new Map(
+    employees
+      .filter((row) => row.linked_user_id)
+      .map((row) => [String(row.linked_user_id), row]),
+  );
+  return Object.fromEntries(rows.map((row) => {
+    const userId = String(row.user_id);
+    const employee = byUser.get(userId);
+    return [userId, {
+      username: String(row.username ?? ""),
+      nickname: String(row.staff_nickname ?? "").trim() || employee?.nickname || null,
+      firstNameEn: String(row.first_name_en ?? "").trim() || null,
+      lastNameEn: String(row.last_name_en ?? "").trim() || null,
+      mustChangePin: row.must_change_pin === true,
+      canViewCostPrice: row.can_view_cost_price === true,
+      defaultLandingPath: String(row.default_landing_path ?? "").trim() || null,
+      failedLoginCount: Number(row.failed_login_count ?? 0) || 0,
+      lockedUntil: row.locked_until ? String(row.locked_until) : null,
+      lastLoginAt: row.last_login_at ? String(row.last_login_at) : null,
+      workspaces: Array.isArray(row.allowed_workspaces) ? row.allowed_workspaces.map((item) => String(item)) : [],
+      isSuperAdmin: row.is_super_admin === true,
+      linkedEmployeeId: employee?.id ?? null,
+      linkedEmpCode: employee?.emp_code ?? null,
+      positionTitle: employee?.position_title ?? null,
+    } satisfies SupthaveeUserGrantMeta];
+  }));
+}
+
+async function listEmployeeRows(): Promise<SupthaveeEmployeeLinkOption[]> {
+  const withUser = await employeesAdmin()
+    .from("mst_employees")
+    .select("id, emp_code, full_name, nickname, position_title, department_type, is_active, user_id")
+    .order("emp_code", { ascending: true });
+  const listed = withUser.error
+    ? await employeesAdmin()
+        .from("mst_employees")
+        .select("id, emp_code, full_name, nickname, position_title, department_type, is_active")
+        .order("emp_code", { ascending: true })
+    : withUser;
+  const rows = Array.isArray(listed.data) ? listed.data as Record<string, unknown>[] : [];
+  return rows.map((row) => ({
+    id: String(row.id ?? ""),
+    emp_code: String(row.emp_code ?? ""),
+    full_name: String(row.full_name ?? ""),
+    nickname: String(row.nickname ?? "").trim() || null,
+    position_title: String(row.position_title ?? ""),
+    department_type: String(row.department_type ?? ""),
+    is_active: row.is_active !== false,
+    linked_user_id: row.user_id ? String(row.user_id) : null,
+  }));
+}
+
+export async function listSupthaveeEmployeesForIamAction(): Promise<SupthaveeEmployeeLinkOption[]> {
+  const desk = await assertSupthaveeUserDesk();
+  if (!desk.ok) return [];
+  return listEmployeeRows();
 }
 
 export async function resetSupthaveePin(userId: string): Promise<{ success: boolean; error?: string }> {
@@ -686,6 +786,18 @@ export async function reactivateUser(
       };
     }
 
+    await schemaAdmin()
+      .schema("holding")
+      .from("user_workspace_grants")
+      .update({
+        is_active: true,
+        deactivated_at: null,
+        deactivation_reason: null,
+        failed_login_count: 0,
+        locked_until: null,
+      })
+      .eq("user_id", id);
+
     // (B) Unban at Auth layer
     const { error: unbanError } = await supabaseAdmin.auth.admin.updateUserById(
       id,
@@ -804,19 +916,13 @@ export async function updateUserProfile(
     const oldData = toProfileAuditPayload(existing as ProfileAuditSnapshot);
     const nextScope = abacFields.data_access_scope;
     const nextLimit = abacFields.approval_limit;
-    const unchanged =
-      oldData.role_code.toLowerCase() === nextRole &&
-      oldData.data_access_scope === nextScope &&
-      oldData.approval_limit === nextLimit;
-
-    if (unchanged) {
-      return { success: true };
-    }
+    const nextName = String(input.full_name ?? "").trim() || String(existing.full_name ?? "");
 
     const nowIso = new Date().toISOString();
     const { data: updated, error: updateError } = await supabaseAdmin
       .from("user_profiles")
       .update({
+        full_name: nextName,
         role_code: nextRole,
         data_access_scope: nextScope,
         approval_limit: nextLimit,
@@ -852,6 +958,49 @@ export async function updateUserProfile(
       };
     }
 
+    const grantPatch: Record<string, unknown> = {};
+    if (input.nickname !== undefined) grantPatch.staff_nickname = String(input.nickname ?? "").trim() || null;
+    if (input.first_name_en !== undefined) grantPatch.first_name_en = String(input.first_name_en ?? "").trim() || null;
+    if (input.last_name_en !== undefined) grantPatch.last_name_en = String(input.last_name_en ?? "").trim() || null;
+    if (input.can_view_cost_price !== undefined) grantPatch.can_view_cost_price = input.can_view_cost_price === true;
+    if (input.default_landing_path !== undefined) {
+      grantPatch.default_landing_path = String(input.default_landing_path ?? "").trim() || null;
+    }
+    if (Object.keys(grantPatch).length > 0) {
+      const existingGrant = await schemaAdmin()
+        .schema("holding")
+        .from("user_workspace_grants")
+        .select("user_id")
+        .eq("user_id", id)
+        .maybeSingle();
+      if (existingGrant.data) {
+        let saved = await schemaAdmin().schema("holding").from("user_workspace_grants").update(grantPatch).eq("user_id", id);
+        if (saved.error && /default_landing_path/i.test(saved.error.message ?? "")) {
+          delete grantPatch.default_landing_path;
+          saved = await schemaAdmin().schema("holding").from("user_workspace_grants").update(grantPatch).eq("user_id", id);
+        }
+        if (saved.error) return { success: false, error: saved.error.message ?? "บันทึกสิทธิ์แยกธุรกิจไม่สำเร็จ" };
+      } else {
+        const inserted = await schemaAdmin().schema("holding").from("user_workspace_grants").insert({
+          user_id: id,
+          is_super_admin: false,
+          primary_workspace: "supthavee",
+          workspace_role: nextRole === "hr" || nextRole === "supthavee_hr" ? "SUPTHAVEE_HR" : "SUPTHAVEE_STAFF",
+          allowed_workspaces: ["supthavee"],
+          allowed_branch_codes: [],
+          is_active: true,
+          ...grantPatch,
+        });
+        if (inserted.error) {
+          return { success: false, error: inserted.error.message ?? "สร้างสิทธิ์แยกธุรกิจไม่สำเร็จ" };
+        }
+      }
+    }
+
+    if (input.linked_employee_id !== undefined) {
+      await linkEmployeeToUser(id, String(input.linked_employee_id ?? "").trim() || null);
+    }
+
     revalidatePath(USERS_PATH);
     return { success: true };
   } catch (err) {
@@ -869,4 +1018,21 @@ export async function updateUserAbacSettings(
   abac: UserAbacInput,
 ): Promise<UpdateUserAbacResult> {
   return updateUserProfile(userId, abac);
+}
+
+export async function unlockSupthaveeUserPinLockAction(
+  userId: string,
+): Promise<{ success: boolean; error?: string }> {
+  const desk = await assertSupthaveeUserDesk();
+  if (!desk.ok) return { success: false, error: desk.error };
+  const id = String(userId ?? "").trim();
+  if (!id) return { success: false, error: "ไม่พบรหัสผู้ใช้ (userId)" };
+  const saved = await schemaAdmin()
+    .schema("holding")
+    .from("user_workspace_grants")
+    .update({ failed_login_count: 0, locked_until: null })
+    .eq("user_id", id);
+  if (saved.error) return { success: false, error: saved.error.message ?? "ปลดล็อก PIN ไม่สำเร็จ" };
+  revalidatePath(USERS_PATH);
+  return { success: true };
 }

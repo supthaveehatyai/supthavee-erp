@@ -15,6 +15,7 @@ import {
   deactivateUser,
   reactivateUser,
   resetSupthaveePin,
+  unlockSupthaveeUserPinLockAction,
 } from "@/lib/actions/user.actions";
 import type { ManagedUser } from "@/types/user";
 import { USER_PROFILE_SEARCH_PARAM } from "@/types/user";
@@ -38,6 +39,7 @@ import {
 
 export type UserRowActionsProps = {
   user: ManagedUser;
+  locked?: boolean;
 };
 
 type ConfirmMode = "deactivate" | "reactivate" | null;
@@ -46,7 +48,7 @@ function profileHref(userId: string): string {
   return `/settings/users?${USER_PROFILE_SEARCH_PARAM}=${encodeURIComponent(userId)}`;
 }
 
-export function UserRowActions({ user }: UserRowActionsProps) {
+export function UserRowActions({ user, locked = false }: UserRowActionsProps) {
   const router = useRouter();
   const [confirmMode, setConfirmMode] = useState<ConfirmMode>(null);
   const [isPending, startTransition] = useTransition();
@@ -84,7 +86,7 @@ export function UserRowActions({ user }: UserRowActionsProps) {
           href={profileHref(user.id)}
           className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-blue-700"
           aria-label={`แก้ไขโปรไฟล์ ${user.full_name}`}
-          title="แก้ไข User Profile (ABAC)"
+          title="แก้ไขโปรไฟล์ครบวงจร"
         >
           <Shield className="size-4" />
         </Link>
@@ -111,7 +113,7 @@ export function UserRowActions({ user }: UserRowActionsProps) {
               className="break-words whitespace-normal"
             >
               <Shield className="size-4 shrink-0" />
-              <span className="break-words">แก้ไขโปรไฟล์ (ABAC)</span>
+              <span className="break-words">แก้ไขโปรไฟล์ครบวงจร</span>
             </DropdownMenuItem>
             <DropdownMenuItem
               disabled={isPending}
@@ -120,14 +122,31 @@ export function UserRowActions({ user }: UserRowActionsProps) {
                   const saved = await resetSupthaveePin(user.id);
                   if (!saved.success) toast.error(saved.error ?? "รีเซ็ต PIN ไม่สำเร็จ");
                   else {
-                    toast.success("รีเซ็ตกลับเป็นรหัสเริ่มต้น 555555 แล้ว");
+                    toast.success("รีเซ็ต PIN เป็น 555555 แล้ว");
                     router.refresh();
                   }
                 });
               }}
             >
-              <span className="break-words">รีเซ็ตกลับเป็นรหัสเริ่มต้น 555555</span>
+              <span className="break-words">รีเซ็ต PIN เป็น 555555</span>
             </DropdownMenuItem>
+            {locked ? (
+              <DropdownMenuItem
+                disabled={isPending}
+                onSelect={() => {
+                  startTransition(async () => {
+                    const saved = await unlockSupthaveeUserPinLockAction(user.id);
+                    if (!saved.success) toast.error(saved.error ?? "ปลดล็อกไม่สำเร็จ");
+                    else {
+                      toast.success("ปลดล็อก PIN แล้ว");
+                      router.refresh();
+                    }
+                  });
+                }}
+              >
+                <span className="break-words">ปลดล็อก PIN</span>
+              </DropdownMenuItem>
+            ) : null}
             {user.is_active ? (
               <DropdownMenuItem
                 destructive

@@ -1,6 +1,13 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { LayoutDashboard } from "lucide-react";
 import { getErpFinancialKpis } from "@/app/actions/dashboard";
+import { getCurrentAuthUser } from "@/lib/auth/current-user";
+import {
+  canAccessPath,
+  isAdminRoleCode,
+  resolveSupthaveeHomePath,
+} from "@/lib/auth/module-access";
 import { getSalesByChannel } from "@/lib/actions/dashboard-actions";
 import { ManualBackupButton } from "@/components/dashboard/manual-backup-button";
 import { getRecentAuditLogs } from "@/lib/actions/audit-actions";
@@ -124,6 +131,15 @@ function toDisplayKpi(
 }
 
 export default async function ExecutiveDashboardPage() {
+  const user = await getCurrentAuthUser();
+  if (
+    user &&
+    !isAdminRoleCode(user.roleCode) &&
+    !canAccessPath("/dashboard", user.accessibleModules, user.roleCode)
+  ) {
+    redirect(resolveSupthaveeHomePath(user.roleCode, user.accessibleModules));
+  }
+
   const { from, to } = currentYearBounds();
   // allSettled — no unhandled rejections even if a Server Action throws
   const [financialSettled, auditSettled, channelSettled] = await Promise.allSettled([
