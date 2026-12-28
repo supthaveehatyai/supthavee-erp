@@ -1,6 +1,8 @@
-# Supthavee & Unified Holding ERP — Database Schema Reference (Phase 33–34.95 Multi-Schema Verified + Phase 37 Active Spec)
+# Supthavee & Unified Holding ERP — Database Schema Reference (Phase 33–34.102 Multi-Schema Verified + Phase 37 Active Spec)
 
 อัปเดตล่าสุด: 18/12/2569 (18 ธันวาคม 2026 — `FnBSystem rev133`) — ครอบคลุมทั้ง 5 Schemas ที่ใช้งานจริงบน Supabase Cloud Production (`public`, `holding`, `fnb`, `prop`, `agri`) พร้อมข้อกำหนดผังห้องที่ 6 `media` สำหรับ Phase 37 ที่เปิดเฟสพัฒนาแล้ว
+
+อัปเดตเพิ่ม: 28/12/2569 (28 ธันวาคม 2026 — **Phase 34.102 / `rev182`**) — คงรายการตารางและคอลัมน์เดิมทั้งหมด แล้วบันทึกคอลัมน์/สถานะที่เพิ่มในช่วง `rev172–rev182` จาก Schema Dump และโค้ดจริง
 
 CRITICAL INSTRUCTION FOR AI: STRICTLY use the exact schema names, table names, column names, constraints, triggers, and RPC functions listed below. DO NOT invent or guess column names (e.g., use `holding.legal_entities.entity_name_th`, NEVER `legal_name`; use `holding.corporate_documents.legal_entity_id` and `doc_category`, NEVER `entity_id` or `category`; in `public` always use `mst_bank_accounts`, NEVER `bank_accounts`; in `fnb.bar_wip_batches` always use `batch_status`, NEVER `status`; in `fnb.bar_active_sauce_lots` `lot_status` only allows `'ACTIVE' | 'CONSUMED' | 'EXPIRED_DISCARDED' | 'EXPIRED_DUMPED' | 'REPLACED_RESET'` — NEVER `'VOIDED'`; in `fnb.items` keep `recipe_uom` strictly `'g' | 'ml' | 'pcs'` and NEVER send `shelf_life_value = 0`).
 
@@ -65,3 +67,36 @@ Storage Buckets: `company_assets` (PUBLIC, 5MB, เก็บโลโก้แ�
   - `media.social_posts` (`platform` = `YOUTUBE_SHORTS` | `FACEBOOK_REELS` | `TIKTOK` | `X`; TikTok บังคับ `publish_mode = PULL_FROM_URL`)
 - ตอนอ้างอิง `001-SkyBrightDark` สถานะ `RENDERED` / `MediaWorker rev03`: เสียงพูดเรียงฉาก 0.00–77.46 วินาที (9 ฉากต่อเนื่อง), ไฟล์จบ 79.27 วินาที, `calibrated_chars_per_sec = 11.68`
 - หน้าเว็บ `/holding/media-studio` ยังไม่ถูกสร้างในขั้นนี้ ขอบเขตที่เหลือของ Step 37.2 คือ AI Storyboard Generator, Read-Only ERP Product Bridge, Web Teleprompter พากย์เสียงสด, Copy Prompt Pack, Hybrid Dropzone (เฉพาะ Super Admin) จากนั้น Step 37.3 คือ `tools/media-worker/worker.py` Queue Daemon และ Preview Gate และ Step 37.4 คือ Social Publishing Hub (YouTube Shorts, Facebook Reels, TikTok `PULL_FROM_URL`, X API v2)
+
+---
+
+## PART F: PHASE 34.96–34.102 / `rev172–rev182` — คอลัมน์และสถานะที่เพิ่มบน Cloud (Additive)
+
+อัปเดต 28/12/2569 — ไม่ลบรายการ PART A–E ด้านบน ใช้ชื่อคอลัมน์ตาม Schema Dump และโค้ดจริงเท่านั้น
+
+### F1. ขายปลีกมือถือและชนยอดกรุงไทย (`rev172–rev173`)
+- `documents.attachments` JSONB เก็บก้อน `MOBILE_POS_META` ของร่างขายปลีกมือถือ `/sales/mobile-pos` ก่อนออกเลข `ABB-YYMM-XXXX`
+- `bank_statement_lines.tx_code`, `bank_statement_lines.channel`, `bank_statement_lines.row_hash` — ตัวแกะ Statement แยกคอลัมน์รายการกับช่องทาง ฝั่งแอปคำนวณ dual hash (`row_hash` + `legacy_row_hash`) เพื่อจับคู่ไฟล์เก่า
+- `contact_bank_accounts.account_category = 'CUSTOMER_PAYER'` สำหรับจำเลขบัญชีผู้โอนของลูกค้า
+- สถานะพักเงินรับรอพิสูจน์ผู้โอน: `bank_statement_lines.reconcile_status = 'SUSPENSE'`, `match_status = 'SUSPENSE'`, `match_type = 'SUSPENSE_UNIDENTIFIED'` และหมายเหตุขึ้นต้น `[SUSPENSE]`
+- คำนวณย้อนกลับภาษีหัก ณ ที่จ่าย 1/2/3/5% จากฐานก่อน VAT ของเอกสาร (`net_before_vat` / ฐานก่อน VAT) ไม่ถอดจากยอดรวมหลัง VAT
+
+### F2. IAM 2 มิติและ KYC ส่วนตัว (`rev174–rev175` / SQL Phase 34.98–34.99)
+- `public.app_roles`: `default_landing_path`, `sort_order`, `is_system_builtin` และบทบาท `store_pos` ที่ลงจอด `/sales/mobile-pos`
+- `public.user_profiles.data_access_scope` = `ALL` | `TEAM` | `OWN`
+- `holding.user_workspace_grants.default_landing_path`
+- `public.mst_employees.user_id` ผูกบัญชีผู้ใช้กับทะเบียนพนักงาน
+- `public.mst_employees` คอลัมน์ KYC: `title_th`, `first_name_en`, `last_name_en`, `phone`, `id_card_expiry_date`, `is_lifetime_id_card`, `id_card_storage_path`, `bank_book_storage_path`
+- ถังส่วนตัว `hr_private_docs` (`public = false`) เก็บรูปบัตรประชาชนและสมุดบัญชี สำเนาพิมพ์มีเส้นขีดคร่อมและลายน้ำ PDPA
+- ตารางสิทธิ์ทรัพย์ทวี 16 หน้าจอย่อย: `dashboard_overview`, `profit_analysis`, `sales_mobile_pos`, `sales_catalog`, `sales_documents`, `contacts_master`, `products_master`, `purchases_gr`, `inventory_ledger`, `production_kanban`, `sales_reconcile`, `finance_customer_deposits`, `finance_ap_ar`, `finance_tax_periods`, `finance_payroll`, `settings_system`
+- Guardrails 7 ข้อ: `can_view_cost_price`, `can_issue_official_doc`, `can_void_issued_doc`, `can_edit_price_discount`, `can_approve_within_limit`, `can_export_accounting`, `can_manage_users_roles`
+
+### F3. ซื้อแก้ขัด จำราคาผู้ขาย และปัดเศษท้ายบิล (`rev178–rev179` / `rev182` / SQL Phase 34.100)
+- `documents.is_spot_purchase` — โหมดซื้อแก้ขัดข้ามเจ้า ปกป้องราคามาตรฐานโรงงานหลัก
+- `public.vendor_product_mapping`: `last_invoice_unit_price`, `last_invoice_vat_mode`, `last_ex_vat_unit_cost`, `last_purchased_at`
+- `contacts.ocr_pattern_config` JSONB จำเกณฑ์ปัดเศษรายหน่วยและยอดรวมท้ายบิลประจำผู้ขาย (`BILL_TOTAL_ROUNDING_RULES`, `ADJUST_TAX_BASE` | `PAYABLE_ONLY`)
+- สูตรกลาง `computeReceiptFinancialSnapshot` ใน `lib/utils/vendor-calc-mode.ts` เป็นแหล่งยอด TAS 2 / VAT / Grand Total ชุดเดียวของหน้าตรวจรับ, `SaveToLedgerDialog` และพรีวิวคีย์มือ
+
+### F4. LINE แปลภาษาและ OCR รับสินค้า (`rev180–rev181`)
+- `holding.line_group_routings.allow_chat_translate`, `holding.line_group_routings.auto_translate_enabled`
+- REST `/api/procurement/ocr` (`maxDuration = 120`) รับรูปบิลที่บีบอัดฝั่งเบราว์เซอร์ไม่เกินด้านยาว 1850px JPEG 0.86 และบันทึกโควตาโมเดล `dead_models` / `exhausted_models`

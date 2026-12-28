@@ -2,6 +2,8 @@
 
 มาตรฐานเอกสารและการควบคุมภายในอ้างอิงตาม GAAP/TFRS อัปเดตถึง Phase 34.95 / `FnBSystem rev133` (18/12/2569)
 
+อัปเดตเพิ่มถึง **Phase 34.102 / `rev182`** (28/12/2569 — 28 ธันวาคม 2026) โดยคงมาตรฐานข้อ 1–3 ด้านล่างทั้งหมด
+
 1. **ฝั่งทรัพย์ทวี (`public` — Document Taxonomy & TAS 2 / TFRS 15 Controls)**
    - รหัสเอกสารขาย/ลูกหนี้: `QT`, `SO`, `INV_DO`, `TAX_INV`, `CS_TAX`/`ABB` (`ABB-YYMM-XXXX`, Shopee `SPYYMM-XXXX`/`SPMM/XX`, Lazada `LZYYMM-XXXX`/`LZMM/XX`), `BN`, `REC`, `DEP_IN`, `AR_REFUND` (`SRF`), `AR_WRITEOFF` (`SWO`), `CN`
    - รหัสเอกสารซื้อ/เจ้าหนี้/คลัง/ค่าใช้จ่าย: `PO`, `AP_CASH`, `AP_INV` (ล็อก `vat_amount = 0`), `AP_TAX`, `BR`, `PAY`, `DEP_OUT`, `AP_REFUND` (`PRF`), `AP_WRITEOFF` (`PWO`), `AP_CN`, `STK_OB`, `STK_ADJ`, `MTO`, `TB`, `EXP` (Zero-Draft)
@@ -16,3 +18,13 @@
    - รหัสเอกสาร: `FGR-YYMM-XXXX` (รับของซ่อนทุน), `FRM-YYMM-XXXX` (เบิกสำรองจ่าย), `FBL-YYMMDD-XXXX` / `FBT-YYMMDD-XXXX` (ยืม/โอนขาดแบรนด์เดียวกัน), `ZTR-YYMMDD-XXXXX` (ย้ายโซนในร้าน), `WIP-YYMMDD-XXXXX` (ใบบาร์), **`FVR-YYMMDD-XXXXX` (`fnb.stock_void_requests` ใบขอยกเลิกเบิก/ย้ายคลัง)**, `IMP-YYMMDD-XXXXX`, `FCR-YYMM-XXXXXX`
    - กฎตัดสต็อกจุดเดียว: `OPEN_ITEM` ย้ายเข้า `FRONT_DISPLAY` สุทธิ `= 0` (Smart Source-Zone Cascade) แล้วตัดตอนขาย `POS_SALE_OUT`; `PREP_BASE` ตัดตอนกดต้มตาม `%` จุดเดียว ไม่ตัดซ้ำใน `POS_SALE_OUT`; ปิดกะบ่ายหักลบแก้วกะเช้าผ่าน `menuPeriodScope` พร้อม Idempotent Reset
    - กฎยกเลิกและแจ้งของหมด: การยกเลิกใบบาร์และย้ายคลังต้องอนุมัติผ่าน `/fnb/approvals` หรือ PIN 6 หลักของผู้จัดการกะ กลับรายการครบทั้งขาบวกและขาลบ (`bar_active_sauce_lots` ใช้ `'REPLACED_RESET'` ห้ามใช้ `'VOIDED'`); การแจ้งและยกเลิกแจ้งของหมดต้องยืนยัน PIN 6 หลักเสมอ
+
+4. **มาตรฐานเพิ่มช่วงทรัพย์ทวี `rev172–rev182` (Phase 34.102 — 28/12/2569)**
+   - ขายปลีกมือถือ `/sales/mobile-pos`: ล็อกราคาป้าย ซ่อนต้นทุน ลดราคาเฉพาะท้ายบิล เก็บร่างใน `documents.attachments` ก้อน `MOBILE_POS_META` กันสต็อกชั่วคราว แล้วออกเลข `ABB-YYMM-XXXX` หลังคิวอนุมัติ เรียงตามเวลาโดยไม่แยกหัวเอกสาร ABO
+   - ชนยอดกรุงไทย: อ่าน `tx_code` กับ `channel` แยกกัน ใช้ dual hash จับคู่ไฟล์เก่า คำนวณ WHT ย้อนจากฐานก่อน VAT จำบัญชีผู้โอนเป็น `CUSTOMER_PAYER` และพักเงินที่ยังไม่รู้ผู้โอนเป็น `SUSPENSE`
+   - สิทธิ์ผู้ใช้ทรัพย์ทวี: ตาราง 16 หน้าจอย่อย + 7 Guardrails บทบาท `store_pos` ลงจอด `/sales/mobile-pos` ขอบเขตข้อมูล `ALL` / `TEAM` / `OWN`
+   - KYC พนักงาน: รูปบัตรและสมุดบัญชีอยู่ในถังส่วนตัว `hr_private_docs` สำเนาพิมพ์ต้องขีดคร่อมและมีลายน้ำ PDPA ใช้ร่วม `/settings/users`, `/finance/payroll`, `/fnb/people`
+   - รับสินค้า: ซื้อแก้ขัดใช้ `documents.is_spot_purchase` โดยไม่ทับราคามาตรฐานโรงงานหลัก จำราคาตามบิลรายผู้ขายบน `vendor_product_mapping` แยกจาก `products.cost_price` ตาม TAS 2
+   - ปัดเศษท้ายบิล: เกณฑ์บาทเต็มอยู่ใน `BILL_TOTAL_ROUNDING_RULES` โหมด `ADJUST_TAX_BASE` ปรับฐานภาษีและต้นทุน โหมด `PAYABLE_ONLY` ปัดเฉพาะยอดจ่าย เพดานส่วนต่างมือ ±1.00 บาท หน้าตรวจรับ หน้าต่างยืนยัน และพรีวิวคีย์มือต้องใช้ `computeReceiptFinancialSnapshot` ชุดเดียวกัน และแสดงบรรทัดส่วนต่างปัดเศษก่อนยืนยัน
+   - OCR รับสินค้า: บีบอัดรูปหลายหน้าฝั่งเบราว์เซอร์ไม่เกิน 1850px JPEG 0.86 แล้วส่ง `/api/procurement/ocr` ภายใน 120 วินาที บันทึกโมเดลที่ตายหรือโควตาหมดเพื่อสลับเครื่องยนต์ต่อ
+   - LINE กลุ่ม: แปลภาษา TH-ZH เปิดได้เมื่อ `allow_chat_translate = true` และแปลอัตโนมัติเมื่อ `auto_translate_enabled = true` บน `holding.line_group_routings`

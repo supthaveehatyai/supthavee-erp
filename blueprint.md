@@ -2,6 +2,8 @@
 
 Version: 34.95 / `FnBSystem rev133` -> **Opening Phase 37** (18/12/2569 — Production Live ทั้ง Supthavee Phase 32.5, Holding Enterprise Master & LINE Command Hub Phase 33–34.95, FnB Multi-Branch Enterprise ~70% Ready รอให้พนักงานชาทรลงมือใช้งานจริง + **เปิดเฟสพัฒนา Phase 37 Multi-Brand Media & Content Studio**)
 
+Version: **Phase 34.102 / `rev182`** (28/12/2569 — 28 ธันวาคม 2026) — งานทรัพย์ทวีช่วง `rev172–rev182` ขึ้น Production แล้ว โดยคงสถาปัตยกรรม 5 ห้อง + ห้องที่ 6 `media` และธีม 4 สีเดิมทั้งหมด
+
 Owner / Super Admin: คุณณัฐวัฒน์ ลิ่มวรวิวัฒน์ (พี่มะเส็ง)
 
 ---
@@ -31,6 +33,18 @@ Owner / Super Admin: คุณณัฐวัฒน์ ลิ่มวรวิ�
     - `#แผนที่ [ชื่อร้าน]` (ส่งรูปแผนที่ `.jpg` จากถัง `company_assets/maps/` แปลงผ่าน `lib/holding/map-image-jpeg.ts` + LINE Flex Card ปุ่มนำทาง Google Maps และโทรออก)
     - `#เวลาทำการ [ชื่อร้าน]` (คำนวณป้ายสถานะเปิด–ปิดสด Real-Time `Asia/Bangkok` ผ่าน `lib/holding/storefront-hours.ts`, รองรับ `Last Order`, ประกาศวันหยุดพิเศษแบบหมดอายุอัตโนมัติ, ป้ายนับถอยหลังสาขา `PRE_OPENING`, และปุ่มสั่ง `LINE MAN` / `GrabFood`)
     - `#qr [ชื่อบัญชี/สาขา]` และ `#โอนจ่าย` (สกัดสลิปโอนเงินหลายใบ สร้างร่าง `SLIP-...` แยกนิติบุคคล/สาขา และซิงก์ขึ้น Google Drive Folder ID คุณจวง `SYS-18`)
+
+### 2.1 งานทรัพย์ทวีที่เสร็จแล้วช่วง `rev172–rev182` (Phase 34.102 — 28/12/2569)
+
+- **`rev172` `SupthaveeMobileRetailPos`**: หน้าขายปลีกหน้าร้านบนมือถือ `/sales/mobile-pos` สำหรับพี่ไก่และพี่นา ล็อกราคาป้าย ซ่อนต้นทุน ลดราคาเฉพาะท้ายบิล โชว์ป้าย QR เต็มจอ สแกนตรวจยอดสลิป กันสต็อกชั่วคราว (Soft Reservation) เก็บ `MOBILE_POS_META` ใน `documents.attachments` และส่งเข้าคิวตรวจอนุมัติออกเลข `ABB-YYMM-XXXX` เรียงตามเวลาโดยไม่แยกหัวเอกสาร ABO
+- **`rev173` `SupthaveeKtbReconcileSmartMatch`**: ตัวแกะ Statement กรุงไทยแยกคอลัมน์รายการ (`bank_statement_lines.tx_code`) และช่องทาง (`channel`) พร้อม dual `row_hash` + `legacy_row_hash` ฝั่งแอป, คำนวณย้อนกลับภาษีหัก ณ ที่จ่าย 1/2/3/5% จากฐานก่อน VAT (`net_before_vat`), จำเลขบัญชีผู้โอนลง `contact_bank_accounts` (`CUSTOMER_PAYER`), เชื่อมร่างบิลมือถือเข้ากับการชนยอด QR ถุงเงินในคลิกเดียว และสถานะพักเงินรับรอพิสูจน์ผู้โอน (`SUSPENSE`)
+- **SQL Phase 34.98 + `rev174` `SupthaveeIamRoleMatrixAndUsers`**: `/settings/users` เป็นตารางสิทธิ์ 2 มิติ (16 หน้าจอย่อย Sub-Modules + 7 Guardrails), บทบาท `store_pos` ส่งเข้า `/sales/mobile-pos` อัตโนมัติ, ขอบเขตข้อมูล `ALL` / `TEAM` / `OWN`, คอลัมน์ `default_landing_path`, `sort_order`, `is_system_builtin` บน `public.app_roles`, `default_landing_path` บน `holding.user_workspace_grants` และผูก `public.mst_employees.user_id`
+- **SQL Phase 34.99 + `rev175` `SupthaveeUnifiedIamKycCore`**: โมดูลกลางข้ามธุรกิจ `lib/system/iam/*` (`user-lifecycle.ts`, `hr-kyc-vault.ts`, `kyc-ocr.ts`) และ `components/shared/kyc/*` (`kyc-id-card-scanner-box.tsx`, `kyc-document-viewer-modal.tsx`) เก็บรูปบัตรประชาชน/สมุดบัญชีในถังส่วนตัว `hr_private_docs` (`public = false`) พร้อมดาวน์โหลด/พิมพ์สำเนาตีเส้นขีดคร่อมและลายน้ำ PDPA เชื่อม `/settings/users`, `/finance/payroll` และ `/fnb/people` รวมคอลัมน์ใหม่บน `public.mst_employees`: `title_th`, `first_name_en`, `last_name_en`, `phone`, `id_card_expiry_date`, `is_lifetime_id_card`, `id_card_storage_path`, `bank_book_storage_path`
+- **`rev176–rev177` Product Matrix PIM/MDM Safeguards**: ยึดตารางวัดรอบอกเป็นหลักในการสแกนไซส์ใบ Catalog, ซิงก์การติ๊กเพิ่ม/เอาไซส์ออกสองทาง, ดักปุ่ม Enter กันฟอร์มลั่น, โหลดสีเดิมของรุ่นพร้อมปุ่ม `+ เพิ่มไซส์สีนี้` รายแถว และล็อกชื่อป้ายสีเดิมของรุ่นไม่ให้ถูก `brand_color_dictionary` เขียนทับ
+- **SQL Phase 34.100 + `rev178` `SupthaveeSpotBuyAndVendorTaxPriority`**: โหมดซื้อแก้ขัดข้ามเจ้า (`documents.is_spot_purchase`) ปกป้องราคามาตรฐานโรงงานหลัก และคอลัมน์จำราคารายผู้ขายบน `public.vendor_product_mapping` (`last_invoice_unit_price`, `last_invoice_vat_mode`, `last_ex_vat_unit_cost`, `last_purchased_at`)
+- **`rev179` & `rev182` 3-Tier Commercial Rounding & Single Financial Snapshot**: เกณฑ์ปัดเศษยอดรวมสุทธิท้ายบิลเป็นบาทเต็ม (`BILL_TOTAL_ROUNDING_RULES` ทั้งโหมด `ADJUST_TAX_BASE` และ `PAYABLE_ONLY` เพดาน ±1.00 บาท) จำเกณฑ์ประจำผู้ขายใน `contacts.ocr_pattern_config` และรวมศูนย์สูตรผ่าน `computeReceiptFinancialSnapshot` ให้ตรงกันทุกหน้าจอรวมถึง `SaveToLedgerDialog` และ `ManualReceiptPreviewDialog`
+- **`rev180` `SupthaveeLineTranslateCheckboxUI`**: ช่องติ๊กถาวร แปลภาษา TH-ZH (`allow_chat_translate`) และ เปิดแปลอัตโนมัติ (`auto_translate_enabled`) บน `holding.line_group_routings` และหน้า `/holding/line-access`
+- **`rev181` `SupthaveeGoodsReceiptOcrResilience`**: บีบอัดรูปบิลหลายหน้าฝั่งเบราว์เซอร์ (`<= 1850px` JPEG `0.86`) ยิงผ่าน REST Route `/api/procurement/ocr` (`maxDuration = 120`) บันทึกสถานะ `dead_models` / `exhausted_models` และคุมเวลา Timeout รายโมเดล
 
 ---
 
