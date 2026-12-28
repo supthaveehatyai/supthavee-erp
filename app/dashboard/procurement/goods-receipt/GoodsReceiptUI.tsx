@@ -160,7 +160,10 @@ import {
 } from "@/lib/actions/vendor-rounding";
 import {
   UNIT_PRICE_ROUNDING_RULES,
+  billTotalRoundingRuleLabel,
   unitPriceRoundingRuleLabel,
+  type BillRoundingTaxTreatment,
+  type BillTotalRoundingRule,
   type UnitPriceRoundingRule,
 } from "@/lib/utils/pricing";
 import type { VendorSkuPricingOverride } from "@/lib/utils/vendor-calc-mode";
@@ -168,8 +171,10 @@ import { markLineSlipDraftCompletedAction } from "@/lib/actions/holding-line-com
 import {
   calculateVendorLineTotals,
   matchVendorPricingFromPaper,
+  quoteVendorBillTotalRoundingRules,
   quoteVendorCalcModes,
   quoteVendorUnitRoundingRules,
+  resolveBillTotalRoundingAdjustment,
   vendorCalcModeLabel,
   vendorCalcSpread,
   type VendorCalcMode,
@@ -425,6 +430,9 @@ export default function GoodsReceiptUI({
   const [billDiscountText, setBillDiscountText] = useState("");
   const [calcMode, setCalcMode] = useState<VendorCalcMode>("LINE_2DEC");
   const [unitRoundingRule, setUnitRoundingRule] = useState<UnitPriceRoundingRule>("EXACT_2DEC");
+  const [billRoundingRule, setBillRoundingRule] = useState<BillTotalRoundingRule>("EXACT_2DEC");
+  const [billRoundingTaxTreatment, setBillRoundingTaxTreatment] =
+    useState<BillRoundingTaxTreatment>("ADJUST_TAX_BASE");
   const [skuOverrides, setSkuOverrides] = useState<Record<string, VendorSkuPricingOverride>>({});
   const [memoryMenuKey, setMemoryMenuKey] = useState<string | null>(null);
   const [pennyDelta, setPennyDelta] = useState(0);
@@ -527,6 +535,8 @@ export default function GoodsReceiptUI({
     setPaperOcrVatType(null);
     setCalcMode("LINE_2DEC");
     setUnitRoundingRule("EXACT_2DEC");
+    setBillRoundingRule("EXACT_2DEC");
+    setBillRoundingTaxTreatment("ADJUST_TAX_BASE");
     setSkuOverrides({});
     setPennyDelta(0);
     setRoundingGap(0);
@@ -569,6 +579,8 @@ export default function GoodsReceiptUI({
       if (result.error) return;
       setCalcMode(result.data.calcMode);
       setUnitRoundingRule(result.data.unitRoundingRule);
+      setBillRoundingRule(result.data.billRoundingRule);
+      setBillRoundingTaxTreatment(result.data.billRoundingTaxTreatment);
       setSkuOverrides(result.data.skuOverrides);
     });
   }
@@ -714,6 +726,7 @@ export default function GoodsReceiptUI({
       const matchedPricing = matchVendorPricingFromPaper({
         preferredCalcMode: calcMode,
         preferredUnitRule: unitRoundingRule,
+        preferredBillRoundingRule: billRoundingRule,
         lines: quoteLines,
         billDiscountText: "",
         vatType: quoteVat,
@@ -723,8 +736,10 @@ export default function GoodsReceiptUI({
       });
       const nextCalcMode = matchedPricing.calcMode;
       const nextUnitRule = matchedPricing.unitRoundingRule;
+      const nextBillRule = matchedPricing.billRoundingRule;
       setCalcMode(nextCalcMode);
       setUnitRoundingRule(nextUnitRule);
+      setBillRoundingRule(nextBillRule);
       setPaperSubtotal(parsed.subtotal);
       setPaperGrand(parsed.grandTotal);
       setPennyDelta(0);
@@ -732,7 +747,9 @@ export default function GoodsReceiptUI({
       const reviewRows = applyApportionedTotals(rememberedRows, "", nextCalcMode, 0, nextUnitRule);
       if (matchedPricing.autoMatched) {
         toast.message(
-          `สลับเป็น${vendorCalcModeLabel(nextCalcMode)} · ${unitPriceRoundingRuleLabel(nextUnitRule)} ให้ตรงกับยอดบนกระดาษ`,
+          nextBillRule !== "EXACT_2DEC"
+            ? `สลับเป็น${billTotalRoundingRuleLabel(nextBillRule)} ให้ตรงกับยอดสุทธิบนกระดาษ`
+            : `สลับเป็น${vendorCalcModeLabel(nextCalcMode)} · ${unitPriceRoundingRuleLabel(nextUnitRule)} ให้ตรงกับยอดบนกระดาษ`,
         );
       }
       const consensus = analyzeLineItemsTaxConsensus(
@@ -1448,12 +1465,6 @@ export default function GoodsReceiptUI({
       ),
     [rows, billDiscountText, aiVatType, calcMode],
   );
-  const showCalcModes =
-    vendorCalcSpread(calcQuotes) >= 0.01 ||
-    billDiscountText.includes("%") ||
-    rows.some((row) => (row.discount_text || "").includes("%")) ||
-    unitRoundingRule !== "EXACT_2DEC";
-
   const goodsNet = useMemo(
     () =>
       roundMoney2(
@@ -1464,6 +1475,53 @@ export default function GoodsReceiptUI({
       ),
     [rows],
   );
+  const unroundedGoodsNet = roundMoney2(goodsNet - pennyDelta);
+  const unroundedPayable = useMemo(
+    () =>
+      computeVendorPayable({
+        goodsNet: unroundedGoodsNet,
+        originFreight: freightCostNormalized,
+        freightTaxMode,
+        vatType: aiVatType,
+      }),
+    [unroundedGoodsNet, freightCostNormalized, freightTaxMode, aiVatType],
+  );
+  const billRuleQuotes = useMemo(
+    () => quoteVendorBillTotalRoundingRules(unroundedPayable.grandTotal),
+    [unroundedPayable.grandTotal],
+  );
+  const autoRounding = useMemo(
+    () =>
+      resolveBillTotalRoundingAdjustment({
+        unroundedGoodsNet,
+        originFreight: freightCostNormalized,
+        freightTaxMode,
+        vatType: aiVatType === "INCLUSIVE" || aiVatType === "EXCLUSIVE" ? aiVatType : "NONE",
+        billRoundingRule,
+        taxTreatment: billRoundingTaxTreatment,
+      }),
+    [
+      unroundedGoodsNet,
+      freightCostNormalized,
+      freightTaxMode,
+      aiVatType,
+      billRoundingRule,
+      billRoundingTaxTreatment,
+    ],
+  );
+  const effectiveLineDelta =
+    billRoundingRule !== "EXACT_2DEC" ? autoRounding.lineDelta : pennyDelta;
+  const effectivePayableOnlyDelta =
+    billRoundingRule !== "EXACT_2DEC" ? autoRounding.payableOnlyDelta : 0;
+  const effectiveRoundingGap =
+    billRoundingRule !== "EXACT_2DEC" ? autoRounding.totalRoundingGap : roundingGap;
+  const showCalcModes =
+    vendorCalcSpread(calcQuotes) >= 0.01 ||
+    billDiscountText.includes("%") ||
+    rows.some((row) => (row.discount_text || "").includes("%")) ||
+    unitRoundingRule !== "EXACT_2DEC" ||
+    billRoundingRule !== "EXACT_2DEC" ||
+    Math.abs(unroundedPayable.grandTotal - Math.round(unroundedPayable.grandTotal)) >= 0.005;
 
   const destFreightNormalized = useMemo(
     () => roundMoney2(Math.max(0, parseMoneyInput(destFreightInput))),
@@ -1537,7 +1595,7 @@ export default function GoodsReceiptUI({
 
   const receiptVat = useMemo(() => {
     return computeVendorPayable({
-      goodsNet,
+      goodsNet: roundMoney2(unroundedGoodsNet + effectiveLineDelta),
       originFreight: freightCostNormalized,
       freightTaxMode,
       vatType: aiVatType,
@@ -1546,7 +1604,8 @@ export default function GoodsReceiptUI({
         : null,
     });
   }, [
-    goodsNet,
+    unroundedGoodsNet,
+    effectiveLineDelta,
     freightCostNormalized,
     freightTaxMode,
     aiVatType,
@@ -1556,7 +1615,7 @@ export default function GoodsReceiptUI({
 
   const vendorGrandTotal = grandTouched
     ? roundMoney2(parseMoneyInput(grandTotalInput))
-    : receiptVat.grandTotal;
+    : roundMoney2(receiptVat.grandTotal + effectivePayableOnlyDelta);
   const displayedVatAmount = vatAmountTouched
     ? roundMoney2(Math.max(0, parseMoneyInput(vatAmountInput)))
     : receiptVat.vatAmount;
@@ -1569,9 +1628,9 @@ export default function GoodsReceiptUI({
       setVatAmountInput(roundMoney2(receiptVat.vatAmount).toFixed(2));
     }
     if (!grandTouched) {
-      setGrandTotalInput(roundMoney2(receiptVat.grandTotal).toFixed(2));
+      setGrandTotalInput(roundMoney2(receiptVat.grandTotal + effectivePayableOnlyDelta).toFixed(2));
     }
-  }, [receiptVat, vatAmountTouched, grandTouched, netBeforeTouched]);
+  }, [receiptVat, vatAmountTouched, grandTouched, netBeforeTouched, effectivePayableOnlyDelta]);
 
   function handleUnitRoundingRuleChange(rule: UnitPriceRoundingRule) {
     setUnitRoundingRule(rule);
@@ -1582,6 +1641,40 @@ export default function GoodsReceiptUI({
       vendorId,
       calcMode,
       unitRoundingRule: rule,
+      billRoundingRule,
+      billRoundingTaxTreatment,
+    }).then((result) => {
+      if (result.error) toast.error(result.error);
+    });
+  }
+
+  function handleBillRoundingRuleChange(rule: BillTotalRoundingRule) {
+    setBillRoundingRule(rule);
+    setPennyDelta(0);
+    setRoundingGap(0);
+    setGrandTouched(false);
+    setRows((current) => applyApportionedTotals(current, billDiscountText, calcMode, 0, unitRoundingRule));
+    if (!vendorId) return;
+    void saveVendorUnitRoundingRuleAction({
+      vendorId,
+      calcMode,
+      unitRoundingRule,
+      billRoundingRule: rule,
+      billRoundingTaxTreatment,
+    }).then((result) => {
+      if (result.error) toast.error(result.error);
+    });
+  }
+
+  function handleBillRoundingTaxTreatmentChange(treatment: BillRoundingTaxTreatment) {
+    setBillRoundingTaxTreatment(treatment);
+    if (!vendorId) return;
+    void saveVendorUnitRoundingRuleAction({
+      vendorId,
+      calcMode,
+      unitRoundingRule,
+      billRoundingRule,
+      billRoundingTaxTreatment: treatment,
     }).then((result) => {
       if (result.error) toast.error(result.error);
     });
@@ -1659,8 +1752,8 @@ export default function GoodsReceiptUI({
   function balanceLastLine(delta: number, gap: number) {
     const pennies = roundMoney2(delta);
     if (!pennies) return;
-    if (Math.abs(pennies) > 0.1) {
-      toast.warning("ปรับเศษได้ครั้งละไม่เกิน ±0.10 บาท");
+    if (Math.abs(pennies) > 1.0) {
+      toast.warning("ปรับเศษได้ครั้งละไม่เกิน ±1.00 บาท");
       return;
     }
     setPennyDelta(pennies);
@@ -1690,10 +1783,11 @@ export default function GoodsReceiptUI({
 
   function handleGrandBlur() {
     const typed = roundMoney2(parseMoneyInput(grandTotalInput));
-    const gap = roundMoney2(typed - receiptVat.grandTotal);
+    setBillRoundingRule("EXACT_2DEC");
+    const gap = roundMoney2(typed - unroundedPayable.grandTotal);
     if (!gap) return;
-    if (Math.abs(gap) > 0.1) {
-      toast.warning("ปรับเศษได้ครั้งละไม่เกิน ±0.10 บาท");
+    if (Math.abs(gap) > 1.0) {
+      toast.warning("ปรับเศษได้ครั้งละไม่เกิน ±1.00 บาท");
       return;
     }
     const freightInBase = freightTaxMode === "SEPARATE_NON_VAT" ? 0 : freightCostNormalized;
@@ -1703,7 +1797,7 @@ export default function GoodsReceiptUI({
     } else if (aiVatType === "INCLUSIVE") {
       delta = gap;
     }
-    const targetGoods = roundMoney2(goodsNet + delta);
+    const targetGoods = roundMoney2(unroundedGoodsNet + delta);
     const payable = roundMoney2(
       aiVatType === "EXCLUSIVE"
         ? roundMoney2((targetGoods + freightInBase) * 1.07)
@@ -1850,10 +1944,17 @@ export default function GoodsReceiptUI({
    * (Calculated มาจากผลรวม Total Amount รายบรรทัด + โหมด VAT)
    */
   const roundingDifference = useMemo(() => {
+    if (!grandTouched && billRoundingRule !== "EXACT_2DEC") return effectiveRoundingGap;
     const manualGrand = roundMoney2(parseMoneyInput(grandTotalInput));
-    const calculatedGrand = roundMoney2(receiptVat.grandTotal);
+    const calculatedGrand = roundMoney2(unroundedPayable.grandTotal);
     return roundMoney2(manualGrand - calculatedGrand);
-  }, [grandTotalInput, receiptVat.grandTotal]);
+  }, [
+    grandTouched,
+    billRoundingRule,
+    effectiveRoundingGap,
+    grandTotalInput,
+    unroundedPayable.grandTotal,
+  ]);
 
   const taxConsensus = useMemo(
     () =>
@@ -1953,7 +2054,7 @@ export default function GoodsReceiptUI({
       rows,
       payload.billDiscountText,
       calcMode,
-      pennyDelta,
+      effectiveLineDelta,
       unitRoundingRule,
     );
     setBillDiscountText(payload.billDiscountText);
@@ -1987,7 +2088,10 @@ export default function GoodsReceiptUI({
         payload.docType !== aiDocType ||
         payload.billDiscountText.trim() !== billDiscountText.trim();
       const typedGrand = roundMoney2(parseMoneyInput(grandTotalInput));
-      const grandTotal = !vatOrDocChanged && grandTouched ? typedGrand : saveVat.grandTotal;
+      const grandTotal =
+        !vatOrDocChanged && grandTouched
+          ? typedGrand
+          : roundMoney2(saveVat.grandTotal + (!vatOrDocChanged ? effectivePayableOnlyDelta : 0));
       if (payload.rememberVendorDefaults && vendorId && !vendorTierLocked) {
         const remembered = await saveVendorReceiptTaxDefaultsAction({
           vendorId,
@@ -2010,7 +2114,8 @@ export default function GoodsReceiptUI({
           netBeforeVat: saveVat.preVatAmount,
           vatAmount: saveVat.vatAmount,
           grandTotal,
-          roundingDifference: roundingGap || roundMoney2(grandTotal - saveVat.grandTotal),
+          roundingDifference:
+            effectiveRoundingGap || roundMoney2(grandTotal - saveVat.grandTotal),
         },
         freightCostNormalized,
         {
@@ -2063,6 +2168,8 @@ export default function GoodsReceiptUI({
           vendorId,
           calcMode,
           unitRoundingRule,
+          billRoundingRule,
+          billRoundingTaxTreatment,
         });
         if (remembered.error) toast.error(remembered.error);
       }
@@ -2998,6 +3105,17 @@ export default function GoodsReceiptUI({
                     unitRoundingRule={unitRoundingRule}
                     unitRuleQuotes={unitRuleQuotes}
                     onUnitRoundingRuleChange={handleUnitRoundingRuleChange}
+                    showUnitRoundingSection={
+                      billDiscountText.includes("%") ||
+                      rows.some((row) => (row.discount_text || "").includes("%")) ||
+                      unitRoundingRule !== "EXACT_2DEC"
+                    }
+                    billRoundingRule={billRoundingRule}
+                    billRuleQuotes={billRuleQuotes}
+                    onBillRoundingRuleChange={handleBillRoundingRuleChange}
+                    billRoundingTaxTreatment={billRoundingTaxTreatment}
+                    onBillRoundingTaxTreatmentChange={handleBillRoundingTaxTreatmentChange}
+                    showTaxTreatmentToggle={aiVatType !== "NONE"}
                   />
                 ) : null}
                 {paperGrand || paperSubtotal ? (
@@ -3216,11 +3334,7 @@ export default function GoodsReceiptUI({
                 Grand Total
               </p>
               <p className="text-lg font-bold text-emerald-700">
-                ฿{formatMoney(
-                  grandTouched
-                    ? roundMoney2(parseMoneyInput(grandTotalInput))
-                    : receiptVat.grandTotal,
-                )}
+                ฿{formatMoney(vendorGrandTotal)}
               </p>
             </div>
             <div className="h-8 w-px bg-slate-200" />

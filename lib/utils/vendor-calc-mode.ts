@@ -10,9 +10,16 @@ import {
   roundTo4Decimals,
   type ApportionmentItem,
 } from "@/lib/utils/accounting";
+import { computeVendorPayable } from "@/lib/utils/dual-freight";
 import {
+  applyBillTotalRoundingRule,
   applyUnitPriceRoundingRule,
+  BILL_TOTAL_ROUNDING_RULES,
+  normalizeBillRoundingTaxTreatment,
+  normalizeBillTotalRoundingRule,
   normalizeUnitPriceRoundingRule,
+  type BillRoundingTaxTreatment,
+  type BillTotalRoundingRule,
   type SkuPricingMemoryMode,
   type UnitPriceRoundingRule,
   UNIT_PRICE_ROUNDING_RULES,
@@ -44,6 +51,8 @@ export type VendorSkuPricingOverride = {
 export type VendorPricingRoundingProfile = {
   calcMode: VendorCalcMode;
   unitRoundingRule: UnitPriceRoundingRule;
+  billRoundingRule: BillTotalRoundingRule;
+  billRoundingTaxTreatment: BillRoundingTaxTreatment;
   defaultDiscountPercent: number | null;
   skuOverrides: Record<string, VendorSkuPricingOverride>;
 };
@@ -391,41 +400,175 @@ function paperClose(left: number, right: number): boolean {
 export function matchVendorPricingFromPaper(input: {
   preferredCalcMode: VendorCalcMode;
   preferredUnitRule: UnitPriceRoundingRule;
+  preferredBillRoundingRule?: BillTotalRoundingRule;
   lines: VendorCalcLineInput[];
   billDiscountText?: string | null;
   vatType: "NONE" | "INCLUSIVE" | "EXCLUSIVE";
   paperSubtotal?: number | null;
   paperGrand?: number | null;
   freight?: number | null;
-}): { calcMode: VendorCalcMode; unitRoundingRule: UnitPriceRoundingRule; autoMatched: boolean } {
+}): {
+  calcMode: VendorCalcMode;
+  unitRoundingRule: UnitPriceRoundingRule;
+  billRoundingRule: BillTotalRoundingRule;
+  autoMatched: boolean;
+} {
   const paperSubtotal = paperAmount(input.paperSubtotal);
   const paperGrand = paperAmount(input.paperGrand);
   const freight = roundMoney2(Math.max(0, Number(input.freight) || 0));
   const preferredRule = normalizeUnitPriceRoundingRule(input.preferredUnitRule);
+  const preferredBill = normalizeBillTotalRoundingRule(input.preferredBillRoundingRule);
+  const exact = {
+    calcMode: input.preferredCalcMode,
+    unitRoundingRule: preferredRule,
+    billRoundingRule: preferredBill,
+    autoMatched: false,
+  };
   const matches = (mode: VendorCalcMode, rule: UnitPriceRoundingRule) => {
     const goodsNet = sumVendorLineTotals(
       calculateVendorLineTotals(input.lines, input.billDiscountText, mode, rule),
     );
     const grandTotal = vendorGoodsGrand(goodsNet, input.vatType);
-    if (paperSubtotal != null && paperClose(goodsNet, paperSubtotal)) return true;
-    if (paperGrand == null) return false;
-    if (paperClose(grandTotal, paperGrand)) return true;
-    return paperClose(roundMoney2(grandTotal + freight), paperGrand);
+    if (paperGrand != null) {
+      if (paperClose(grandTotal, paperGrand)) return true;
+      return paperClose(roundMoney2(grandTotal + freight), paperGrand);
+    }
+    return paperSubtotal != null && paperClose(goodsNet, paperSubtotal);
   };
-  if (paperSubtotal == null && paperGrand == null) {
-    return { calcMode: input.preferredCalcMode, unitRoundingRule: preferredRule, autoMatched: false };
-  }
-  if (matches(input.preferredCalcMode, preferredRule)) {
-    return { calcMode: input.preferredCalcMode, unitRoundingRule: preferredRule, autoMatched: false };
-  }
+  if (paperSubtotal == null && paperGrand == null) return exact;
+  if (matches(input.preferredCalcMode, preferredRule)) return exact;
   for (const rule of UNIT_PRICE_ROUNDING_RULES) {
     for (const mode of VENDOR_CALC_MODES) {
       if (matches(mode, rule)) {
-        return { calcMode: mode, unitRoundingRule: rule, autoMatched: true };
+        return {
+          calcMode: mode,
+          unitRoundingRule: rule,
+          billRoundingRule: "EXACT_2DEC",
+          autoMatched: true,
+        };
       }
     }
   }
-  return { calcMode: input.preferredCalcMode, unitRoundingRule: preferredRule, autoMatched: false };
+  if (paperGrand != null) {
+    const goodsNet = sumVendorLineTotals(
+      calculateVendorLineTotals(input.lines, input.billDiscountText, "LINE_2DEC", "EXACT_2DEC"),
+    );
+    const grandTotal = vendorGoodsGrand(goodsNet, input.vatType);
+    for (const rule of BILL_TOTAL_ROUNDING_RULES) {
+      if (rule === "EXACT_2DEC") continue;
+      const rounded = applyBillTotalRoundingRule(grandTotal, rule);
+      const roundedWithFreight = applyBillTotalRoundingRule(roundMoney2(grandTotal + freight), rule);
+      if (paperClose(rounded, paperGrand) || paperClose(roundedWithFreight, paperGrand)) {
+        return {
+          calcMode: "LINE_2DEC",
+          unitRoundingRule: "EXACT_2DEC",
+          billRoundingRule: rule,
+          autoMatched: true,
+        };
+      }
+    }
+  }
+  return exact;
+}
+
+export type VendorBillRoundingQuote = {
+  rule: BillTotalRoundingRule;
+  unroundedGrandTotal: number;
+  grandTotal: number;
+  roundingGap: number;
+};
+
+export function quoteVendorBillTotalRoundingRules(
+  unroundedGrandTotal: number,
+): VendorBillRoundingQuote[] {
+  const base = roundMoney2(unroundedGrandTotal);
+  return BILL_TOTAL_ROUNDING_RULES.map((rule) => {
+    const grandTotal = applyBillTotalRoundingRule(base, rule);
+    return {
+      rule,
+      unroundedGrandTotal: base,
+      grandTotal,
+      roundingGap: roundMoney2(grandTotal - base),
+    };
+  });
+}
+
+export function resolveBillTotalRoundingAdjustment(input: {
+  unroundedGoodsNet: number;
+  originFreight: number;
+  freightTaxMode: "INCLUDED_IN_TAX" | "SEPARATE_NON_VAT";
+  vatType: "NONE" | "INCLUSIVE" | "EXCLUSIVE";
+  billRoundingRule: BillTotalRoundingRule;
+  taxTreatment: BillRoundingTaxTreatment;
+}): {
+  targetGrandTotal: number;
+  unroundedGrandTotal: number;
+  totalRoundingGap: number;
+  lineDelta: number;
+  payableOnlyDelta: number;
+} {
+  const rule = normalizeBillTotalRoundingRule(input.billRoundingRule);
+  const treatment = normalizeBillRoundingTaxTreatment(input.taxTreatment);
+  const goodsNet = roundMoney2(input.unroundedGoodsNet);
+  const freight = roundMoney2(Math.max(0, input.originFreight));
+  const payableOf = (goods: number) =>
+    computeVendorPayable({
+      goodsNet: goods,
+      originFreight: freight,
+      freightTaxMode: input.freightTaxMode,
+      vatType: input.vatType,
+    }).grandTotal;
+  const unroundedGrandTotal = payableOf(goodsNet);
+  const zero = {
+    targetGrandTotal: unroundedGrandTotal,
+    unroundedGrandTotal,
+    totalRoundingGap: 0,
+    lineDelta: 0,
+    payableOnlyDelta: 0,
+  };
+  if (rule === "EXACT_2DEC") return zero;
+  const targetGrandTotal = applyBillTotalRoundingRule(unroundedGrandTotal, rule);
+  const totalRoundingGap = roundMoney2(targetGrandTotal - unroundedGrandTotal);
+  if (totalRoundingGap === 0) return { ...zero, targetGrandTotal };
+  if (treatment === "PAYABLE_ONLY") {
+    return {
+      targetGrandTotal,
+      unroundedGrandTotal,
+      totalRoundingGap,
+      lineDelta: 0,
+      payableOnlyDelta: totalRoundingGap,
+    };
+  }
+  if (input.vatType === "INCLUSIVE" || input.vatType === "NONE") {
+    return {
+      targetGrandTotal,
+      unroundedGrandTotal,
+      totalRoundingGap,
+      lineDelta: totalRoundingGap,
+      payableOnlyDelta: 0,
+    };
+  }
+  const approx = roundMoney2(totalRoundingGap / 1.07);
+  for (const offset of [0, 0.01, -0.01, 0.02, -0.02]) {
+    const cand = roundMoney2(approx + offset);
+    if (roundMoney2(payableOf(roundMoney2(goodsNet + cand)) - targetGrandTotal) === 0) {
+      return {
+        targetGrandTotal,
+        unroundedGrandTotal,
+        totalRoundingGap,
+        lineDelta: cand,
+        payableOnlyDelta: 0,
+      };
+    }
+  }
+  const landed = payableOf(roundMoney2(goodsNet + approx));
+  return {
+    targetGrandTotal,
+    unroundedGrandTotal,
+    totalRoundingGap,
+    lineDelta: approx,
+    payableOnlyDelta: roundMoney2(targetGrandTotal - landed),
+  };
 }
 
 export function vendorCalcSpread(quotes: VendorCalcQuote[]): number {

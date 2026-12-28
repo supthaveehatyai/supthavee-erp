@@ -2743,6 +2743,8 @@ export type SaveManualGoodsReceiptInput = {
   pennyDelta?: number | null;
   /** Paper grand minus the unadjusted formula, stored on documents.rounding_difference. */
   roundingDifference?: number | null;
+  /** PAYABLE_ONLY หรือเศษ 1 สตางค์ที่ปรับเฉพาะยอดเจ้าหนี้ โดยไม่แก้ฐานภาษีและต้นทุน */
+  payableRoundingDelta?: number | null;
   /** ค่าขนส่งต้นทาง (Freight-In) — รวมในหนี้ผู้ขาย และกระจายลงต้นทุน */
   freightCost?: number | null;
   freightTaxMode?: FreightTaxMode | null;
@@ -3227,7 +3229,8 @@ export async function saveManualGoodsReceipt(
       freightTaxMode,
       vatType: resolvedVatType,
     });
-    const grandTotal = roundMoney(vatSummary.grandTotal);
+    const payableDelta = roundMoney(Number(input?.payableRoundingDelta) || 0);
+    const grandTotal = roundMoney(vatSummary.grandTotal + payableDelta);
 
     const runningPrefix =
       DOCUMENT_TYPE_PREFIX[resolvedDocType as DocumentType] ?? "APT";

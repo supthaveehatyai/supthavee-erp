@@ -12,6 +12,20 @@ export const UNIT_PRICE_ROUNDING_RULES = [
 ] as const;
 
 export type UnitPriceRoundingRule = (typeof UNIT_PRICE_ROUNDING_RULES)[number];
+
+export const BILL_TOTAL_ROUNDING_RULES = [
+  "EXACT_2DEC",
+  "HALF_UP_1BAHT",
+  "HALF_DOWN_1BAHT",
+  "CEIL_1BAHT",
+  "FLOOR_1BAHT",
+] as const;
+
+export type BillTotalRoundingRule = (typeof BILL_TOTAL_ROUNDING_RULES)[number];
+
+export const BILL_ROUNDING_TAX_TREATMENTS = ["ADJUST_TAX_BASE", "PAYABLE_ONLY"] as const;
+
+export type BillRoundingTaxTreatment = (typeof BILL_ROUNDING_TAX_TREATMENTS)[number];
 export type SkuPricingMemoryMode = "FOLLOW_VENDOR" | "FIXED_NET_PRICE" | "CUSTOM_RULE";
 
 export function normalizeUnitPriceRoundingRule(value: unknown): UnitPriceRoundingRule {
@@ -56,6 +70,58 @@ export function applyUnitPriceRoundingRule(
   if (rule === "CEIL_1BAHT") return Math.ceil(snapIeee(snapped - 1e-9));
   if (rule === "FLOOR_1BAHT") return Math.floor(snapIeee(snapped + 1e-9));
   if (rule === "STEP_050") return Math.round(snapped * 2) / 2;
+  return Math.round((snapped + Number.EPSILON) * 100) / 100;
+}
+
+export function normalizeBillTotalRoundingRule(value: unknown): BillTotalRoundingRule {
+  const raw = String(value ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, "_");
+  return (BILL_TOTAL_ROUNDING_RULES as readonly string[]).includes(raw)
+    ? (raw as BillTotalRoundingRule)
+    : "EXACT_2DEC";
+}
+
+export function normalizeBillRoundingTaxTreatment(value: unknown): BillRoundingTaxTreatment {
+  const raw = String(value ?? "")
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, "_");
+  return raw === "PAYABLE_ONLY" ? "PAYABLE_ONLY" : "ADJUST_TAX_BASE";
+}
+
+export function billTotalRoundingRuleLabel(rule: BillTotalRoundingRule): string {
+  if (rule === "HALF_UP_1BAHT") {
+    return "ปัดยอดรวมเต็มบาท · เกณฑ์ ≥ .50 ปัดขึ้น (เช่น 2,918.50 -> 2,919)";
+  }
+  if (rule === "HALF_DOWN_1BAHT") {
+    return "ปัดยอดรวมเต็มบาท · เกณฑ์ ≤ .50 ปัดลง (เช่น 2,918.50 -> 2,918)";
+  }
+  if (rule === "CEIL_1BAHT") return "ปัดยอดรวมขึ้นเต็มบาทเสมอเมื่อมีเศษสตางค์";
+  if (rule === "FLOOR_1BAHT") return "ปัดยอดรวมลง / ตัดเศษสตางค์ท้ายบิลทิ้งเป็นบาทเต็ม";
+  return "ทศนิยม 2 ตำแหน่งตามจริง";
+}
+
+export function applyBillTotalRoundingRule(
+  rawTotal: number,
+  rule: BillTotalRoundingRule = "EXACT_2DEC",
+): number {
+  const snapped = snapIeee(Number(rawTotal) || 0);
+  if (!Number.isFinite(snapped)) return 0;
+  if (snapped <= 0) return 0;
+  if (rule === "HALF_UP_1BAHT") {
+    const whole = Math.floor(snapped);
+    const frac = snapIeee(snapped - whole);
+    return frac >= 0.5 ? whole + 1 : whole;
+  }
+  if (rule === "HALF_DOWN_1BAHT") {
+    const whole = Math.floor(snapped);
+    const frac = snapIeee(snapped - whole);
+    return frac > 0.5 ? whole + 1 : whole;
+  }
+  if (rule === "CEIL_1BAHT") return Math.ceil(snapIeee(snapped - 1e-9));
+  if (rule === "FLOOR_1BAHT") return Math.floor(snapIeee(snapped + 1e-9));
   return Math.round((snapped + Number.EPSILON) * 100) / 100;
 }
 

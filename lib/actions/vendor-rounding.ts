@@ -4,7 +4,11 @@ import { createClient } from "@supabase/supabase-js";
 import { requireSessionUserId } from "@/lib/auth/current-user";
 import { fetchAllPages } from "@/lib/supabase/fetch-all-pages";
 import {
+  normalizeBillRoundingTaxTreatment,
+  normalizeBillTotalRoundingRule,
   normalizeUnitPriceRoundingRule,
+  type BillRoundingTaxTreatment,
+  type BillTotalRoundingRule,
   type SkuPricingMemoryMode,
   type UnitPriceRoundingRule,
 } from "@/lib/utils/pricing";
@@ -41,17 +45,21 @@ function emptyProfile(): VendorPricingRoundingProfile {
   return {
     calcMode: "LINE_2DEC",
     unitRoundingRule: "EXACT_2DEC",
+    billRoundingRule: "EXACT_2DEC",
+    billRoundingTaxTreatment: "ADJUST_TAX_BASE",
     defaultDiscountPercent: null,
     skuOverrides: {},
   };
 }
 
-function profileFromConfig(config: unknown): Pick<VendorPricingRoundingProfile, "calcMode" | "unitRoundingRule" | "defaultDiscountPercent"> {
+function profileFromConfig(config: unknown): Omit<VendorPricingRoundingProfile, "skuOverrides"> {
   const row = config && typeof config === "object" ? (config as Record<string, unknown>) : {};
   const discount = Number(row.default_discount_percent);
   return {
     calcMode: normalizeVendorCalcMode(row.rounding_calc_mode),
     unitRoundingRule: normalizeUnitPriceRoundingRule(row.unit_price_rounding_rule),
+    billRoundingRule: normalizeBillTotalRoundingRule(row.bill_total_rounding_rule),
+    billRoundingTaxTreatment: normalizeBillRoundingTaxTreatment(row.bill_rounding_tax_treatment),
     defaultDiscountPercent: Number.isFinite(discount) ? discount : null,
   };
 }
@@ -70,18 +78,26 @@ function profileFromRpc(data: unknown): Pick<VendorPricingRoundingProfile, "calc
 
 async function loadVendorProfileCore(
   vendorId: string,
-): Promise<Pick<VendorPricingRoundingProfile, "calcMode" | "unitRoundingRule" | "defaultDiscountPercent">> {
+): Promise<Omit<VendorPricingRoundingProfile, "skuOverrides">> {
   const supabase = createSupabaseAdmin();
+  const contact = await supabase.from("contacts").select("ocr_pattern_config").eq("id", vendorId).maybeSingle();
+  const configProfile = profileFromConfig(
+    contact.error || !contact.data
+      ? null
+      : (contact.data as { ocr_pattern_config?: unknown }).ocr_pattern_config,
+  );
   const rpc = await supabase.rpc("get_vendor_pricing_rounding_profile", { p_vendor_id: vendorId });
   if (!rpc.error) {
     const parsed = profileFromRpc(rpc.data);
-    if (parsed) return parsed;
+    if (parsed) {
+      return {
+        ...parsed,
+        billRoundingRule: configProfile.billRoundingRule,
+        billRoundingTaxTreatment: configProfile.billRoundingTaxTreatment,
+      };
+    }
   }
-  const contact = await supabase.from("contacts").select("ocr_pattern_config").eq("id", vendorId).maybeSingle();
-  if (contact.error || !contact.data) {
-    return { calcMode: "LINE_2DEC", unitRoundingRule: "EXACT_2DEC", defaultDiscountPercent: null };
-  }
-  return profileFromConfig((contact.data as { ocr_pattern_config?: unknown }).ocr_pattern_config);
+  return configProfile;
 }
 
 async function loadSkuOverrides(vendorId: string): Promise<Record<string, VendorSkuPricingOverride>> {
@@ -167,6 +183,8 @@ export async function saveVendorUnitRoundingRuleAction(input: {
   unitRoundingRule?: UnitPriceRoundingRule;
   calcMode?: VendorCalcMode;
   defaultDiscountPercent?: number | null;
+  billRoundingRule?: BillTotalRoundingRule;
+  billRoundingTaxTreatment?: BillRoundingTaxTreatment;
 }): Promise<{ saved: boolean; error: string | null }> {
   const owner = await requireSessionUserId();
   if (!owner.ok) return { saved: false, error: owner.error };
@@ -181,6 +199,12 @@ export async function saveVendorUnitRoundingRuleAction(input: {
       : current.unitRoundingRule;
     const defaultDiscountPercent =
       input.defaultDiscountPercent === undefined ? current.defaultDiscountPercent : input.defaultDiscountPercent;
+    const billRoundingRule = input.billRoundingRule
+      ? normalizeBillTotalRoundingRule(input.billRoundingRule)
+      : current.billRoundingRule;
+    const billRoundingTaxTreatment = input.billRoundingTaxTreatment
+      ? normalizeBillRoundingTaxTreatment(input.billRoundingTaxTreatment)
+      : current.billRoundingTaxTreatment;
     const supabase = createSupabaseAdmin();
     const { error: rpcError } = await supabase.rpc("save_vendor_pricing_rounding_profile", {
       p_vendor_id: id,
@@ -189,17 +213,18 @@ export async function saveVendorUnitRoundingRuleAction(input: {
       p_default_discount_percent: defaultDiscountPercent,
       p_clear_default_discount: defaultDiscountPercent == null,
     });
-    if (!rpcError) return { saved: true, error: null };
-    if (!isMissingPricingStore(rpcError)) return { saved: false, error: rpcError.message };
-
     const contact = await supabase.from("contacts").select("ocr_pattern_config").eq("id", id).maybeSingle();
-    if (contact.error) return { saved: false, error: contact.error.message };
+    if (contact.error) {
+      return { saved: false, error: rpcError && !isMissingPricingStore(rpcError) ? rpcError.message : contact.error.message };
+    }
     const previous =
       contact.data && typeof (contact.data as { ocr_pattern_config?: unknown }).ocr_pattern_config === "object"
         ? { ...((contact.data as { ocr_pattern_config: Record<string, unknown> }).ocr_pattern_config) }
         : {};
     previous.rounding_calc_mode = calcMode;
     previous.unit_price_rounding_rule = unitRoundingRule;
+    previous.bill_total_rounding_rule = billRoundingRule;
+    previous.bill_rounding_tax_treatment = billRoundingTaxTreatment;
     if (defaultDiscountPercent == null) delete previous.default_discount_percent;
     else previous.default_discount_percent = defaultDiscountPercent;
     const { error: updateError } = await supabase
@@ -207,6 +232,7 @@ export async function saveVendorUnitRoundingRuleAction(input: {
       .update({ ocr_pattern_config: previous } as never)
       .eq("id", id);
     if (updateError) return { saved: false, error: updateError.message };
+    if (rpcError && !isMissingPricingStore(rpcError)) return { saved: false, error: rpcError.message };
     return { saved: true, error: null };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "บันทึกเกณฑ์ปัดเศษผู้จำหน่ายไม่สำเร็จ";

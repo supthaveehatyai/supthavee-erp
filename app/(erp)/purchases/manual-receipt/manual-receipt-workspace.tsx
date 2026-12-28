@@ -59,14 +59,20 @@ import {
 } from "@/lib/actions/vendor-rounding";
 import {
   calculateVendorLineTotals,
+  quoteVendorBillTotalRoundingRules,
   quoteVendorCalcModes,
   quoteVendorUnitRoundingRules,
+  resolveBillTotalRoundingAdjustment,
   roundMoney2,
   vendorCalcSpread,
   type VendorCalcMode,
   type VendorSkuPricingOverride,
 } from "@/lib/utils/vendor-calc-mode";
-import type { UnitPriceRoundingRule } from "@/lib/utils/pricing";
+import type {
+  BillRoundingTaxTreatment,
+  BillTotalRoundingRule,
+  UnitPriceRoundingRule,
+} from "@/lib/utils/pricing";
 import { calculateLandedCost, resolveFreightExVat } from "@/lib/utils/landed-cost";
 import {
   computeVendorPayable,
@@ -281,6 +287,9 @@ export default function ManualReceiptWorkspace({
   const [discountText, setDiscountText] = useState(cloneDraft?.discountText ?? "");
   const [calcMode, setCalcMode] = useState<VendorCalcMode>("LINE_2DEC");
   const [unitRoundingRule, setUnitRoundingRule] = useState<UnitPriceRoundingRule>("EXACT_2DEC");
+  const [billRoundingRule, setBillRoundingRule] = useState<BillTotalRoundingRule>("EXACT_2DEC");
+  const [billRoundingTaxTreatment, setBillRoundingTaxTreatment] =
+    useState<BillRoundingTaxTreatment>("ADJUST_TAX_BASE");
   const [skuOverrides, setSkuOverrides] = useState<Record<string, VendorSkuPricingOverride>>({});
   const [pennyDelta, setPennyDelta] = useState(0);
   const [roundingGap, setRoundingGap] = useState(0);
@@ -342,6 +351,8 @@ export default function ManualReceiptWorkspace({
       if (!profile.error) {
         setCalcMode(profile.data.calcMode);
         setUnitRoundingRule(profile.data.unitRoundingRule);
+        setBillRoundingRule(profile.data.billRoundingRule);
+        setBillRoundingTaxTreatment(profile.data.billRoundingTaxTreatment);
         setSkuOverrides(profile.data.skuOverrides);
       }
     });
@@ -394,11 +405,77 @@ export default function ManualReceiptWorkspace({
           Math.max(...unitRuleQuotes.map((quote) => quote.grandTotal)) -
             Math.min(...unitRuleQuotes.map((quote) => quote.grandTotal)),
         );
+  const unroundedInvoiceByKey = useMemo(() => {
+    const totalsById = calculateVendorLineTotals(
+      calcLines,
+      discountText,
+      calcMode,
+      unitRoundingRule,
+    );
+    return new Map(totalsById.map((row) => [row.id, { finalLineTotal: row.lineTotal }]));
+  }, [calcLines, discountText, calcMode, unitRoundingRule]);
+
+  const freightCostNormalized = useMemo(
+    () => roundMoney(Math.max(0, Number(freightCostInput) || 0)),
+    [freightCostInput],
+  );
+
+  const unroundedGoodsNet = useMemo(
+    () =>
+      roundMoney2(
+        lines.reduce(
+          (sum, line) => sum + Number(unroundedInvoiceByKey.get(line.key)?.finalLineTotal ?? 0),
+          0,
+        ),
+      ),
+    [lines, unroundedInvoiceByKey],
+  );
+  const unroundedPayable = useMemo(
+    () =>
+      computeVendorPayable({
+        goodsNet: unroundedGoodsNet,
+        originFreight: freightCostNormalized,
+        freightTaxMode,
+        vatType,
+      }),
+    [unroundedGoodsNet, freightCostNormalized, freightTaxMode, vatType],
+  );
+  const billRuleQuotes = useMemo(
+    () => quoteVendorBillTotalRoundingRules(unroundedPayable.grandTotal),
+    [unroundedPayable.grandTotal],
+  );
+  const autoRounding = useMemo(
+    () =>
+      resolveBillTotalRoundingAdjustment({
+        unroundedGoodsNet,
+        originFreight: freightCostNormalized,
+        freightTaxMode,
+        vatType: quoteVat,
+        billRoundingRule,
+        taxTreatment: billRoundingTaxTreatment,
+      }),
+    [
+      unroundedGoodsNet,
+      freightCostNormalized,
+      freightTaxMode,
+      quoteVat,
+      billRoundingRule,
+      billRoundingTaxTreatment,
+    ],
+  );
+  const effectiveLineDelta =
+    billRoundingRule !== "EXACT_2DEC" ? autoRounding.lineDelta : pennyDelta;
+  const effectivePayableOnlyDelta =
+    billRoundingRule !== "EXACT_2DEC" ? autoRounding.payableOnlyDelta : 0;
+  const effectiveRoundingGap =
+    billRoundingRule !== "EXACT_2DEC" ? autoRounding.totalRoundingGap : roundingGap;
   const showCalcModes =
     vendorCalcSpread(calcQuotes) >= 0.01 ||
     unitRuleSpread >= 0.01 ||
     discountText.includes("%") ||
-    unitRoundingRule !== "EXACT_2DEC";
+    unitRoundingRule !== "EXACT_2DEC" ||
+    billRoundingRule !== "EXACT_2DEC" ||
+    Math.abs(unroundedPayable.grandTotal - Math.round(unroundedPayable.grandTotal)) >= 0.005;
 
   const invoicePreviewByKey = useMemo(() => {
     const totalsById = calculateVendorLineTotals(
@@ -407,13 +484,13 @@ export default function ManualReceiptWorkspace({
       calcMode,
       unitRoundingRule,
     );
-    if (pennyDelta) {
+    if (effectiveLineDelta) {
       const last = [...lines].reverse().find((line) => !line.isFoc);
       const row = totalsById.find((item) => item.id === last?.key);
-      if (row) row.lineTotal = roundMoney2(row.lineTotal + pennyDelta);
+      if (row) row.lineTotal = roundMoney2(row.lineTotal + effectiveLineDelta);
     }
     return new Map(totalsById.map((row) => [row.id, { finalLineTotal: row.lineTotal }]));
-  }, [lines, calcLines, discountText, calcMode, pennyDelta, unitRoundingRule]);
+  }, [lines, calcLines, discountText, calcMode, effectiveLineDelta, unitRoundingRule]);
 
   const totals = useMemo(() => {
     let qty = 0;
@@ -432,11 +509,6 @@ export default function ManualReceiptWorkspace({
       netCost: roundMoney(netCost),
     };
   }, [lines, costPreviewByKey]);
-
-  const freightCostNormalized = useMemo(
-    () => roundMoney(Math.max(0, Number(freightCostInput) || 0)),
-    [freightCostInput],
-  );
 
   const freightByKey = useMemo(() => {
     return new Map(
@@ -472,12 +544,20 @@ export default function ManualReceiptWorkspace({
     });
     return {
       ...payable,
+      grandTotal: roundMoney2(payable.grandTotal + effectivePayableOnlyDelta),
       discount_amount: 0,
       total_amount: roundMoney(
         goodsNet + (freightTaxMode === "SEPARATE_NON_VAT" ? 0 : freightCostNormalized),
       ),
     };
-  }, [lines, invoicePreviewByKey, freightCostNormalized, freightTaxMode, vatType]);
+  }, [
+    lines,
+    invoicePreviewByKey,
+    freightCostNormalized,
+    freightTaxMode,
+    vatType,
+    effectivePayableOnlyDelta,
+  ]);
 
   const destFreightNormalized = useMemo(
     () => roundMoney(Math.max(0, Number(destFreightInput) || 0)),
@@ -568,6 +648,8 @@ export default function ManualReceiptWorkspace({
       if (!remembered.error) {
         setCalcMode(remembered.data.calcMode);
         setUnitRoundingRule(remembered.data.unitRoundingRule);
+        setBillRoundingRule(remembered.data.billRoundingRule);
+        setBillRoundingTaxTreatment(remembered.data.billRoundingTaxTreatment);
         setSkuOverrides(remembered.data.skuOverrides);
       }
     });
@@ -785,8 +867,9 @@ export default function ManualReceiptWorkspace({
         discountText: discountText.trim() || null,
         calcMode,
         unitRoundingRule,
-        pennyDelta,
-        roundingDifference: roundingGap,
+        pennyDelta: effectiveLineDelta,
+        payableRoundingDelta: effectivePayableOnlyDelta,
+        roundingDifference: effectiveRoundingGap,
         freightCost: freightCostNormalized,
         freightTaxMode,
         destFreightCost: destFreightNormalized,
@@ -923,6 +1006,38 @@ export default function ManualReceiptWorkspace({
       vendorId,
       calcMode,
       unitRoundingRule: rule,
+      billRoundingRule,
+      billRoundingTaxTreatment,
+    }).then((result) => {
+      if (result.error) toast.error(result.error);
+    });
+  }
+
+  function handleBillRoundingRuleChange(rule: BillTotalRoundingRule) {
+    setBillRoundingRule(rule);
+    setPennyDelta(0);
+    setRoundingGap(0);
+    if (!vendorId) return;
+    void saveVendorUnitRoundingRuleAction({
+      vendorId,
+      calcMode,
+      unitRoundingRule,
+      billRoundingRule: rule,
+      billRoundingTaxTreatment,
+    }).then((result) => {
+      if (result.error) toast.error(result.error);
+    });
+  }
+
+  function handleBillRoundingTaxTreatmentChange(treatment: BillRoundingTaxTreatment) {
+    setBillRoundingTaxTreatment(treatment);
+    if (!vendorId) return;
+    void saveVendorUnitRoundingRuleAction({
+      vendorId,
+      calcMode,
+      unitRoundingRule,
+      billRoundingRule,
+      billRoundingTaxTreatment: treatment,
     }).then((result) => {
       if (result.error) toast.error(result.error);
     });
@@ -961,8 +1076,8 @@ export default function ManualReceiptWorkspace({
   function balanceManualPenny(delta: number, gap: number) {
     const pennies = roundMoney2(delta);
     if (!pennies) return;
-    if (Math.abs(pennies) > 0.1) {
-      toast.warning("ปรับเศษได้ครั้งละไม่เกิน ±0.10 บาท");
+    if (Math.abs(pennies) > 1.0) {
+      toast.warning("ปรับเศษได้ครั้งละไม่เกิน ±1.00 บาท");
       return;
     }
     setPennyDelta(pennies);
@@ -1391,7 +1506,7 @@ export default function ManualReceiptWorkspace({
                   const invoice = invoicePreviewByKey.get(line.key);
                   const invoiceTotal = Number(invoice?.finalLineTotal ?? 0);
                   const costBase =
-                    calcMode === "LINE_2DEC"
+                    calcMode === "LINE_2DEC" && !effectiveLineDelta
                       ? Number(cost?.finalLineTotal ?? 0)
                       : vatType === "INCLUSIVE"
                         ? invoiceTotal / 1.07
@@ -1680,6 +1795,15 @@ export default function ManualReceiptWorkspace({
                   unitRoundingRule={unitRoundingRule}
                   unitRuleQuotes={unitRuleQuotes}
                   onUnitRoundingRuleChange={handleUnitRoundingRuleChange}
+                  showUnitRoundingSection={
+                    discountText.includes("%") || unitRoundingRule !== "EXACT_2DEC"
+                  }
+                  billRoundingRule={billRoundingRule}
+                  billRuleQuotes={billRuleQuotes}
+                  onBillRoundingRuleChange={handleBillRoundingRuleChange}
+                  billRoundingTaxTreatment={billRoundingTaxTreatment}
+                  onBillRoundingTaxTreatmentChange={handleBillRoundingTaxTreatmentChange}
+                  showTaxTreatmentToggle={vatType !== "NONE"}
                 />
               ) : null}
             </div>
@@ -1702,6 +1826,12 @@ export default function ManualReceiptWorkspace({
                 </p>
                 <SummaryRow label="รวมรายการสินค้า" amount={formatMoney(totals.gross)} />
                 <SummaryRow label="หักส่วนลดท้ายบิล" amount={formatMoney(billDiscount)} />
+                {Math.abs(effectiveRoundingGap) >= 0.005 ? (
+                  <SummaryRow
+                    label="ส่วนต่างปัดเศษท้ายบิล"
+                    amount={formatMoney(effectiveRoundingGap)}
+                  />
+                ) : null}
                 <SummaryRow label={originFreightApLabel} amount={formatMoney(freightCostNormalized)} />
                 <label className="mt-2 flex items-center justify-between gap-3 text-sm text-slate-600">
                   <span>ยอดก่อน VAT (ฐานภาษี)</span>
@@ -1726,7 +1856,7 @@ export default function ManualReceiptWorkspace({
                         vatType === "INCLUSIVE"
                           ? roundMoney2(roundMoney2(typed * 1.07) - freightInBase)
                           : roundMoney2(typed - freightInBase);
-                      const delta = roundMoney2(targetGoods - (goodsNow - pennyDelta));
+                      const delta = roundMoney2(targetGoods - (goodsNow - effectiveLineDelta));
                       const nextGrand =
                         vatType === "EXCLUSIVE"
                           ? roundMoney2(typed + roundMoney2(typed * 0.07))
@@ -1761,9 +1891,19 @@ export default function ManualReceiptWorkspace({
                     className="h-8 w-28 rounded-lg border border-slate-200 px-2 text-right text-sm font-semibold"
                     onBlur={(event) => {
                       const typed = roundMoney2(Number(event.target.value));
-                      const gap = roundMoney2(typed - documentSummary.grandTotal);
+                      setBillRoundingRule("EXACT_2DEC");
+                      const gap = roundMoney2(typed - unroundedPayable.grandTotal);
                       const delta = vatType === "EXCLUSIVE" ? roundMoney2(gap / 1.07) : gap;
-                      balanceManualPenny(roundMoney2(pennyDelta + delta), roundMoney2(roundingGap + gap));
+                      balanceManualPenny(delta, gap);
+                      if (vendorId) {
+                        void saveVendorUnitRoundingRuleAction({
+                          vendorId,
+                          calcMode,
+                          unitRoundingRule,
+                          billRoundingRule: "EXACT_2DEC",
+                          billRoundingTaxTreatment,
+                        });
+                      }
                     }}
                   />
                 </label>
