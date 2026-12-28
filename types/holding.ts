@@ -391,6 +391,8 @@ export type LineGroupRoutingRow = {
   default_branch_code: string | null;
   allow_slip_to_draft: boolean;
   notes: string | null;
+  allow_chat_translate?: boolean;
+  auto_translate_enabled?: boolean;
 };
 
 export type LinePaymentSlipDraftRow = {

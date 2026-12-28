@@ -102,8 +102,12 @@ export function SystemLineCommandGuide() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel]);
 
-  const authorizedGroups = groups.filter((group) => group.is_internal_authorized === true);
-  const otherGroups = groups.filter((group) => group.is_internal_authorized !== true);
+  const authorizedGroups = groups.filter(
+    (group) => group.is_internal_authorized === true || group.allow_chat_translate === true,
+  );
+  const otherGroups = groups.filter(
+    (group) => group.is_internal_authorized !== true && group.allow_chat_translate !== true,
+  );
   const groupNeedle = groupQuery.trim().toLowerCase();
   const visibleOtherGroups = otherGroups.filter((group) => {
     if (groupChannel !== "ALL" && group.channel_code !== groupChannel) return false;
@@ -237,7 +241,13 @@ export function SystemLineCommandGuide() {
                   const saved = await saveLineGroupRoutingAction(input);
                   if (saved.error) toast.error(saved.error);
                   else {
-                    toast.success("บันทึกสิทธิ์กลุ่มแล้ว");
+                    toast.success(
+                      input.allowChatTranslate
+                        ? input.autoTranslateEnabled
+                          ? "บันทึกสิทธิ์กลุ่มแล้ว · เปิดสิทธิ์แปลภาษา TH-ZH · เปิดแปลอัตโนมัติ"
+                          : "บันทึกสิทธิ์กลุ่มแล้ว · เปิดสิทธิ์แปลภาษา TH-ZH"
+                        : "บันทึกสิทธิ์กลุ่มแล้ว",
+                    );
                     reload();
                   }
                 });
@@ -262,7 +272,13 @@ export function SystemLineCommandGuide() {
                         const saved = await saveLineGroupRoutingAction(input);
                         if (saved.error) toast.error(saved.error);
                         else {
-                          toast.success("บันทึกสิทธิ์กลุ่มแล้ว");
+                          toast.success(
+                            input.allowChatTranslate
+                              ? input.autoTranslateEnabled
+                                ? "บันทึกสิทธิ์กลุ่มแล้ว · เปิดสิทธิ์แปลภาษา TH-ZH · เปิดแปลอัตโนมัติ"
+                                : "บันทึกสิทธิ์กลุ่มแล้ว · เปิดสิทธิ์แปลภาษา TH-ZH"
+                              : "บันทึกสิทธิ์กลุ่มแล้ว",
+                          );
                           reload();
                         }
                       });
@@ -378,22 +394,46 @@ function savedSlip(group: LineGroupRoutingRow): boolean {
 function GroupRoutingRow(props: {
   group: LineGroupRoutingRow;
   pending: boolean;
-  onSave: (input: { groupId: string; groupLabel: string; channelCode: string; isInternalAuthorized: boolean; defaultWorkspaceKey: string; allowSlipToDraft: boolean }) => void;
+  onSave: (input: {
+    groupId: string;
+    groupLabel: string;
+    channelCode: string;
+    isInternalAuthorized: boolean;
+    defaultWorkspaceKey: string;
+    allowSlipToDraft: boolean;
+    allowChatTranslate: boolean;
+    autoTranslateEnabled: boolean;
+  }) => void;
 }) {
   const { group } = props;
   const [isInternal, setIsInternal] = useState(group.is_internal_authorized);
   const [allowSlip, setAllowSlip] = useState(savedSlip(group));
+  const [allowChatTranslate, setAllowChatTranslate] = useState(group.allow_chat_translate === true);
+  const [autoTranslateEnabled, setAutoTranslateEnabled] = useState(group.auto_translate_enabled === true);
   const [workspace, setWorkspace] = useState<string>(group.default_workspace_key || "supthavee");
 
   useEffect(() => {
     setIsInternal(group.is_internal_authorized);
     setAllowSlip(savedSlip(group));
+    setAllowChatTranslate(group.allow_chat_translate === true);
+    setAutoTranslateEnabled(group.auto_translate_enabled === true);
     setWorkspace(group.default_workspace_key || "supthavee");
-  }, [group.is_internal_authorized, group.allow_slip_to_draft, group.default_workspace_key]);
+  }, [
+    group.is_internal_authorized,
+    group.allow_slip_to_draft,
+    group.allow_chat_translate,
+    group.auto_translate_enabled,
+    group.default_workspace_key,
+  ]);
 
-  const dirty = isInternal !== group.is_internal_authorized || allowSlip !== savedSlip(group) || workspace !== (group.default_workspace_key || "supthavee");
+  const dirty =
+    isInternal !== group.is_internal_authorized ||
+    allowSlip !== savedSlip(group) ||
+    allowChatTranslate !== (group.allow_chat_translate === true) ||
+    autoTranslateEnabled !== (group.auto_translate_enabled === true) ||
+    workspace !== (group.default_workspace_key || "supthavee");
   return (
-    <form className={`flex flex-wrap items-center gap-2 rounded-lg border p-2 text-sm ${group.is_internal_authorized ? "border-emerald-200 bg-emerald-50/60" : "border-slate-200 bg-white"}`} onSubmit={(event) => {
+    <form className={`flex flex-wrap items-center gap-2 rounded-lg border p-2 text-sm ${group.is_internal_authorized || group.allow_chat_translate ? "border-emerald-200 bg-emerald-50/60" : "border-slate-200 bg-white"}`} onSubmit={(event) => {
       event.preventDefault();
       props.onSave({
         groupId: group.group_id,
@@ -402,6 +442,8 @@ function GroupRoutingRow(props: {
         isInternalAuthorized: isInternal,
         defaultWorkspaceKey: workspace,
         allowSlipToDraft: isInternal && allowSlip,
+        allowChatTranslate,
+        autoTranslateEnabled: allowChatTranslate && autoTranslateEnabled,
       });
     }}>
       <span className="min-w-48 font-medium">{group.group_label || group.group_id}</span>
@@ -412,6 +454,16 @@ function GroupRoutingRow(props: {
         setAllowSlip(nextInternal);
       }} /> กลุ่มบัญชี/จัดซื้อภายใน</label>
       <label className="flex items-center gap-1"><input type="checkbox" checked={isInternal && allowSlip} disabled={!isInternal} onChange={(event) => setAllowSlip(event.target.checked)} /> #โอนจ่าย</label>
+      <label className="flex items-center gap-1"><input type="checkbox" checked={allowChatTranslate} onChange={(event) => {
+        const nextTranslate = event.target.checked;
+        setAllowChatTranslate(nextTranslate);
+        setAutoTranslateEnabled(nextTranslate);
+      }} /> 🌐 แปลภาษา TH-ZH</label>
+      {allowChatTranslate ? (
+        <label className="flex items-center gap-1 rounded-md border border-sky-200 bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-900">
+          <input type="checkbox" checked={autoTranslateEnabled} onChange={(event) => setAutoTranslateEnabled(event.target.checked)} /> เปิดแปลอัตโนมัติ
+        </label>
+      ) : null}
       <select value={workspace} onChange={(event) => setWorkspace(event.target.value)} className="h-9 rounded border border-slate-200 px-2 text-sm">
         <option value="supthavee">ทรัพย์ทวี</option>
         <option value="fnb">ร้านน้ำ</option>

@@ -414,7 +414,7 @@ export async function listKnownGroupsForRoutingAction(): Promise<{ data: LineGro
   const [groups, fnbGroups, routes] = await Promise.all([
     schemaAdmin().from("line_known_groups").select("group_id, group_name").order("last_active_at", { ascending: false }).limit(80),
     schemaAdmin().schema("fnb").from("oa_known_groups").select("channel_code, group_id, group_name").order("last_seen_at", { ascending: false }).limit(80),
-    schemaAdmin().schema("holding").from("line_group_routings").select("id, channel_code, group_id, group_label, is_internal_authorized, default_workspace_key, default_legal_entity_id, default_branch_code, allow_slip_to_draft, notes").limit(200),
+    schemaAdmin().schema("holding").from("line_group_routings").select("*").limit(200),
   ]);
   if (groups.error) return { data: [], error: groups.error.message || "โหลดกลุ่มไม่สำเร็จ" };
   const routed = new Map<string, Record<string, unknown>>();
@@ -432,6 +432,22 @@ export async function listKnownGroupsForRoutingAction(): Promise<{ data: LineGro
       return { channel_code: text(group.channel_code), group_id: text(group.group_id), group_name: text(group.group_name) };
     }),
   ];
+  const knownKeys = new Set(known.map((group) => `${group.channel_code}::${group.group_id}`));
+  for (const item of Array.isArray(routes.data) ? routes.data : []) {
+    const row = item as Record<string, unknown>;
+    const channelCode = text(row.channel_code);
+    const groupId = text(row.group_id);
+    if (!channelCode || !groupId) continue;
+    const key = `${channelCode}::${groupId}`;
+    const privileged = row.is_internal_authorized === true || row.allow_chat_translate === true;
+    if (!privileged || knownKeys.has(key)) continue;
+    known.push({
+      channel_code: channelCode,
+      group_id: groupId,
+      group_name: text(row.group_label),
+    });
+    knownKeys.add(key);
+  }
   const data = known.filter((group) => group.group_id).map((group) => {
     const route = routed.get(`${group.channel_code}::${group.group_id}`);
     const workspace = text(route?.default_workspace_key) || workspaceForChannel(group.channel_code);
@@ -446,6 +462,8 @@ export async function listKnownGroupsForRoutingAction(): Promise<{ data: LineGro
       default_branch_code: text(route?.default_branch_code) || null,
       allow_slip_to_draft: route?.allow_slip_to_draft !== false,
       notes: text(route?.notes) || null,
+      allow_chat_translate: route?.allow_chat_translate === true,
+      auto_translate_enabled: route?.auto_translate_enabled === true,
     } satisfies LineGroupRoutingRow;
   });
   return { data, error: routes.error?.message || fnbGroups.error?.message || null };
@@ -459,24 +477,41 @@ export async function saveLineGroupRoutingAction(input: {
   defaultWorkspaceKey: string | null;
   defaultBranchCode?: string | null;
   allowSlipToDraft?: boolean;
+  allowChatTranslate?: boolean;
+  autoTranslateEnabled?: boolean;
 }): Promise<{ error: string | null }> {
   const owner = await requireSessionUserId();
   if (!owner.ok) return { error: owner.error };
   const channelCode = input.channelCode?.trim() || "SUPTHAVEE_MAIN";
+  const payload: Record<string, unknown> = {
+    channel_code: channelCode,
+    group_id: input.groupId,
+    group_label: input.groupLabel?.trim() || "",
+    is_internal_authorized: input.isInternalAuthorized,
+    default_workspace_key: input.defaultWorkspaceKey || workspaceForChannel(channelCode),
+    default_branch_code: input.defaultBranchCode?.trim() || null,
+    allow_slip_to_draft: input.allowSlipToDraft !== false,
+    updated_at: new Date().toISOString(),
+  };
+  if (typeof input.allowChatTranslate === "boolean") {
+    payload.allow_chat_translate = input.allowChatTranslate;
+    if (input.allowChatTranslate === false) payload.auto_translate_enabled = false;
+  }
+  if (input.allowChatTranslate !== false && typeof input.autoTranslateEnabled === "boolean") {
+    payload.auto_translate_enabled = input.autoTranslateEnabled;
+  }
   const saved = await schemaAdmin().schema("holding").from("line_group_routings").upsert(
-    {
-      channel_code: channelCode,
-      group_id: input.groupId,
-      group_label: input.groupLabel?.trim() || "",
-      is_internal_authorized: input.isInternalAuthorized,
-      default_workspace_key: input.defaultWorkspaceKey || workspaceForChannel(channelCode),
-      default_branch_code: input.defaultBranchCode?.trim() || null,
-      allow_slip_to_draft: input.allowSlipToDraft !== false,
-      updated_at: new Date().toISOString(),
-    },
+    payload,
     { onConflict: "channel_code,group_id" },
   );
-  return { error: saved.error?.message || null };
+  const message = saved.error?.message || "";
+  if (
+    saved.error?.code === "42703" ||
+    /allow_chat_translate|auto_translate_enabled|column .* does not exist/i.test(message)
+  ) {
+    return { error: "ต้องรัน SQL เพิ่มคอลัมน์แปลภาษาบนตาราง holding.line_group_routings ก่อน" };
+  }
+  return { error: message || null };
 }
 
 export async function getGoogleDriveSlipConfigAction(): Promise<{
