@@ -5,11 +5,11 @@
  */
 export const OCR_MODEL_CASCADE = [
   "gemini-2.5-flash",
+  "gemini-3-flash-preview",
   "gemini-2.5-flash-lite",
-  "gemini-flash-latest",
+  "gemini-3.1-flash-lite-preview",
   "gemini-flash-lite-latest",
-  "gemini-2.0-flash",
-  "gemini-2.0-flash-lite",
+  "gemini-flash-latest",
 ] as const;
 
 export type OcrModelOutcomeKind = "SUCCESS" | "RPD_EXHAUSTED" | "NOT_FOUND_404" | "TRANSIENT_ERROR";
@@ -63,7 +63,19 @@ export function cleanOcrModelId(model: string): string {
 }
 
 export function isRetiredOcrModel(model: string): boolean {
-  return /^(gemini-1\.|gemini-pro-vision|gemini-3\.[5678])/i.test(cleanOcrModelId(model));
+  const id = cleanOcrModelId(model).toLowerCase();
+  return (
+    /^gemini-1\./.test(id) ||
+    /^gemini-2\.0-/.test(id) ||
+    id === "gemini-pro-vision" ||
+    /^gemini-3\.[5678]/.test(id) ||
+    id.includes("nano-banana") ||
+    id.includes("imagen") ||
+    id.includes("veo") ||
+    id.includes("4-neon") ||
+    id.includes("4-carbon") ||
+    id.includes("omni-")
+  );
 }
 
 export function isGeminiNotFoundError(status: number | undefined, message: string): boolean {
@@ -123,11 +135,13 @@ export function ocrModelLabel(model: string): string {
   if (/^gemma-3-27b-it$/i.test(id)) return "Gemma-3-27B";
   if (/^gemini-flash-lite-latest$/i.test(id)) return "Flash-Lite-Latest";
   if (/^gemini-flash-latest$/i.test(id)) return "Flash-Latest";
+  const preview = /-preview$/i.test(id);
   const lite = /gemini-(\d+(?:\.\d+)?)-flash-lite/i.exec(id);
-  if (lite) return `${lite[1]}-Flash-Lite`;
+  if (lite) return `${lite[1]}-Flash-Lite${preview ? "-Preview" : ""}`;
   const flash = /gemini-(\d+(?:\.\d+)?)-flash/i.exec(id);
-  if (flash) return `${flash[1]}-Flash`;
-  return id.replace(/^gemini-/i, "") || id;
+  if (flash) return `${flash[1]}-Flash${preview ? "-Preview" : ""}`;
+  const bare = id.replace(/^gemini-/i, "") || id;
+  return preview && !/-preview$/i.test(bare) ? `${bare}-Preview` : bare;
 }
 
 export function formatOcrQuotaChip(model: OcrQuotaModelStatus): string {
@@ -307,6 +321,7 @@ function quotaLabel(model: string, active: string): string {
 
 export function normalizeOcrQuotaPayload(data: unknown): OcrQuotaModelStatus[] {
   const dead = new Set(readDeadOcrModels(data));
+  const exhaustedSet = new Set(readExhaustedOcrModels(data));
   const active = readActiveOcrModel(data);
   const { usage, limits } = readOcrQuotaMaps(data);
   if (Object.keys(usage).length > 0 || Object.keys(limits).length > 0) {
@@ -324,7 +339,7 @@ export function normalizeOcrQuotaPayload(data: unknown): OcrQuotaModelStatus[] {
         label: quotaLabel(model, active),
         used,
         limit,
-        exhausted: used >= limit,
+        exhausted: exhaustedSet.has(model) || used >= limit,
       };
     });
   }

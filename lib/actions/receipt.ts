@@ -30,6 +30,8 @@ import {
   OCR_QUOTA_RESET_NOTE,
   parseModelCascadeOrder,
   modelsAtQuota,
+  readActiveOcrModel,
+  readStoredCascadeOrder,
   recordOcrQuota,
 } from "@/lib/ai/ocr-quota";
 import { runGoodsReceiptOcr } from "@/lib/ai/goods-receipt-ocr";
@@ -605,19 +607,27 @@ export async function parseReceiptOcr(
       null,
       false,
     );
+    const skipModels = modelsAtQuota(quotaSnapshot);
+    const activeFromQuota = readActiveOcrModel(quotaSnapshot);
+    const storedCascade = readStoredCascadeOrder(quotaSnapshot);
+    const paramModel = cleanGeminiModelId(paramRow?.param_value);
+    const preferredCandidate = activeFromQuota || paramModel;
+    const preferredModel =
+      preferredCandidate && !skipModels.includes(preferredCandidate) ? preferredCandidate : "";
     const extraction = await runGoodsReceiptOcr({
       apiKey,
-      preferredModel: cleanGeminiModelId(paramRow?.param_value),
+      preferredModel,
       vendorName: vendor.company_name || vendorId,
       ocrPatternConfig: vendor.ocr_pattern_config,
       images,
-      modelCascade: parseModelCascadeOrder(cascadeRow?.param_value),
-      skipModels: modelsAtQuota(quotaSnapshot),
-      onModelOutcome: async ({ model, exhausted }) => {
+      modelCascade: storedCascade ?? parseModelCascadeOrder(cascadeRow?.param_value),
+      skipModels,
+      onModelOutcome: async ({ model, exhausted, outcome }) => {
         await recordOcrQuota(
           supabaseAdmin as unknown as Parameters<typeof recordOcrQuota>[0],
           model,
           exhausted,
+          outcome,
         );
       },
     });

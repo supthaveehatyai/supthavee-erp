@@ -54,9 +54,9 @@ import {
   getInternalProductsForMatching,
   getOcrQuotaStatusAction,
   matchReceiptItemsToProducts,
-  parseReceiptOcr,
   rematchSingleOcrLineAction,
   saveGoodsReceiptToLedger,
+  type ParseReceiptOcrResult,
   type ReceiptLineRow,
   type ReceiptProductSummary,
 } from "@/lib/actions/receipt";
@@ -117,7 +117,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { InvoiceDropzone } from "./components/InvoiceDropzone";
+import { InvoiceDropzone, prepareInvoiceFilesForOcr } from "./components/InvoiceDropzone";
 import { InventoryLandedCostCard } from "@/components/procurement/inventory-landed-cost-card";
 import { calculateLandedCost, resolveFreightExVat } from "@/lib/utils/landed-cost";
 import { buildReceiptQtySummary } from "@/lib/utils/receipt-qty-groups";
@@ -679,13 +679,49 @@ export default function GoodsReceiptUI({
       // "Maximum array nesting exceeded" error for large payloads —
       // Next.js streams `File`/`FormData` natively instead of serializing
       // it through the Flight protocol like a plain string/array.
+      const prepared = await prepareInvoiceFilesForOcr(pendingFiles);
+      if (prepared.error) {
+        toast.error(prepared.error);
+        setRows([]);
+        return;
+      }
+
       const formData = new FormData();
       formData.append("vendorId", vendorId);
-      for (const file of pendingFiles) {
+      for (const file of prepared.files) {
         formData.append("file", file);
       }
 
-      const parsed = await parseReceiptOcr(formData);
+      const response = await fetch("/api/procurement/ocr", {
+        method: "POST",
+        body: formData,
+      });
+      if (response.status === 413) {
+        toast.error("ไฟล์รูปบิลมีขนาดใหญ่เกินขีดจำกัดเซิร์ฟเวอร์ (4.5 MB) กรุณาแยกสแกนทีละหน้า");
+        setRows([]);
+        return;
+      }
+      if (response.status === 504 || response.status === 502) {
+        toast.error(
+          "AI ใช้เวลาอ่านบิลหลายหน้านานเกินกำหนด (Timeout) กรุณากด Parse with AI อีกครั้ง (ระบบจำและข้ามโมเดลที่ช้า/โควตาเต็มให้แล้ว) หรือลองแยกสแกนทีละหน้า",
+        );
+        setRows([]);
+        return;
+      }
+      if (response.status === 401 || response.status === 403) {
+        toast.error("เซสชันหมดอายุ กรุณารีเฟรชหน้าเว็บแล้วเข้าสู่ระบบใหม่อีกครั้ง");
+        setRows([]);
+        return;
+      }
+      const raw = await response.text();
+      let parsed: ParseReceiptOcrResult;
+      try {
+        parsed = JSON.parse(raw) as ParseReceiptOcrResult;
+      } catch {
+        toast.error("เซิร์ฟเวอร์ตอบกลับไม่ใช่ผล OCR ที่อ่านได้ กรุณากด Parse with AI อีกครั้ง");
+        setRows([]);
+        return;
+      }
       if (parsed.error) {
         toast.error(parsed.error);
         setRows([]);

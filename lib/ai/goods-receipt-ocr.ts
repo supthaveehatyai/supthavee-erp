@@ -9,6 +9,7 @@ import {
   generateGeminiContent,
   type GeminiGenerateResult,
 } from "@/lib/ai/gemini-client";
+import type { OcrModelOutcomeKind } from "@/lib/ai/ocr-quota";
 import { splitOriginFreightLines } from "@/lib/utils/dual-freight";
 import { resolvePurchaseUomCode } from "@/lib/utils/purchase-uom";
 
@@ -255,7 +256,11 @@ export async function runGoodsReceiptOcr(input: {
   images: { imageBase64: string; mimeType: string }[];
   modelCascade?: string[] | null;
   skipModels?: string[] | null;
-  onModelOutcome?: (outcome: { model: string; exhausted: boolean }) => Promise<void>;
+  onModelOutcome?: (outcome: {
+    model: string;
+    exhausted: boolean;
+    outcome: OcrModelOutcomeKind;
+  }) => Promise<void>;
 }): Promise<GoodsReceiptOcrExtraction> {
   const images = input.images.filter((image) => image.imageBase64.trim());
   const preferredModel = cleanGeminiModelId(input.preferredModel);
@@ -264,10 +269,15 @@ export async function runGoodsReceiptOcr(input: {
     preferredModel,
     stickyModel: preferredModel,
     fastOcr: true,
+    timeoutMs: images.length >= 2 ? 40_000 : 28_000,
     modelCascade: input.modelCascade,
     skipModels: input.skipModels,
     onModelOutcome: async (outcome) => {
-      await input.onModelOutcome?.({ model: outcome.model, exhausted: outcome.exhausted });
+      await input.onModelOutcome?.({
+        model: outcome.model,
+        exhausted: outcome.exhausted,
+        outcome: outcome.outcome,
+      });
       if (outcome.outcome !== "SUCCESS") return;
       const { createClient } = await import("@/lib/supabase/server-admin");
       const { error } = await createClient()

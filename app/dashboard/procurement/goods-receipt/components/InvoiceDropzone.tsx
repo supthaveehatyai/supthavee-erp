@@ -24,6 +24,61 @@ function isAcceptedFile(file: File): boolean {
   );
 }
 
+const OCR_IMAGE_MAX_SIDE = 1850;
+const OCR_IMAGE_COMPRESS_BYTES = 450 * 1024;
+const OCR_UPLOAD_MAX_BYTES = 4.2 * 1024 * 1024;
+
+async function compressInvoiceImageForOcr(file: File): Promise<File> {
+  if (!file.type.startsWith("image/")) return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const maxSide = Math.max(bitmap.width, bitmap.height);
+    const needsCompress = file.size > OCR_IMAGE_COMPRESS_BYTES || maxSide > OCR_IMAGE_MAX_SIDE;
+    if (!needsCompress) {
+      bitmap.close();
+      return file;
+    }
+    const scale = maxSide > OCR_IMAGE_MAX_SIDE ? OCR_IMAGE_MAX_SIDE / maxSide : 1;
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      bitmap.close();
+      return file;
+    }
+    context.fillStyle = "#FFFFFF";
+    context.fillRect(0, 0, width, height);
+    context.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob(resolve, "image/jpeg", 0.86);
+    });
+    if (!blob) return file;
+    const baseName = file.name.replace(/\.[^.]+$/, "") || "invoice";
+    return new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });
+  } catch {
+    return file;
+  }
+}
+
+export async function prepareInvoiceFilesForOcr(
+  files: File[],
+): Promise<{ files: File[]; error: string | null }> {
+  const prepared = await Promise.all(files.map((file) => compressInvoiceImageForOcr(file)));
+  const totalBytes = prepared.reduce((sum, file) => sum + file.size, 0);
+  if (totalBytes > OCR_UPLOAD_MAX_BYTES) {
+    return {
+      files: prepared,
+      error:
+        "ไฟล์ PDF/รูปบิลรวมกันมีขนาดใหญ่เกิน 4.2 MB กรุณาแยกอัปโหลดหรือบันทึกรูปเป็น JPG เพื่อป้องกันเซิร์ฟเวอร์ตัดการเชื่อมต่อ",
+    };
+  }
+  return { files: prepared, error: null };
+}
+
 /**
  * Drag-and-drop + click upload zone for invoice / bill images.
  */

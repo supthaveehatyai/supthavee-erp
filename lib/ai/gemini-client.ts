@@ -40,11 +40,11 @@ const MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 /** Shared pool: quota / 404 / 503 on one id moves to the next without failing the user. */
 export const GEMINI_FALLBACK_POOL = [
   "gemini-2.5-flash",
+  "gemini-3-flash-preview",
   "gemini-2.5-flash-lite",
-  "gemini-flash-latest",
+  "gemini-3.1-flash-lite-preview",
   "gemini-flash-lite-latest",
-  "gemini-2.0-flash",
-  "gemini-2.0-flash-lite",
+  "gemini-flash-latest",
 ] as const;
 
 export const GEMINI_API_KEY_MISSING_MESSAGE =
@@ -352,8 +352,12 @@ function generationConfigFor(modelName: string, useFastOcr: boolean, plain: bool
   if (plain || /^gemma-/i.test(modelName)) return { temperature: 0.1 };
   const generationConfig: Record<string, unknown> = {
     temperature: 0.1,
-    responseMimeType: "application/json",
   };
+  if (useFastOcr && /^gemini-/i.test(modelName)) {
+    generationConfig.responseMimeType = "application/json";
+  } else if (!useFastOcr) {
+    generationConfig.responseMimeType = "application/json";
+  }
   if (useFastOcr && /^gemini-2\.5-flash/i.test(modelName)) {
     generationConfig.thinkingConfig = { thinkingBudget: 0 };
   }
@@ -462,6 +466,20 @@ export async function generateWithGeminiFallback(options: {
   let sawQuotaError = false;
   let lastError: unknown = null;
   let attempted = 0;
+  const cascadeStartedAt = Date.now();
+  const cascadeBudgetMs = 95_000;
+
+  function remainingCascadeMs(): number {
+    return cascadeBudgetMs - (Date.now() - cascadeStartedAt);
+  }
+
+  function assertCascadeBudget(): void {
+    if (remainingCascadeMs() < 3_000) {
+      throw new Error(
+        "AI ใช้เวลาอ่านบิลนานเกินกำหนดงบเวลารวมของระบบ กรุณากด Parse with AI อีกครั้ง หรือแยกสแกนทีละหน้า",
+      );
+    }
+  }
 
   async function report(outcome: ModelOutcome): Promise<void> {
     try {
@@ -473,10 +491,12 @@ export async function generateWithGeminiFallback(options: {
 
   async function tryModel(apiKey: string, modelName: string, startModel: string): Promise<GeminiGenerateResult | null> {
     attempted += 1;
+    assertCascadeBudget();
+    const timeoutMs = Math.min(options.timeoutMs ?? 28_000, Math.max(3_000, remainingCascadeMs()));
     try {
       const text = await generateWithModel(apiKey, modelName, options.parts, {
         fastOcr: options.fastOcr,
-        timeoutMs: options.timeoutMs,
+        timeoutMs,
       });
       processStickyModel = modelName;
       cooldownMap.delete(modelName);
@@ -508,8 +528,10 @@ export async function generateWithGeminiFallback(options: {
       if (status === 429 || status === 503 || status === 504 || isGeminiQuotaError(status, message)) {
         markCooldown(modelName, "RPM_TEMP");
         if (status === 429 || isGeminiQuotaError(status, message)) sawQuotaError = true;
+        await report({ model: modelName, exhausted: false, outcome: "TRANSIENT_ERROR" });
         return null;
       }
+      await report({ model: modelName, exhausted: false, outcome: "TRANSIENT_ERROR" });
       return null;
     }
   }

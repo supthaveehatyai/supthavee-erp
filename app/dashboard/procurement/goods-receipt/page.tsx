@@ -11,7 +11,7 @@ import {
 } from "@/components/shared/page-mode-tabs";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 export const metadata: Metadata = {
   title: "Smart Goods Receipt | รับสินค้าอัจฉริยะ",
