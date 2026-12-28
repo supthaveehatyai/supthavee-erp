@@ -170,6 +170,7 @@ import type { VendorSkuPricingOverride } from "@/lib/utils/vendor-calc-mode";
 import { markLineSlipDraftCompletedAction } from "@/lib/actions/holding-line-commands";
 import {
   calculateVendorLineTotals,
+  computeReceiptFinancialSnapshot,
   matchVendorPricingFromPaper,
   quoteVendorBillTotalRoundingRules,
   quoteVendorCalcModes,
@@ -1422,64 +1423,10 @@ export default function GoodsReceiptUI({
     unmatched: rows.filter((row) => row.status === "unmatched").length,
   };
 
-  const totals = {
-    qty: rows.reduce(
-      (sum, row) =>
-        sum + stockBaseQty(Number(row.qty) || 0, row.conversionFactor),
-      0,
-    ),
-    value: rows.reduce(
-      (sum, row) => sum + (row.isFoc ? 0 : Number(row.totalAmount) || 0),
-      0,
-    ),
-  };
-
   const freightCostNormalized = useMemo(
     () => roundMoney2(Math.max(0, parseMoneyInput(freightCostInput))),
     [freightCostInput],
   );
-
-  const landedByLineKey = useMemo(() => {
-    return new Map(
-      calculateLandedCost(
-        freightCostNormalized,
-        rows.map((row) => {
-          const qty = Math.max(0, Number(row.qty) || 0);
-          const total = row.isFoc ? 0 : Math.max(0, Number(row.totalAmount) || 0);
-          return {
-            id: row.lineKey,
-            qty,
-            lineNetAmount: total,
-            unitNetCost: qty > 0 ? total / qty : 0,
-            isFoc: row.isFoc,
-          };
-        }),
-        {
-          vatType: aiVatType,
-          vatRate: aiVatType === "NONE" ? 0 : 7,
-          freightTaxMode,
-          destFreightCost: roundMoney2(Math.max(0, parseMoneyInput(destFreightInput))),
-        },
-      ).map((row) => [row.id, row]),
-    );
-  }, [rows, freightCostNormalized, destFreightInput, freightTaxMode, aiVatType]);
-
-  /**
-   * Auto VAT from line Total Amounts (already include line/bill discounts).
-   * sub_total = Σ line_net + freight_cost → แล้วคำนวณ VAT / Grand Total
-   */
-  const vatPreview = useMemo(() => {
-    const lineTotals = rows.map((row) =>
-      row.isFoc ? 0 : Math.max(0, Number(row.totalAmount) || 0),
-    );
-    return calculateDocumentSummary({
-      lineTotals,
-      freightCost: freightCostNormalized,
-      discountText: null,
-      vatType: aiVatType,
-      vatRate: aiVatType === "NONE" ? 0 : 7,
-    });
-  }, [rows, aiVatType, freightCostNormalized]);
 
   const calcQuotes = useMemo(
     () =>
@@ -1558,6 +1505,62 @@ export default function GoodsReceiptUI({
     unitRoundingRule !== "EXACT_2DEC" ||
     billRoundingRule !== "EXACT_2DEC" ||
     Math.abs(unroundedPayable.grandTotal - Math.round(unroundedPayable.grandTotal)) >= 0.005;
+  const displayRows = useMemo(() => {
+    if (
+      billRoundingRule !== "EXACT_2DEC" &&
+      !grandTouched &&
+      Math.abs(autoRounding.lineDelta) >= 0.005
+    ) {
+      return applyPennyToLastLine(rows, autoRounding.lineDelta);
+    }
+    return rows;
+  }, [rows, billRoundingRule, grandTouched, autoRounding.lineDelta]);
+  const totals = {
+    qty: displayRows.reduce(
+      (sum, row) => sum + stockBaseQty(Number(row.qty) || 0, row.conversionFactor),
+      0,
+    ),
+    value: displayRows.reduce(
+      (sum, row) => sum + (row.isFoc ? 0 : Number(row.totalAmount) || 0),
+      0,
+    ),
+  };
+  const landedByLineKey = useMemo(() => {
+    return new Map(
+      calculateLandedCost(
+        freightCostNormalized,
+        displayRows.map((row) => {
+          const qty = Math.max(0, Number(row.qty) || 0);
+          const total = row.isFoc ? 0 : Math.max(0, Number(row.totalAmount) || 0);
+          return {
+            id: row.lineKey,
+            qty,
+            lineNetAmount: total,
+            unitNetCost: qty > 0 ? total / qty : 0,
+            isFoc: row.isFoc,
+          };
+        }),
+        {
+          vatType: aiVatType,
+          vatRate: aiVatType === "NONE" ? 0 : 7,
+          freightTaxMode,
+          destFreightCost: roundMoney2(Math.max(0, parseMoneyInput(destFreightInput))),
+        },
+      ).map((row) => [row.id, row]),
+    );
+  }, [displayRows, freightCostNormalized, destFreightInput, freightTaxMode, aiVatType]);
+  const vatPreview = useMemo(() => {
+    const lineTotals = displayRows.map((row) =>
+      row.isFoc ? 0 : Math.max(0, Number(row.totalAmount) || 0),
+    );
+    return calculateDocumentSummary({
+      lineTotals,
+      freightCost: freightCostNormalized,
+      discountText: null,
+      vatType: aiVatType,
+      vatRate: aiVatType === "NONE" ? 0 : 7,
+    });
+  }, [displayRows, aiVatType, freightCostNormalized]);
 
   const destFreightNormalized = useMemo(
     () => roundMoney2(Math.max(0, parseMoneyInput(destFreightInput))),
@@ -1567,7 +1570,7 @@ export default function GoodsReceiptUI({
   const goodsExVatTotal = useMemo(
     () =>
       roundMoney2(
-        rows.reduce((sum, row) => {
+        displayRows.reduce((sum, row) => {
           if (row.isFoc) return sum;
           return (
             sum +
@@ -1575,7 +1578,7 @@ export default function GoodsReceiptUI({
           );
         }, 0),
       ),
-    [rows, aiVatType],
+    [displayRows, aiVatType],
   );
 
   const originFreightInventory = useMemo(() => {
@@ -1595,7 +1598,7 @@ export default function GoodsReceiptUI({
   const qtySummary = useMemo(
     () =>
       buildReceiptQtySummary(
-        rows.map((row) => {
+        displayRows.map((row) => {
           const uom = purchaseUoms.find((item) => item.uom_code === row.purchaseUomCode);
           const amount = row.isFoc ? 0 : Math.max(0, Number(row.totalAmount) || 0);
           return {
@@ -1613,7 +1616,7 @@ export default function GoodsReceiptUI({
         formatMoney,
         goodsExVatTotal,
       ),
-    [rows, purchaseUoms, aiVatType, landedByLineKey, goodsExVatTotal],
+    [displayRows, purchaseUoms, aiVatType, landedByLineKey, goodsExVatTotal],
   );
   const destCarrierName =
     carriers.find((carrier) => carrier.carrier_id === carrierId)?.carrier_name ??
@@ -1717,18 +1720,19 @@ export default function GoodsReceiptUI({
   }
 
   async function handleSkuMemory(row: ReceiptLineRow, mode: "FOLLOW_VENDOR" | "CUSTOM_RULE" | "FIXED_NET_PRICE", rule?: UnitPriceRoundingRule) {
-    const productId = row.matchedProduct?.id;
+    const source = rows.find((item) => item.lineKey === row.lineKey) ?? row;
+    const productId = source.matchedProduct?.id;
     if (!vendorId || !productId) return;
     const netUnit =
-      Number(row.qty) > 0 ? Math.round(((Number(row.totalAmount) || 0) / Number(row.qty)) * 100) / 100 : Number(row.unit_price) || 0;
+      Number(source.qty) > 0 ? Math.round(((Number(source.totalAmount) || 0) / Number(source.qty)) * 100) / 100 : Number(source.unit_price) || 0;
     const saved = await saveVendorProductPricingOverrideAction({
       vendorId,
       productId,
       pricingMemoryMode: mode,
       agreedNetUnitPrice: mode === "FIXED_NET_PRICE" ? netUnit : null,
       unitRoundingOverride: mode === "CUSTOM_RULE" ? rule ?? unitRoundingRule : null,
-      agreedDiscountText: mode === "FIXED_NET_PRICE" ? null : row.discount_text,
-      fallbackVendorSku: row.raw_vendor_sku,
+      agreedDiscountText: mode === "FIXED_NET_PRICE" ? null : source.discount_text,
+      fallbackVendorSku: source.raw_vendor_sku,
     });
     if (saved.error) {
       toast.error(saved.error);
@@ -1743,7 +1747,7 @@ export default function GoodsReceiptUI({
           pricingMemoryMode: mode,
           agreedNetUnitPrice: mode === "FIXED_NET_PRICE" ? netUnit : null,
           unitRoundingOverride: mode === "CUSTOM_RULE" ? rule ?? unitRoundingRule : null,
-          agreedDiscountText: row.discount_text || null,
+          agreedDiscountText: source.discount_text || null,
         };
       }
       return next;
@@ -1848,15 +1852,16 @@ export default function GoodsReceiptUI({
   }
 
   function moveUnmatchedRowToOriginFreight(row: ReceiptLineRow) {
-    const amount = row.isFoc
+    const source = rows.find((item) => item.lineKey === row.lineKey) ?? row;
+    const amount = source.isFoc
       ? 0
-      : originFreightLineAmount(row.qty, row.unit_price) ||
-        roundMoney2(Math.max(0, Number(row.totalAmount) || 0));
+      : originFreightLineAmount(source.qty, source.unit_price) ||
+        roundMoney2(Math.max(0, Number(source.totalAmount) || 0));
     setFreightCostInput((current) => {
       const next = roundMoney2(parseMoneyInput(current) + amount);
       return next > 0 ? next.toFixed(2) : "";
     });
-    setRows((current) => current.filter((item) => item.lineKey !== row.lineKey));
+    setRows((current) => current.filter((item) => item.lineKey !== source.lineKey));
     setVatAmountTouched(false);
     setGrandTouched(false);
     toast.success(`ย้าย ${formatMoney(amount)} บาท ไปค่าขนส่งต้นทางแล้ว`);
@@ -2086,11 +2091,40 @@ export default function GoodsReceiptUI({
   async function handleConfirmSaveToLedger(payload: SaveToLedgerConfirmPayload) {
     setIsSavingToLedger(true);
     // Sync bill discount from dialog → re-seed non-manual line totals only
+    const saveDocType = vendorTierLocked ? "AP_INV" : payload.docType;
+    const saveVatType = saveDocType === "AP_INV" ? "NONE" : payload.vatType;
+    const snapshot = computeReceiptFinancialSnapshot({
+      lines: receiptCalcLines(rows),
+      manualLineTotals: rows.map((row) => ({
+        id: row.lineKey,
+        isFoc: Boolean(row.isFoc),
+        manual: row.totalAmountManual === true,
+        totalAmount: Number(row.totalAmount) || 0,
+      })),
+      billDiscountText: payload.billDiscountText,
+      calcMode,
+      unitRoundingRule,
+      billRoundingRule,
+      billRoundingTaxTreatment,
+      manualPennyDelta: billRoundingRule === "EXACT_2DEC" ? pennyDelta : 0,
+      manualPayableDelta:
+        grandTouched && billRoundingRule === "EXACT_2DEC"
+          ? roundMoney2(parseMoneyInput(grandTotalInput) - receiptVat.grandTotal)
+          : 0,
+      manualVatAmount:
+        vatAmountTouched && saveVatType === "EXCLUSIVE"
+          ? roundMoney2(Math.max(0, parseMoneyInput(vatAmountInput)))
+          : null,
+      originFreight: freightCostNormalized,
+      freightTaxMode,
+      destFreight: destFreightNormalized,
+      vatType: saveVatType === "INCLUSIVE" || saveVatType === "EXCLUSIVE" ? saveVatType : "NONE",
+    });
     const rowsForSave = applyApportionedTotals(
       rows,
       payload.billDiscountText,
       calcMode,
-      effectiveLineDelta,
+      snapshot.effectiveLineDelta,
       unitRoundingRule,
     );
     setBillDiscountText(payload.billDiscountText);
@@ -2100,34 +2134,12 @@ export default function GoodsReceiptUI({
         toast.error("ค่าขนส่งปลายทางต้องเลือกบริษัทขนส่ง");
         return;
       }
-      const saveGoodsNet = roundMoney2(
-        rowsForSave.reduce(
-          (sum, row) =>
-            sum + (row.isFoc ? 0 : Math.max(0, Number(row.totalAmount) || 0)),
-          0,
-        ),
-      );
-      const saveDocType = vendorTierLocked ? "AP_INV" : payload.docType;
-      const saveVatType = saveDocType === "AP_INV" ? "NONE" : payload.vatType;
-      const saveVat = computeVendorPayable({
-        goodsNet: saveGoodsNet,
-        originFreight: freightCostNormalized,
-        freightTaxMode,
-        vatType: saveVatType,
-        manualVatAmount:
-          vatAmountTouched && payload.vatType === "EXCLUSIVE"
-            ? roundMoney2(Math.max(0, parseMoneyInput(vatAmountInput)))
-            : null,
-      });
       const vatOrDocChanged =
         payload.vatType !== aiVatType ||
         payload.docType !== aiDocType ||
         payload.billDiscountText.trim() !== billDiscountText.trim();
       const typedGrand = roundMoney2(parseMoneyInput(grandTotalInput));
-      const grandTotal =
-        !vatOrDocChanged && grandTouched
-          ? typedGrand
-          : roundMoney2(saveVat.grandTotal + (!vatOrDocChanged ? effectivePayableOnlyDelta : 0));
+      const grandTotal = !vatOrDocChanged && grandTouched ? typedGrand : snapshot.grandTotal;
       if (payload.rememberVendorDefaults && vendorId && !vendorTierLocked) {
         const remembered = await saveVendorReceiptTaxDefaultsAction({
           vendorId,
@@ -2147,11 +2159,13 @@ export default function GoodsReceiptUI({
         saveVatType,
         null,
         {
-          netBeforeVat: saveVat.preVatAmount,
-          vatAmount: saveVat.vatAmount,
+          netBeforeVat: snapshot.preVatAmount,
+          vatAmount: snapshot.vatAmount,
           grandTotal,
           roundingDifference:
-            effectiveRoundingGap || roundMoney2(grandTotal - saveVat.grandTotal),
+            !vatOrDocChanged && grandTouched
+              ? roundMoney2(typedGrand - snapshot.unroundedGrandTotal)
+              : snapshot.totalRoundingGap,
         },
         freightCostNormalized,
         {
@@ -2508,7 +2522,7 @@ export default function GoodsReceiptUI({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {rows.map((row, index) => {
+                  {displayRows.map((row, index) => {
                     const isMatched = row.status === "matched";
                     const isFuzzy = isMatched && row.matchTier === "FUZZY";
                     const isEditingRaw = editingRawKey === row.lineKey;
@@ -3313,6 +3327,12 @@ export default function GoodsReceiptUI({
                     label={vatRowLabel}
                     amount={formatMoney(displayedVatAmount)}
                   />
+                  {Math.abs(roundingDifference) >= 0.005 ? (
+                    <VerificationRow
+                      label="ส่วนต่างปัดเศษท้ายบิล"
+                      amount={formatMoney(roundingDifference)}
+                    />
+                  ) : null}
                   <VerificationRow
                     label="ยอดสุทธิตั้งหนี้ผู้ขาย (Grand Total)"
                     amount={formatMoney(vendorGrandTotal)}
@@ -3448,16 +3468,25 @@ export default function GoodsReceiptUI({
           manualLineTotals: rows.map((row) => ({
             id: row.lineKey,
             isFoc: Boolean(row.isFoc),
-            manual: Boolean(row.totalAmountManual),
+            manual: row.totalAmountManual === true,
             totalAmount: Number(row.totalAmount) || 0,
           })),
           calcMode,
           unitRoundingRule,
-          pennyDelta,
+          pennyDelta: billRoundingRule === "EXACT_2DEC" ? pennyDelta : 0,
           originFreight: freightCostNormalized,
           freightTaxMode,
           destFreight: destFreightNormalized,
           receivedQtyLabel: qtySummary.receivedQtyCompact,
+          billRoundingRule,
+          billRoundingTaxTreatment,
+          manualPayableDelta:
+            grandTouched && billRoundingRule === "EXACT_2DEC"
+              ? roundMoney2(parseMoneyInput(grandTotalInput) - receiptVat.grandTotal)
+              : 0,
+          manualVatAmount: vatAmountTouched
+            ? roundMoney2(Math.max(0, parseMoneyInput(vatAmountInput)))
+            : null,
         }}
         onSyncSelection={(next) => {
           setAiDocType(next.docType);

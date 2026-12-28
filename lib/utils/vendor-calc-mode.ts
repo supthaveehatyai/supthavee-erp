@@ -11,6 +11,8 @@ import {
   type ApportionmentItem,
 } from "@/lib/utils/accounting";
 import { computeVendorPayable } from "@/lib/utils/dual-freight";
+import { resolveFreightExVat } from "@/lib/utils/landed-cost";
+import { exVatGoodsAmount } from "@/lib/utils/purchase-tax";
 import {
   applyBillTotalRoundingRule,
   applyUnitPriceRoundingRule,
@@ -568,6 +570,152 @@ export function resolveBillTotalRoundingAdjustment(input: {
     totalRoundingGap,
     lineDelta: approx,
     payableOnlyDelta: roundMoney2(targetGrandTotal - landed),
+  };
+}
+
+export type ReceiptFinancialSnapshotInput = {
+  lines: VendorCalcLineInput[];
+  manualLineTotals?: Array<{ id: string; isFoc: boolean; manual: boolean; totalAmount: number }>;
+  billDiscountText?: string | null;
+  calcMode: VendorCalcMode;
+  unitRoundingRule: UnitPriceRoundingRule;
+  billRoundingRule: BillTotalRoundingRule;
+  billRoundingTaxTreatment: BillRoundingTaxTreatment;
+  manualPennyDelta?: number;
+  manualPayableDelta?: number;
+  manualVatAmount?: number | null;
+  originFreight: number;
+  freightTaxMode: "INCLUDED_IN_TAX" | "SEPARATE_NON_VAT";
+  destFreight: number;
+  vatType: "NONE" | "INCLUSIVE" | "EXCLUSIVE";
+};
+
+export type ReceiptFinancialSnapshotResult = {
+  unroundedGoodsNet: number;
+  unroundedGrandTotal: number;
+  effectiveLineDelta: number;
+  effectivePayableOnlyDelta: number;
+  totalRoundingGap: number;
+  adjustedLineTotalsById: Record<string, number>;
+  goodsNet: number;
+  goodsExVatTotal: number;
+  originFreightExVat: number;
+  landedCostPool: number;
+  preVatAmount: number;
+  vatAmount: number;
+  grandTotal: number;
+};
+
+export function computeReceiptFinancialSnapshot(
+  input: ReceiptFinancialSnapshotInput,
+): ReceiptFinancialSnapshotResult {
+  const calculated = new Map(
+    calculateVendorLineTotals(
+      input.lines,
+      input.billDiscountText,
+      input.calcMode,
+      input.unitRoundingRule,
+    ).map((line) => [line.id, line.lineTotal]),
+  );
+  const manualById = new Map((input.manualLineTotals ?? []).map((row) => [row.id, row]));
+  const unroundedById: Record<string, number> = {};
+  let unroundedGoodsNet = 0;
+  let lastPricedLineId: string | null = null;
+  for (const line of input.lines) {
+    const manual = manualById.get(line.id);
+    const foc = Boolean(line.isFoc || manual?.isFoc);
+    const amount = foc
+      ? 0
+      : manual?.manual && !manual.isFoc
+        ? roundMoney2(manual.totalAmount)
+        : roundMoney2(calculated.get(line.id) ?? 0);
+    unroundedById[line.id] = amount;
+    if (!foc) unroundedGoodsNet = roundMoney2(unroundedGoodsNet + amount);
+    if (!foc && (Number(line.qty) || 0) > 0) lastPricedLineId = line.id;
+  }
+
+  const unroundedPayable = computeVendorPayable({
+    goodsNet: unroundedGoodsNet,
+    originFreight: input.originFreight,
+    freightTaxMode: input.freightTaxMode,
+    vatType: input.vatType,
+    manualVatAmount: input.manualVatAmount,
+  });
+
+  let effectiveLineDelta = 0;
+  let effectivePayableOnlyDelta = 0;
+  let totalRoundingGap = 0;
+  if (input.billRoundingRule !== "EXACT_2DEC") {
+    const adjustment = resolveBillTotalRoundingAdjustment({
+      unroundedGoodsNet,
+      originFreight: input.originFreight,
+      freightTaxMode: input.freightTaxMode,
+      vatType: input.vatType,
+      billRoundingRule: input.billRoundingRule,
+      taxTreatment: input.billRoundingTaxTreatment,
+    });
+    effectiveLineDelta = adjustment.lineDelta;
+    effectivePayableOnlyDelta = adjustment.payableOnlyDelta;
+    totalRoundingGap = adjustment.totalRoundingGap;
+  } else {
+    effectiveLineDelta = roundMoney2(input.manualPennyDelta || 0);
+    effectivePayableOnlyDelta = roundMoney2(input.manualPayableDelta || 0);
+  }
+
+  const adjustedLineTotalsById: Record<string, number> = { ...unroundedById };
+  if (lastPricedLineId && effectiveLineDelta) {
+    adjustedLineTotalsById[lastPricedLineId] = Math.max(
+      0,
+      roundMoney2((adjustedLineTotalsById[lastPricedLineId] ?? 0) + effectiveLineDelta),
+    );
+  }
+
+  let goodsNet = 0;
+  let goodsExVatTotal = 0;
+  for (const line of input.lines) {
+    const amount = adjustedLineTotalsById[line.id] ?? 0;
+    goodsNet = roundMoney2(goodsNet + amount);
+    goodsExVatTotal = roundMoney2(goodsExVatTotal + exVatGoodsAmount(amount, input.vatType));
+  }
+
+  const payable = computeVendorPayable({
+    goodsNet,
+    originFreight: input.originFreight,
+    freightTaxMode: input.freightTaxMode,
+    vatType: input.vatType,
+    manualVatAmount: input.manualVatAmount,
+  });
+  const grandTotal = roundMoney2(payable.grandTotal + effectivePayableOnlyDelta);
+  if (input.billRoundingRule === "EXACT_2DEC") {
+    totalRoundingGap = roundMoney2(grandTotal - unroundedPayable.grandTotal);
+  }
+
+  const destFreight = roundMoney2(Math.max(0, input.destFreight));
+  const originFreightExVat =
+    input.freightTaxMode === "SEPARATE_NON_VAT"
+      ? roundMoney2(Math.max(0, input.originFreight))
+      : roundMoney2(
+          resolveFreightExVat(
+            input.originFreight,
+            input.vatType,
+            input.vatType === "NONE" ? 0 : 7,
+          ),
+        );
+
+  return {
+    unroundedGoodsNet,
+    unroundedGrandTotal: unroundedPayable.grandTotal,
+    effectiveLineDelta,
+    effectivePayableOnlyDelta,
+    totalRoundingGap,
+    adjustedLineTotalsById,
+    goodsNet,
+    goodsExVatTotal,
+    originFreightExVat,
+    landedCostPool: roundMoney2(goodsExVatTotal + originFreightExVat + destFreight),
+    preVatAmount: payable.preVatAmount,
+    vatAmount: payable.vatAmount,
+    grandTotal,
   };
 }
 

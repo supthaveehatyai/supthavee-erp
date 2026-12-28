@@ -56,6 +56,9 @@ export function ManualReceiptPreviewDialog({
   vatAmount,
   grandTotal,
   landedPool,
+  roundingGap,
+  unroundedGrandTotal,
+  roundingTaxTreatment,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -81,6 +84,9 @@ export function ManualReceiptPreviewDialog({
   vatAmount: number;
   grandTotal: number;
   landedPool: number;
+  roundingGap?: number;
+  unroundedGrandTotal?: number;
+  roundingTaxTreatment?: "ADJUST_TAX_BASE" | "PAYABLE_ONLY";
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -175,6 +181,19 @@ export function ManualReceiptPreviewDialog({
             <Row label="ค่าขนส่งต้นทาง" amount={originFreight} />
             <Row label="ฐานภาษี" amount={taxBase} />
             <Row label="VAT 7%" amount={vatAmount} />
+            {roundingGap != null && Math.abs(roundingGap) >= 0.005 ? (
+              <div className="flex justify-between">
+                <span>
+                  {`ส่วนต่างปัดเศษท้ายบิล${unroundedGrandTotal ? ` (จาก ฿${money(unroundedGrandTotal)})` : ""}${
+                    roundingTaxTreatment === "PAYABLE_ONLY" ? " · ปัดเฉพาะยอดจ่ายสุทธิ" : ""
+                  }`}
+                </span>
+                <span className="tabular-nums">
+                  {roundingGap > 0 ? "+" : ""}
+                  {money(roundingGap)}
+                </span>
+              </div>
+            ) : null}
             <Row label="ยอดสุทธิตั้งหนี้ผู้ขาย" amount={grandTotal} strong />
             <p className="text-right text-[11px] text-slate-500">({numberToThaiBaht(grandTotal)})</p>
             <Row label="ฐานต้นทุนเข้าคลังสุทธิ (TAS 2)" amount={landedPool} />

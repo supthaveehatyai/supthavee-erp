@@ -34,11 +34,17 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import { calculateVendorLineTotals, type VendorCalcMode } from "@/lib/utils/vendor-calc-mode";
-import { exVatGoodsAmount } from "@/lib/utils/purchase-tax";
-import { computeVendorPayable, type FreightTaxMode } from "@/lib/utils/dual-freight";
+import {
+  computeReceiptFinancialSnapshot,
+  type VendorCalcMode,
+} from "@/lib/utils/vendor-calc-mode";
+import { type FreightTaxMode } from "@/lib/utils/dual-freight";
 import { numberToThaiBaht } from "@/lib/utils/thai-baht-text";
-import type { UnitPriceRoundingRule } from "@/lib/utils/pricing";
+import type {
+  BillRoundingTaxTreatment,
+  BillTotalRoundingRule,
+  UnitPriceRoundingRule,
+} from "@/lib/utils/pricing";
 import type { VendorCalcLineInput } from "@/lib/utils/vendor-calc-mode";
 
 export type SaveToLedgerConfirmPayload = {
@@ -61,6 +67,10 @@ export type SaveToLedgerPreviewContext = {
   freightTaxMode: FreightTaxMode;
   destFreight: number;
   receivedQtyLabel: string;
+  billRoundingRule: BillTotalRoundingRule;
+  billRoundingTaxTreatment: BillRoundingTaxTreatment;
+  manualPayableDelta?: number;
+  manualVatAmount?: number | null;
 };
 
 export type SaveToLedgerDialogProps = {
@@ -115,10 +125,6 @@ function formatMoney(value: number): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
-}
-
-function roundMoney2(value: number): number {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
 export default function SaveToLedgerDialog({
@@ -277,49 +283,36 @@ export default function SaveToLedgerDialog({
 
   const preview = useMemo(() => {
     if (!previewContext) return null;
-    const calculated = new Map(
-      calculateVendorLineTotals(
-        previewContext.lines,
-        billDiscountText,
-        previewContext.calcMode,
-        previewContext.unitRoundingRule,
-      ).map((line) => [line.id, line.lineTotal]),
-    );
-    const manualById = new Map(previewContext.manualLineTotals.map((row) => [row.id, row]));
-    let goodsNet = 0;
-    let tas2 = 0;
-    let lastId: string | null = null;
-    for (const line of previewContext.lines) {
-      const manual = manualById.get(line.id);
-      const amount = line.isFoc || manual?.isFoc
-        ? 0
-        : manual?.manual
-          ? roundMoney2(manual.totalAmount)
-          : roundMoney2(calculated.get(line.id) ?? 0);
-      goodsNet = roundMoney2(goodsNet + amount);
-      tas2 = roundMoney2(tas2 + exVatGoodsAmount(amount, vatType));
-      if (!line.isFoc && !manual?.isFoc && (Number(line.qty) || 0) > 0) lastId = line.id;
-    }
-    if (previewContext.pennyDelta && lastId) {
-      const penny = roundMoney2(previewContext.pennyDelta);
-      goodsNet = roundMoney2(goodsNet + penny);
-      tas2 = roundMoney2(tas2 + (penny < 0 ? -exVatGoodsAmount(Math.abs(penny), vatType) : exVatGoodsAmount(penny, vatType)));
-    }
-    const payable = computeVendorPayable({
-      goodsNet,
+    const snapshotVatType = vendorTierLocked || docType === "AP_INV" ? "NONE" : vatType;
+    const snapshot = computeReceiptFinancialSnapshot({
+      lines: previewContext.lines,
+      manualLineTotals: previewContext.manualLineTotals,
+      billDiscountText,
+      calcMode: previewContext.calcMode,
+      unitRoundingRule: previewContext.unitRoundingRule,
+      billRoundingRule: previewContext.billRoundingRule,
+      billRoundingTaxTreatment: previewContext.billRoundingTaxTreatment,
+      manualPennyDelta: previewContext.pennyDelta,
+      manualPayableDelta: previewContext.manualPayableDelta,
+      manualVatAmount: vatType === "EXCLUSIVE" ? previewContext.manualVatAmount : null,
       originFreight: previewContext.originFreight,
       freightTaxMode: previewContext.freightTaxMode,
-      vatType,
+      destFreight: previewContext.destFreight,
+      vatType: snapshotVatType === "INCLUSIVE" || snapshotVatType === "EXCLUSIVE" ? snapshotVatType : "NONE",
     });
     return {
-      tas2,
-      preVat: payable.preVatAmount,
-      vatAmount: payable.vatAmount,
-      grandTotal: payable.grandTotal,
+      tas2: snapshot.goodsExVatTotal,
+      preVat: snapshot.preVatAmount,
+      vatAmount: snapshot.vatAmount,
+      grandTotal: snapshot.grandTotal,
+      unroundedGrandTotal: snapshot.unroundedGrandTotal,
+      roundingGap: snapshot.totalRoundingGap,
+      taxTreatment: previewContext.billRoundingTaxTreatment,
+      billRoundingRule: previewContext.billRoundingRule,
       destFreight: previewContext.destFreight,
       qtyLabel: previewContext.receivedQtyLabel,
     };
-  }, [previewContext, billDiscountText, vatType]);
+  }, [previewContext, billDiscountText, vatType, docType, vendorTierLocked]);
 
   const isDuplicate = duplicateCheck.isDuplicate;
   const canConfirm =
@@ -503,6 +496,19 @@ export default function SaveToLedgerDialog({
               <span className="text-slate-600">ภาษีมูลค่าเพิ่ม (VAT) · {vatBadge}</span>
               <span className="font-mono font-semibold tabular-nums">฿{formatMoney(preview.vatAmount)}</span>
             </div>
+            {Math.abs(preview.roundingGap) >= 0.005 ? (
+              <div className="flex items-start justify-between gap-3 text-orange-700">
+                <span>
+                  {preview.taxTreatment === "PAYABLE_ONLY"
+                    ? "ส่วนต่างปัดเศษท้ายบิล (ปัดเฉพาะยอดจ่ายสุทธิ)"
+                    : "ส่วนต่างปัดเศษท้ายบิล (รวมในฐานภาษี/ต้นทุนแล้ว)"}
+                  {` · จาก ฿${formatMoney(preview.unroundedGrandTotal)}`}
+                </span>
+                <span className="font-mono font-semibold tabular-nums text-emerald-800">
+                  {preview.roundingGap > 0 ? "+" : ""}฿{formatMoney(preview.roundingGap)}
+                </span>
+              </div>
+            ) : null}
             <div className="flex items-start justify-between gap-3 border-t border-slate-200 pt-2">
               <span className="font-semibold text-emerald-800">ยอดสุทธิตั้งหนี้เจ้าหนี้ผู้ขาย (Grand Total AP)</span>
               <span className="font-mono text-lg font-bold tabular-nums text-emerald-800">฿{formatMoney(preview.grandTotal)}</span>

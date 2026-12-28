@@ -2020,6 +2020,9 @@ export default function ManualReceiptWorkspace({
         vatAmount={documentSummary.vatAmount}
         grandTotal={documentSummary.grandTotal}
         landedPool={landedCostPool}
+        roundingGap={effectiveRoundingGap}
+        unroundedGrandTotal={unroundedPayable.grandTotal}
+        roundingTaxTreatment={billRoundingTaxTreatment}
       />
     </div>
   );
