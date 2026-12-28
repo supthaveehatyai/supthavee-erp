@@ -414,6 +414,8 @@ export default function GoodsReceiptUI({
   const [savingVendorTaxProfile, setSavingVendorTaxProfile] = useState(false);
   const [taxModeSource, setTaxModeSource] = useState<TaxModeSource>("ai");
   const [mixedTaxConfirmed, setMixedTaxConfirmed] = useState(false);
+  const [isSpotPurchase, setIsSpotPurchase] = useState(false);
+  const [spotPurchaseTouched, setSpotPurchaseTouched] = useState(false);
   /** User typed VAT Amount — keep that figure instead of the automatic 7%. */
   const [vatAmountTouched, setVatAmountTouched] = useState(false);
   /** User edited Grand Total away from the formula (rounding). */
@@ -513,6 +515,8 @@ export default function GoodsReceiptUI({
 
   function handleVendorChange(nextId: string) {
     setVendorId(nextId);
+    setIsSpotPurchase(false);
+    setSpotPurchaseTouched(false);
     setVendorTaxTier(null);
     setVendorDefaultDocType(null);
     setVendorDefaultVatMode(null);
@@ -736,7 +740,13 @@ export default function GoodsReceiptUI({
           lineNo: index + 1,
           taxType: row.status === "matched" ? row.matchedProduct?.tax_type : null,
           matched: row.status === "matched",
+          isSecondaryVendor: Boolean(
+            vendorId &&
+              row.matchedProduct?.vendor_id &&
+              row.matchedProduct.vendor_id !== vendorId,
+          ),
         })),
+        { documentDocType: parsed.docType ?? aiDocType, isSpotPurchase },
       );
       const ocrVendorLocked =
         vendorTaxTier === "INDIVIDUAL_ID_1_2" || vendorTaxTier === "INTERNAL_NO_ID_1_3";
@@ -1134,7 +1144,9 @@ export default function GoodsReceiptUI({
         baseNetCostExVat: net,
         baseIncVatPrice: inc,
         unit_price: shouldSeed
-          ? roundTo4Decimals(billUnitPriceForVatMode(aiVatType, net, inc))
+          ? roundTo4Decimals(
+              billUnitPriceForVatMode(aiVatType, net, inc, withMemory.matchedProduct?.tax_type),
+            )
           : withMemory.unit_price,
       };
     });
@@ -1758,7 +1770,9 @@ export default function GoodsReceiptUI({
           const inc = Number(row.baseIncVatPrice) > 0 ? Number(row.baseIncVatPrice) : net;
           return {
             ...row,
-            unit_price: roundTo4Decimals(billUnitPriceForVatMode(nextVat, net, inc)),
+            unit_price: roundTo4Decimals(
+              billUnitPriceForVatMode(nextVat, net, inc, row.matchedProduct?.tax_type),
+            ),
             totalAmountManual: false,
           };
         }),
@@ -1848,9 +1862,15 @@ export default function GoodsReceiptUI({
           lineNo: index + 1,
           taxType: row.status === "matched" ? row.matchedProduct?.tax_type : null,
           matched: row.status === "matched",
+          isSecondaryVendor: Boolean(
+            vendorId &&
+              row.matchedProduct?.vendor_id &&
+              row.matchedProduct.vendor_id !== vendorId,
+          ),
         })),
+        { documentDocType: aiDocType, isSpotPurchase },
       ),
-    [rows],
+    [rows, vendorId, aiDocType, isSpotPurchase],
   );
   const minorityModes = useMemo(
     () => new Set(minorityTaxModes(taxConsensus.groups)),
@@ -1866,6 +1886,19 @@ export default function GoodsReceiptUI({
 
   const vendorTierLocked =
     vendorTaxTier === "INDIVIDUAL_ID_1_2" || vendorTaxTier === "INTERNAL_NO_ID_1_3";
+
+  const secondaryMatchedCount = rows.filter(
+    (row) =>
+      row.status === "matched" &&
+      Boolean(vendorId) &&
+      Boolean(row.matchedProduct?.vendor_id) &&
+      row.matchedProduct?.vendor_id !== vendorId,
+  ).length;
+
+  useEffect(() => {
+    if (spotPurchaseTouched) return;
+    setIsSpotPurchase(secondaryMatchedCount > 0);
+  }, [secondaryMatchedCount, spotPurchaseTouched]);
 
   useEffect(() => {
     if (vendorTierLocked && aiDocType !== "AP_INV") setAiDocType("AP_INV");
@@ -1989,6 +2022,7 @@ export default function GoodsReceiptUI({
         null,
         payload.taxInvoiceStatus,
         vendorId,
+        isSpotPurchase,
       );
       if (!result.docHeaderId || !result.docNo) {
         toast.error(result.error ?? "บันทึกรับสินค้าเข้าคลังไม่สำเร็จ");
@@ -2860,7 +2894,23 @@ export default function GoodsReceiptUI({
               consensus={taxConsensus}
               confirmed={mixedTaxConfirmed}
               onConfirmedChange={setMixedTaxConfirmed}
+              onSelectDocumentTaxMode={(mode) => handleTaxModeChange(mode)}
+              currentDocumentMode={vatTypeToPurchaseTaxMode(aiVatType)}
             />
+            <label className="mb-3 flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={isSpotPurchase}
+                onChange={(event) => {
+                  setSpotPurchaseTouched(true);
+                  setIsSpotPurchase(event.target.checked);
+                }}
+              />
+              <span>
+                🛒 โหมดซื้อแก้ขัด / ซื้อจากร้านค้าสำรอง (Spot Buy) — รับของเข้าสต็อกและคิดต้นทุนถัวเฉลี่ยตามบิลจริง แต่ไม่เขียนทับราคามาตรฐานของโรงงานหลัก
+              </span>
+            </label>
             <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
               <div className="lg:col-span-4">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-violet-500">
@@ -3202,7 +3252,8 @@ export default function GoodsReceiptUI({
               consensus={taxConsensus}
               confirmed={mixedTaxConfirmed}
               onConfirmedChange={setMixedTaxConfirmed}
-              showConfirm={false}
+              onSelectDocumentTaxMode={(mode) => handleTaxModeChange(mode)}
+              currentDocumentMode={vatTypeToPurchaseTaxMode(aiVatType)}
             />
             <Button
             type="button"

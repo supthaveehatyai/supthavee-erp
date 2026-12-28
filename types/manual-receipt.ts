@@ -7,6 +7,11 @@ export type VendorMappedReceiptProduct = SalesProductSearchItem & {
   vendor_sku: string;
   purchase_uom_code: string | null;
   conversion_factor: number | null;
+  primary_vendor_id?: string | null;
+  factory_net_cost_ex_vat?: number | null;
+  vendor_default_tax_type?: string | null;
+  vendor_last_invoice_price?: number | null;
+  vendor_last_vat_mode?: string | null;
 };
 
 export type ManualReceiptVendorContext = {

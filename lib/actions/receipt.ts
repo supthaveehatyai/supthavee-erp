@@ -697,8 +697,18 @@ type MappingProductJoin = {
   tax_type: string | null;
   base_uom?: string | null;
   product_models:
-    | { is_service?: boolean | null; tax_type?: string | null; is_raw_material?: boolean | null }
-    | { is_service?: boolean | null; tax_type?: string | null; is_raw_material?: boolean | null }[]
+    | {
+        is_service?: boolean | null;
+        tax_type?: string | null;
+        is_raw_material?: boolean | null;
+        vendor_id?: string | null;
+      }
+    | {
+        is_service?: boolean | null;
+        tax_type?: string | null;
+        is_raw_material?: boolean | null;
+        vendor_id?: string | null;
+      }[]
     | null;
 };
 
@@ -721,7 +731,7 @@ const VENDOR_MAPPING_PRODUCT_SELECT = `
   size,
   tax_type,
   base_uom,
-  product_models!inner ( is_service, tax_type, is_raw_material )
+  product_models!inner ( is_service, tax_type, is_raw_material, vendor_id )
 `;
 
 function toReceiptProduct(productRaw: MappingProductJoin): ReceiptProductSummary | null {
@@ -741,6 +751,10 @@ function toReceiptProduct(productRaw: MappingProductJoin): ReceiptProductSummary
     ),
     base_uom: productRaw.base_uom ? String(productRaw.base_uom) : null,
     is_raw_material: modelJoin?.is_raw_material === true,
+    vendor_id:
+      modelJoin && "vendor_id" in modelJoin && modelJoin.vendor_id
+        ? String(modelJoin.vendor_id)
+        : null,
   };
 }
 
@@ -1365,7 +1379,7 @@ export async function createOnTheFlyReceiptMapping(
         size,
         tax_type,
         base_uom,
-        product_models!inner ( is_service, tax_type, is_raw_material )
+        product_models!inner ( is_service, tax_type, is_raw_material, vendor_id )
       `,
       )
       .eq("id", internalProductId)
@@ -1482,8 +1496,18 @@ export async function createOnTheFlyReceiptMapping(
       tax_type: string | null;
       base_uom?: string | null;
       product_models:
-        | { is_service?: boolean | null; tax_type?: string | null; is_raw_material?: boolean | null }
-        | { is_service?: boolean | null; tax_type?: string | null; is_raw_material?: boolean | null }[]
+        | {
+            is_service?: boolean | null;
+            tax_type?: string | null;
+            is_raw_material?: boolean | null;
+            vendor_id?: string | null;
+          }
+        | {
+            is_service?: boolean | null;
+            tax_type?: string | null;
+            is_raw_material?: boolean | null;
+            vendor_id?: string | null;
+          }[]
         | null;
     };
     const eligible = eligibleProduct as EligibleProduct;
@@ -1526,6 +1550,7 @@ export async function createOnTheFlyReceiptMapping(
         tax_type: resolveProductTaxCode(source.tax_type, eligibleModel?.tax_type) ?? resolvedTax,
         base_uom: eligible.base_uom ? String(eligible.base_uom) : null,
         is_raw_material: eligibleModel?.is_raw_material === true,
+        vendor_id: eligibleModel?.vendor_id ? String(eligibleModel.vendor_id) : null,
       },
       error: null,
     };
@@ -1814,6 +1839,22 @@ function isUniqueViolation(error: { code?: string; message?: string } | null): b
   return error.code === "23505" || /duplicate key|unique constraint/i.test(error.message ?? "");
 }
 
+async function stampDocumentSpotPurchase(
+  supabaseAdmin: SupabaseClient,
+  documentId: string,
+  isSpotPurchase: boolean,
+): Promise<void> {
+  const id = documentId.trim();
+  if (!id) return;
+  const { error } = await supabaseAdmin
+    .from("documents")
+    .update({ is_spot_purchase: isSpotPurchase })
+    .eq("id", id);
+  if (error && error.code !== "42703") {
+    console.error("[stampDocumentSpotPurchase]", error.message);
+  }
+}
+
 async function rollbackOcrGoodsReceipt(
   supabaseAdmin: SupabaseClient,
   headerId: string,
@@ -1926,6 +1967,7 @@ export async function saveGoodsReceiptToLedger(
   billAttachments?: ProcurementBillSet | null,
   taxInvoiceStatus?: string | null,
   vendorIdHint?: string | null,
+  isSpotPurchase?: boolean | null,
 ): Promise<SaveGoodsReceiptToLedgerResult> {
   if (!Array.isArray(rows) || rows.length === 0) {
     return { docHeaderId: null, docNo: null, error: "ไม่มีรายการให้บันทึกรับสินค้า" };
@@ -2613,6 +2655,8 @@ export async function saveGoodsReceiptToLedger(
     await stampProductInvoicePrices(supabaseAdmin, {
       vatType: resolvedVatType,
       documentId: headerId,
+      vendorId,
+      isSpotPurchase: Boolean(isSpotPurchase),
       lines: productLines.map((line, index) => ({
         productId: line.row.matchedProduct!.id,
         invoiceUnitPrice: line.qty > 0 ? roundMoney(line.lineTotal / line.qty) : line.unitPrice,
@@ -2620,6 +2664,7 @@ export async function saveGoodsReceiptToLedger(
         sortOrder: index + 1,
       })),
     });
+    await stampDocumentSpotPurchase(supabaseAdmin, headerId, Boolean(isSpotPurchase));
 
     const taxStatusWarning = await stampReceiptTaxInvoiceStatus(
       supabaseAdmin,
@@ -2709,6 +2754,7 @@ export type SaveManualGoodsReceiptInput = {
   lines: ManualGoodsReceiptLineInput[];
   bills?: ProcurementBillSet | null;
   taxInvoiceStatus?: string | null;
+  isSpotPurchase?: boolean | null;
 };
 
 export type SaveManualGoodsReceiptResult = {
@@ -3448,6 +3494,8 @@ export async function saveManualGoodsReceipt(
     await stampProductInvoicePrices(supabaseAdmin, {
       vatType: resolvedVatType,
       documentId: parsed.documentId,
+      vendorId,
+      isSpotPurchase: Boolean(input.isSpotPurchase),
       lines: productReceiptLines.map((line) => ({
         productId: line.product_id,
         invoiceUnitPrice: line.unit_price,
@@ -3455,6 +3503,11 @@ export async function saveManualGoodsReceipt(
         sortOrder: line.sort_order,
       })),
     });
+    await stampDocumentSpotPurchase(
+      supabaseAdmin,
+      parsed.documentId,
+      Boolean(input.isSpotPurchase),
+    );
 
     if (materialReceiptLines.length > 0) {
       const materialError = await postMaterialPurchaseLines({

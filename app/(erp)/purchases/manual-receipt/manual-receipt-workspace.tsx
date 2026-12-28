@@ -142,6 +142,9 @@ export type ManualReceiptLine = {
   baseUom?: string | null;
   sizeLabel?: string | null;
   isRawMaterial?: boolean | null;
+  primaryVendorId?: string | null;
+  vendorDefaultTaxType?: string | null;
+  factoryNetCostExVat?: number | null;
 };
 
 export type ManualReceiptWorkspaceProps = {
@@ -218,7 +221,7 @@ function repriceUntouchedLine(
       : recoverIncVatUnitPrice(net);
   return {
     ...line,
-    unit_cost: roundMoney(billUnitPriceForVatMode(vatType, net, inc)),
+    unit_cost: roundMoney(billUnitPriceForVatMode(vatType, net, inc, line.taxType)),
   };
 }
 
@@ -273,6 +276,8 @@ export default function ManualReceiptWorkspace({
   );
   const [taxModeLocked, setTaxModeLocked] = useState(false);
   const [mixedTaxConfirmed, setMixedTaxConfirmed] = useState(false);
+  const [isSpotPurchase, setIsSpotPurchase] = useState(false);
+  const [spotPurchaseTouched, setSpotPurchaseTouched] = useState(false);
   const [discountText, setDiscountText] = useState(cloneDraft?.discountText ?? "");
   const [calcMode, setCalcMode] = useState<VendorCalcMode>("LINE_2DEC");
   const [unitRoundingRule, setUnitRoundingRule] = useState<UnitPriceRoundingRule>("EXACT_2DEC");
@@ -538,6 +543,8 @@ export default function ManualReceiptWorkspace({
     setVendorUsesTemporaryBill(false);
     setVendorDefaultTaxStatus(null);
     setVendorTaxTier(null);
+    setIsSpotPurchase(false);
+    setSpotPurchaseTouched(false);
     if (nextId) {
       void loadVendorUsesTemporaryBill(nextId).then((result) => {
         setVendorUsesTemporaryBill(result.usesTemporaryBill);
@@ -617,7 +624,9 @@ export default function ManualReceiptWorkspace({
               unit_cost:
                 lockedNet != null
                   ? roundMoney(lockedNet)
-                  : roundMoney(billUnitPriceForVatMode(vatType, prices.net, prices.inc)),
+                  : roundMoney(
+                      billUnitPriceForVatMode(vatType, prices.net, prices.inc, product.tax_type),
+                    ),
               baseNetCostExVat: prices.net,
               baseIncVatPrice: prices.inc,
               priceTouched: lockedNet != null,
@@ -631,6 +640,11 @@ export default function ManualReceiptWorkspace({
           baseUom: product.base_uom,
           sizeLabel: product.size_label,
           isRawMaterial: product.is_raw_material ?? null,
+          primaryVendorId: product.primary_vendor_id ?? mapped.primary_vendor_id ?? null,
+          vendorDefaultTaxType:
+            product.vendor_default_tax_type ?? mapped.vendor_default_tax_type ?? null,
+          factoryNetCostExVat:
+            product.factory_net_cost_ex_vat ?? mapped.factory_net_cost_ex_vat ?? null,
         },
       ];
     });
@@ -780,6 +794,7 @@ export default function ManualReceiptWorkspace({
         carrierTrackingNo: carrierTrackingNo || null,
         status: "ISSUED",
         taxInvoiceStatus: nonVatPurchase ? "TAX_READY" : taxInvoiceStatus,
+        isSpotPurchase,
         lines: lines.map((line, index) => ({
           product_id: line.product_id,
           material_id: line.materialId ?? null,
@@ -829,10 +844,15 @@ export default function ManualReceiptWorkspace({
         lines.map((line, index) => ({
           lineNo: index + 1,
           taxType: line.taxType,
+          vendorTaxType: line.vendorDefaultTaxType,
+          isSecondaryVendor: Boolean(
+            vendorId && line.primaryVendorId && line.primaryVendorId !== vendorId,
+          ),
           matched: true,
         })),
+        { documentDocType: docType, isSpotPurchase },
       ),
-    [lines],
+    [lines, vendorId, docType, isSpotPurchase],
   );
   const minorityModes = useMemo(
     () => new Set(minorityTaxModes(taxConsensus.groups)),
@@ -858,12 +878,31 @@ export default function ManualReceiptWorkspace({
     setLines((current) => current.map((line) => repriceUntouchedLine(line, vatType)));
   }, [vatType]);
 
+  const secondaryVendorLines = lines.filter(
+    (line) =>
+      !line.materialId &&
+      Boolean(vendorId) &&
+      Boolean(line.primaryVendorId) &&
+      line.primaryVendorId !== vendorId,
+  );
+
+  useEffect(() => {
+    if (spotPurchaseTouched) return;
+    setIsSpotPurchase(secondaryVendorLines.length > 0);
+  }, [secondaryVendorLines.length, spotPurchaseTouched]);
+
   useEffect(() => {
     if (vendorTierLocked || docType === "AP_INV" || taxModeLocked) return;
+    if (
+      defaultHint.includes("เอกสารซื้อล่าสุด") ||
+      defaultHint.includes("ทะเบียนผู้จำหน่าย")
+    ) {
+      return;
+    }
     if (!taxConsensus.hasUnanimousConsensus || !taxConsensus.consensusTaxType) return;
     const nextVat = purchaseTaxModeToVatType(taxConsensus.consensusTaxType);
     if (nextVat !== vatType) setVatType(nextVat);
-  }, [taxConsensus, taxModeLocked, vatType, vendorTierLocked, docType]);
+  }, [taxConsensus, taxModeLocked, vatType, vendorTierLocked, docType, defaultHint]);
 
   function handleCalcModeChange(mode: VendorCalcMode) {
     setCalcMode(mode);
@@ -934,6 +973,17 @@ export default function ManualReceiptWorkspace({
     if (!taxConsensus.consensusTaxType) return;
     setVatType(purchaseTaxModeToVatType(taxConsensus.consensusTaxType));
     setTaxModeLocked(false);
+  }
+
+  function applyDocumentTaxMode(mode: PurchaseTaxMode) {
+    setTaxModeLocked(true);
+    if (mode === "NON_VAT") {
+      setVatType("NONE");
+      setDocType("AP_INV");
+      return;
+    }
+    setVatType(purchaseTaxModeToVatType(mode));
+    if (docType === "AP_INV") setDocType("AP_TAX");
   }
 
   useEffect(() => {
@@ -1117,7 +1167,16 @@ export default function ManualReceiptWorkspace({
               <select
                 id="manual-receipt-doc-type"
                 value={docType}
-                onChange={(e) => setDocType(e.target.value as GoodsReceiptDocType)}
+                onChange={(e) => {
+                  const next = e.target.value as GoodsReceiptDocType;
+                  setDocType(next);
+                  if (next === "AP_INV") {
+                    setVatType("NONE");
+                    setTaxModeLocked(true);
+                    return;
+                  }
+                  if (vatType === "NONE") setVatType("EXCLUSIVE");
+                }}
                 disabled={isPending || vendorTierLocked}
                 className={selectClassName}
               >
@@ -1220,6 +1279,37 @@ export default function ManualReceiptWorkspace({
           </div>
         </CardContent>
       </Card>
+
+      {lines.length > 0 ? (
+        <div
+          className={`rounded-xl border px-4 py-3 ${
+            isSpotPurchase
+              ? "border-amber-200 bg-amber-50"
+              : "border-sky-200 bg-sky-50"
+          }`}
+        >
+          <label className="flex items-start gap-3">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={isSpotPurchase}
+              disabled={isPending}
+              onChange={(event) => {
+                setSpotPurchaseTouched(true);
+                setIsSpotPurchase(event.target.checked);
+              }}
+            />
+            <span>
+              <span className="block text-sm font-semibold text-slate-900">
+                🛒 โหมดซื้อแก้ขัด / ซื้อจากร้านค้าสำรอง (Spot Buy)
+              </span>
+              <span className="mt-1 block text-[11px] leading-relaxed text-slate-600">
+                เมื่อเปิดโหมดนี้ ระบบจะรับของเข้าสต็อกและคิดต้นทุนถัวเฉลี่ยตามบิลจริง (TAS 2) แต่จะไม่นำราคาซื้อและโหมดภาษีของบิลนี้ไปเขียนทับราคามาตรฐานของโรงงานหลัก
+              </span>
+            </span>
+          </label>
+        </div>
+      ) : null}
 
       <Card className="border-slate-200 shadow-sm">
         <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 pb-3">
@@ -1326,6 +1416,16 @@ export default function ManualReceiptWorkspace({
                         <p className="truncate font-medium leading-snug text-slate-900">
                           {line.name}
                         </p>
+                        {vendorId &&
+                        line.primaryVendorId &&
+                        line.primaryVendorId !== vendorId ? (
+                          <p className="mt-0.5 text-[10px] font-semibold text-sky-700">
+                            🛒 ซื้อข้ามเจ้า
+                            {line.factoryNetCostExVat
+                              ? ` · ทุนโรงงานหลัก ฿${formatMoney(line.factoryNetCostExVat)}`
+                              : ""}
+                          </p>
+                        ) : null}
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-700">
                             {line.sku}
@@ -1338,7 +1438,12 @@ export default function ManualReceiptWorkspace({
                             <span
                               className={cn(
                                 "rounded px-1.5 py-0.5 text-[10px] font-semibold",
-                                minorityModes.has(normalizePurchaseTaxMode(line.taxType)!)
+                                minorityModes.has(normalizePurchaseTaxMode(line.taxType)!) &&
+                                !(
+                                  vendorId &&
+                                  line.primaryVendorId &&
+                                  line.primaryVendorId !== vendorId
+                                )
                                   ? "animate-pulse bg-red-100 text-red-800 ring-2 ring-red-500"
                                   : "bg-violet-100 text-violet-700",
                               )}
@@ -1518,6 +1623,8 @@ export default function ManualReceiptWorkspace({
               consensus={taxConsensus}
               confirmed={mixedTaxConfirmed}
               onConfirmedChange={setMixedTaxConfirmed}
+              onSelectDocumentTaxMode={applyDocumentTaxMode}
+              currentDocumentMode={vatTypeToPurchaseTaxMode(vatType)}
             />
             <div className="max-w-md">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-violet-500">
@@ -1530,10 +1637,9 @@ export default function ManualReceiptWorkspace({
                 id="manual-receipt-tax-mode"
                 value={vatTypeToPurchaseTaxMode(vatType)}
                 onChange={(event) => {
-                  setTaxModeLocked(true);
-                  setVatType(purchaseTaxModeToVatType(event.target.value as PurchaseTaxMode));
+                  applyDocumentTaxMode(event.target.value as PurchaseTaxMode);
                 }}
-                disabled={isPending || vendorTierLocked || docType === "AP_INV"}
+                disabled={isPending || vendorTierLocked}
                 className={cn(selectClassName, "mt-1")}
               >
                 <option value="EXC_VAT">EXC_VAT — ภาษีนอก (+7% เพิ่มจากยอดบิล)</option>
@@ -1717,7 +1823,8 @@ export default function ManualReceiptWorkspace({
               consensus={taxConsensus}
               confirmed={mixedTaxConfirmed}
               onConfirmedChange={setMixedTaxConfirmed}
-              showConfirm={false}
+              onSelectDocumentTaxMode={applyDocumentTaxMode}
+              currentDocumentMode={vatTypeToPurchaseTaxMode(vatType)}
             />
             <Button
               type="button"

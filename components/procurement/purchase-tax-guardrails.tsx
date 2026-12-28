@@ -8,20 +8,24 @@ export function MixedTaxConflictBanner({
   confirmed,
   onConfirmedChange,
   showConfirm = true,
+  onSelectDocumentTaxMode,
+  currentDocumentMode,
 }: {
   consensus: LineItemsTaxConsensus;
   confirmed: boolean;
   onConfirmedChange: (checked: boolean) => void;
   showConfirm?: boolean;
+  onSelectDocumentTaxMode?: (mode: PurchaseTaxMode) => void;
+  currentDocumentMode?: PurchaseTaxMode;
 }) {
-  if (!consensus.hasMixedTaxConflict) return null;
   const detail = formatMixedTaxGroups(consensus.groups);
-  return (
-    <div className="mb-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900">
-      <p className="font-semibold leading-relaxed">
-        🚨 ตรวจพบสินค้าคนละประเภทภาษีปะปนกันในบิลเดียว! ({detail}) โดยปกติผู้จำหน่ายจะแยกบิลตามประเภทภาษี โปรดตรวจสอบว่าเลือก SKU ผิดรุ่นหรือไม่
-      </p>
-      {showConfirm ? (
+
+  if (consensus.hasMixedTaxConflict) {
+    return (
+      <div className="mb-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900">
+        <p className="font-semibold leading-relaxed">
+          🚨 ตรวจพบสินค้าคนละประเภทภาษีปะปนกันในบิลเดียว! ({detail}) โดยปกติผู้จำหน่ายจะแยกบิลตามประเภทภาษี โปรดตรวจสอบว่าเลือก SKU ผิดรุ่นหรือไม่
+        </p>
         <label className="mt-2 flex items-start gap-2 text-xs font-medium">
           <input
             type="checkbox"
@@ -31,9 +35,58 @@ export function MixedTaxConflictBanner({
           />
           <span>ยืนยันว่าบิลนี้มีสินค้าหลายประเภทภาษีปนกันจริง</span>
         </label>
-      ) : null}
-    </div>
-  );
+      </div>
+    );
+  }
+
+  if (consensus.hasBillingStyleMix) {
+    return (
+      <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        <p className="leading-relaxed">
+          ℹ️ รายการในตารางมีค่าตั้งต้นภาษีจากผู้ขายหลักต่างกัน ({detail}) — กรุณาเลือกโหมดภาษีตามหน้าบิลจริงของผู้ขายรายนี้ และตรวจราคาซื้อ/หน่วยให้ตรงกระดาษ
+        </p>
+        {onSelectDocumentTaxMode ? (
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                currentDocumentMode === "EXC_VAT"
+                  ? "bg-amber-700 text-white"
+                  : "border border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
+              }`}
+              onClick={() => onSelectDocumentTaxMode("EXC_VAT")}
+            >
+              ใช้บิลภาษีนอก EXC_VAT
+            </button>
+            <button
+              type="button"
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                currentDocumentMode === "INC_VAT"
+                  ? "bg-amber-700 text-white"
+                  : "border border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
+              }`}
+              onClick={() => onSelectDocumentTaxMode("INC_VAT")}
+            >
+              ใช้บิลรวมภาษี INC_VAT
+            </button>
+            <button
+              type="button"
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                currentDocumentMode === "NON_VAT"
+                  ? "bg-amber-700 text-white"
+                  : "border border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
+              }`}
+              onClick={() => onSelectDocumentTaxMode("NON_VAT")}
+            >
+              บิลธรรมดาไม่มี VAT (NONE)
+            </button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  return null;
 }
 
 export function TaxModeMismatchBanner({

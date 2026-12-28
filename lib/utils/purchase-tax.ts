@@ -205,6 +205,10 @@ export type LineTaxVote = {
   taxType?: string | null;
   /** Unmatched OCR rows are ignored until an internal SKU is confirmed. */
   matched?: boolean;
+  /** โหมดภาษีที่จำไว้เฉพาะคู่ผู้ขายนี้ใน vendor_product_mapping.default_tax_type */
+  vendorTaxType?: string | null;
+  /** true เมื่อสินค้ามี primary_vendor_id และไม่ตรงกับผู้ขายของบิล หรือเปิดโหมดซื้อแก้ขัด */
+  isSecondaryVendor?: boolean;
 };
 
 export type TaxConsensusGroup = {
@@ -217,6 +221,10 @@ export type LineItemsTaxConsensus = {
   hasUnanimousConsensus: boolean;
   hasMixedTaxConflict: boolean;
   groups: TaxConsensusGroup[];
+  /** true เมื่อมีเฉพาะ EXC_VAT ปนกับ INC_VAT ซึ่งเป็นสินค้ามี VAT 7% เหมือนกัน */
+  hasBillingStyleMix?: boolean;
+  /** รายการบรรทัดที่เป็นการซื้อข้ามเจ้าจากร้านสำรอง */
+  secondaryVendorLineNos?: number[];
 };
 
 /**
@@ -226,13 +234,33 @@ export type LineItemsTaxConsensus = {
  */
 export function analyzeLineItemsTaxConsensus(
   items: LineTaxVote[],
+  options?: { documentDocType?: string | null; isSpotPurchase?: boolean },
 ): LineItemsTaxConsensus {
+  if (options?.documentDocType === "AP_INV") {
+    return {
+      consensusTaxType: "NON_VAT",
+      hasUnanimousConsensus: false,
+      hasMixedTaxConflict: false,
+      hasBillingStyleMix: false,
+      groups: [],
+      secondaryVendorLineNos: [],
+    };
+  }
+
   const considered = items.filter((item) => item.matched !== false);
+  const secondaryVendorLineNos = considered
+    .filter((item) => item.isSecondaryVendor === true)
+    .map((item) => item.lineNo);
   const votes = considered
-    .map((item) => ({
-      lineNo: item.lineNo,
-      mode: normalizePurchaseTaxMode(item.taxType),
-    }))
+    .map((item) => {
+      const vendorMode = normalizePurchaseTaxMode(item.vendorTaxType);
+      const effectiveMode =
+        vendorMode ??
+        (item.isSecondaryVendor || options?.isSpotPurchase
+          ? null
+          : normalizePurchaseTaxMode(item.taxType));
+      return { lineNo: item.lineNo, mode: effectiveMode };
+    })
     .filter((item): item is { lineNo: number; mode: PurchaseTaxMode } => item.mode != null);
 
   const grouped = new Map<PurchaseTaxMode, number[]>();
@@ -247,11 +275,16 @@ export function analyzeLineItemsTaxConsensus(
   }));
 
   if (groups.length > 1) {
+    const modes = new Set(groups.map((group) => group.mode));
+    const billingStyleMix =
+      modes.has("EXC_VAT") && modes.has("INC_VAT") && !modes.has("NON_VAT");
     return {
       consensusTaxType: null,
       hasUnanimousConsensus: false,
-      hasMixedTaxConflict: true,
+      hasMixedTaxConflict: !billingStyleMix,
+      hasBillingStyleMix: billingStyleMix,
       groups,
+      secondaryVendorLineNos,
     };
   }
 
@@ -260,7 +293,9 @@ export function analyzeLineItemsTaxConsensus(
       consensusTaxType: groups[0]!.mode,
       hasUnanimousConsensus: true,
       hasMixedTaxConflict: false,
+      hasBillingStyleMix: false,
       groups,
+      secondaryVendorLineNos,
     };
   }
 
@@ -268,7 +303,9 @@ export function analyzeLineItemsTaxConsensus(
     consensusTaxType: null,
     hasUnanimousConsensus: false,
     hasMixedTaxConflict: false,
+    hasBillingStyleMix: false,
     groups,
+    secondaryVendorLineNos,
   };
 }
 

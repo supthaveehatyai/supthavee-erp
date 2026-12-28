@@ -60,6 +60,7 @@ type MappingCatalogRow = {
   purchase_uom_code: string | null;
   conversion_factor: number | null;
   vendor_product_name: string | null;
+  default_tax_type?: string | null;
   products: CatalogProductRow | CatalogProductRow[] | null;
 };
 
@@ -109,6 +110,7 @@ function toReceiptProduct(
     is_service: false,
     is_raw_material: model?.is_raw_material === true,
     tax_type: product.tax_type || model?.tax_type || null,
+    primary_vendor_id: model?.vendor_id ?? null,
     vendor_sku: vendorSku,
     purchase_uom_code: purchaseUomCode,
     conversion_factor: conversionFactor,
@@ -157,6 +159,12 @@ function mapRpcVendorProduct(row: Record<string, unknown>): VendorMappedReceiptP
       textValue(nested?.tax_type) ||
       model?.tax_type ||
       null,
+    primary_vendor_id:
+      textValue(row.primary_vendor_id) ||
+      textValue(row.vendor_id) ||
+      model?.vendor_id ||
+      null,
+    vendor_default_tax_type: textValue(row.default_tax_type) || textValue(row.vendor_default_tax_type),
     vendor_sku: textValue(row.vendor_sku) || "",
     purchase_uom_code: textValue(row.purchase_uom_code),
     conversion_factor:
@@ -271,7 +279,8 @@ async function loadVendorProductsFromTables(
               image_url,
               is_service,
               is_raw_material,
-              tax_type
+              tax_type,
+              vendor_id
             )
           )
         `,
@@ -407,7 +416,7 @@ export async function getManualReceiptVendorContext(
     if (productResult.error) return { data: null, error: productResult.error };
 
     const products = productResult.products;
-    await attachProductInvoicePrices(supabase, products);
+    await attachProductInvoicePrices(supabase, products, id);
     const taxVotes = productResult.taxVotes;
 
     const tierQuery = await (supabase as unknown as {
@@ -432,22 +441,54 @@ export async function getManualReceiptVendorContext(
     const tierLock = purchaseTierForVendor(vendorTaxTier);
     const historyType = String(historyResult.data?.doc_type ?? "");
     const historyVat = normalizePurchaseTaxMode(String(historyResult.data?.vat_type ?? ""));
+    const contactDefaultsQuery = await (supabase as unknown as {
+      from: (table: "contacts") => {
+        select: (columns: "default_doc_type, default_vat_mode") => {
+          eq: (column: "id", value: string) => {
+            maybeSingle: () => Promise<{
+              data: { default_doc_type?: string | null; default_vat_mode?: string | null } | null;
+              error: { message?: string } | null;
+            }>;
+          };
+        };
+      };
+    })
+      .from("contacts")
+      .select("default_doc_type, default_vat_mode")
+      .eq("id", id)
+      .maybeSingle();
+    const contactDocType = contactDefaultsQuery.error
+      ? ""
+      : String(contactDefaultsQuery.data?.default_doc_type ?? "");
+    const contactVat = contactDefaultsQuery.error
+      ? null
+      : normalizePurchaseTaxMode(String(contactDefaultsQuery.data?.default_vat_mode ?? ""));
     const productMode = majorityTax(taxVotes);
     const vatType: VatCalculationType | null = historyVat
       ? purchaseTaxModeToVatType(historyVat)
-      : productMode
-        ? purchaseTaxModeToVatType(productMode)
-        : null;
+      : contactVat
+        ? purchaseTaxModeToVatType(contactVat)
+        : productMode
+          ? purchaseTaxModeToVatType(productMode)
+          : null;
     const freightRaw = contactResult.data?.default_freight_tax_mode;
     const source = historyResult.data
       ? "จากเอกสารซื้อล่าสุดของผู้จำหน่าย"
-      : productMode
-        ? "จากภาษีสินค้าที่ผูกกับผู้จำหน่าย"
-        : "ค่าเริ่มต้นของระบบ";
+      : contactVat || isDocType(contactDocType)
+        ? "จากค่าเริ่มต้นในทะเบียนผู้จำหน่าย"
+        : productMode
+          ? "จากภาษีสินค้าที่ผูกกับผู้จำหน่าย"
+          : "ค่าเริ่มต้นของระบบ";
 
     return {
       data: {
-        docType: tierLock ? "AP_INV" : isDocType(historyType) ? historyType : null,
+        docType: tierLock
+          ? "AP_INV"
+          : isDocType(historyType)
+            ? historyType
+            : isDocType(contactDocType)
+              ? contactDocType
+              : null,
         vatType: tierLock ? "NONE" : vatType,
         freightTaxMode: isFreightTaxMode(String(freightRaw ?? ""))
           ? normalizeFreightTaxMode(freightRaw)
@@ -487,13 +528,14 @@ export async function getSmartSkuPickerAllProducts(): Promise<GetSmartSkuPickerC
           retail_price,
           base_uom,
           is_active,
-          tax_type,
-          product_models!inner (
+            tax_type,
+            product_models!inner (
             name,
             image_url,
             is_service,
             is_raw_material,
-            tax_type
+            tax_type,
+            vendor_id
           )
         `,
         )
@@ -532,6 +574,11 @@ export async function getSmartSkuPickerAllProducts(): Promise<GetSmartSkuPickerC
       is_service: product.is_service,
       is_raw_material: product.is_raw_material,
       tax_type: product.tax_type,
+      primary_vendor_id: product.primary_vendor_id ?? null,
+      factory_net_cost_ex_vat: product.factory_net_cost_ex_vat ?? null,
+      vendor_default_tax_type: product.vendor_default_tax_type ?? null,
+      vendor_last_invoice_price: product.vendor_last_invoice_price ?? null,
+      vendor_last_vat_mode: product.vendor_last_vat_mode ?? null,
     }));
     return { data: catalog, error: null };
   } catch (error: unknown) {

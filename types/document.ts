@@ -277,6 +277,14 @@ export type SalesProductSearchItem = {
   image_url: string | null;
   /** `products.tax_type`, falling back to `product_models.tax_type`. */
   tax_type?: string | null;
+  /** `product_models.vendor_id` — ผู้ขายหลักของรุ่น */
+  primary_vendor_id?: string | null;
+  /** ทุนโรงงานหลักก่อน VAT สำหรับป้ายซื้อข้ามเจ้า */
+  factory_net_cost_ex_vat?: number | null;
+  /** `vendor_product_mapping.default_tax_type` ของผู้ขายในบิลปัจจุบัน */
+  vendor_default_tax_type?: string | null;
+  vendor_last_invoice_price?: number | null;
+  vendor_last_vat_mode?: string | null;
   /** `product_models.is_service` — งานบริการ (ไม่ตัดสต็อก) */
   is_service: boolean;
   /** `product_models.is_manufactured` — สินค้าผลิตเอง (MTO) */
