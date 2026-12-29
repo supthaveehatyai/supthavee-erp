@@ -56,9 +56,13 @@ export function ProduceSliceForm(props: {
   const back = props.locations?.find((row) => row.zoneType === "BACKROOM");
   const subStock = props.locations?.find((row) => row.zoneType === "SUB_STOCK");
   const warehouse = props.locations?.find((row) => row.zoneType === "WAREHOUSE");
-  const showSources = Boolean(subStock?.locationCode);
-  const picked = sourceCode && [back?.locationCode, subStock?.locationCode, warehouse?.locationCode].includes(sourceCode) ? sourceCode : "";
-  const fromCode = picked || back?.locationCode || "";
+  const availableCodes = [subStock?.locationCode, back?.locationCode, warehouse?.locationCode].filter(
+    (code): code is string => Boolean(code),
+  );
+  const defaultSource = subStock?.locationCode || back?.locationCode || warehouse?.locationCode || "";
+  const picked = sourceCode && availableCodes.includes(sourceCode) ? sourceCode : "";
+  const fromCode = picked || defaultSource;
+  const isNonDefaultSource = Boolean(subStock?.locationCode && fromCode && fromCode !== subStock.locationCode);
   const item = fruits.find((row) => row.id === itemId) ?? fruits[0];
   const profile = produceProfile(item);
   if (!item) return <p className="text-sm text-slate-600">ยังไม่มีผลไม้สดที่เปิดโหมดนับคู่ในแบรนด์นี้</p>;
@@ -70,11 +74,50 @@ export function ProduceSliceForm(props: {
         </select>
       </label>
       <ProduceSliceFields label={profile.label} usablePerPiece={profile.usablePerPiece} pieces={pieces} grams={grams} onPieces={setPieces} onGrams={setGrams} />
-      {showSources ? (
-        <div className="flex flex-wrap gap-1">
-          <button type="button" className={`rounded-full border px-2.5 py-1 text-xs ${fromCode === back?.locationCode ? "bg-slate-900 text-white" : ""}`} onClick={() => setSourceCode(back?.locationCode || "")}>📦 คลังหลังร้าน</button>
-          <button type="button" className={`rounded-full border px-2.5 py-1 text-xs ${fromCode === subStock?.locationCode ? "bg-slate-900 text-white" : ""}`} onClick={() => setSourceCode(subStock?.locationCode || "")}>🧊 ใต้เคาน์เตอร์ & ตู้แช่เย็น</button>
-          <button type="button" className={`rounded-full border px-2.5 py-1 text-xs ${fromCode === warehouse?.locationCode ? "bg-slate-900 text-white" : ""}`} disabled={!warehouse?.locationCode} onClick={() => setSourceCode(warehouse?.locationCode || "")}>🏢 ชั้น 2 / โกดัง</button>
+      {availableCodes.length > 0 ? (
+        <div className="space-y-1">
+          <label className="block text-xs font-medium text-slate-600">
+            ตัดสต็อกต้นทางจากคลัง
+            <select
+              className={`mt-1 h-10 w-full rounded-md border px-3 text-sm font-medium transition-colors ${
+                isNonDefaultSource
+                  ? "border-amber-400 bg-amber-50 text-amber-950"
+                  : "border-slate-200 bg-white text-slate-900"
+              }`}
+              value={fromCode}
+              onChange={(event) => setSourceCode(event.target.value)}
+            >
+              {subStock?.locationCode ? (
+                <option value={subStock.locationCode}>
+                  🧊 ใต้เคาน์เตอร์ & ตู้แช่เย็น (ค่าเริ่มต้น)
+                </option>
+              ) : null}
+              {back?.locationCode ? (
+                <option value={back.locationCode}>
+                  📦 คลังหลังร้าน
+                </option>
+              ) : null}
+              {warehouse?.locationCode ? (
+                <option value={warehouse.locationCode}>
+                  🏢 ชั้น 2 / โกดัง
+                </option>
+              ) : null}
+            </select>
+          </label>
+          {isNonDefaultSource ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
+              <span>
+                ⚠️ รอบนี้เลือกตัดจาก <strong>{fromCode === back?.locationCode ? "คลังหลังร้าน" : fromCode === warehouse?.locationCode ? "ชั้น 2 / โกดัง" : fromCode}</strong> (หลังบันทึกจะกลับเป็น ใต้เคาน์เตอร์ & ตู้แช่เย็น อัตโนมัติ)
+              </span>
+              <button
+                type="button"
+                className="font-semibold text-amber-950 underline"
+                onClick={() => setSourceCode(subStock?.locationCode || "")}
+              >
+                กลับค่าเริ่มต้น
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
       <LiveWatermarkCamera branchCode={props.branch} stage="WIP" staffName={props.staffName} taskTitle={`หั่น${item.name_th}`} liveCameraOnly onUploadingChange={setUploadingPhoto} onUploaded={setPhoto} />
@@ -101,10 +144,10 @@ export function ProduceSliceForm(props: {
           notes: `หั่น${item.name_th}`,
           actor_source: props.actorSource,
           brand_lock: props.brand,
-          ...(showSources ? { from_location_code: fromCode || null } : {}),
+          ...(fromCode ? { from_location_code: fromCode } : {}),
         }).then((saved) => {
           if (saved.error || !saved.data.ok) toast.error(saved.error || saved.data.message || "บันทึกหั่นผลไม้ไม่สำเร็จ");
-          else { setPhoto(""); toast.success(saved.data.sticker || `บันทึกหั่น${item.name_th}แล้ว`); props.onSaved(); }
+          else { setPhoto(""); setSourceCode(""); toast.success(saved.data.sticker || `บันทึกหั่น${item.name_th}แล้ว`); props.onSaved(); }
         }).finally(() => setBusy(false));
       }}>{uploadingPhoto ? "⏳ กำลังอัปโหลดรูป..." : busy ? "⏳ กำลังบันทึก..." : `💾 บันทึกหั่น${item.name_th}`}</button>
     </div>

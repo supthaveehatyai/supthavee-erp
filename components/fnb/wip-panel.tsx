@@ -229,6 +229,11 @@ function subStockButtonLabel(row: { locationNameTh: string; shortLabel?: string 
   return (row.shortLabel || "").trim() || "ใต้เคาน์เตอร์";
 }
 
+function cleanZoneDropdownLabel(rawName: string | undefined, fallback: string): string {
+  const cleaned = (rawName || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+  return cleaned || fallback;
+}
+
 function OpenItemForm(props: {
   brand: FnbBrandCode;
   actorSource: "desktop" | "liff";
@@ -249,11 +254,19 @@ function OpenItemForm(props: {
   const [pieces, setPieces] = useState("1");
   const [grams, setGrams] = useState("");
   const [itemId, setItemId] = useState("");
-  const [zones, setZones] = useState<{ back: string; subStock: string; subLabel: string; warehouse: string; fullNames: Record<string, string> }>({ back: "", subStock: "", subLabel: "ใต้เคาน์เตอร์", warehouse: "", fullNames: {} });
+  const [zones, setZones] = useState<{ back: string; subStock: string; subLabel: string; warehouse: string; fullNames: Record<string, string> }>({ back: "", subStock: "", subLabel: "ใต้เคาน์เตอร์ & ตู้แช่เย็น", warehouse: "", fullNames: {} });
   const [sourceCode, setSourceCode] = useState("");
-  useEffect(() => {
+  const [zonesLoaded, setZonesLoaded] = useState(false);
+  const [zoneBranch, setZoneBranch] = useState(props.branch);
+  if (zoneBranch !== props.branch) {
+    setZoneBranch(props.branch);
     setSourceCode("");
+    setZonesLoaded(false);
+  }
+  useEffect(() => {
+    let active = true;
     void listBranchZonesAction(props.branch).then((loaded) => {
+      if (!active) return;
       const rows = loaded.data ?? [];
       const sub = rows.find((row) => row.zoneType === "SUB_STOCK");
       const fullNames: Record<string, string> = {};
@@ -261,17 +274,26 @@ function OpenItemForm(props: {
       setZones({
         back: rows.find((row) => row.zoneType === "BACKROOM")?.locationCode || "",
         subStock: sub?.locationCode || "",
-        subLabel: sub ? subStockButtonLabel(sub) : "ใต้เคาน์เตอร์",
+        subLabel: sub ? subStockButtonLabel(sub) : "ใต้เคาน์เตอร์ & ตู้แช่เย็น",
         warehouse: rows.find((row) => row.zoneType === "WAREHOUSE")?.locationCode || "",
         fullNames,
       });
+      setZonesLoaded(true);
     }).catch((error) => {
+      if (!active) return;
       const note = handleFnbClientActionError(error);
       if (note) props.onError(note);
+      setZonesLoaded(true);
     });
+    return () => {
+      active = false;
+    };
   }, [props.branch]);
-  const validSource = sourceCode && [zones.back, zones.subStock, zones.warehouse].includes(sourceCode) ? sourceCode : "";
-  const fromCode = validSource || zones.back;
+  const availableCodes = [zones.subStock, zones.back, zones.warehouse].filter(Boolean);
+  const defaultSource = zones.subStock || zones.back || zones.warehouse;
+  const validSource = sourceCode && availableCodes.includes(sourceCode) ? sourceCode : "";
+  const fromCode = validSource || defaultSource;
+  const isNonDefaultSource = Boolean(zones.subStock && fromCode && fromCode !== zones.subStock);
   const visible = barOpenItems(props.items).filter((item) => itemMatches(query, item)).slice(0, 80);
   const selected = visible.find((item) => item.id === itemId) ?? visible[0];
   const profile = produceProfile(selected);
@@ -304,7 +326,7 @@ function OpenItemForm(props: {
           from_location_code: fromCode || null,
         }).then((saved) => {
           if (saved.error || !saved.data.ok) props.onError(saved.error || saved.data.message || "บันทึกหั่นผลไม้ไม่สำเร็จ");
-          else { setUrls([]); props.onDone(saved.data.sticker || `บันทึกหั่น${selected.name_th}แล้ว`); }
+          else { setUrls([]); setSourceCode(""); props.onDone(saved.data.sticker || `บันทึกหั่น${selected.name_th}แล้ว`); }
         }).catch((error) => {
           const note = handleFnbClientActionError(error);
           if (note) props.onError(note);
@@ -329,18 +351,57 @@ function OpenItemForm(props: {
       setSubmitting(true);
       void issueWipBatchAction(body).then((saved) => {
         if (saved.error || !saved.data.ok) props.onError(saved.error || saved.data.message || "เบิกเปิดของไม่สำเร็จ");
-        else { setUrls([]); props.onDone(saved.data.sticker || "ติดป้ายวันหมดอายุ"); }
+        else { setUrls([]); setSourceCode(""); props.onDone(saved.data.sticker || "ติดป้ายวันหมดอายุ"); }
       }).catch((error) => {
         const note = handleFnbClientActionError(error);
         if (note) props.onError(note);
       }).finally(() => setSubmitting(false));
     }}>
-      <div className="flex flex-wrap gap-1">
-        <button type="button" className={`rounded-full border px-2.5 py-1 text-xs ${fromCode === zones.back ? "bg-slate-900 text-white" : ""}`} onClick={() => setSourceCode(zones.back)}>📦 คลังหลังร้าน</button>
-        {zones.subStock ? <button type="button" className={`rounded-full border px-2.5 py-1 text-xs ${fromCode === zones.subStock ? "bg-slate-900 text-white" : ""}`} onClick={() => setSourceCode(zones.subStock)}>🧊 {zones.subLabel}</button> : null}
-        <button type="button" className={`rounded-full border px-2.5 py-1 text-xs ${fromCode === zones.warehouse ? "bg-slate-900 text-white" : ""}`} disabled={!zones.warehouse} onClick={() => setSourceCode(zones.warehouse)}>🏢 ชั้น 2 / โกดัง</button>
+      <div className="space-y-1">
+        <label className="block text-xs font-medium text-slate-600">
+          ตัดสต็อกต้นทางจากคลัง
+          <select
+            className={`mt-1 h-10 w-full rounded-md border px-3 text-sm font-medium transition-colors ${
+              isNonDefaultSource
+                ? "border-amber-400 bg-amber-50 text-amber-950"
+                : "border-slate-200 bg-white text-slate-900"
+            }`}
+            value={fromCode}
+            disabled={!zonesLoaded || availableCodes.length === 0}
+            onChange={(event) => setSourceCode(event.target.value)}
+          >
+            {zones.subStock ? (
+              <option value={zones.subStock}>
+                🧊 {zones.subLabel} (ค่าเริ่มต้น)
+              </option>
+            ) : null}
+            {zones.back ? (
+              <option value={zones.back}>
+                📦 {cleanZoneDropdownLabel(zones.fullNames[zones.back], "คลังหลังร้าน")}
+              </option>
+            ) : null}
+            {zones.warehouse ? (
+              <option value={zones.warehouse}>
+                🏢 {cleanZoneDropdownLabel(zones.fullNames[zones.warehouse], "ชั้น 2 / โกดัง")}
+              </option>
+            ) : null}
+          </select>
+        </label>
+        {isNonDefaultSource ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
+            <span>
+              ⚠️ รอบนี้เลือกตัดจาก <strong>{cleanZoneDropdownLabel(zones.fullNames[fromCode], fromCode)}</strong> (หลังบันทึกจะกลับเป็น {zones.subLabel} อัตโนมัติ)
+            </span>
+            <button
+              type="button"
+              className="font-semibold text-amber-950 underline"
+              onClick={() => setSourceCode(zones.subStock)}
+            >
+              กลับค่าเริ่มต้น
+            </button>
+          </div>
+        ) : null}
       </div>
-      {zones.subStock ? <p className="text-[11px] text-slate-500">ตัดสต็อกจาก: {zones.fullNames[fromCode] || fromCode}</p> : null}
       <div className="grid grid-cols-1 items-end gap-3 md:grid-cols-12">
         <label className="text-sm md:col-span-5">วัตถุดิบที่เบิกเปิดขึ้นบาร์
           <input className="mt-1 h-10 w-full rounded-md border px-3 text-sm" value={query} placeholder="ค้นหา LEM MK CMK" onChange={(event) => setQuery(event.target.value)} />
@@ -356,7 +417,7 @@ function OpenItemForm(props: {
           <p className="text-sm">ถ่ายรูปสด</p>
           <LiveWatermarkCamera branchCode={props.branch} stage="WIP" staffName={props.actorName} taskTitle="เบิกเปิดของขึ้นบาร์" liveCameraOnly onUploadingChange={setUploadingPhoto} onUploaded={(url) => setUrls((current) => [...current, url])} />
           {uploadingPhoto ? <p className="text-sm">⏳ กำลังอัปโหลดรูป...</p> : null}
-          <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={props.busy || submitting || uploadingPhoto}>{uploadingPhoto ? "⏳ กำลังอัปโหลดรูป..." : submitting || props.busy ? "⏳ กำลังบันทึก..." : profile.enabled ? `💾 บันทึกหั่น${selected?.name_th ?? "ผลไม้สด"}` : "เบิกขึ้นบาร์"}</button>
+          <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={props.busy || submitting || uploadingPhoto || !zonesLoaded || !fromCode}>{uploadingPhoto ? "⏳ กำลังอัปโหลดรูป..." : submitting || props.busy ? "⏳ กำลังบันทึก..." : profile.enabled ? `💾 บันทึกหั่น${selected?.name_th ?? "ผลไม้สด"}` : "เบิกขึ้นบาร์"}</button>
         </div>
       </div>
     </form>
