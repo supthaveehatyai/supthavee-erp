@@ -269,25 +269,27 @@ export function APPaymentClient({
         return;
       }
 
-      const sourcesByInvoiceId = new Map(
-        initialInvoices.map((inv) => [inv.id, inv.allocation_sources] as const),
-      );
-      const mapped: OutstandingApInvoice[] = result.data.map((row) => ({
-        id: row.id,
-        contact_id: row.contact_id || selectedVendorId,
-        document_no: row.doc_no,
-        reference_no: null,
-        document_date: row.doc_date,
-        grand_total: row.grand_total,
-        paid_amount: row.paid_amount,
-        allocated_amount: roundMoney(
-          Math.max(0, row.grand_total - row.outstanding),
-        ),
-        allocation_sources: sourcesByInvoiceId.get(row.id) ?? [],
-        remaining_balance: row.outstanding,
-        payment_status: row.payment_status,
-        doc_type: row.doc_type,
-      }));
+      const initialById = new Map(initialInvoices.map((inv) => [inv.id, inv] as const));
+      const mapped: OutstandingApInvoice[] = result.data.map((row) => {
+        const prior = initialById.get(row.id);
+        const isCredit = row.doc_type === "AP_CN" || row.outstanding < 0;
+        const face = roundMoney(Math.abs(row.grand_total));
+        const openAbs = roundMoney(Math.abs(row.outstanding));
+        return {
+          id: row.id,
+          contact_id: row.contact_id || selectedVendorId,
+          document_no: row.doc_no,
+          reference_no: prior?.reference_no ?? null,
+          document_date: row.doc_date,
+          grand_total: isCredit ? roundMoney(-face) : face,
+          paid_amount: row.paid_amount,
+          allocated_amount: roundMoney(Math.max(0, face - openAbs)),
+          allocation_sources: prior?.allocation_sources ?? [],
+          remaining_balance: row.outstanding,
+          payment_status: row.payment_status,
+          doc_type: row.doc_type,
+        };
+      });
 
       if (mapped.length === 0) {
         toast.message("ใบรับวางบิลนี้ไม่มีบิลค้างชำระแล้ว");
@@ -343,14 +345,16 @@ export function APPaymentClient({
   );
 
   const preferredBankCategory = useMemo(() => {
-    const selected = invoices.filter((invoice) => Number(paymentAmounts[invoice.id] || 0) > 0);
+    const selected = invoices.filter(
+      (invoice) => Math.abs(Number(paymentAmounts[invoice.id] || 0)) > 0.02,
+    );
     const rows = selected.length > 0 ? selected : invoices;
     let tax = 0;
     let plain = 0;
     for (const invoice of rows) {
       const allocated = Number(paymentAmounts[invoice.id] || 0);
-      const weight = allocated > 0 ? allocated : invoice.remaining_balance;
-      if (invoice.doc_type === "AP_TAX") tax += weight;
+      const weight = Math.abs(allocated) > 0 ? Math.abs(allocated) : Math.abs(invoice.remaining_balance);
+      if (invoice.doc_type === "AP_TAX" || invoice.doc_type === "AP_CN") tax += weight;
       else if (invoice.doc_type === "AP_INV" || invoice.doc_type === "TB") plain += weight;
     }
     if (tax <= 0 && plain <= 0) return null;

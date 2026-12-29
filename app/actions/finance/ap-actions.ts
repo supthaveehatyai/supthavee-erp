@@ -1012,11 +1012,14 @@ export async function submitAPPayment(
     for (const alloc of creditAllocations) {
       const invoice = invoiceMap.get(alloc.invoice_id);
       const face = roundMoney(Math.abs(toMoney(invoice?.grand_total ?? invoice?.total_amount)));
+      const prevPaid = roundMoney(Math.abs(toMoney(invoice?.paid_amount)));
+      const nextPaid = roundMoney(Math.min(face, prevPaid + Math.abs(alloc.allocated_amount)));
+      const nextStatus = face - nextPaid <= MONEY_EPS ? "PAID" : "PARTIAL";
       const { error: creditError } = await supabaseAdmin
         .from("documents")
         .update({
-          paid_amount: face,
-          payment_status: "PAID",
+          paid_amount: nextPaid,
+          payment_status: nextStatus,
           updated_at: nowIso,
         })
         .eq("id", alloc.invoice_id);
@@ -1027,6 +1030,10 @@ export async function submitAPPayment(
           payment_doc_no: payDocNo,
         };
       }
+      await supabaseAdmin
+        .from("doc_headers")
+        .update({ payment_status: nextStatus })
+        .eq("id", alloc.invoice_id);
     }
 
     if (touchedInvoiceIds.length > 0 || billingNoteId) {

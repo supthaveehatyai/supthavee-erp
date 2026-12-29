@@ -1008,6 +1008,20 @@ async function ensureDocHeaderForDocument(
     contact_id: string;
   },
 ): Promise<{ headerId: string | null; error: string | null }> {
+  const { data: existingById, error: findByIdError } = await supabase
+    .from("doc_headers")
+    .select("id")
+    .eq("id", doc.id)
+    .limit(1)
+    .maybeSingle();
+
+  if (findByIdError) {
+    return { headerId: null, error: findByIdError.message };
+  }
+  if (existingById?.id) {
+    return { headerId: String(existingById.id), error: null };
+  }
+
   const { data: existing, error: findError } = await supabase
     .from("doc_headers")
     .select("id")
@@ -1027,6 +1041,7 @@ async function ensureDocHeaderForDocument(
   const { data: inserted, error: insertError } = await supabase
     .from("doc_headers")
     .insert({
+      id: doc.id,
       doc_no: doc.doc_no,
       doc_type: doc.doc_type,
       doc_date: doc.doc_date,
@@ -1044,6 +1059,25 @@ async function ensureDocHeaderForDocument(
     .single();
 
   if (insertError || !inserted?.id) {
+    const duplicate =
+      insertError?.code === "23505" ||
+      /duplicate key|23505/i.test(insertError?.message ?? "");
+    if (duplicate) {
+      const { data: raced, error: racedError } = await supabase
+        .from("doc_headers")
+        .select("id")
+        .eq("contact_id", doc.contact_id)
+        .eq("doc_type", doc.doc_type)
+        .eq("doc_no", doc.doc_no)
+        .limit(1)
+        .maybeSingle();
+      if (racedError) {
+        return { headerId: null, error: racedError.message };
+      }
+      if (raced?.id) {
+        return { headerId: String(raced.id), error: null };
+      }
+    }
     return {
       headerId: null,
       error: insertError?.message ?? "สร้างหัวเอกสารอ้างอิง (doc_headers) ไม่สำเร็จ",

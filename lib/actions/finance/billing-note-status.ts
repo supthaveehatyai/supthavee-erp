@@ -70,7 +70,7 @@ export async function syncBillingNotesAfterInvoicePayment(
         const headerIds = (headers ?? [])
           .filter((h) => {
             const t = String(h.doc_type ?? "");
-            return t === "INV_DO" || t === "TAX_INV" || t === "AP_INV" || t === "AP_TAX" || t === "TB";
+            return t === "INV_DO" || t === "TAX_INV" || t === "CN" || t === "AP_INV" || t === "AP_TAX" || t === "AP_CN" || t === "TB";
           })
           .map((h) => String(h.id));
         const documentIds = (invoices ?? []).map((row) => String(row.id));
@@ -186,9 +186,9 @@ export async function syncBillingNotesAfterInvoicePayment(
             String(row.doc_no) === link.doc_no &&
             String(row.doc_type) === link.doc_type,
         );
-        const grand = roundMoney(toMoney(ledger?.grand_total));
-        const paid = roundMoney(toMoney(ledger?.paid_amount));
-        const outstanding = roundMoney(grand - paid);
+        const grand = roundMoney(Math.abs(toMoney(ledger?.grand_total)));
+        const paid = roundMoney(Math.abs(toMoney(ledger?.paid_amount)));
+        const outstanding = roundMoney(Math.max(0, grand - paid));
         if (paid > MONEY_EPS) anyPaid = true;
         if (outstanding > MONEY_EPS) allFullyPaid = false;
       }
