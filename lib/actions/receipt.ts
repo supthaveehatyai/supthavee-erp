@@ -228,7 +228,7 @@ async function readVendorPurchaseTier(
 async function stampVendorPurchaseTier(
   supabaseAdmin: SupabaseClient,
   documentId: string,
-  accountingTaxTier: "RECEIPT_1_2" | "INTERNAL_1_3" | null,
+  accountingTaxTier: "CORP_VAT" | "RECEIPT_1_2" | "INTERNAL_1_3" | null,
 ): Promise<void> {
   if (!documentId || !accountingTaxTier) return;
   const { error } = await supabaseAdmin
@@ -2042,12 +2042,12 @@ export async function saveGoodsReceiptToLedger(
       return { docHeaderId: null, docNo: null, error: "กรุณาเลือกผู้จำหน่ายก่อนบันทึกรับสินค้า" };
     }
     const vendorTier = await readVendorPurchaseTier(supabaseAdmin, vendorId);
-    if (vendorTier) {
-      resolvedDocType = vendorTier.docType;
-      resolvedVatType = vendorTier.vatType;
-      vatRate = 0;
-    } else if (resolvedDocType === "AP_INV") {
-      resolvedVatType = "NONE";
+    if (resolvedVatType === "EXCLUSIVE" || resolvedVatType === "INCLUSIVE") {
+      if (resolvedDocType === "AP_INV") {
+        resolvedDocType = "AP_TAX";
+      }
+      vatRate = 7;
+    } else {
       vatRate = 0;
     }
 
@@ -2494,7 +2494,13 @@ export async function saveGoodsReceiptToLedger(
 
     const headerId = String(createdDoc.id ?? "").trim();
     const persistedDocNo = String(createdDoc.doc_no ?? "").trim();
-    if (headerId) await stampVendorPurchaseTier(supabaseAdmin, headerId, vendorTier?.accountingTaxTier ?? null);
+    if (headerId) {
+      await stampVendorPurchaseTier(
+        supabaseAdmin,
+        headerId,
+        resolvedVatType !== "NONE" ? ("CORP_VAT" as never) : (vendorTier?.accountingTaxTier ?? null),
+      );
+    }
     if (!headerId || !persistedDocNo) {
       if (headerId) await rollbackOcrGoodsReceipt(supabaseAdmin, headerId);
       return {
@@ -2869,9 +2875,10 @@ export async function saveManualGoodsReceipt(
     )
       ? (input.vatType as VatCalculationType)
       : "NONE";
-    if (vendorTier) {
-      resolvedDocType = vendorTier.docType;
-      resolvedVatType = vendorTier.vatType;
+    if (resolvedVatType === "EXCLUSIVE" || resolvedVatType === "INCLUSIVE") {
+      if (resolvedDocType === "AP_INV") {
+        resolvedDocType = "AP_TAX";
+      }
     } else if (resolvedDocType === "AP_INV") {
       resolvedVatType = "NONE";
     }
@@ -3413,7 +3420,7 @@ export async function saveManualGoodsReceipt(
       await stampVendorPurchaseTier(
         supabaseAdmin,
         String(createdDoc.id),
-        vendorTier?.accountingTaxTier ?? null,
+        resolvedVatType !== "NONE" ? "CORP_VAT" : (vendorTier?.accountingTaxTier ?? null),
       );
       revalidatePath("/purchases");
       revalidatePath(`/purchases/${encodeURIComponent(String(createdDoc.doc_no))}`);
@@ -3491,7 +3498,7 @@ export async function saveManualGoodsReceipt(
       await stampVendorPurchaseTier(
         supabaseAdmin,
         parsed.documentId,
-        vendorTier?.accountingTaxTier ?? null,
+        resolvedVatType !== "NONE" ? "CORP_VAT" : (vendorTier?.accountingTaxTier ?? null),
       );
     }
     if (rpcError || !parsed.success || !parsed.documentId || !parsed.docNo) {

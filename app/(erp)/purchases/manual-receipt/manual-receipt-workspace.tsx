@@ -356,6 +356,11 @@ export default function ManualReceiptWorkspace({
         setSkuOverrides(profile.data.skuOverrides);
       }
     });
+    void loadVendorUsesTemporaryBill(vendor).then((result) => {
+      setVendorUsesTemporaryBill(result.usesTemporaryBill);
+      setVendorDefaultTaxStatus(result.defaultTaxInvoiceStatus);
+      setVendorTaxTier(result.vendorTaxTier);
+    });
   }, [cloneDraft?.vendorId]);
 
   const costPreviewByKey = useMemo(() => {
@@ -949,13 +954,9 @@ export default function ManualReceiptWorkspace({
     setMixedTaxConfirmed(false);
   }, [conflictKey]);
 
-  const vendorTierLocked =
-    vendorTaxTier === "INDIVIDUAL_ID_1_2" || vendorTaxTier === "INTERNAL_NO_ID_1_3";
-
   useEffect(() => {
-    if (vendorTierLocked && docType !== "AP_INV") setDocType("AP_INV");
-    if ((vendorTierLocked || docType === "AP_INV") && vatType !== "NONE") setVatType("NONE");
-  }, [vendorTierLocked, docType, vatType]);
+    if (docType === "AP_INV" && vatType !== "NONE") setVatType("NONE");
+  }, [docType, vatType]);
 
   useEffect(() => {
     setLines((current) => current.map((line) => repriceUntouchedLine(line, vatType)));
@@ -975,7 +976,7 @@ export default function ManualReceiptWorkspace({
   }, [secondaryVendorLines.length, spotPurchaseTouched]);
 
   useEffect(() => {
-    if (vendorTierLocked || docType === "AP_INV" || taxModeLocked) return;
+    if (docType === "AP_INV" || taxModeLocked) return;
     if (
       defaultHint.includes("เอกสารซื้อล่าสุด") ||
       defaultHint.includes("ทะเบียนผู้จำหน่าย")
@@ -985,7 +986,7 @@ export default function ManualReceiptWorkspace({
     if (!taxConsensus.hasUnanimousConsensus || !taxConsensus.consensusTaxType) return;
     const nextVat = purchaseTaxModeToVatType(taxConsensus.consensusTaxType);
     if (nextVat !== vatType) setVatType(nextVat);
-  }, [taxConsensus, taxModeLocked, vatType, vendorTierLocked, docType, defaultHint]);
+  }, [taxConsensus, taxModeLocked, vatType, docType, defaultHint]);
 
   function handleCalcModeChange(mode: VendorCalcMode) {
     setCalcMode(mode);
@@ -1134,6 +1135,7 @@ export default function ManualReceiptWorkspace({
 
   const nonVatPurchase = isNonVatPurchaseContext({
     docType,
+    vatType,
     vendorTaxTier,
   });
 
@@ -1292,7 +1294,7 @@ export default function ManualReceiptWorkspace({
                   }
                   if (vatType === "NONE") setVatType("EXCLUSIVE");
                 }}
-                disabled={isPending || vendorTierLocked}
+                disabled={isPending}
                 className={selectClassName}
               >
                 {DOC_TYPE_OPTIONS.map((option) => (
@@ -1754,7 +1756,7 @@ export default function ManualReceiptWorkspace({
                 onChange={(event) => {
                   applyDocumentTaxMode(event.target.value as PurchaseTaxMode);
                 }}
-                disabled={isPending || vendorTierLocked}
+                disabled={isPending}
                 className={cn(selectClassName, "mt-1")}
               >
                 <option value="EXC_VAT">EXC_VAT — ภาษีนอก (+7% เพิ่มจากยอดบิล)</option>

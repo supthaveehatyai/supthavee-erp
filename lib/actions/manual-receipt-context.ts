@@ -464,6 +464,8 @@ export async function getManualReceiptVendorContext(
       ? null
       : normalizePurchaseTaxMode(String(contactDefaultsQuery.data?.default_vat_mode ?? ""));
     const productMode = majorityTax(taxVotes);
+    const hasTaxableVendorDefault =
+      (contactVat === "EXC_VAT" || contactVat === "INC_VAT") && contactDocType !== "AP_INV";
     const vatType: VatCalculationType | null = historyVat
       ? purchaseTaxModeToVatType(historyVat)
       : contactVat
@@ -482,22 +484,32 @@ export async function getManualReceiptVendorContext(
 
     return {
       data: {
-        docType: tierLock
-          ? "AP_INV"
-          : isDocType(historyType)
-            ? historyType
-            : isDocType(contactDocType)
-              ? contactDocType
-              : null,
-        vatType: tierLock ? "NONE" : vatType,
+        docType: hasTaxableVendorDefault
+          ? isDocType(contactDocType)
+            ? contactDocType
+            : "AP_TAX"
+          : tierLock
+            ? "AP_INV"
+            : isDocType(historyType)
+              ? historyType
+              : isDocType(contactDocType)
+                ? contactDocType
+                : null,
+        vatType: hasTaxableVendorDefault
+          ? purchaseTaxModeToVatType(contactVat)
+          : tierLock
+            ? "NONE"
+            : vatType,
         freightTaxMode: isFreightTaxMode(String(freightRaw ?? ""))
           ? normalizeFreightTaxMode(freightRaw)
           : null,
-        source: tierLock
-          ? tierLock.accountingTaxTier === "RECEIPT_1_2"
-            ? "ผู้จำหน่ายกลุ่ม 1.2 ใบรับเงิน — บันทึก AP_INV ไม่มี VAT"
-            : "ผู้จำหน่ายกลุ่ม 1.3 บิลภายใน — บันทึก AP_INV ไม่มี VAT"
-          : source,
+        source: hasTaxableVendorDefault
+          ? "จากค่าเริ่มต้นในทะเบียนผู้จำหน่าย"
+          : tierLock
+            ? tierLock.accountingTaxTier === "RECEIPT_1_2"
+              ? "ผู้จำหน่ายกลุ่ม 1.2 ใบรับเงิน — บันทึก AP_INV ไม่มี VAT"
+              : "ผู้จำหน่ายกลุ่ม 1.3 บิลภายใน — บันทึก AP_INV ไม่มี VAT"
+            : source,
         products,
       },
       error: null,

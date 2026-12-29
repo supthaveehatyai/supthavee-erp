@@ -110,6 +110,11 @@ export function PurchaseDocumentControls({
       toast.success("ปรับปรุงประเภทภาษีแล้ว");
       setReviseOpen(false);
       resetReason();
+      if (result.docNo && result.docNo !== docNo) {
+        router.push(`/purchases/${encodeURIComponent(result.docNo)}`);
+        router.refresh();
+        return;
+      }
       router.refresh();
     });
   }

@@ -10,9 +10,9 @@ import {
 import type { VendorTaxTier } from "@/types/cash-receipt";
 
 const OPTIONS: { value: VendorTaxTier; label: string }[] = [
-  { value: "CORP_VAT", label: "🏢 1.1 นิติบุคคล (มีใบกำกับภาษี VAT)" },
-  { value: "INDIVIDUAL_ID_1_2", label: "🪪 1.2 บุคคลธรรมดา แนบบัตรประชาชน (ออกใบรับเงินส่งบัญชี)" },
-  { value: "INTERNAL_NO_ID_1_3", label: "🔒 1.3 บุคคลธรรมดา ไม่แนบบัตรประชาชน (บิลภายใน)" },
+  { value: "CORP_VAT", label: "🏢 1.1 จดทะเบียน VAT 7% — นิติบุคคล / ร้านค้าบุคคลธรรมดาที่มีใบกำกับภาษี" },
+  { value: "INDIVIDUAL_ID_1_2", label: "🪪 1.2 ไม่จด VAT — บุคคลธรรมดา แนบบัตรประชาชน (ออกใบรับเงิน 1.2)" },
+  { value: "INTERNAL_NO_ID_1_3", label: "🔒 1.3 ไม่จด VAT — บุคคลธรรมดา ไม่แนบบัตรประชาชน (บิลภายใน 1.3)" },
 ];
 
 export function VendorTaxTierCard({ contactId }: { contactId: string }) {

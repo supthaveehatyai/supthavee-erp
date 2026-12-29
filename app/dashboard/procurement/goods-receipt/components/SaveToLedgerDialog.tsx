@@ -243,18 +243,16 @@ export default function SaveToLedgerDialog({
     };
   }, [open, vendorId]);
 
-  const vendorTierLocked =
-    vendorTaxTier === "INDIVIDUAL_ID_1_2" || vendorTaxTier === "INTERNAL_NO_ID_1_3";
   const nonVatPurchase = isNonVatPurchaseContext({
     docType,
+    vatType,
     vendorTaxTier,
   });
 
   useEffect(() => {
     if (!open) return;
-    if (vendorTierLocked && docType !== "AP_INV") setDocType("AP_INV");
-    if ((vendorTierLocked || docType === "AP_INV") && vatType !== "NONE") setVatType("NONE");
-  }, [open, vendorTierLocked, docType, vatType]);
+    if (docType === "AP_INV" && vatType !== "NONE") setVatType("NONE");
+  }, [open, docType, vatType]);
 
   useEffect(() => {
     if (!open) return;
@@ -283,7 +281,7 @@ export default function SaveToLedgerDialog({
 
   const preview = useMemo(() => {
     if (!previewContext) return null;
-    const snapshotVatType = vendorTierLocked || docType === "AP_INV" ? "NONE" : vatType;
+    const snapshotVatType = docType === "AP_INV" ? "NONE" : vatType;
     const snapshot = computeReceiptFinancialSnapshot({
       lines: previewContext.lines,
       manualLineTotals: previewContext.manualLineTotals,
@@ -312,7 +310,7 @@ export default function SaveToLedgerDialog({
       destFreight: previewContext.destFreight,
       qtyLabel: previewContext.receivedQtyLabel,
     };
-  }, [previewContext, billDiscountText, vatType, docType, vendorTierLocked]);
+  }, [previewContext, billDiscountText, vatType, docType]);
 
   const isDuplicate = duplicateCheck.isDuplicate;
   const canConfirm =
@@ -350,20 +348,29 @@ export default function SaveToLedgerDialog({
   }
 
   function handleVatTypeChange(nextVatType: VatCalculationType) {
+    let nextDocType = docType;
+    if (nextVatType !== "NONE" && docType === "AP_INV") {
+      nextDocType = "AP_TAX";
+    } else if (nextVatType === "NONE" && docType === "AP_TAX") {
+      nextDocType = "AP_INV";
+    }
+    setDocType(nextDocType);
     setVatType(nextVatType);
-    syncSelection(docType, nextVatType, taxInvoiceStatus);
+    syncSelection(nextDocType, nextVatType, taxInvoiceStatus);
   }
 
   function handleConfirm() {
     if (!canConfirm) return;
+    const saveDocType = vatType !== "NONE" && docType === "AP_INV" ? "AP_TAX" : docType;
+    const saveVatType = saveDocType === "AP_INV" ? "NONE" : vatType;
     onConfirm({
       docNumber: docNumber.trim(),
       docDate: docDate.trim(),
       billDiscountText: billDiscountText.trim(),
-      docType: vendorTierLocked ? "AP_INV" : docType,
-      vatType: vendorTierLocked || docType === "AP_INV" ? "NONE" : vatType,
+      docType: saveDocType,
+      vatType: saveVatType,
       taxInvoiceStatus: nonVatPurchase ? "TAX_READY" : taxInvoiceStatus,
-      rememberVendorDefaults: !vendorTierLocked && rememberVendorDefaults,
+      rememberVendorDefaults,
     });
   }
 
@@ -436,7 +443,7 @@ export default function SaveToLedgerDialog({
               id="save-ledger-doc-type"
               value={docType}
               onChange={(e) => handleDocTypeChange(e.target.value as GoodsReceiptDocType)}
-              disabled={isSaving || vendorTierLocked}
+              disabled={isSaving}
               className={selectClassName}
             >
               {DOC_TYPE_OPTIONS.map((option) => (
@@ -452,7 +459,7 @@ export default function SaveToLedgerDialog({
               id="save-ledger-vat-type"
               value={vatType}
               onChange={(e) => handleVatTypeChange(e.target.value as VatCalculationType)}
-              disabled={isSaving || vendorTierLocked || docType === "AP_INV"}
+              disabled={isSaving}
               className={selectClassName}
             >
               {VAT_OPTIONS.map((option) => (
@@ -520,17 +527,15 @@ export default function SaveToLedgerDialog({
           </div>
         ) : null}
 
-        {!vendorTierLocked ? (
-          <label className="mt-3 flex items-center gap-2 text-xs text-slate-700">
-            <input
-              type="checkbox"
-              checked={rememberVendorDefaults}
-              onChange={(event) => setRememberVendorDefaults(event.target.checked)}
-              disabled={isSaving}
-            />
-            📌 จำประเภทเอกสารและโหมดภาษีนี้ไว้เป็นค่าเริ่มต้นของผู้ขายรายนี้
-          </label>
-        ) : null}
+        <label className="mt-3 flex items-center gap-2 text-xs text-slate-700">
+          <input
+            type="checkbox"
+            checked={rememberVendorDefaults}
+            onChange={(event) => setRememberVendorDefaults(event.target.checked)}
+            disabled={isSaving}
+          />
+          📌 จำประเภทเอกสารและโหมดภาษีนี้ไว้เป็นค่าเริ่มต้นของผู้ขายรายนี้
+        </label>
 
         {isDuplicate && (
           <div className="mt-3 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-semibold text-red-700">

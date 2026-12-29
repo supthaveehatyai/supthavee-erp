@@ -57,9 +57,17 @@ export function suggestReceiptTaxInvoiceStatus(input: {
 
 export function isNonVatPurchaseContext(input: {
   docType?: string | null;
+  vatType?: string | null;
   vendorTaxTier?: string | null;
 }): boolean {
-  if (String(input.docType ?? "") === "AP_INV") return true;
+  const docType = String(input.docType ?? "").trim().toUpperCase();
+  if (docType === "AP_INV") return true;
+  const vat = String(input.vatType ?? "").trim().toUpperCase();
+  if (vat === "EXCLUSIVE" || vat === "INCLUSIVE" || vat === "EXC_VAT" || vat === "INC_VAT") {
+    return false;
+  }
+  if (vat === "NONE" || vat === "NON_VAT") return true;
+  if (docType === "AP_TAX" || docType === "AP_CASH") return false;
   const tier = String(input.vendorTaxTier ?? "").trim();
   return tier === "INDIVIDUAL_ID_1_2" || tier === "INTERNAL_NO_ID_1_3";
 }

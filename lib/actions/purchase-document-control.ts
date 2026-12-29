@@ -103,13 +103,20 @@ export async function revisePurchaseVatMode(input: {
       rpc: (
         fn: "admin_revise_purchase_vat_mode",
         args: { p_doc_no: string; p_new_vat_mode: string; p_reason: string },
-      ) => Promise<{ error: { code?: string; message?: string } | null }>;
+      ) => Promise<{
+        data: unknown;
+        error: { code?: string; message?: string } | null;
+      }>;
     };
-    const { error: rpcError } = await rpcClient.rpc("admin_revise_purchase_vat_mode", {
+    const { data: rpcData, error: rpcError } = await rpcClient.rpc("admin_revise_purchase_vat_mode", {
       p_doc_no: docNo,
       p_new_vat_mode: mode,
       p_reason: reason,
     });
+    const revisedDocNo =
+      typeof (rpcData as { new_doc_no?: unknown } | null)?.new_doc_no === "string"
+        ? String((rpcData as { new_doc_no: string }).new_doc_no).trim()
+        : docNo;
 
     if (rpcError && !isMissingReviseRpc(rpcError)) {
       return { success: false, error: rpcError.message ?? "แก้ไขประเภทภาษีไม่สำเร็จ" };
@@ -170,7 +177,8 @@ export async function revisePurchaseVatMode(input: {
 
     revalidatePath("/purchases");
     revalidatePath(`/purchases/${encodeURIComponent(docNo)}`);
-    return { success: true, error: null, docNo };
+    revalidatePath(`/purchases/${encodeURIComponent(revisedDocNo)}`);
+    return { success: true, error: null, docNo: revisedDocNo || docNo };
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "แก้ไขประเภทภาษีไม่สำเร็จ";
     return { success: false, error: message };

@@ -235,12 +235,15 @@ export async function saveVendorReceiptTaxDefaultsAction(input: {
   }
   try {
     const supabase = createSupabaseAdmin();
+    const rememberTaxableVat =
+      (input.vatMode === "EXC_VAT" || input.vatMode === "INC_VAT") && input.docType !== "AP_INV";
     const updated = await supabase
       .from("contacts")
       .update({
         default_doc_type: input.docType,
         default_vat_mode: input.vatMode,
         default_tax_invoice_status: input.taxInvoiceStatus,
+        ...(rememberTaxableVat ? { vendor_tax_tier: "CORP_VAT" } : {}),
       } as never)
       .eq("id", id);
     if (updated.error) return { success: false, error: updated.error.message };
