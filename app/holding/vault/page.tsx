@@ -1,5 +1,5 @@
 import { listLegalEntitiesAction } from "@/lib/actions/holding-entities";
-import { listCorporateDocumentsAction } from "@/lib/actions/holding-vault";
+import { listCorporateDocumentsAction, listHoldingBranchesForVaultAction } from "@/lib/actions/holding-vault";
 import { requireSuperAdmin } from "@/lib/holding/workspace-access";
 import { SCHEMA_SETUP_MESSAGE } from "@/lib/holding/schema-db";
 import { VaultWorkspace } from "@/app/holding/vault/vault-workspace";
@@ -13,9 +13,10 @@ export default async function HoldingVaultPage({
 }) {
   await requireSuperAdmin();
   const params = await searchParams;
-  const [documents, entities] = await Promise.all([
+  const [documents, entities, branches] = await Promise.all([
     listCorporateDocumentsAction(),
     listLegalEntitiesAction(),
+    listHoldingBranchesForVaultAction(),
   ]);
   const schemaMessage = !documents.schemaReady || !entities.schemaReady
     ? documents.error || entities.error || SCHEMA_SETUP_MESSAGE
@@ -30,6 +31,7 @@ export default async function HoldingVaultPage({
       <VaultWorkspace
         documents={documents.data}
         entities={entities.data}
+        branches={branches.data}
         schemaMessage={schemaMessage}
         initialWorkspace={params.workspace ?? ""}
       />

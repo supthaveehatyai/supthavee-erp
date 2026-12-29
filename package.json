@@ -32,6 +32,7 @@
     "exceljs": "^4.4.0",
     "lucide-react": "^1.25.0",
     "next": "16.2.10",
+    "pdf-lib": "^1.17.1",
     "qrcode": "^1.5.4",
     "react": "19.2.4",
     "react-dom": "19.2.4",

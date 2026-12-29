@@ -12,6 +12,7 @@ import {
   type VaultDocCategory,
   type WorkspaceKey,
 } from "@/types/holding";
+import type { VaultBranchOption, VaultCertifiedCopyLogItem } from "@/lib/system/pure/certified-copy-layout";
 
 const WORKSPACES = new Set<WorkspaceKey>(["supthavee", "fnb", "agri", "prop", "holding"]);
 const DOC_CATEGORIES = new Set<string>(VAULT_DOC_CATEGORIES);
@@ -304,5 +305,130 @@ export async function updateCorporateDocumentMetaAction(
   } catch (error) {
     rethrowNavigation(error);
     return empty({ ok: false }, error instanceof Error ? error.message : "แก้ไขเอกสารไม่สำเร็จ", false);
+  }
+}
+
+export async function listHoldingBranchesForVaultAction(): Promise<HoldingActionResult<VaultBranchOption[]>> {
+  try {
+    await requireSuperAdmin();
+    const listed = await schemaAdmin()
+      .schema("fnb")
+      .from("branches")
+      .select("branch_code, branch_name_th, brand_code, legal_entity_id, sort_order")
+      .eq("is_active", true)
+      .order("sort_order", { ascending: true });
+    if (listed.error) return empty([]);
+    const branches = asRows(listed.data).flatMap((row) => {
+      const branchCode = String(row.branch_code ?? "").trim();
+      const branchName = String(row.branch_name_th ?? "").trim();
+      const brandCode = String(row.brand_code ?? "").trim();
+      const legalEntityId = String(row.legal_entity_id ?? "").trim();
+      if (!branchCode || !legalEntityId) return [];
+      return [{
+        branch_code: branchCode,
+        branch_name_th: branchName || branchCode,
+        brand_code: brandCode,
+        legal_entity_id: legalEntityId,
+      }];
+    });
+    return empty(branches);
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty([]);
+  }
+}
+
+export async function logVaultCertifiedCopyAuditAction(input: {
+  documentId: string;
+  documentTitle: string;
+  workspaceKey: WorkspaceKey;
+  legalEntityId: string | null;
+  entityName: string | null;
+  purposeText: string;
+  placementPreset: string;
+  pageSummary: string;
+  outputAction: "PRINT" | "DOWNLOAD_PDF";
+  copyDateLabel: string;
+  isExpired: boolean;
+}): Promise<HoldingActionResult<{ ok: boolean }>> {
+  try {
+    const owner = await requireSuperAdmin();
+    const profile = await schemaAdmin()
+      .from("user_profiles")
+      .select("full_name")
+      .eq("id", owner.userId)
+      .maybeSingle();
+    const actorName =
+      String((profile.data as { full_name?: string | null } | null)?.full_name ?? "").trim() || "Super Admin";
+    const inserted = await schemaAdmin().schema("holding").from("iam_hr_audit_logs").insert({
+      workspace_key: workspaceOf(input.workspaceKey),
+      action_type: "VAULT_CERTIFIED_COPY",
+      actor_user_id: owner.userId,
+      actor_name: actorName,
+      target_name: input.documentTitle.slice(0, 200),
+      details_json: {
+        document_id: input.documentId,
+        legal_entity_id: input.legalEntityId,
+        entity_name: input.entityName,
+        purpose_text: input.purposeText,
+        placement_preset: input.placementPreset,
+        page_summary: input.pageSummary,
+        output_action: input.outputAction,
+        copy_date_label: input.copyDateLabel,
+        is_expired: input.isExpired,
+      },
+    });
+    return empty({ ok: !inserted.error }, inserted.error ? inserted.error.message : null);
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty({ ok: false }, error instanceof Error ? error.message : "บันทึกประวัติสำเนาไม่สำเร็จ", false);
+  }
+}
+
+export async function listVaultCertifiedCopyHistoryAction(
+  documentId: string,
+): Promise<HoldingActionResult<VaultCertifiedCopyLogItem[]>> {
+  try {
+    await requireSuperAdmin();
+    const id = documentId.trim();
+    if (!id) return empty([]);
+    const listedQuery = schemaAdmin().schema("holding").from("iam_hr_audit_logs") as unknown as {
+      select: (columns: string) => {
+        eq: (column: string, value: string) => {
+          contains: (column: string, value: Record<string, unknown>) => {
+            order: (column: string, options?: { ascending?: boolean }) => {
+              limit: (count: number) => Promise<{ data: unknown; error: { message?: string } | null }>;
+            };
+          };
+        };
+      };
+    };
+    const listed = await listedQuery
+      .select("id, actor_name, details_json, created_at")
+      .eq("action_type", "VAULT_CERTIFIED_COPY")
+      .contains("details_json", { document_id: id })
+      .order("created_at", { ascending: false })
+      .limit(6);
+    if (listed.error) return empty([]);
+    const rows = asRows(listed.data).flatMap((row) => {
+      const details = row.details_json && typeof row.details_json === "object"
+        ? (row.details_json as Record<string, unknown>)
+        : {};
+      const logId = String(row.id ?? "").trim();
+      if (!logId) return [];
+      return [{
+        id: logId,
+        created_at: String(row.created_at ?? ""),
+        actor_name: String(row.actor_name ?? "").trim() || "Super Admin",
+        purpose_text: String(details.purpose_text ?? "").trim(),
+        placement_preset: String(details.placement_preset ?? "").trim(),
+        page_summary: String(details.page_summary ?? "").trim(),
+        output_action: String(details.output_action ?? "").trim(),
+      }];
+    });
+    return empty(rows);
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty([]);
   }
 }

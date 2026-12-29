@@ -18,6 +18,8 @@ import {
   type WorkspaceKey,
 } from "@/types/holding";
 import { Button } from "@/components/ui/button";
+import { CorporateCertifiedCopyModal } from "@/components/holding/corporate-certified-copy-modal";
+import type { VaultBranchOption } from "@/lib/system/pure/certified-copy-layout";
 
 const WORKSPACE_OPTIONS: WorkspaceKey[] = ["supthavee", "fnb", "agri", "prop", "holding"];
 
@@ -33,11 +35,13 @@ function expiryState(value: string | null): "ok" | "soon" | "expired" {
 export function VaultWorkspace({
   documents,
   entities,
+  branches = [],
   schemaMessage,
   initialWorkspace,
 }: {
   documents: CorporateDocumentRow[];
   entities: LegalEntityRow[];
+  branches?: VaultBranchOption[];
   schemaMessage: string | null;
   initialWorkspace: string;
 }) {
@@ -46,6 +50,7 @@ export function VaultWorkspace({
   const [category, setCategory] = useState("all");
   const [keyword, setKeyword] = useState("");
   const [pending, startTransition] = useTransition();
+  const [certifiedCopyDoc, setCertifiedCopyDoc] = useState<CorporateDocumentRow | null>(null);
 
   useEffect(() => {
     const block = (event: DragEvent) => event.preventDefault();
@@ -199,6 +204,9 @@ export function VaultWorkspace({
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" size="sm" onClick={() => void openSigned(doc.id, "view")}>เปิดดู / พิมพ์ทันที</Button>
+                  <Button className="bg-blue-800 text-white hover:bg-blue-900" onClick={() => setCertifiedCopyDoc(doc)} size="sm" type="button">
+                    🖨️ พิมพ์สำเนา / ประทับหมายเหตุ
+                  </Button>
                   <Button type="button" size="sm" variant="outline" onClick={() => void openSigned(doc.id, "download")}>ดาวน์โหลด</Button>
                   <Button
                     type="button"
@@ -261,6 +269,11 @@ export function VaultWorkspace({
           );
         })}
       </div>
+      <CorporateCertifiedCopyModal
+        document={certifiedCopyDoc}
+        branches={branches}
+        onClose={() => setCertifiedCopyDoc(null)}
+      />
     </div>
   );
 }
