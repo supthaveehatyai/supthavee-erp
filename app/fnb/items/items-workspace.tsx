@@ -532,9 +532,13 @@ function openingBase(item: FnbItemRow) {
 }
 
 function openingPacks(item: FnbItemRow) {
+  const count = (item.count_uom || "").trim();
+  const purchase = (item.default_purchase_uom || "").trim();
+  if (count && (!purchase || purchase === count)) return "1";
   const per = item.recipe_per_count_uom || 0;
   if (!(per > 0)) return "1";
-  return String(Number(((item.recipe_per_purchase_uom || 0) / per).toFixed(4)));
+  const ratio = (item.recipe_per_purchase_uom || 0) / per;
+  return ratio >= 1 ? String(Number(ratio.toFixed(4))) : "1";
 }
 
 function ItemEditor({
@@ -704,6 +708,12 @@ function ItemEditor({
       event.preventDefault();
       const form = new FormData(event.currentTarget);
       start(async () => {
+        const effectivePerCount = recipeUom === "pcs" && countUom.trim() === baseUomLabel.trim() ? 1 : (Number(recipePerCount) || 1);
+        const isSamePurchaseUom = !purchaseUom.trim() || purchaseUom.trim() === countUom.trim();
+        const effectivePacks = isSamePurchaseUom ? 1 : Math.max(1, Number(packsPerPurchase) || 1);
+        const effectivePerPurchase = isSamePurchaseUom
+          ? effectivePerCount
+          : Math.round(effectivePacks * effectivePerCount * 10000) / 10000;
         if (!admin && item.id) {
           const saved = await submitStoreItemProposalAction({
             brand,
@@ -717,10 +727,10 @@ function ItemEditor({
             recipeUom,
             baseUomLabel,
             countUom,
-            recipePer: recipeUom === "pcs" && countUom === baseUomLabel ? 1 : Number(recipePerCount) || 1,
+            recipePer: effectivePerCount,
             purchaseUom,
-            packsPerCarton: Number(packsPerPurchase) || 1,
-            recipePerPurchase: Math.round((((Number(packsPerPurchase) || 1) * (recipeUom === "pcs" && countUom === baseUomLabel ? 1 : Number(recipePerCount) || 1))) * 10000) / 10000,
+            packsPerCarton: effectivePacks,
+            recipePerPurchase: effectivePerPurchase,
             photoUrl: photos[0]?.url || "",
             reason: uomReason,
           });
@@ -739,9 +749,9 @@ function ItemEditor({
           recipe_uom: recipeUom,
           base_uom_label: baseUomLabel,
           count_uom: countUom,
-          recipe_per_count_uom: recipeUom === "pcs" && countUom === baseUomLabel ? 1 : Number(recipePerCount) || 1,
+          recipe_per_count_uom: effectivePerCount,
           default_purchase_uom: purchaseUom,
-          recipe_per_purchase_uom: Math.round((((Number(packsPerPurchase) || 1) * (recipeUom === "pcs" && countUom === baseUomLabel ? 1 : Number(recipePerCount) || 1))) * 10000) / 10000,
+          recipe_per_purchase_uom: effectivePerPurchase,
           reference_purchase_price: Number(form.get("reference_purchase_price") ?? 0),
           default_vat_mode: String(form.get("default_vat_mode") ?? "EX_VAT"),
           is_front_back_checked: form.get("is_front_back_checked") === "on",
@@ -820,6 +830,7 @@ function ItemEditor({
               const next = event.target.value;
               setCountUom(next);
               if (recipeUom === "pcs" && next === baseUomLabel) setRecipePerCount("1");
+              if (next.trim() === purchaseUom.trim()) setPacksPerPurchase("1");
             }}>
               {countUnits.map((row) => <option key={row.id} value={row.uomNameTh}>{row.uomNameTh}</option>)}
               {countUom && !countUnits.some((row) => row.uomNameTh === countUom) ? <option value={countUom}>{countUom}</option> : null}

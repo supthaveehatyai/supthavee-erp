@@ -135,6 +135,27 @@ async function writeUomProposalTracingAudit(input: {
   if (saved.error) console.warn("[fnb uom audit]", saved.error.message);
 }
 
+async function syncBaseAndLadderUomConversions(itemId: string, countUom: string, recipePerCount: number) {
+  const nowIso = new Date().toISOString();
+  const listed = await schemaAdmin().schema("fnb").from("item_uom_conversions").select("id,is_base_count_unit,multiplier_to_count_uom").eq("item_id", itemId).eq("is_active", true);
+  for (const row of asRows(listed.data)) {
+    if (row.is_base_count_unit === true) {
+      await schemaAdmin().schema("fnb").from("item_uom_conversions").update({
+        unit_short_name: countUom,
+        uom_label: countUom,
+        multiplier_to_count_uom: 1,
+        recipe_qty_per_unit: recipePerCount,
+        updated_at: nowIso,
+      }).eq("id", text(row.id));
+    } else if (num(row.multiplier_to_count_uom) > 0) {
+      await schemaAdmin().schema("fnb").from("item_uom_conversions").update({
+        recipe_qty_per_unit: Math.round(num(row.multiplier_to_count_uom) * recipePerCount * 10000) / 10000,
+        updated_at: nowIso,
+      }).eq("id", text(row.id));
+    }
+  }
+}
+
 function buildCartonFields(perCount: number, perPurchase: number, purchaseUom: string) {
   const ratio = perCount > 0 ? perPurchase / perCount : 0;
   const hasCarton = purchaseUom !== "" && perPurchase > perCount && ratio >= 2;
@@ -298,9 +319,9 @@ export async function submitStoreItemProposalAction(input: {
       const countUom = (input.countUom || "ชิ้น").slice(0, 20);
       const purchaseUom = (input.purchaseUom || countUom).slice(0, 20);
       const recipePer = Number(input.recipePer) || 1;
-      const samePack = purchaseUom === countUom;
+      const samePack = purchaseUom.trim() === countUom.trim();
       const packs = samePack ? 0 : Number(input.packsPerCarton) || 0;
-      const perPurchase = samePack ? recipePer : Number(input.recipePerPurchase) || recipePer * (packs || 1);
+      const perPurchase = samePack ? recipePer : Math.max(recipePer, Number(input.recipePerPurchase) || recipePer * (packs || 1));
       const shelf = Number(input.shelfValue);
       const hasShelf = shelf > 0;
       const shelfUnit = input.shelfUnit || "MONTHS";
@@ -374,9 +395,14 @@ export async function submitStoreItemProposalAction(input: {
       const nextCountUom = (input.countUom || before.count_uom).slice(0, 20);
       const nextRecipePer = Number(input.recipePer) || before.recipe_per_count_uom;
       const nextPurchaseUom = (input.purchaseUom || before.default_purchase_uom).slice(0, 20);
-      const nextPerPurchase = nextPurchaseUom === nextCountUom
+      const isCatchWeight = current.is_catch_weight_produce === true;
+      const nextPerPurchase = !isCatchWeight && nextPurchaseUom.trim() === nextCountUom.trim()
         ? nextRecipePer
-        : Number(input.recipePerPurchase) || (Number(input.packsPerCarton) >= 2 ? nextRecipePer * Number(input.packsPerCarton) : before.recipe_per_purchase_uom);
+        : !isCatchWeight
+          ? Math.max(nextRecipePer, Number(input.recipePerPurchase) || (Number(input.packsPerCarton) >= 2 ? nextRecipePer * Number(input.packsPerCarton) : before.recipe_per_purchase_uom))
+          : nextPurchaseUom === nextCountUom
+            ? nextRecipePer
+            : Number(input.recipePerPurchase) || (Number(input.packsPerCarton) >= 2 ? nextRecipePer * Number(input.packsPerCarton) : before.recipe_per_purchase_uom);
       const cartonFields = buildCartonFields(nextRecipePer, nextPerPurchase, nextPurchaseUom);
       const beforeUomText = threeTierSummaryFrom({ recipeUom: before.recipe_uom, baseUomLabel: before.base_uom_label, countUom: before.count_uom, recipePerCount: before.recipe_per_count_uom, purchaseUom: before.default_purchase_uom, recipePerPurchase: before.recipe_per_purchase_uom });
       const afterUomText = threeTierSummaryFrom({ recipeUom: ledgerRecipe, baseUomLabel: nextBaseLabel, countUom: nextCountUom, recipePerCount: nextRecipePer, purchaseUom: nextPurchaseUom, recipePerPurchase: nextPerPurchase });
@@ -451,6 +477,7 @@ export async function submitStoreItemProposalAction(input: {
           updated_at: new Date().toISOString(),
         }).eq("id", text(current.id));
         if (updated.error) return fail({ ok: false, itemCode: text(current.short_code) }, updated.error, "แก้ไขวัตถุดิบไม่สำเร็จ");
+        await syncBaseAndLadderUomConversions(text(current.id), nextCountUom, nextRecipePer);
       }
       const saved = await db.from("item_master_proposals").insert(proposal);
       if (saved.error) return fail({ ok: false, itemCode: text(current.short_code) }, saved.error, "บันทึกคำขอวัตถุดิบไม่สำเร็จ");
@@ -515,14 +542,25 @@ async function finalizeItem(itemId: string, mode: string, actor: ItemContext, be
     };
     if (mode === "UPDATE_ITEM" && staged && payload) {
       const shelf = Number(payload.shelf_life_value);
+      const currentItem = asRows((await db.from("items").select("is_catch_weight_produce").eq("id", itemId).limit(1)).data)[0];
+      const isCatchWeight = currentItem?.is_catch_weight_produce === true;
+      const nextCountUom = text(payload.count_uom);
+      const nextPurchaseUom = text(payload.default_purchase_uom);
+      const nextRecipePer = num(payload.recipe_per_count_uom) || 1;
+      const rawPerPurchase = num(payload.recipe_per_purchase_uom) || 1;
+      const nextPerPurchase = !isCatchWeight && nextPurchaseUom.trim() === nextCountUom.trim()
+        ? nextRecipePer
+        : !isCatchWeight
+          ? Math.max(nextRecipePer, rawPerPurchase)
+          : rawPerPurchase;
       patch.name_th = text(payload.name);
       if (payload.external_code != null && text(payload.external_code)) patch.external_code = text(payload.external_code);
       patch.recipe_uom = text(payload.recipe_uom);
       patch.base_uom_label = text(payload.base_uom_label);
-      patch.count_uom = text(payload.count_uom);
-      patch.recipe_per_count_uom = num(payload.recipe_per_count_uom) || 1;
-      patch.default_purchase_uom = text(payload.default_purchase_uom);
-      patch.recipe_per_purchase_uom = num(payload.recipe_per_purchase_uom) || 1;
+      patch.count_uom = nextCountUom;
+      patch.recipe_per_count_uom = nextRecipePer;
+      patch.default_purchase_uom = nextPurchaseUom;
+      patch.recipe_per_purchase_uom = nextPerPurchase;
       patch.has_carton_uom = payload.has_carton_uom === true;
       patch.packs_per_carton = payload.packs_per_carton == null ? null : num(payload.packs_per_carton);
       patch.carton_uom_label = text(payload.carton_uom_label) || "ลัง";
@@ -535,7 +573,11 @@ async function finalizeItem(itemId: string, mode: string, actor: ItemContext, be
       patch.default_vat_mode = vatMode || "EX_VAT";
     }
     const saved = await db.from("items").update(patch).eq("id", itemId);
-    return saved.error ? saved.error.message || "ล็อกวัตถุดิบไม่สำเร็จ" : null;
+    if (saved.error) return saved.error.message || "ล็อกวัตถุดิบไม่สำเร็จ";
+    if (mode === "UPDATE_ITEM" && staged && payload) {
+      await syncBaseAndLadderUomConversions(itemId, text(patch.count_uom), num(patch.recipe_per_count_uom) || 1);
+    }
+    return null;
   }
   const [ledger, receipts, bom] = await Promise.all([
     db.from("stock_ledger").select("id").eq("item_id", itemId).limit(1),

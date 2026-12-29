@@ -109,6 +109,41 @@ function canActorViewCost(ctx: { isSuperAdmin: boolean; canViewCostPrice?: boole
   return ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price === true || ctx.canViewCostPrice === true;
 }
 
+function normalizePersistedUomPair(countUomRaw: string, perCountRaw: number, purchaseUomRaw: string, perPurchaseRaw: number, isCatchWeight: boolean) {
+  const count_uom = countUomRaw.trim() || "ชิ้น";
+  const default_purchase_uom = purchaseUomRaw.trim() || count_uom;
+  const recipe_per_count_uom = Number(perCountRaw) > 0 ? Number(perCountRaw) : 1;
+  let recipe_per_purchase_uom: number;
+  if (!isCatchWeight && default_purchase_uom === count_uom) {
+    recipe_per_purchase_uom = recipe_per_count_uom;
+  } else {
+    const rawPurchase = Number(perPurchaseRaw) || recipe_per_count_uom;
+    recipe_per_purchase_uom = !isCatchWeight && rawPurchase < recipe_per_count_uom ? recipe_per_count_uom : rawPurchase;
+  }
+  return { count_uom, default_purchase_uom, recipe_per_count_uom, recipe_per_purchase_uom };
+}
+
+async function syncBaseAndLadderUomConversions(itemId: string, countUom: string, recipePerCount: number) {
+  const nowIso = new Date().toISOString();
+  const listed = await schemaAdmin().schema("fnb").from("item_uom_conversions").select("id,is_base_count_unit,multiplier_to_count_uom").eq("item_id", itemId).eq("is_active", true);
+  for (const row of asRows(listed.data)) {
+    if (row.is_base_count_unit === true) {
+      await schemaAdmin().schema("fnb").from("item_uom_conversions").update({
+        unit_short_name: countUom,
+        uom_label: countUom,
+        multiplier_to_count_uom: 1,
+        recipe_qty_per_unit: recipePerCount,
+        updated_at: nowIso,
+      }).eq("id", text(row.id));
+    } else if (num(row.multiplier_to_count_uom) > 0) {
+      await schemaAdmin().schema("fnb").from("item_uom_conversions").update({
+        recipe_qty_per_unit: Math.round(num(row.multiplier_to_count_uom) * recipePerCount * 10000) / 10000,
+        updated_at: nowIso,
+      }).eq("id", text(row.id));
+    }
+  }
+}
+
 function cartonSnapshot(perCount: number, perPurchase: number, purchaseUom: string): { has_carton_uom: boolean; packs_per_carton: number | null; carton_uom_label: string } {
   const ratio = perCount > 0 ? perPurchase / perCount : 0;
   if (!(perPurchase > perCount) || ratio < 2) {
@@ -299,6 +334,13 @@ export async function saveFnbItemAction(input: {
     const lifeUnit = shelfLifeUnit(input.shelf_life_unit);
     const lifeValue = Math.max(0, Math.trunc(Number(input.shelf_life_value) || Number(input.shelf_life_months) || 0));
     const autoFront = (FNB_FRONT_DISPLAY_CATEGORIES as readonly string[]).includes(input.item_category);
+    const uomPair = normalizePersistedUomPair(
+      input.count_uom,
+      Number(input.recipe_per_count_uom),
+      input.default_purchase_uom,
+      Number(input.recipe_per_purchase_uom),
+      input.is_catch_weight_produce === true,
+    );
     const payload = {
       short_code: shortCode,
       external_code: input.external_code.trim() || null,
@@ -307,11 +349,11 @@ export async function saveFnbItemAction(input: {
       name_th: input.name_th.trim(),
       recipe_uom: input.recipe_uom === "g" || input.recipe_uom === "ml" ? input.recipe_uom : "pcs",
       base_uom_label: input.recipe_uom === "g" ? "g" : input.recipe_uom === "ml" ? "ml" : (text(input.base_uom_label).trim() || "ชิ้น"),
-      count_uom: input.count_uom.trim() || "ชิ้น",
-      recipe_per_count_uom: Number(input.recipe_per_count_uom) || 1,
-      default_purchase_uom: input.default_purchase_uom.trim() || input.count_uom.trim() || "ชิ้น",
-      recipe_per_purchase_uom: Number(input.recipe_per_purchase_uom) || 1,
-      ...cartonSnapshot(Number(input.recipe_per_count_uom) || 1, Number(input.recipe_per_purchase_uom) || 1, input.default_purchase_uom),
+      count_uom: uomPair.count_uom,
+      recipe_per_count_uom: uomPair.recipe_per_count_uom,
+      default_purchase_uom: uomPair.default_purchase_uom,
+      recipe_per_purchase_uom: uomPair.recipe_per_purchase_uom,
+      ...cartonSnapshot(uomPair.recipe_per_count_uom, uomPair.recipe_per_purchase_uom, uomPair.default_purchase_uom),
       reference_purchase_price: Number(input.reference_purchase_price) || 0,
       default_vat_mode: input.default_vat_mode,
       is_front_back_checked: Boolean(input.is_front_back_checked),
@@ -359,6 +401,7 @@ export async function saveFnbItemAction(input: {
       }
     }
     const image_preview_urls = await Promise.all(cleanUrls.map((url) => signFnbOperationsPhoto(url)));
+    if (input.id) await syncBaseAndLadderUomConversions(input.id, payload.count_uom, payload.recipe_per_count_uom);
     return result({ ok: true, image_urls: cleanUrls, image_preview_urls, image_captions: cleanCaptions });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกวัตถุดิบไม่สำเร็จ");
@@ -567,16 +610,23 @@ export async function copySelectedItemsToBrandAction(input: { targetBrand: "LUCK
         }
         const life = num(row.shelf_life_value);
         const months = num(row.shelf_life_months);
+        const uomPair = normalizePersistedUomPair(
+          text(row.count_uom),
+          num(row.recipe_per_count_uom),
+          text(row.default_purchase_uom),
+          num(row.recipe_per_purchase_uom),
+          row.is_catch_weight_produce === true,
+        );
         const inserted = await db.from("items").insert({
           short_code: code.slice(0, 32),
           item_category: text(row.item_category) || "RAW_MATERIAL",
           name_th: cleanLuckyItemName(text(row.name_th)) || code,
           recipe_uom: text(row.recipe_uom) || "g",
           base_uom_label: text(row.base_uom_label) || "g",
-          count_uom: text(row.count_uom) || "ชิ้น",
-          recipe_per_count_uom: num(row.recipe_per_count_uom) || 1,
-          default_purchase_uom: text(row.default_purchase_uom) || "ชิ้น",
-          recipe_per_purchase_uom: num(row.recipe_per_purchase_uom) || 1,
+          count_uom: uomPair.count_uom,
+          recipe_per_count_uom: uomPair.recipe_per_count_uom,
+          default_purchase_uom: uomPair.default_purchase_uom,
+          recipe_per_purchase_uom: uomPair.recipe_per_purchase_uom,
           has_carton_uom: row.has_carton_uom === true,
           packs_per_carton: num(row.packs_per_carton) > 0 ? num(row.packs_per_carton) : null,
           carton_uom_label: text(row.carton_uom_label) || null,

@@ -403,8 +403,12 @@ async function applyReceiptStoreSplits(grNo: string, branch: string, fallback: s
     const pieceMain = pieces ? pieces - pieceOther : 0;
     if (entry && splitNow) {
       const base = num(entry.qty_delta);
-      await db.from("stock_ledger").update({ location_code: placedLine.other, qty_delta: Math.round(base * ratio * 10000) / 10000, piece_qty_delta: pieceOther || 0, total_cost_ex_vat: Math.round(num(entry.total_cost_ex_vat) * ratio * 100) / 100 }).eq("id", text(entry.id));
-      await db.from("stock_ledger").insert({ branch_code: branch, item_id: placedLine.line.item_id, tx_date: text(entry.tx_date) || receivedDate, tx_type: "GR_IN", qty_delta: Math.round(base * (1 - ratio) * 10000) / 10000, piece_qty_delta: pieceMain || 0, unit_cost_ex_vat: num(entry.unit_cost_ex_vat), total_cost_ex_vat: Math.round(num(entry.total_cost_ex_vat) * (1 - ratio) * 100) / 100, location_code: placedLine.main, ref_table: "goods_receipts", ref_id: grId, notes: text(entry.notes) });
+      const uomLabel = text(placedLine.line.received_uom) || "หน่วย";
+      const splitQtyClean = Math.round(placedLine.split * 10000) / 10000;
+      const mainQtyClean = Math.round((placedLine.total - placedLine.split) * 10000) / 10000;
+      const totalQtyClean = Math.round(placedLine.total * 10000) / 10000;
+      await db.from("stock_ledger").update({ location_code: placedLine.other, qty_delta: Math.round(base * ratio * 10000) / 10000, piece_qty_delta: pieceOther || 0, total_cost_ex_vat: Math.round(num(entry.total_cost_ex_vat) * ratio * 100) / 100, actor_name: actor, notes: `รับเข้าคลัง ${splitQtyClean} ${uomLabel} (แบ่งจากรวม ${totalQtyClean} ${uomLabel} · ${grNo})` }).eq("id", text(entry.id));
+      await db.from("stock_ledger").insert({ branch_code: branch, item_id: placedLine.line.item_id, tx_date: text(entry.tx_date) || receivedDate, tx_type: "GR_IN", qty_delta: Math.round(base * (1 - ratio) * 10000) / 10000, piece_qty_delta: pieceMain || 0, unit_cost_ex_vat: num(entry.unit_cost_ex_vat), total_cost_ex_vat: Math.round(num(entry.total_cost_ex_vat) * (1 - ratio) * 100) / 100, location_code: placedLine.main, ref_table: "goods_receipts", ref_id: grId, actor_name: actor, notes: `รับเข้าคลัง ${mainQtyClean} ${uomLabel} (แบ่งจากรวม ${totalQtyClean} ${uomLabel} · ${grNo})` });
     } else if (entry) {
       await db.from("stock_ledger").update({ location_code: placedLine.main }).eq("id", text(entry.id));
     }

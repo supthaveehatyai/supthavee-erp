@@ -48,6 +48,18 @@ function defaultSplitSlot(storeSlot: StoreSlot, hasSubStock: boolean): SplitSlot
   return hasSubStock ? "SUB_STOCK" : "WAREHOUSE";
 }
 
+function resolveLineRecipeQtyPerUnit(item: { default_purchase_uom?: string; count_uom?: string; recipe_per_count_uom?: number; recipe_per_purchase_uom?: number; has_carton_uom?: boolean; packs_per_carton?: number; carton_uom_label?: string } | undefined, selectedUom: string): number {
+  const uom = (selectedUom || item?.default_purchase_uom || "").trim();
+  const countUom = (item?.count_uom || "").trim();
+  const perCount = Number(item?.recipe_per_count_uom) || 0;
+  if (uom && countUom && uom === countUom && perCount > 0) return perCount;
+  const cartonLabel = (item?.carton_uom_label || "ลัง").trim();
+  if (item?.has_carton_uom && (Number(item?.packs_per_carton) || 0) >= 2 && perCount > 0 && uom === cartonLabel) {
+    return Math.round(Number(item.packs_per_carton) * perCount * 10000) / 10000;
+  }
+  return Number(item?.recipe_per_purchase_uom) || perCount || 1;
+}
+
 function sampleWeigh(line: { pieces: string; sampleCount?: string; sampleGrams?: string; grams: string; gramUnit: "g" | "kg" }, avg: number) {
   const pieceCount = Math.trunc(Number(line.pieces) || 0);
   const sampleN = Math.max(1, Math.trunc(Number(line.sampleCount) || 5));
@@ -107,7 +119,7 @@ export function ProcurementWorkspace({
   bankAccounts = [],
 }: {
   branches: FnbBranchOption[];
-  items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean })[];
+  items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean; recipe_per_count_uom?: number; has_carton_uom?: boolean; packs_per_carton?: number; carton_uom_label?: string })[];
   brand: FnbBrandCode;
   scopeBranch?: string;
   pending: FnbUnpackLine[];
@@ -288,7 +300,7 @@ export function ManualReceive({
   bankAccounts = [],
 }: {
   branches: FnbBranchOption[];
-  items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean })[];
+  items: (Pick<FnbItemRow, "id" | "short_code" | "name_th" | "default_purchase_uom" | "recipe_per_purchase_uom" | "allow_decimal_count_qty" | "count_uom" | "is_catch_weight_produce" | "piece_uom_label" | "avg_gross_grams_per_piece" | "prep_yield_pct" | "requires_expiry_tracking" | "default_date_stamp_mode" | "shelf_life_value" | "shelf_life_unit" | "item_category"> & { allow_direct_front_receive?: boolean; recipe_per_count_uom?: number; has_carton_uom?: boolean; packs_per_carton?: number; carton_uom_label?: string })[];
   brandLock: FnbBrandCode | null;
   revealCost: boolean;
   actorSource?: "desktop" | "liff";
@@ -408,7 +420,7 @@ export function ManualReceive({
           raw_desc: item ? `${item.short_code} ${item.name_th}` : "",
           received_qty: profile.enabled && line.mode === "PIECE" ? Math.trunc(Number(line.pieces) || 0) : Number(line.qty) || 0,
           received_uom: profile.enabled && line.mode === "PIECE" ? profile.label : (line.uom || item?.default_purchase_uom || "ชิ้น"),
-          recipe_qty_per_unit: item?.recipe_per_purchase_uom || 1,
+          recipe_qty_per_unit: resolveLineRecipeQtyPerUnit(item, line.uom),
           unit_price: 0,
           receive_mode: profile.enabled ? line.mode : "",
           actual_piece_count: profile.enabled ? Math.trunc(Number(line.pieces) || 0) : 0,
