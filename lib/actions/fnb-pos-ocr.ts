@@ -61,7 +61,7 @@ const WONGNAI_FINANCIAL_PROMPT = [
 const WONGNAI_MENU_PROMPT = [
   "อ่านใบรายงานยอดขายตามสินค้าหรือรายการขายของ Wongnai POS (FoodStory) แล้วตอบ JSON เท่านั้น",
   "รูปแบบ: { windowDateText, isFullDaySlip, lines: [{ lineNo, rawMenuName, cupSize, qtySold, salesAmount, posCategoryName, isToppingAddon }], categorySubtotals: [{ categoryName, reportedQty, reportedAmount }], productQtyReported, toppingQtyReported, totalAmountReported, isCategoryOnlyWarning, slipDate }",
-  "cupSize: ถ้าชื่อมี (L) หรือ แก้วใหญ่ หรือ 22 oz หรือไซส์ใหญ่ให้ใส่ L ถ้ามี (ร้อน) หรือ Hot ให้ใส่ 16A ถ้าเป็นขนม เบเกอรี่ หรือท็อปปิ้งให้ใส่ SINGLE นอกนั้นเครื่องดื่มเย็นมาตรฐานให้ใส่ R",
+  "cupSize: ถ้าชื่อมี (L) หรือ แก้วใหญ่ หรือ 22 oz หรือไซส์ใหญ่ให้ใส่ L ถ้ามี (ร้อน) หรือ Hot ให้ใส่ 16A ถ้าเป็นขนม เบเกอรี่ หรือท็อปปิ้งให้ใส่ SINGLE นอกนั้นหากบนสลิปไม่ได้ระบุขนาดแก้วให้ใส่ \"\"",
   "รายการท็อปปิ้งเพิ่มเงิน เช่น ไข่มุก บุก วิปครีม เพิ่มช็อต ให้ตั้ง isToppingAddon=true",
   "ห้ามใส่บรรทัดยอดรวมหมวดลงใน lines ให้ใส่ categorySubtotals",
   "แปลงวันที่ พ.ศ. เช่น 17/12/2569 หรือ 17 ธ.ค. 69 เป็น ค.ศ. YYYY-MM-DD ใน slipDate หากไม่พบให้ใส่ \"\"",
@@ -310,11 +310,14 @@ async function matchMenus(branchCode: string, lines: FnbPosMenuSlipLine[]): Prom
   const branch = await db.from("branches").select("brand_code").eq("branch_code", branchCode).limit(1);
   const brand = text(asRows(branch.data)[0]?.brand_code);
   if (!brand) return lines;
-  const [aliases, menus, items] = await Promise.all([
+  const [aliases, menusFirst, items] = await Promise.all([
     db.from("pos_menu_aliases").select("normalized_key,cup_size,menu_id,item_id,pos_cat_code").eq("brand_code", brand).limit(2000),
-    db.from("menus").select("id,menu_code,menu_name_th,pos_menu_name,cup_size,pos_cat_code,retail_price,linked_item_id,is_active,is_provisional_hidden").eq("brand_code", brand).eq("is_active", true).limit(800),
+    db.from("menus").select("id,menu_code,menu_name_th,pos_menu_name,cup_size,temperature,pos_aliases,pos_cat_code,retail_price,linked_item_id,is_active,is_provisional_hidden").eq("brand_code", brand).eq("is_active", true).limit(800),
     db.from("items").select("id,short_code,name_th,item_category").eq("brand_scope", brand).eq("is_active", true).limit(800),
   ]);
+  const menus = menusFirst.error
+    ? await db.from("menus").select("id,menu_code,menu_name_th,pos_menu_name,cup_size,pos_cat_code,retail_price,linked_item_id,is_active,is_provisional_hidden").eq("brand_code", brand).eq("is_active", true).limit(800)
+    : menusFirst;
   const catalog = asRows(menus.data).filter((row) => row.is_provisional_hidden !== true);
   const goods = asRows(items.data);
   const remembered = asRows(aliases.data);
@@ -324,6 +327,10 @@ async function matchMenus(branchCode: string, lines: FnbPosMenuSlipLine[]): Prom
     const phone = phoneticFold(line.rawMenuName, false);
     const phoneLoose = phoneticFold(line.rawMenuName, true);
     const size = wantedSize(line);
+    const rawFrappe = /ปั่น|สมูทตี้|สมูตตี้|frappe|smoothie/i.test(line.rawMenuName);
+    const rawHot = /ร้อน|\bhot\b/i.test(line.rawMenuName);
+    const desiredTemp = rawHot ? "HOT" : rawFrappe ? "FRAPPE" : "ICE";
+    const lineUnitPrice = line.qtySold > 0 && line.salesAmount > 0 ? Math.round((line.salesAmount / line.qtySold) * 100) / 100 : 0;
     const codes = slipCodeTokens(line.rawMenuName);
     const alias = remembered.find((row) => {
       const saved = foldName(text(row.normalized_key), false);
@@ -348,7 +355,8 @@ async function matchMenus(branchCode: string, lines: FnbPosMenuSlipLine[]): Prom
       }, "ALIAS");
     }
     const named = (row: Record<string, unknown>) => {
-      const sources = [text(row.menu_name_th), text(row.pos_menu_name)].filter(Boolean);
+      const aliasArr = Array.isArray(row.pos_aliases) ? row.pos_aliases.map((a) => text(a)) : [];
+      const sources = [text(row.menu_name_th), text(row.pos_menu_name), ...aliasArr].filter(Boolean);
       return sources.some((name) => foldName(name, false) === key || foldName(name, true) === loose || phoneticFold(name, false) === phone || phoneticFold(name, true) === phoneLoose);
     };
     const onlySingle = (row: Record<string, unknown>) => {
@@ -356,10 +364,16 @@ async function matchMenus(branchCode: string, lines: FnbPosMenuSlipLine[]): Prom
       const sizes = catalog.filter((item) => phoneticFold(text(item.menu_name_th), true) === nameKey).map((item) => text(item.cup_size).toUpperCase()).filter(Boolean);
       return sizes.length > 0 && sizes.every((item) => item === "SINGLE");
     };
+    const onlyOneCupSizeInFamily = (row: Record<string, unknown>) => {
+      const nameKey = phoneticFold(text(row.menu_name_th), true);
+      const sizes = catalog.filter((item) => phoneticFold(text(item.menu_name_th), true) === nameKey).map((item) => text(item.cup_size).toUpperCase()).filter(Boolean);
+      return sizes.length > 0 && sizes.every((item) => item === sizes[0]);
+    };
     const sizeOk = (row: Record<string, unknown>) => {
       const cup = text(row.cup_size).toUpperCase();
       if (cup === size) return true;
-      return line.cupSize === "" && cup === "SINGLE" && onlySingle(row);
+      if (line.cupSize === "" && cup === "SINGLE" && onlySingle(row)) return true;
+      return brand === "CHATORN" && (line.cupSize === "" || onlyOneCupSizeInFamily(row));
     };
     const codeRank = (code: string, name: string) => {
       const tokens = recordCodeTokens(code, name);
@@ -385,7 +399,19 @@ async function matchMenus(branchCode: string, lines: FnbPosMenuSlipLine[]): Prom
         return lineView(line, { menuId: null, itemId: text(codeItem.id), code: text(codeItem.short_code), name: text(codeItem.name_th), size: "SINGLE", category: text(codeItem.item_category) }, "EXACT");
       }
     }
-    const exact = catalog.find((row) => named(row) && sizeOk(row));
+    const exactCandidates = catalog.filter((row) => named(row) && sizeOk(row));
+    exactCandidates.sort((left, right) => {
+      const scoreOf = (row: Record<string, unknown>) => {
+        let score = 0;
+        if (text(row.temperature).toUpperCase() === desiredTemp) score += 4;
+        if (lineUnitPrice > 0 && Math.abs(num(row.retail_price) - lineUnitPrice) <= 0.5) score += 3;
+        if ([text(row.menu_name_th), text(row.pos_menu_name)].filter(Boolean).some((name) => foldName(name, false) === key)) score += 2;
+        if (text(row.cup_size).toUpperCase() === size) score += 1;
+        return score;
+      };
+      return scoreOf(right) - scoreOf(left);
+    });
+    const exact = exactCandidates[0];
     if (exact) {
       return lineView(line, {
         menuId: text(exact.id),
@@ -405,11 +431,20 @@ async function matchMenus(branchCode: string, lines: FnbPosMenuSlipLine[]): Prom
     }
     let best: { row: Record<string, unknown>; score: number } | null = null;
     for (const row of catalog) {
-      const names = [foldName(text(row.menu_name_th), true), foldName(text(row.pos_menu_name), true), phoneticFold(text(row.menu_name_th), true), phoneticFold(text(row.pos_menu_name), true)].filter(Boolean);
+      const aliasArr = Array.isArray(row.pos_aliases) ? row.pos_aliases.map((a) => text(a)).filter(Boolean) : [];
+      const names = [
+        foldName(text(row.menu_name_th), true),
+        foldName(text(row.pos_menu_name), true),
+        phoneticFold(text(row.menu_name_th), true),
+        phoneticFold(text(row.pos_menu_name), true),
+        ...(brand === "CHATORN" ? aliasArr.flatMap((alias) => [foldName(alias, true), phoneticFold(alias, true)]) : []),
+      ].filter(Boolean);
       const base = Math.max(...names.map((name) => Math.max(dice(loose, name), dice(phoneLoose, name))), 0);
       const sizeBonus = text(row.cup_size).toUpperCase() === size ? 0.05 : 0;
       const categoryBonus = line.posCategoryName && foldName(text(row.pos_cat_code), true).includes(foldName(line.posCategoryName, true).slice(0, 4)) ? 0.04 : 0;
-      const score = Math.min(1, base + sizeBonus + categoryBonus);
+      const tempBonus = brand === "CHATORN" ? (text(row.temperature).toUpperCase() === desiredTemp ? 0.04 : -0.02) : 0;
+      const priceBonus = brand === "CHATORN" && lineUnitPrice > 0 && Math.abs(num(row.retail_price) - lineUnitPrice) <= 0.5 ? 0.03 : 0;
+      const score = Math.min(1, base + sizeBonus + categoryBonus + tempBonus + priceBonus);
       if (!best || score > best.score) best = { row, score };
     }
     if (best && best.score >= 0.72) {

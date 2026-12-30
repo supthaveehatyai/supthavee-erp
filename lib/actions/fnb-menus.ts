@@ -40,6 +40,14 @@ function cupRank(size: string): number {
   return 9;
 }
 
+function effectiveRecipeUnitCost(row: Record<string, unknown>): number {
+  const moving = num(row.moving_avg_cost_per_recipe_unit);
+  if (moving > 0) return moving;
+  const refPrice = num(row.reference_purchase_price);
+  const denom = num(row.recipe_per_purchase_uom) || num(row.recipe_per_count_uom);
+  return refPrice > 0 && denom > 0 ? refPrice / denom : 0;
+}
+
 export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: FnbPrepBaseRow[]; menus: FnbMenuRow[]; lines: FnbMenuBomLineRow[]; catalog: FnbBomCatalogItem[]; prepCosts: FnbPrepBaseCost[]; posCategories: FnbPosCategoryOption[]; brandMenuPosterUrlsByBrand: Record<string, string[]> }>> {
   try {
     const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "own_branch_menu_sales"]);
@@ -49,7 +57,7 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
       db.from("prep_bases").select("*").order("base_code", { ascending: true }).limit(50),
       db.from("menus").select("*").order("menu_code", { ascending: true }).limit(400),
       db.from("menu_bom_lines").select("*").limit(4000),
-      db.from("items").select("id,short_code,name_th,recipe_uom,base_uom_label,count_uom,moving_avg_cost_per_recipe_unit,brand_scope,is_active,item_category,is_provisional_hidden").eq("is_active", true).limit(800),
+      db.from("items").select("id,short_code,name_th,recipe_uom,base_uom_label,count_uom,moving_avg_cost_per_recipe_unit,reference_purchase_price,recipe_per_purchase_uom,recipe_per_count_uom,brand_scope,is_active,item_category,is_provisional_hidden").eq("is_active", true).limit(800),
       db.from("prep_base_lines").select("brand_code,base_code,item_id,input_recipe_qty").limit(400),
       db.from("pos_slip_categories").select("brand_code,pos_cat_code,display_name_th,slip_header_text,sort_order,category_group_type,is_active,poster_image_urls,poster_captions,line_search_keywords").eq("is_active", true).order("sort_order", { ascending: true }).limit(60),
       db.from("store_ops_policies").select("brand_code,brand_menu_poster_urls").limit(10),
@@ -69,7 +77,7 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
     if (lines.error) return fail(empty, lines.error, "อ่านสูตรไม่สำเร็จ");
     if (categoryRows.error) return fail(empty, categoryRows.error, "อ่านหมวดสลิป POS ไม่สำเร็จ");
     const categoryByKey = new Map(asRows(categoryRows.data).map((row) => [`${text(row.brand_code)}|${text(row.pos_cat_code)}`, row]));
-    const itemCost = new Map(asRows(items.data).map((row) => [text(row.id), num(row.moving_avg_cost_per_recipe_unit)]));
+    const itemCost = new Map(asRows(items.data).map((row) => [text(row.id), effectiveRecipeUnitCost(row)]));
     const yieldMl = new Map(asRows(bases.data).map((row) => [`${text(row.brand_code)}|${text(row.base_code)}`, num(row.yield_qty_ml) || 1]));
     const prepCost = new Map<string, number>();
     for (const row of asRows(prepLines.data)) {
@@ -148,7 +156,7 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         name_th: text(row.name_th),
         recipe_uom: text(row.recipe_uom) === "pcs" && text(row.base_uom_label) ? text(row.base_uom_label) : text(row.recipe_uom),
         count_uom: text(row.count_uom),
-        unit_cost: canCost ? num(row.moving_avg_cost_per_recipe_unit) : 0,
+        unit_cost: canCost ? effectiveRecipeUnitCost(row) : 0,
         item_category: text(row.item_category),
         brand_scope: text(row.brand_scope),
       })).sort((left, right) => left.short_code.localeCompare(right.short_code, "en") || left.name_th.localeCompare(right.name_th, "th")),
