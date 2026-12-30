@@ -50,7 +50,22 @@ type InvoiceJoin = {
   wht_amount?: number | string | null;
   grand_total?: number | string | null;
   sub_total?: number | string | null;
+  reference_no?: string | null;
+  handwritten_doc_ref?: string | null;
 };
+
+const AR_SALES_ALLOCATION_DOC_TYPES = new Set([
+  "SO",
+  "QT",
+  "INV_DO",
+  "TAX_INV",
+  "CS_TAX",
+  "ABB",
+  "CN",
+  "DEP_IN",
+  "AR_REFUND",
+  "AR_WRITEOFF",
+]);
 
 type AllocationQueryRow = {
   id: string;
@@ -396,7 +411,9 @@ export async function getDocumentAllocationsByReceiptId(
           doc_date,
           wht_amount,
           grand_total,
-          sub_total
+          sub_total,
+          reference_no,
+          handwritten_doc_ref
         )
       `;
     const selectWithStatus = `
@@ -415,7 +432,9 @@ export async function getDocumentAllocationsByReceiptId(
           doc_date,
           wht_amount,
           grand_total,
-          sub_total
+          sub_total,
+          reference_no,
+          handwritten_doc_ref
         )
       `;
     const selectLegacy = `
@@ -460,6 +479,18 @@ export async function getDocumentAllocationsByReceiptId(
         withoutExpenseCol.data as unknown[] | null,
       );
       error = withoutExpenseCol.error;
+    }
+
+    if (error && /handwritten_doc_ref|reference_no/i.test(error.message ?? "")) {
+      const withoutExternalRefs = await supabase
+        .from("document_allocations")
+        .select(selectLegacy)
+        .eq("receipt_doc_id", trimmed)
+        .order("created_at", { ascending: true });
+      data = asAllocationQueryRows(
+        withoutExternalRefs.data as unknown[] | null,
+      );
+      error = withoutExternalRefs.error;
     }
 
     // Fallback before migration `original_receipt_received` is applied
@@ -568,9 +599,17 @@ export async function getDocumentAllocationsByReceiptId(
       const headerSet = contactId
         ? headerRefsByContact.get(contactId)
         : undefined;
+      const isArSalesTarget = AR_SALES_ALLOCATION_DOC_TYPES.has(
+        String(invoice?.doc_type ?? "").trim().toUpperCase(),
+      );
 
       let referenceNo = fromNotes;
-      if (!referenceNo && headerSet && headerSet.size > 0) {
+      if (isArSalesTarget) {
+        referenceNo =
+          invoice?.handwritten_doc_ref?.trim() ||
+          invoice?.reference_no?.trim() ||
+          null;
+      } else if (!referenceNo && headerSet && headerSet.size > 0) {
         const candidates = [...headerSet].filter((no) => no !== targetDocNo);
         referenceNo = candidates[0] ?? [...headerSet][0] ?? null;
       }

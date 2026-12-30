@@ -737,7 +737,14 @@ export default async function SalesDocumentDetailPage({ params }: PageProps) {
             />
           ) : null}
           {canIssueOfficialReceipt ? (
-            <IssueSalesReceiptButton documentId={doc.id} />
+            <IssueSalesReceiptButton
+              documentId={doc.id}
+              sourceDocNo={doc.doc_no}
+              defaultReceiptDate={doc.last_payment_date}
+              settledAmount={collectibleBase}
+              whtAmount={Number(doc.wht_amount ?? 0)}
+              netReceivedAmount={Math.max(0, Math.round((collectibleBase - Number(doc.wht_amount ?? 0) + Number(doc.rounding_difference ?? 0)) * 100) / 100)}
+            />
           ) : null}
           {canEditIssuedHeader ? (
             <SalesHeaderEditDialog
