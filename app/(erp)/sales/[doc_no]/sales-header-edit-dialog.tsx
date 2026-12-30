@@ -74,6 +74,7 @@ export function SalesHeaderEditDialog({
   pricesIncludeVat = false,
   roundingDifference = 0,
   allowVatTypeChange = false,
+  whtAmount = 0,
 }: {
   documentId: string;
   docNo: string;
@@ -101,6 +102,7 @@ export function SalesHeaderEditDialog({
   roundingDifference?: number;
   /** SO หรือเอกสารขายที่ยังไม่มีใบกำกับภาษีลูก */
   allowVatTypeChange?: boolean;
+  whtAmount?: number;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -110,6 +112,7 @@ export function SalesHeaderEditDialog({
   const [handwrittenNo, setHandwrittenNo] = useState(handwrittenDocRef);
   const [remark, setRemark] = useState(notes);
   const cashReceipt = docType === "ABB" || docType === "CS_TAX";
+  const isReceiptDoc = docType === "REC";
   const initialChannel: PaymentChannel = initialCashReceiptChannel({
     docType: docType ?? "",
     salesChannel,
@@ -229,7 +232,7 @@ export function SalesHeaderEditDialog({
 
   function onSave() {
     if (pending) return;
-    if (!shippingReady) {
+    if (!isReceiptDoc && !shippingReady) {
       toast.error("ค่าขนส่งต้องเป็นตัวเลขไม่ติดลบ");
       return;
     }
@@ -238,7 +241,7 @@ export function SalesHeaderEditDialog({
       toast.error("ปัดเศษ / ส่วนลดรับชำระต้องเป็นตัวเลข");
       return;
     }
-    if (!discountReady || discountValue - goods > 0.005) {
+    if (!isReceiptDoc && (!discountReady || discountValue - goods > 0.005)) {
       toast.error(
         discountValue - goods > 0.005
           ? "ส่วนลดท้ายบิลต้องไม่เกินยอดรวมสินค้า"
@@ -265,12 +268,12 @@ export function SalesHeaderEditDialog({
             ? bankAccountDisplay(account)
             : receivingLabel,
         slip_url: receiptUrl.trim() || null,
-        discount_amount: discountValue,
-        shipping_fee: shippingValue,
-        shipping_method: carrier || null,
+        discount_amount: isReceiptDoc ? 0 : discountValue,
+        shipping_fee: isReceiptDoc ? 0 : shippingValue,
+        shipping_method: isReceiptDoc ? null : (carrier || null),
         shipping_tracking_no: shippingTrackingNo.trim() || null,
         rounding_difference: roundMoney(parsedRounding),
-        vat_type: selectedVatType,
+        vat_type: isReceiptDoc ? "NONE" : selectedVatType,
       });
       if (result.error || !result.data) {
         toast.error(result.error ?? "แก้ไขหัวบิลไม่สำเร็จ");
@@ -392,7 +395,7 @@ export function SalesHeaderEditDialog({
                 onChange={applyChannel}
               />
             )}
-            {allowVatTypeChange ? (
+            {allowVatTypeChange && !isReceiptDoc ? (
               <div className="space-y-1.5">
                 <Label>ประเภทภาษีมูลค่าเพิ่ม (VAT Type)</Label>
                 <div className="grid grid-cols-1 gap-1.5">
@@ -432,6 +435,7 @@ export function SalesHeaderEditDialog({
                   onChange={(event) => setRoundingText(event.target.value)}
                 />
               </div>
+              {isReceiptDoc ? null : (
               <div className="space-y-1.5">
                 <Label htmlFor="issued-discount-amount">ส่วนลดท้ายบิล (บาท)</Label>
                 <Input
@@ -445,6 +449,8 @@ export function SalesHeaderEditDialog({
                   onChange={(event) => setDiscountText(event.target.value)}
                 />
               </div>
+              )}
+              {isReceiptDoc ? null : (
               <SalesShippingFields
                 fee={shippingText}
                 method={carrier}
@@ -456,8 +462,23 @@ export function SalesHeaderEditDialog({
                 onFeeChange={setShippingText}
                 onMethodChange={setCarrier}
               />
+              )}
             </div>
             <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+              {isReceiptDoc ? (
+                <>
+                  มูลค่าบิลที่ตัดชำระ {money(goods)} ฿
+                  {whtAmount > 0 ? ` - หัก ณ ที่จ่าย ${money(whtAmount)} ฿` : ""}
+                  {roundMoney(Number(roundingText) || 0) !== 0
+                    ? ` + ปัดเศษ ${money(roundMoney(Number(roundingText) || 0))} ฿`
+                    : ""}
+                  {" = "}
+                  <span className="font-semibold text-slate-900">
+                    ยอดรับชำระสุทธิ {money(Math.max(0, roundMoney(goods - whtAmount + (Number(roundingText) || 0))))} ฿
+                  </span>
+                </>
+              ) : (
+                <>
               {vatMode === "EXCLUSIVE" && preview.deposit_deducted > 0
                 ? `ยอดรวมทั้งบิล ${money(
                     roundMoney((goods - preview.discount_amount) * 1.07),
@@ -480,7 +501,10 @@ export function SalesHeaderEditDialog({
               <span className="font-semibold text-slate-900">
                 ยอดเรียกเก็บสุทธิ {money(preview.grand_total)} ฿
               </span>
+                </>
+              )}
             </p>
+            {isReceiptDoc ? null : (
             <SalesShippingFields
               fee={shippingText}
               method={carrier}
@@ -493,6 +517,7 @@ export function SalesHeaderEditDialog({
               onFeeChange={setShippingText}
               onMethodChange={setCarrier}
             />
+            )}
             <div className="space-y-1.5">
               <Label htmlFor="issued-notes">หมายเหตุ / ชื่องาน</Label>
               <textarea

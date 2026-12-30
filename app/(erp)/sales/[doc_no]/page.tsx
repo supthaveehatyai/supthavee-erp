@@ -765,7 +765,8 @@ export default async function SalesDocumentDetailPage({ params }: PageProps) {
               docType={doc.doc_type}
               salesChannel={doc.sales_channel}
               slipUrl={doc.original_receipt_url ?? ""}
-              goodsTotal={subtotal}
+              goodsTotal={isReceiptDoc ? grandTotal : subtotal}
+              whtAmount={Number(doc.wht_amount ?? 0)}
               discountAmount={discountAmount}
               shippingFee={Number(doc.shipping_fee ?? 0)}
               shippingMethod={doc.shipping_method ?? ""}

@@ -108,6 +108,14 @@ export default async function PrintPaymentReceiptTemplate({
       : null;
   const whtRate = Number(doc.wht_rate ?? 0);
   const netReceived = Number(doc.net_received_amount ?? 0);
+  const summarySubtotal = allocations.length > 0 ? invoiceSum : invoiceSettlement;
+  const summaryGrandTotal = allocations.length > 0 ? netFromAllocations : invoiceSettlement;
+  const effectiveWht = roundMoney(whtAmount || allocatedWht);
+  const summaryNetReceived =
+    netReceived > 0 &&
+    Math.abs(netReceived - (summaryGrandTotal - effectiveWht + Number(doc.rounding_difference ?? 0))) <= 0.05
+      ? netReceived
+      : Math.max(0, roundMoney(summaryGrandTotal - effectiveWht + Number(doc.rounding_difference ?? 0)));
   const paymentMethod = receiptMethodText({
     payment_channel: doc.payment_channel,
     receiving_bank_label: doc.receiving_bank_label,
@@ -142,13 +150,13 @@ export default async function PrintPaymentReceiptTemplate({
       }}
       bottom={
         <DocumentPrintSummary
-          subtotal={invoiceSettlement}
+          subtotal={summarySubtotal}
           discountAmount={creditDiscount}
           discountText={discountLabel}
           vatType={vatType}
           vatRate={vatRate}
-          grandTotal={netFromAllocations}
-          withholdingTaxAmount={whtAmount || allocatedWht || undefined}
+          grandTotal={summaryGrandTotal}
+          withholdingTaxAmount={effectiveWht || undefined}
           collectionGrandLabel={isSalesReceipt ? "ยอดสุทธิ (Grand Total)" : undefined}
           whtRowLabel={
             whtAmount > 0
@@ -156,7 +164,7 @@ export default async function PrintPaymentReceiptTemplate({
               : undefined
           }
           netReceivedLabel="ยอดรับชำระสุทธิ (Net Received)"
-          netReceivedAmount={whtAmount > 0 ? netReceived : undefined}
+          netReceivedAmount={effectiveWht > 0 ? summaryNetReceived : undefined}
         />
       }
     >
