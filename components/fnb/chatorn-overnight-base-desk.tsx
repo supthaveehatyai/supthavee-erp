@@ -58,6 +58,8 @@ export function ChatornOpeningBaseCarryCard(props: {
   const [slices, setSlices] = useState<Record<string, { pieces: string; grams: string }>>({});
   const [basePhoto, setBasePhoto] = useState("");
   const [producePhoto, setProducePhoto] = useState("");
+  const [openBases, setOpenBases] = useState<Set<string>>(() => new Set());
+  const [fruitsOpen, setFruitsOpen] = useState(false);
   useEffect(() => {
     let active = true;
     void getChatornBaseCarryContextAction({ branchCode: props.branch, workDate: props.workDate, actorSource: props.actorSource }).then((loaded) => {
@@ -86,10 +88,26 @@ export function ChatornOpeningBaseCarryCard(props: {
       {bases.map((base) => {
         const carry = Math.max(0, Math.round(base.carryFromLastNightMl));
         const morningAddMl = added[base.baseCode] || 0;
+        const isOpen = openBases.has(base.baseCode);
         return (
           <article key={base.baseCode} className="space-y-2 rounded-xl border border-[#6B0F1A]/20 bg-[#6B0F1A]/5 p-3 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              className="flex w-full flex-wrap items-center justify-between gap-2 text-left"
+              onClick={() => setOpenBases((current) => {
+                const next = new Set(current);
+                if (next.has(base.baseCode)) next.delete(base.baseCode);
+                else next.add(base.baseCode);
+                return next;
+              })}
+            >
               <p className="font-bold" style={{ color: MAROON }}>{base.baseCode} · {base.baseNameTh}</p>
+              <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-[#6B0F1A] ring-1 ring-[#6B0F1A]/20">
+                พร้อมขาย {mlText((Math.max(0, Math.round(Number(confirmed[base.baseCode]) || 0)) + morningAddMl))} · {isOpen ? "พับ ⌃" : "กาง ⌄"}
+              </span>
+            </button>
+            <div className={isOpen ? "space-y-2 pt-2 border-t border-[#6B0F1A]/15" : "hidden"}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
               {base.carrySourceDate ? (
                 <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-[#6B0F1A] ring-1 ring-[#6B0F1A]/20">
                   🌙 ยกยอดจากปิดร้านเมื่อคืน: {mlText(carry)} · เหลือเดิม {mlText(base.lastNightLeftoverMl)} + ต้มบ่มเมื่อคืน {mlText(base.lastNightOvernightBrewedMl)}
@@ -115,6 +133,7 @@ export function ChatornOpeningBaseCarryCard(props: {
               </div>
             </div>
             <ShortagePicker branch={props.branch} brand="CHATORN" workDate={props.workDate} actorSource={props.actorSource} section="SEC_1" targetKey={base.baseCode} code={base.baseCode} name={base.baseNameTh} onReported={() => { void live.refresh(); }} />
+            </div>
           </article>
         );
       })}
@@ -125,7 +144,11 @@ export function ChatornOpeningBaseCarryCard(props: {
         </div>
       ) : null}
       {props.fruits.length > 0 ? (
-        <div className="space-y-2">
+        <div className="space-y-2 rounded-xl border border-[#6B0F1A]/20 bg-[#6B0F1A]/5 p-3">
+          <button type="button" className="flex w-full items-center justify-between gap-2 text-left text-sm font-semibold" onClick={() => setFruitsOpen((current) => !current)}>
+            <span>🍋 หั่นผลไม้สดเปิดร้าน ({sliced.length > 0 ? `บันทึกแล้ว ${sliced.length} รายการ` : "กดกางเมื่อมีการหั่น"}) · {fruitsOpen ? "พับ ⌃" : "กาง ⌄"}</span>
+          </button>
+          <div className={fruitsOpen ? "space-y-2 pt-2 border-t border-[#6B0F1A]/15" : "hidden"}>
           {props.fruits.map((fruit) => {
             const row = slices[fruit.itemId] ?? { pieces: "0", grams: "" };
             return (
@@ -148,6 +171,7 @@ export function ChatornOpeningBaseCarryCard(props: {
               <LiveWatermarkCamera branchCode={props.branch} stage="OPENING" staffName={props.staffName} taskTitle="หั่นผลไม้เปิดร้าน" taskKey="CHATORN_MORNING_FRUIT" liveCameraOnly value={producePhoto} onUploaded={setProducePhoto} onRemoved={() => setProducePhoto("")} />
             </div>
           ) : null}
+          </div>
         </div>
       ) : null}
       <button type="button" className="rounded-md px-3 py-2 text-sm text-white disabled:opacity-60" style={{ backgroundColor: MAROON }} disabled={busy} onClick={() => start(async () => {
@@ -210,6 +234,7 @@ export function ChatornClosingOvernightBaseDesk(props: {
   const [photoUrl, setPhotoUrl] = useState("");
   const [notes, setNotes] = useState("");
   const [stickers, setStickers] = useState<string[]>([]);
+  const [openBases, setOpenBases] = useState<Set<string>>(() => new Set());
   useEffect(() => {
     let active = true;
     void getChatornBaseCarryContextAction({ branchCode: props.branch, workDate: props.workDate, actorSource: props.actorSource }).then((loaded) => {
@@ -284,9 +309,25 @@ export function ChatornClosingOvernightBaseDesk(props: {
           discardedExpiredMl,
           brewedTonightMl,
         });
+        const isOpen = openBases.has(base.baseCode);
         return (
           <article key={base.baseCode} className="space-y-2 rounded-xl border border-[#6B0F1A]/20 bg-[#6B0F1A]/5 p-3 text-sm">
-            <p className="font-bold" style={{ color: MAROON }}>{base.baseCode} · {base.baseNameTh}</p>
+            <button
+              type="button"
+              className="flex w-full flex-wrap items-center justify-between gap-2 text-left"
+              onClick={() => setOpenBases((current) => {
+                const next = new Set(current);
+                if (next.has(base.baseCode)) next.delete(base.baseCode);
+                else next.add(base.baseCode);
+                return next;
+              })}
+            >
+              <p className="font-bold" style={{ color: MAROON }}>{base.baseCode} · {base.baseNameTh}</p>
+              <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-emerald-900 ring-1 ring-emerald-200">
+                🌅 ยกยอดพรุ่งนี้ {mlText(bal.carryToTomorrowMl)} (เหลือ {mlText(leftoverGoodMl)} + ต้มคืนนี้ {mlText(brewedTonightMl)}) · {isOpen ? "พับ ⌃" : "กาง ⌄"}
+              </span>
+            </button>
+            <div className={isOpen ? "space-y-2 pt-2 border-t border-[#6B0F1A]/15" : "hidden"}>
             <p className="rounded-lg bg-white px-2 py-1 text-xs text-slate-700">ยอดต้นวัน {mlText(base.openingAvailableMl)} + ทำเพิ่มระหว่างวัน {mlText(base.middayBrewedMl)} = รวมเบสวันนี้ {mlText(bal.totalPoolTodayMl)}</p>
             <div className="space-y-1">
               <p className="font-semibold">🫙 เบสคงเหลือวันนี้ที่เก็บใช้ต่อพรุ่งนี้ (ml)</p>
@@ -323,6 +364,7 @@ export function ChatornClosingOvernightBaseDesk(props: {
             {bal.needsFefoSplit ? (
               <p className="rounded-lg bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-950">🏷️ แยกขวดเดิม ({mlText(leftoverGoodMl)}) ไว้ด้านหน้าเพื่อใช้ก่อนขวดที่ต้มใหม่คืนนี้ ({mlText(brewedTonightMl)})</p>
             ) : null}
+            </div>
           </article>
         );
       })}

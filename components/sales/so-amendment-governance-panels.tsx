@@ -151,13 +151,24 @@ export function SoPendingAmendmentBanner(props: {
 }
 
 export function SoAmendmentAuditHistoryCard(props: { history: SoAmendmentRecordDto[] }) {
+  const [open, setOpen] = useState(false);
   if (props.history.length === 0) return null;
   return (
     <Card className="border-slate-200 shadow-sm print:hidden">
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base">ประวัติการแก้ไขใบสั่งขาย</CardTitle>
-        <CardDescription>บันทึก Rev. และคำขอที่ถูกปฏิเสธหรือยกเลิก</CardDescription>
+      <CardHeader className="flex flex-row items-start justify-between gap-3 pb-3">
+        <div>
+          <CardTitle className="text-base">ประวัติการแก้ไขใบสั่งขาย</CardTitle>
+          <CardDescription>บันทึก Rev. และคำขอที่ถูกปฏิเสธหรือยกเลิก</CardDescription>
+        </div>
+        <button
+          type="button"
+          className="shrink-0 rounded-full border px-3 py-1 text-xs font-semibold text-slate-700"
+          onClick={() => setOpen((current) => !current)}
+        >
+          {open ? "พับเก็บ ⌃" : `กางดูประวัติ (${props.history.length}) ⌄`}
+        </button>
       </CardHeader>
+      {open ? (
       <CardContent className="space-y-3">
         {props.history.map((row) => (
           <article key={row.id} className="space-y-2 rounded-xl border p-3 text-sm">
@@ -178,6 +189,7 @@ export function SoAmendmentAuditHistoryCard(props: { history: SoAmendmentRecordD
           </article>
         ))}
       </CardContent>
+      ) : null}
     </Card>
   );
 }

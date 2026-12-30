@@ -150,7 +150,7 @@ function HoursPanel({ seed }: { seed: Pick<LegalEntityRow, "is_hours_published" 
   );
 }
 
-function EntityCard({ entity }: { entity: LegalEntityRow }) {
+function EntityCard({ entity, isOpen, onToggle }: { entity: LegalEntityRow; isOpen: boolean; onToggle: () => void }) {
   const [pending, startTransition] = useTransition();
   const synced = entity.entity_name_th.includes("ทรัพย์ทวี");
   return (
@@ -158,18 +158,22 @@ function EntityCard({ entity }: { entity: LegalEntityRow }) {
       const saved = await saveLegalEntityAction(formData);
       if (saved.error) toast.error(saved.error);
       else toast.success("บันทึกนิติบุคคลแล้ว");
-    })} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    })} className="rounded-xl border border-slate-200 bg-white p-4">
+      <details open={isOpen} onToggle={(event) => { if (event.currentTarget.open !== isOpen) onToggle(); }}>
+      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
         <div>
           <p className="font-bold">{entity.entity_name_th}</p>
+          <p className="text-xs text-slate-500">{entity.tax_id ? `เลขผู้เสียภาษี ${entity.tax_id}` : "ยังไม่มีเลขผู้เสียภาษี"} · {entity.vat_status === "NON_VAT" ? "ไม่จด VAT" : entity.vat_status === "PENDING" ? "VAT รอดำเนินการ" : "จด VAT"}</p>
           {synced ? <p className="text-xs text-blue-700">ซิงก์สองทางอัตโนมัติกับหน้า /settings/company</p> : null}
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={() => copy(taxPreview(entity), "ข้อความใบกำกับ")}>📋 คัดลอก #ออกใบกำกับภาษี</button>
-          <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={() => copy(addressPreview(entity), "ที่อยู่")}>📦 คัดลอก #ที่อยู่</button>
-          <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={() => copy(entity.google_maps_url || "", "ลิงก์แผนที่")}>📍 คัดลอกลิงก์แผนที่</button>
+          <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={(event) => { event.preventDefault(); event.stopPropagation(); copy(taxPreview(entity), "ข้อความใบกำกับ"); }}>📋 คัดลอก #ออกใบกำกับภาษี</button>
+          <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={(event) => { event.preventDefault(); event.stopPropagation(); copy(addressPreview(entity), "ที่อยู่"); }}>📦 คัดลอก #ที่อยู่</button>
+          <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={(event) => { event.preventDefault(); event.stopPropagation(); copy(entity.google_maps_url || "", "ลิงก์แผนที่"); }}>📍 คัดลอกลิงก์แผนที่</button>
+          <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={(event) => { event.preventDefault(); event.stopPropagation(); onToggle(); }}>{isOpen ? "พับ ⌃" : "กาง ⌄"}</button>
         </div>
-      </div>
+      </summary>
+      <div className={isOpen ? "space-y-3 pt-2" : "hidden"}>
       <input type="hidden" name="id" value={entity.id} />
       <div className="grid gap-2 md:grid-cols-2">
         <input name="entity_code" defaultValue={entity.entity_code} className={FIELD} placeholder="รหัส ASCII" />
@@ -189,15 +193,34 @@ function EntityCard({ entity }: { entity: LegalEntityRow }) {
         <input name="signatory_condition" defaultValue={entity.signatory_condition ?? ""} className={`${FIELD} md:col-span-2`} placeholder="เงื่อนไขผู้มีอำนาจลงนาม" />
         <select name="is_active" defaultValue={entity.is_active ? "true" : "false"} className={FIELD}><option value="true">ใช้งาน</option><option value="false">ปิด</option></select>
       </div>
-      <HoursPanel seed={{ ...entity, command: `#เวลาทำการ ${entity.line_aliases?.[0] || entity.entity_name_th}` }} />
-      <MapPanel kind="ENTITY" code={entity.entity_code} url={entity.map_image_url || null} />
-      <pre className="whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs">{taxPreview(entity)}</pre>
+      <details className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+        <summary className="cursor-pointer text-sm font-semibold">🕒 เวลาเปิด–ปิดหน้าร้าน & ส่วนเสริม #เวลาทำการ</summary>
+        <div className="mt-3">
+          <HoursPanel seed={{ ...entity, command: `#เวลาทำการ ${entity.line_aliases?.[0] || entity.entity_name_th}` }} />
+        </div>
+      </details>
+      <details className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+        <summary className="cursor-pointer text-sm font-semibold">🗺️ ภาพแผนที่ & ตัวอย่างข้อความใบกำกับภาษี</summary>
+        <div className="mt-3 space-y-3">
+          <MapPanel kind="ENTITY" code={entity.entity_code} url={entity.map_image_url || null} />
+          <pre className="whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs">{taxPreview(entity)}</pre>
+        </div>
+      </details>
       <Button type="submit" disabled={pending}>บันทึกนิติบุคคล</Button>
+      </div>
+      </details>
     </form>
   );
 }
 
-function BranchCard({ branch, entities }: { branch: HoldingBranchProfileRow; entities: LegalEntityRow[] }) {
+function branchStatusBadgeClass(status: string): string {
+  if (status === "ACTIVE") return "bg-emerald-100 text-emerald-900";
+  if (status === "PRE_OPENING") return "bg-amber-100 text-amber-950";
+  if (status === "PIPELINE") return "bg-slate-200 text-slate-700";
+  return "bg-rose-100 text-rose-800";
+}
+
+function BranchCard({ branch, entities, isOpen, onToggle }: { branch: HoldingBranchProfileRow; entities: LegalEntityRow[]; isOpen: boolean; onToggle: () => void }) {
   const [pending, startTransition] = useTransition();
   const [branchStatus, setBranchStatus] = useState(branch.branch_status || "ACTIVE");
   const [targetOpen, setTargetOpen] = useState(branch.target_open_date ?? "");
@@ -208,20 +231,29 @@ function BranchCard({ branch, entities }: { branch: HoldingBranchProfileRow; ent
   const [gpsRadius, setGpsRadius] = useState(String(branch.gps_radius_meters || 100));
   const entity = entities.find((item) => item.id === branch.legal_entity_id);
   const gpsConfigured = Boolean(gpsLat.trim() && gpsLng.trim());
+  const gpsPill = gpsEnabled && gpsConfigured ? "🟢 GPS พร้อม" : gpsEnabled ? "🟡 รอปักหมุด GPS" : "⚪ ปิด GPS";
   return (
     <form action={(formData) => startTransition(async () => {
       const saved = await saveHoldingBranchProfileAction(formData);
       if (saved.error) toast.error(saved.error);
       else toast.success("บันทึกสาขาแล้ว");
-    })} className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="font-bold">{branch.branch_code} · {branch.vat_branch_code}</p>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={() => copy(`#ออกใบกำกับภาษี ${branch.branch_code}`, "คำสั่ง")}>📋 คัดลอกคำสั่งใบกำกับ</button>
-          <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={() => copy(branchAddressPreview(branch), "ที่อยู่")}>📦 คัดลอก #ที่อยู่</button>
-          <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={() => copy(branch.google_maps_url || "", "ลิงก์แผนที่")}>📍 คัดลอกลิงก์แผนที่</button>
+    })} className="rounded-xl border border-slate-200 bg-white p-4">
+      <details open={isOpen} onToggle={(event) => { if (event.currentTarget.open !== isOpen) onToggle(); }}>
+      <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="font-bold">{branch.branch_code} · {branch.branch_name_th}</p>
+          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${branchStatusBadgeClass(branchStatus)}`}>{branchStatus}</span>
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">สาขา {branch.vat_branch_code}</span>
+          <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold ring-1 ring-slate-200">{gpsPill}</span>
         </div>
-      </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={(event) => { event.preventDefault(); event.stopPropagation(); copy(`#ออกใบกำกับภาษี ${branch.branch_code}`, "คำสั่ง"); }}>📋 คัดลอกคำสั่งใบกำกับ</button>
+          <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={(event) => { event.preventDefault(); event.stopPropagation(); copy(branchAddressPreview(branch), "ที่อยู่"); }}>📦 คัดลอก #ที่อยู่</button>
+          <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={(event) => { event.preventDefault(); event.stopPropagation(); copy(branch.google_maps_url || "", "ลิงก์แผนที่"); }}>📍 คัดลอกลิงก์แผนที่</button>
+          <button type="button" className="rounded-full border px-3 py-1 text-xs" onClick={(event) => { event.preventDefault(); event.stopPropagation(); onToggle(); }}>{isOpen ? "พับ ⌃" : "กาง ⌄"}</button>
+        </div>
+      </summary>
+      <div className={isOpen ? "space-y-3 pt-2" : "hidden"}>
       <input type="hidden" name="branch_code" value={branch.branch_code} />
       <div className="grid gap-2 md:grid-cols-2">
         <input name="branch_name_th" defaultValue={branch.branch_name_th} className={FIELD} placeholder="ชื่อสาขา" />
@@ -240,8 +272,9 @@ function BranchCard({ branch, entities }: { branch: HoldingBranchProfileRow; ent
         <input name="line_aliases" defaultValue={branch.line_aliases.join(", ")} className={FIELD} placeholder="คำเรียกย่อ LINE เช่น มอ" />
         <input name="google_maps_url" value={googleMapsUrl} onChange={(event) => setGoogleMapsUrl(event.target.value)} className={`${FIELD} md:col-span-2`} placeholder="https://maps.google.com/..." />
       </div>
-      <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
-        <p className="text-sm font-semibold">📍 กติกาเข้ากะ · พิกัด GPS หน้าร้าน & รูปถ่ายป้องกันกดเข้างานจากบ้าน</p>
+      <details className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <summary className="cursor-pointer text-sm font-semibold">📍 กติกาเข้ากะ · พิกัด GPS หน้าร้าน & รูปถ่ายป้องกันกดเข้างานจากบ้าน</summary>
+        <div className="mt-3 space-y-2">
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="roster_free_checkin_enabled" defaultChecked={branch.roster_free_checkin_enabled === true} />⚡ โหมดเข้ากะ 2 คนอัตโนมัติ ไม่ต้องจัดตารางกะล่วงหน้า (คนแรก = กะเช้า · คนที่สอง = กะบ่าย)</label>
         <div className="grid gap-2 md:grid-cols-4">
           <label className="text-xs">กะเช้า เริ่ม<input type="time" name="shift_1_start" defaultValue={(branch.shift_1_start || "").slice(0, 5)} className={FIELD} /></label>
@@ -289,14 +322,27 @@ function BranchCard({ branch, entities }: { branch: HoldingBranchProfileRow; ent
         <p className={`rounded-md px-2 py-1 text-xs font-semibold ${gpsEnabled && gpsConfigured ? "bg-emerald-100 text-emerald-900" : gpsEnabled ? "bg-amber-100 text-amber-950" : "bg-slate-200 text-slate-700"}`}>
           {gpsEnabled && gpsConfigured ? `🟢 ล็อกพิกัด GPS ทำงานแล้ว (รัศมี ${gpsRadius || 100} ม.)` : gpsEnabled ? "🟡 เปิดโหมด GPS แล้ว แต่ยังไม่ได้กรอกพิกัดร้าน (ระบบยังไม่บล็อกพนักงานจนกว่าจะปักหมุด)" : "⚪ ปิดการจำกัดระยะ GPS สำหรับสาขานี้"}
         </p>
-      </div>
-      <HoursPanel seed={{ ...branch, command: `#เวลาทำการ ${branch.branch_code}`, branchStatus, targetOpenDate: targetOpen }} />
-      <MapPanel kind="BRANCH" code={branch.branch_code} url={branch.map_image_url} />
-      <div className="grid gap-2 md:grid-cols-2">
-        <pre className="whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs"><span className="font-semibold">ตัวอย่าง #ออกใบกำกับภาษี</span>{"\n"}{branchTaxPreview(branch, entity)}</pre>
-        <pre className="whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs"><span className="font-semibold">ตัวอย่าง #ที่อยู่</span>{"\n"}{branchAddressPreview(branch)}</pre>
-      </div>
+        </div>
+      </details>
+      <details className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+        <summary className="cursor-pointer text-sm font-semibold">🕒 เวลาเปิด–ปิดหน้าร้าน & ส่วนเสริม #เวลาทำการ</summary>
+        <div className="mt-3">
+          <HoursPanel seed={{ ...branch, command: `#เวลาทำการ ${branch.branch_code}`, branchStatus, targetOpenDate: targetOpen }} />
+        </div>
+      </details>
+      <details className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+        <summary className="cursor-pointer text-sm font-semibold">🗺️ ภาพแผนที่ (JPEG) & ตัวอย่างข้อความ #ออกใบกำกับภาษี / #ที่อยู่</summary>
+        <div className="mt-3 space-y-3">
+          <MapPanel kind="BRANCH" code={branch.branch_code} url={branch.map_image_url} />
+          <div className="grid gap-2 md:grid-cols-2">
+            <pre className="whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs"><span className="font-semibold">ตัวอย่าง #ออกใบกำกับภาษี</span>{"\n"}{branchTaxPreview(branch, entity)}</pre>
+            <pre className="whitespace-pre-wrap rounded bg-slate-50 p-3 text-xs"><span className="font-semibold">ตัวอย่าง #ที่อยู่</span>{"\n"}{branchAddressPreview(branch)}</pre>
+          </div>
+        </div>
+      </details>
       <Button type="submit" disabled={pending}>บันทึกสาขา</Button>
+      </div>
+      </details>
     </form>
   );
 }
@@ -312,21 +358,46 @@ export function EntitiesWorkspace({
 }) {
   const [tab, setTab] = useState<"entities" | "branches">("entities");
   const [pending, startTransition] = useTransition();
+  const [openCards, setOpenCards] = useState<Set<string>>(() => new Set());
   const mains = entities.filter((entity) => !entity.entity_code.startsWith("INDIV") && entity.entity_type !== "INDIVIDUAL");
   const people = entities.filter((entity) => entity.entity_code.startsWith("INDIV") || entity.entity_type === "INDIVIDUAL");
+  const activeKeys = tab === "entities"
+    ? [...mains, ...people].map((entity) => `entity:${entity.id}`)
+    : branches.map((branch) => `branch:${branch.branch_code}`);
+  const allOpen = activeKeys.length > 0 && activeKeys.every((key) => openCards.has(key));
+  function toggleCard(key: string) {
+    setOpenCards((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+  function toggleAllCards() {
+    setOpenCards((current) => {
+      const next = new Set(current);
+      if (allOpen) {
+        for (const key of activeKeys) next.delete(key);
+      } else {
+        for (const key of activeKeys) next.add(key);
+      }
+      return next;
+    });
+  }
   return (
     <div className="space-y-4">
       {schemaMessage ? <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{schemaMessage}</div> : null}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={`rounded-lg px-3 py-2 text-sm font-semibold ${tab === "entities" ? "bg-slate-900 text-white" : "border"}`} onClick={() => setTab("entities")}>🏢 นิติบุคคลในเครือ (3 บริษัทหลัก & บัญชีเปลี่ยนผ่าน)</button>
         <button type="button" className={`rounded-lg px-3 py-2 text-sm font-semibold ${tab === "branches" ? "bg-slate-900 text-white" : "border"}`} onClick={() => setTab("branches")}>🧋 สาขาร้านน้ำ พิกัดแผนที่ & กติกาใบกำกับภาษี (5 สาขา)</button>
+        <button type="button" className="rounded-full border px-3 py-2 text-sm font-semibold" onClick={toggleAllCards}>{allOpen ? "ยุบทั้งหมด" : "ขยายทั้งหมด"}</button>
       </div>
       {tab === "entities" ? (
         <div className="space-y-3">
-          {mains.map((entity) => <EntityCard key={entity.id} entity={entity} />)}
+          {mains.map((entity) => <EntityCard key={entity.id} entity={entity} isOpen={openCards.has(`entity:${entity.id}`)} onToggle={() => toggleCard(`entity:${entity.id}`)} />)}
           <details className="rounded-xl border border-slate-200 bg-white p-4">
             <summary className="cursor-pointer text-sm font-semibold">บัญชีบุคคลช่วงเปลี่ยนผ่าน</summary>
-            <div className="mt-3 space-y-3">{people.map((entity) => <EntityCard key={entity.id} entity={entity} />)}</div>
+            <div className="mt-3 space-y-3">{people.map((entity) => <EntityCard key={entity.id} entity={entity} isOpen={openCards.has(`entity:${entity.id}`)} onToggle={() => toggleCard(`entity:${entity.id}`)} />)}</div>
           </details>
           <form action={(formData) => startTransition(async () => {
             const saved = await saveLegalEntityAction(formData);
@@ -341,7 +412,7 @@ export function EntitiesWorkspace({
           </form>
         </div>
       ) : (
-        <div className="space-y-3">{branches.map((branch) => <BranchCard key={branch.branch_code} branch={branch} entities={entities} />)}</div>
+        <div className="space-y-3">{branches.map((branch) => <BranchCard key={branch.branch_code} branch={branch} entities={entities} isOpen={openCards.has(`branch:${branch.branch_code}`)} onToggle={() => toggleCard(`branch:${branch.branch_code}`)} />)}</div>
       )}
     </div>
   );

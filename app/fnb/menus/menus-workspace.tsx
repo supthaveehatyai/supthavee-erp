@@ -167,8 +167,7 @@ function MenuDirectory(props: {
 }) {
   const [query, setQuery] = useState("");
   const [cat, setCat] = useState("ALL");
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [folded, setFolded] = useState(false);
+  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [basesOpen, setBasesOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -185,6 +184,7 @@ function MenuDirectory(props: {
   const [channelPrices, setChannelPrices] = useState<Record<string, { retail: string; lineman: string; grab: string }>>({});
   const [isMobileView, setIsMobileView] = useState(props.actorSource === "liff");
   useEffect(() => { setBomOpen(false); }, [selectedId]);
+  useEffect(() => { setExpandedKeys(new Set()); setSelectedId(null); }, [props.brand]);
   useLayoutEffect(() => {
     if (props.actorSource === "liff") {
       setIsMobileView(true);
@@ -227,10 +227,22 @@ function MenuDirectory(props: {
   const brandMenus = [...activeMenus, ...inactiveMenus];
   const selected = brandMenus.find((menu) => menu.id === selectedId) || null;
   const siblings = selected ? brandMenus.filter((menu) => menu.menu_name_th === selected.menu_name_th && (menu.pos_cat_code || "") === (selected.pos_cat_code || "")).sort((left, right) => cupRank(left.cup_size) - cupRank(right.cup_size) || left.temperature.localeCompare(right.temperature, "en")) : [];
+  useEffect(() => {
+    if (needle) setExpandedKeys(new Set(groups.map((group) => group.key)));
+    else if (cat === "ALL" || cat === "PAUSED" || cat === "PENDING") setExpandedKeys(new Set());
+  }, [needle, cat, groups.length]);
+  const allExpanded = groups.length > 0 && groups.every((group) => expandedKeys.has(group.key));
+  function toggleGroup(key: string) {
+    setExpandedKeys((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
   function toggleFold() {
-    if (folded) { setCollapsed(new Set()); setFolded(false); return; }
-    setCollapsed(new Set(groups.map((group) => group.key)));
-    setFolded(true);
+    if (allExpanded) setExpandedKeys(new Set());
+    else setExpandedKeys(new Set(groups.map((group) => group.key)));
   }
   return (
     <div className="space-y-3">
@@ -249,29 +261,29 @@ function MenuDirectory(props: {
           {query ? <button type="button" className="absolute top-1/2 right-3 -translate-y-1/2 text-sm text-slate-500" onClick={() => setQuery("")}>[×]</button> : null}
         </div>
         <div className="flex gap-2 overflow-x-auto pb-1">
-          <button type="button" className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${cat === "ALL" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setCat("ALL")}>ทั้งหมด ({activeMenus.length})</button>
-          <button type="button" className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${cat === "PENDING" ? "bg-amber-500 text-white" : pendingCount > 0 ? "bg-amber-100 text-amber-950 ring-1 ring-amber-300" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setCat("PENDING")}>🆕 รอผูกสูตร ({pendingCount})</button>
+          <button type="button" className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${cat === "ALL" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => { setCat("ALL"); setExpandedKeys(new Set()); }}>ทั้งหมด ({activeMenus.length})</button>
+          <button type="button" className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${cat === "PENDING" ? "bg-amber-500 text-white" : pendingCount > 0 ? "bg-amber-100 text-amber-950 ring-1 ring-amber-300" : "bg-white ring-1 ring-slate-200"}`} onClick={() => { setCat("PENDING"); setExpandedKeys(new Set()); }}>🆕 รอผูกสูตร ({pendingCount})</button>
           {categories.map((item) => {
             const count = activeMenus.filter((menu) => menu.pos_cat_code === item.code).length;
-            return <button key={item.code} type="button" className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${cat === item.code ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setCat(item.code)}>{item.label} ({count})</button>;
+            return <button key={item.code} type="button" className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${cat === item.code ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => { setCat(item.code); setExpandedKeys(new Set([item.code])); }}>{item.label} ({count})</button>;
           })}
-          <button type="button" className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${cat === "PAUSED" ? "bg-amber-700 text-white" : "bg-amber-50 text-amber-950 ring-1 ring-amber-200"}`} onClick={() => setCat("PAUSED")}>⏸️ พักขาย / ตามฤดูกาล ({inactiveMenus.length})</button>
-          <button type="button" className="shrink-0 rounded-full bg-slate-100 px-3 py-1.5 text-sm" onClick={toggleFold}>{folded ? "ขยายทุกหมวด" : "ยุบทุกหมวด"}</button>
+          <button type="button" className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${cat === "PAUSED" ? "bg-amber-700 text-white" : "bg-amber-50 text-amber-950 ring-1 ring-amber-200"}`} onClick={() => { setCat("PAUSED"); setExpandedKeys(new Set()); }}>⏸️ พักขาย / ตามฤดูกาล ({inactiveMenus.length})</button>
+          <button type="button" className="shrink-0 rounded-full bg-slate-100 px-3 py-1.5 text-sm" onClick={toggleFold}>{allExpanded ? "ยุบทุกหมวด" : "ขยายทุกหมวด"}</button>
         </div>
       </div>
       {groups.length === 0 ? <p className="rounded-xl bg-white p-4 text-sm text-slate-500">ไม่พบเมนูที่ตรงกับคำค้น</p> : null}
       {groups.map((group) => (
         <section key={group.key} className="overflow-hidden rounded-xl border bg-white">
           <div className="flex w-full items-center justify-between gap-2 px-4 py-3">
-            <button type="button" className="min-w-0 flex-1 text-left font-semibold" onClick={() => setCollapsed((current) => { const next = new Set(current); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; })}>
+            <button type="button" className="min-w-0 flex-1 text-left font-semibold" onClick={() => toggleGroup(group.key)}>
               <span>{group.label}</span>
             </button>
             <CategoryPosterButtonAndModal category={categories.find((item) => item.code === group.key)} brand={props.brand} isSuperAdmin={props.isSuperAdmin} />
-            <button type="button" className="text-sm font-normal text-slate-500" onClick={() => setCollapsed((current) => { const next = new Set(current); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; })}>
-              {collapsed.has(group.key) ? "กาง" : "พับ"} · {group.rows.length}
+            <button type="button" className="text-sm font-normal text-slate-500" onClick={() => toggleGroup(group.key)}>
+              {expandedKeys.has(group.key) ? "พับ" : "กาง"} · {group.rows.length}
             </button>
           </div>
-          {collapsed.has(group.key) ? null : group.rows.map((menu) => {
+          {expandedKeys.has(group.key) ? group.rows.map((menu) => {
             const badge = tempBadge(menu);
             const cost = props.showCost ? menu.theoretical_cost_thb : null;
             const profit = cost == null ? null : menu.retail_price - cost;
@@ -304,7 +316,7 @@ function MenuDirectory(props: {
                 {expanded && selected ? <MobileRecipeCard menu={selected} siblings={siblings} lines={props.lines} catalog={props.catalog} bases={props.bases} categories={categories} brand={props.brand} branchCode={props.branchCode} isSuperAdmin={props.isSuperAdmin} showCost={props.readOnlyStudy ? false : props.showCost} readOnlyStudy={props.readOnlyStudy} requested={requested.has(selected.id)} bomOpen={bomOpen} setBomOpen={setBomOpen} channelPrices={channelPrices} setChannelPrices={setChannelPrices} pending={pending} start={start} onPick={setSelectedId} onPropose={setProposal} onCopied={setMessage} onCollapse={() => setSelectedId(null)} /> : null}
               </div>
             );
-          })}
+          }) : null}
         </section>
       ))}
       <Sheet open={Boolean(selected && !isMobileView)} onOpenChange={(open) => { if (!open) setSelectedId(null); }}>

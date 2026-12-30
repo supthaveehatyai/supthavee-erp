@@ -298,7 +298,7 @@ export function CategoryPosterButtonAndModal(props: {
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={poster.url} alt={poster.caption || props.category?.label} className="h-24 w-full rounded object-cover" />
                     </button>
-                    <input className="h-9 w-full rounded-md border px-2 text-sm" value={poster.caption} onChange={(event) => setDraft((current) => current.map((item, itemIndex) => itemIndex === posterIndex ? { ...item, caption: event.target.value } : item))} />
+                    <input className="h-9 w-full rounded-md border px-2 text-sm" placeholder="คำบรรยายใบเมนูหมวด (เว้นว่างได้)" value={poster.caption} onChange={(event) => setDraft((current) => current.map((item, itemIndex) => itemIndex === posterIndex ? { ...item, caption: event.target.value } : item))} />
                     <div className="flex gap-1">
                       <button type="button" className="rounded border px-2 py-1 text-xs" onClick={() => setDraft((current) => { const next = [...current]; if (posterIndex === 0) return next; [next[posterIndex - 1], next[posterIndex]] = [next[posterIndex], next[posterIndex - 1]]; return next; })}>[◀]</button>
                       <button type="button" className="rounded border px-2 py-1 text-xs" onClick={() => setDraft((current) => { const next = [...current]; if (posterIndex >= next.length - 1) return next; [next[posterIndex + 1], next[posterIndex]] = [next[posterIndex], next[posterIndex + 1]]; return next; })}>[▶]</button>
