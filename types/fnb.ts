@@ -417,6 +417,9 @@ export type FnbPrepBaseRow = {
   archive_reason: string;
   availability_mode: string;
   shortage_pause_note: string;
+  notes?: string | null;
+  sop_image_urls?: string[];
+  sop_image_captions?: string[];
 };
 
 export type FnbMenuPhotoVisibility = "PUBLIC_CUSTOMER" | "INTERNAL_SOP";
@@ -448,6 +451,7 @@ export type FnbMenuRow = {
   brewing_steps_th?: string | null;
   line_search_keywords?: string[];
   missing_cost_items_count?: number;
+  pos_aliases?: string[];
 };
 
 export type FnbPosCategoryOption = {

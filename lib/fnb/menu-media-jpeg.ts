@@ -18,7 +18,7 @@ export async function uploadFnbMenuMediaJpeg(input: {
   raw: Buffer;
   mimeType: string;
   brandCode: string;
-  folderKind: "item" | "category";
+  folderKind: "item" | "category" | "base" | "sop";
   codeKey: string;
 }): Promise<{ publicUrl: string }> {
   const mimeType = sniffMime(input.raw, (input.mimeType || "").toLowerCase());

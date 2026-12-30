@@ -117,6 +117,9 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         archive_reason: text(row.archive_reason),
         availability_mode: text(row.availability_mode) || "AVAILABLE",
         shortage_pause_note: text(row.shortage_pause_note),
+        notes: text(row.notes) || null,
+        sop_image_urls: albumOf(row.sop_image_urls, row.sop_image_captions, []).urls,
+        sop_image_captions: albumOf(row.sop_image_urls, row.sop_image_captions, []).captions,
       })),
       menus: asRows(menus.data).filter((row) => row.is_provisional_hidden !== true).map((row) => {
         const category = categoryByKey.get(`${text(row.brand_code)}|${text(row.pos_cat_code)}`);
@@ -162,6 +165,7 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         image_visibilities: albumOf(row.image_urls, row.image_captions, row.image_visibilities).visibilities,
         brewing_steps_th: text(row.brewing_steps_th) || null,
         line_search_keywords: textList(row.line_search_keywords),
+        pos_aliases: textList(row.pos_aliases),
         theoretical_cost_thb: canCost ? mappedLines.filter((line) => line.menu_id === text(row.id)).reduce((sum, line) => {
           if (line.component_type === "UTILITY") return sum;
           if (line.component_type === "PREP_BASE") {
@@ -823,7 +827,8 @@ export async function uploadFnbMenuAlbumPhotoAction(
     if (!(file instanceof File) || file.size === 0) return result({ url: "" }, "ไม่พบไฟล์รูปสำหรับอัปโหลด");
     if (file.size > 10 * 1024 * 1024) return result({ url: "" }, "ไฟล์ใหญ่เกิน 10MB");
     const brandCode = text(formData.get("brandCode") || formData.get("brand_code"));
-    const folderKind = text(formData.get("folderKind") || formData.get("folder_kind")) === "category" ? "category" : "item";
+    const rawKind = text(formData.get("folderKind") || formData.get("folder_kind"));
+    const folderKind = rawKind === "category" || rawKind === "base" || rawKind === "sop" ? rawKind : "item";
     const codeKey = text(formData.get("codeKey") || formData.get("code_key")) || "menu";
     if (brandCode !== "LUCKY_CUP" && brandCode !== "CHATORN") return result({ url: "" }, "แบรนด์ไม่ถูกต้อง");
     const uploaded = await uploadFnbMenuMediaJpeg({
@@ -959,5 +964,175 @@ export async function saveFnbBrandMenuPostersAction(input: {
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกป้ายเมนูทั้งร้านไม่สำเร็จ");
+  }
+}
+
+export async function saveFnbPrepBaseSopAlbumAction(input: {
+  brandCode: "LUCKY_CUP" | "CHATORN";
+  baseCode: string;
+  sopImageUrls: string[];
+  sopImageCaptions: string[];
+  notes?: string | null;
+}): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกภาพวิธีต้มเบสได้");
+    const urls = input.sopImageUrls.map((item) => item.trim()).filter(Boolean).slice(0, 12);
+    const captions = urls.map((_, index) => text(input.sopImageCaptions[index]));
+    const payload: Record<string, unknown> = { sop_image_urls: urls, sop_image_captions: captions };
+    if (input.notes !== undefined) payload.notes = input.notes?.trim() || null;
+    const saved = await schemaAdmin()
+      .schema("fnb")
+      .from("prep_bases")
+      .update(payload)
+      .eq("brand_code", input.brandCode)
+      .eq("base_code", input.baseCode.trim().toUpperCase());
+    if (saved.error) return fail({ ok: false }, saved.error, "บันทึกภาพวิธีต้มเบสไม่สำเร็จ");
+    revalidatePath("/fnb/menus");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกภาพวิธีต้มเบสไม่สำเร็จ");
+  }
+}
+
+function mergeMenuInternalSopAlbum(
+  menuRow: Record<string, unknown>,
+  slides: { urls: string[]; captions: string[] },
+  mode: "REPLACE_INTERNAL_SOP" | "APPEND_DEDUP",
+): { urls: string[]; captions: string[]; visibilities: FnbMenuPhotoVisibility[] } {
+  const existing = albumOf(menuRow.image_urls, menuRow.image_captions, menuRow.image_visibilities);
+  const urls: string[] = [];
+  const captions: string[] = [];
+  const visibilities: FnbMenuPhotoVisibility[] = [];
+  existing.urls.forEach((url, index) => {
+    if (existing.visibilities[index] === "INTERNAL_SOP") return;
+    urls.push(url);
+    captions.push(existing.captions[index] ?? "");
+    visibilities.push("PUBLIC_CUSTOMER");
+  });
+  if (mode === "APPEND_DEDUP") {
+    existing.urls.forEach((url, index) => {
+      if (existing.visibilities[index] !== "INTERNAL_SOP") return;
+      urls.push(url);
+      captions.push(existing.captions[index] ?? "");
+      visibilities.push("INTERNAL_SOP");
+    });
+  }
+  slides.urls.forEach((url, index) => {
+    if (!url || urls.includes(url)) return;
+    urls.push(url);
+    captions.push(slides.captions[index] ?? "");
+    visibilities.push("INTERNAL_SOP");
+  });
+  return {
+    urls: urls.slice(0, 12),
+    captions: captions.slice(0, 12),
+    visibilities: visibilities.slice(0, 12),
+  };
+}
+
+export async function bulkAttachFnbInternalSopSlidesAction(input: {
+  brandCode: "LUCKY_CUP" | "CHATORN";
+  mode: "REPLACE_INTERNAL_SOP" | "APPEND_DEDUP";
+  shareToUnmatchedSiblings?: boolean;
+  assignments: { targetKind: "MENU" | "PREP_BASE"; targetId: string; imageUrls: string[]; captions: string[] }[];
+}): Promise<FnbActionResult<{ ok: boolean; updatedMenus: number; updatedBases: number }>> {
+  const blank = { ok: false, updatedMenus: 0, updatedBases: 0 };
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result(blank, "เฉพาะผู้บริหารผูกสไลด์ SOP ได้");
+    if (input.brandCode !== "LUCKY_CUP" && input.brandCode !== "CHATORN") return result(blank, "แบรนด์ไม่ถูกต้อง");
+    const grouped = new Map<string, { targetKind: "MENU" | "PREP_BASE"; targetId: string; imageUrls: string[]; captions: string[] }>();
+    for (const assignment of input.assignments) {
+      const targetId = assignment.targetId.trim();
+      if (!targetId) continue;
+      const key = `${assignment.targetKind}|${targetId}`;
+      const current = grouped.get(key) ?? { targetKind: assignment.targetKind, targetId, imageUrls: [], captions: [] };
+      assignment.imageUrls.forEach((url, index) => {
+        const clean = url.trim();
+        if (!clean || current.imageUrls.includes(clean)) return;
+        current.imageUrls.push(clean);
+        current.captions.push(text(assignment.captions[index]));
+      });
+      grouped.set(key, current);
+    }
+    const db = schemaAdmin().schema("fnb");
+    const [menusLoaded, basesLoaded] = await Promise.all([
+      db.from("menus").select("id,menu_name_th,image_urls,image_captions,image_visibilities").eq("brand_code", input.brandCode).limit(800),
+      db.from("prep_bases").select("base_code,sop_image_urls,sop_image_captions").eq("brand_code", input.brandCode).limit(50),
+    ]);
+    if (menusLoaded.error) return fail(blank, menusLoaded.error, "อ่านเมนูไม่สำเร็จ");
+    if (basesLoaded.error) return fail(blank, basesLoaded.error, "อ่านเบสไม่สำเร็จ");
+    const menus = asRows(menusLoaded.data);
+    const bases = asRows(basesLoaded.data);
+    let updatedMenus = 0;
+    let updatedBases = 0;
+    for (const group of grouped.values()) {
+      if (group.targetKind !== "PREP_BASE") continue;
+      const baseRow = bases.find((row) => text(row.base_code) === group.targetId);
+      if (!baseRow) continue;
+      const existing = albumOf(baseRow.sop_image_urls, baseRow.sop_image_captions, []);
+      const urls: string[] = [];
+      const captions: string[] = [];
+      if (input.mode === "APPEND_DEDUP") {
+        existing.urls.forEach((url, index) => {
+          urls.push(url);
+          captions.push(existing.captions[index] ?? "");
+        });
+      }
+      group.imageUrls.forEach((url, index) => {
+        if (urls.includes(url)) return;
+        urls.push(url);
+        captions.push(group.captions[index] ?? "");
+      });
+      const saved = await db.from("prep_bases").update({
+        sop_image_urls: urls.slice(0, 12),
+        sop_image_captions: captions.slice(0, 12),
+      }).eq("brand_code", input.brandCode).eq("base_code", group.targetId);
+      if (saved.error) return fail({ ok: false, updatedMenus, updatedBases }, saved.error, "บันทึกสไลด์เบสไม่สำเร็จ");
+      updatedBases += 1;
+    }
+    const directMenuMap = new Map<string, { urls: string[]; captions: string[] }>();
+    for (const group of grouped.values()) {
+      if (group.targetKind !== "MENU") continue;
+      directMenuMap.set(group.targetId, { urls: group.imageUrls, captions: group.captions });
+    }
+    if (input.shareToUnmatchedSiblings !== false) {
+      const families = new Map<string, Record<string, unknown>[]>();
+      for (const menu of menus) {
+        const name = text(menu.menu_name_th);
+        const family = families.get(name) ?? [];
+        family.push(menu);
+        families.set(name, family);
+      }
+      for (const family of families.values()) {
+        const matched = family.find((menu) => directMenuMap.has(text(menu.id)));
+        if (!matched) continue;
+        const primarySlides = directMenuMap.get(text(matched.id));
+        if (!primarySlides) continue;
+        for (const sibling of family) {
+          if (!directMenuMap.has(text(sibling.id))) directMenuMap.set(text(sibling.id), primarySlides);
+        }
+      }
+    }
+    const nowIso = new Date().toISOString();
+    for (const [menuId, slides] of directMenuMap.entries()) {
+      const menuRow = menus.find((row) => text(row.id) === menuId);
+      if (!menuRow) continue;
+      const merged = mergeMenuInternalSopAlbum(menuRow, slides, input.mode);
+      const saved = await db.from("menus").update({
+        image_urls: merged.urls,
+        image_captions: merged.captions,
+        image_visibilities: merged.visibilities,
+        updated_by_name: ctx.displayActorName,
+        updated_at: nowIso,
+      }).eq("id", menuId);
+      if (saved.error) return fail({ ok: false, updatedMenus, updatedBases }, saved.error, "บันทึกสไลด์เมนูไม่สำเร็จ");
+      updatedMenus += 1;
+    }
+    revalidatePath("/fnb/menus");
+    return result({ ok: true, updatedMenus, updatedBases });
+  } catch (error) {
+    return caught(blank, error, "ผูกสไลด์ SOP ไม่สำเร็จ");
   }
 }

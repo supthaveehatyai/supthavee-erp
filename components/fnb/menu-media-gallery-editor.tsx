@@ -7,10 +7,11 @@ import {
   saveFnbBrandMenuPostersAction,
   saveFnbCategoryPosterAlbumAction,
   saveFnbMenuAlbumAndStepsAction,
+  saveFnbPrepBaseSopAlbumAction,
   uploadFnbMenuAlbumPhotoAction,
 } from "@/lib/actions/fnb-menus";
 import { PhotoLightbox } from "@/components/fnb/photo-attachment-slot";
-import type { FnbMenuPhotoVisibility, FnbMenuRow, FnbPosCategoryOption } from "@/types/fnb";
+import type { FnbMenuPhotoVisibility, FnbMenuRow, FnbPosCategoryOption, FnbPrepBaseRow } from "@/types/fnb";
 
 type AlbumPhoto = {
   url: string;
@@ -32,7 +33,7 @@ function postersOf(category: FnbPosCategoryOption | undefined): { url: string; c
   return urls.map((url, index) => ({ url, caption: category?.posterCaptions?.[index] ?? "" }));
 }
 
-async function uploadFiles(files: File[], brandCode: string, folderKind: "item" | "category", codeKey: string): Promise<string[]> {
+async function uploadFiles(files: File[], brandCode: string, folderKind: "item" | "category" | "base", codeKey: string): Promise<string[]> {
   const urls: string[] = [];
   for (const file of files) {
     const body = new FormData();
@@ -119,6 +120,8 @@ export function MenuAlbumAndStepsSection(props: {
             <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ${current.visibility === "INTERNAL_SOP" ? "bg-amber-100 text-amber-900" : "bg-emerald-100 text-emerald-900"}`}>
               {current.visibility === "INTERNAL_SOP" ? "🔒 รูปขั้นตอนชงภายใน" : "🟢 รูปส่งลูกค้า LINE OA"}
             </span>
+          ) : current.visibility === "INTERNAL_SOP" ? (
+            <span className="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-950">📖 ภาพขั้นตอนชงมาตรฐาน · แตะที่รูปเพื่อซูมขยาย</span>
           ) : null}
         </div>
       ) : null}
@@ -234,6 +237,113 @@ export function MenuAlbumAndStepsSection(props: {
 
       {lightbox ? <PhotoLightbox src={lightbox} label={props.menu.menu_name_th} onClose={() => setLightbox(null)} /> : null}
     </div>
+  );
+}
+
+export function PrepBaseSopGallerySection(props: {
+  base: FnbPrepBaseRow;
+  brand: "LUCKY_CUP" | "CHATORN";
+  isSuperAdmin: boolean;
+  readOnlyStudy?: boolean;
+}) {
+  const router = useRouter();
+  const [urls, setUrls] = useState(props.base.sop_image_urls ?? []);
+  const [captions, setCaptions] = useState(props.base.sop_image_captions ?? []);
+  const [notes, setNotes] = useState(props.base.notes ?? "");
+  const [lightbox, setLightbox] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  function move(from: number, to: number) {
+    if (to < 0 || to >= urls.length) return;
+    setUrls((current) => {
+      const next = [...current];
+      const [picked] = next.splice(from, 1);
+      next.splice(to, 0, picked);
+      return next;
+    });
+    setCaptions((current) => {
+      const next = [...current];
+      const [picked] = next.splice(from, 1);
+      next.splice(to, 0, picked);
+      return next;
+    });
+  }
+
+  return (
+    <details className="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+      <summary className="cursor-pointer text-xs font-semibold text-slate-700">📋 วิธีต้มเบส & ภาพขั้นตอนมาตรฐาน ({(props.base.sop_image_urls ?? []).length} รูป)</summary>
+      <div className="mt-2 space-y-2">
+        {notes.trim() ? <p className="whitespace-pre-line text-xs text-slate-700">{notes}</p> : (props.base.notes ? <p className="whitespace-pre-line text-xs text-slate-700">{props.base.notes}</p> : null)}
+        <div className="flex flex-wrap gap-2">
+          {urls.map((url, index) => (
+            <button key={`${url}-${index}`} type="button" onClick={() => setLightbox(url)}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={url} alt={captions[index] || props.base.base_name_th} className="h-16 w-24 rounded border object-contain bg-white" />
+            </button>
+          ))}
+        </div>
+        {props.isSuperAdmin && !props.readOnlyStudy ? (
+          <div className="space-y-2">
+            <input
+              className="block w-full text-xs"
+              type="file"
+              accept="image/*"
+              multiple
+              disabled={uploading}
+              onChange={(event) => {
+                const files = [...(event.target.files ?? [])];
+                event.target.value = "";
+                if (files.length === 0) return;
+                setUploading(true);
+                void uploadFiles(files, props.brand, "base", props.base.base_code)
+                  .then((uploaded) => {
+                    setUrls((current) => [...current, ...uploaded].slice(0, 12));
+                    setCaptions((current) => [...current, ...uploaded.map(() => "")].slice(0, 12));
+                    toast.success(`อัปโหลดแล้ว ${uploaded.length} รูป`);
+                  })
+                  .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "อัปโหลดรูปไม่สำเร็จ"))
+                  .finally(() => setUploading(false));
+              }}
+            />
+            {urls.map((url, index) => (
+              <div key={`${url}-edit-${index}`} className="flex flex-wrap items-center gap-1">
+                <input className="h-8 min-w-40 flex-1 rounded border px-2 text-xs" value={captions[index] ?? ""} placeholder="คำบรรยายภาพวิธีต้ม" onChange={(event) => setCaptions((current) => current.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} />
+                <button type="button" className="rounded border px-2 py-1 text-xs" onClick={() => move(index, index - 1)}>[◀]</button>
+                <button type="button" className="rounded border px-2 py-1 text-xs" onClick={() => move(index, index + 1)}>[▶]</button>
+                <button type="button" className="rounded border px-2 py-1 text-xs text-red-700" onClick={() => { setUrls((current) => current.filter((_, itemIndex) => itemIndex !== index)); setCaptions((current) => current.filter((_, itemIndex) => itemIndex !== index)); }}>[✕ ลบ]</button>
+              </div>
+            ))}
+            <textarea className="min-h-16 w-full rounded border px-2 py-1 text-xs" value={notes} placeholder="บันทึกวิธีต้มเบส" onChange={(event) => setNotes(event.target.value)} />
+            <button
+              type="button"
+              className="rounded-md bg-slate-900 px-3 py-1.5 text-xs text-white"
+              disabled={saving}
+              onClick={() => {
+                setSaving(true);
+                void saveFnbPrepBaseSopAlbumAction({
+                  brandCode: props.brand,
+                  baseCode: props.base.base_code,
+                  sopImageUrls: urls,
+                  sopImageCaptions: captions,
+                  notes,
+                }).then((saved) => {
+                  if (saved.error || !saved.data.ok) {
+                    toast.error(saved.error || "บันทึกวิธีต้มเบสไม่สำเร็จ");
+                    return;
+                  }
+                  toast.success("บันทึกวิธีต้มเบสแล้ว");
+                  router.refresh();
+                }).finally(() => setSaving(false));
+              }}
+            >
+              {saving ? "กำลังบันทึก..." : "[ 💾 บันทึกวิธีต้มเบส ]"}
+            </button>
+          </div>
+        ) : null}
+      </div>
+      {lightbox ? <PhotoLightbox src={lightbox} label={props.base.base_name_th} onClose={() => setLightbox(null)} /> : null}
+    </details>
   );
 }
 

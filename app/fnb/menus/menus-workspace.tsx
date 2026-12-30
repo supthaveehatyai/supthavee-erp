@@ -6,7 +6,8 @@ import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { archivePrepBaseAction, copyBrandStarterAction, copyMenuToChatornAction, deleteFnbMenuPermanentlyAction, getBomUsageForecastAction, restorePrepBaseAction, saveMenuAction, saveMenuBomAction, savePrepBaseAction, setFnbMenuActiveStatusAction, updateMenuChannelPricesAction, updateMenuCoreAttributesAction } from "@/lib/actions/fnb-menus";
 import { setPrepBaseAvailabilityAction } from "@/lib/actions/fnb-shortage";
-import { BrandMenuPostersButtonAndModal, CategoryPosterButtonAndModal, MenuAlbumAndStepsSection, MenuPhotoThumbBadge } from "@/components/fnb/menu-media-gallery-editor";
+import { BrandMenuPostersButtonAndModal, CategoryPosterButtonAndModal, MenuAlbumAndStepsSection, MenuPhotoThumbBadge, PrepBaseSopGallerySection } from "@/components/fnb/menu-media-gallery-editor";
+import { SopPdfBulkImporterModal } from "@/components/fnb/sop-pdf-bulk-importer-modal";
 import { PosAliasPanel } from "@/components/fnb/pos-shift-desk";
 import { MenuProposalBanner, StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -253,6 +254,7 @@ function MenuDirectory(props: {
           {props.readOnlyStudy ? null : <button type="button" className="rounded-full bg-[#DC2626] px-3 py-2 text-sm text-white" onClick={() => setProposal({ mode: "NEW_MENU" })}>[ ➕ ขอเพิ่มเมนู / ไซส์ / ปรับสูตร ]</button>}
           {props.isSuperAdmin ? <button type="button" className="rounded-full border border-slate-900 px-3 py-2 text-sm" onClick={() => setCreateOpen(true)}>[ ⚡ เพิ่มเมนูใหม่ (Admin) ]</button> : null}
           <BrandMenuPostersButtonAndModal brand={props.brand} posterUrls={props.brandMenuPosterUrls ?? []} isSuperAdmin={props.isSuperAdmin} />
+          {props.isSuperAdmin && !props.readOnlyStudy ? <SopPdfBulkImporterModal brand={props.brand} menus={brandMenus} bases={visibleBases} isSuperAdmin={props.isSuperAdmin} /> : null}
         </div>
       </div>
       <div className="sticky top-0 z-20 space-y-2 bg-white/95 py-2 backdrop-blur">
@@ -334,6 +336,7 @@ function MenuDirectory(props: {
               <article key={base.base_code} className="rounded-xl border p-3 text-sm">
                 <p className="font-semibold">{base.base_code} · {base.base_name_th}</p>
                 <p>ปริมาตรที่ได้ {base.yield_qty_ml} ml · อายุหลังต้ม {base.shelf_life_hours ?? "—"} ชม.</p>
+                <PrepBaseSopGallerySection base={base} brand={props.brand} isSuperAdmin={props.isSuperAdmin} readOnlyStudy={props.readOnlyStudy} />
                 {base.availability_mode === "FRANCHISE_SHORTAGE_PAUSED" ? <p className="text-xs text-amber-800">พักชั่วคราว: {base.shortage_pause_note}</p> : null}
                 {props.isSuperAdmin ? (
                   <div className="mt-2 flex flex-wrap gap-2">
