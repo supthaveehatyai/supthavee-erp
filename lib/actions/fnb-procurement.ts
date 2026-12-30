@@ -26,6 +26,30 @@ async function storeFile(branchCode: string, kind: string, file: File): Promise<
   return schemaAdmin().storage.from("fnb_operations").getPublicUrl(path).data.publicUrl;
 }
 
+async function syncMissingReferencePricesFromReceiptLines(lines: { item_id: string; recipe_qty_per_unit?: number; unit_price?: number; line_vat_mode?: string }[]) {
+  const priced = lines.filter((line) => Boolean(line.item_id) && Number(line.unit_price) > 0);
+  if (priced.length === 0) return;
+  const uniqueIds = [...new Set(priced.map((line) => line.item_id))];
+  const loaded = await schemaAdmin().schema("fnb").from("items").select("id,reference_purchase_price,recipe_per_purchase_uom,recipe_per_count_uom").in("id", uniqueIds);
+  if (loaded.error) return;
+  for (const row of asRows(loaded.data)) {
+    if (num(row.reference_purchase_price) > 0) continue;
+    const line = [...priced].reverse().find((item) => item.item_id === text(row.id));
+    if (!line) continue;
+    const perReceived = Number(line.recipe_qty_per_unit) || num(row.recipe_per_purchase_uom) || num(row.recipe_per_count_uom) || 1;
+    const perPurchase = num(row.recipe_per_purchase_uom) || num(row.recipe_per_count_uom) || 1;
+    const impliedRefPrice = perReceived > 0 ? Math.round(((Number(line.unit_price) / perReceived) * perPurchase) * 100) / 100 : 0;
+    const rawVat = text(line.line_vat_mode).toUpperCase();
+    const vatMode = rawVat === "EX_VAT" || rawVat === "INC_VAT" || rawVat === "EXEMPT" ? rawVat : "INC_VAT";
+    if (!(impliedRefPrice > 0)) continue;
+    await schemaAdmin().schema("fnb").from("items").update({
+      reference_purchase_price: impliedRefPrice,
+      default_vat_mode: vatMode,
+      updated_at: new Date().toISOString(),
+    }).eq("id", text(row.id));
+  }
+}
+
 function lineMoney(qty: number, unitPrice: number, vatMode: string) {
   if (vatMode === "INC_VAT") {
     const total = qty * unitPrice;
@@ -513,6 +537,7 @@ export async function submitBlindGoodsReceiptAction(formData: FormData): Promise
     if (saved.error) return fail({ gr_no: "", line_count: 0 }, saved.error, "บันทึกรับของไม่สำเร็จ");
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
     if (body.ok === false) return result({ gr_no: "", line_count: 0 }, text(body.error) || "บันทึกรับของไม่สำเร็จ");
+    if (reveal) await syncMissingReferencePricesFromReceiptLines(safeLines);
     const grNo = text(body.gr_no);
     const paidBank = text(formData.get("paid_from_bank_account_id")) || text(branchData.default_bank_account_id);
     if (grNo && paidBank) {
@@ -850,6 +875,7 @@ export async function confirmHqGoodsReceiptAction(input: {
           if (costRow.error) return fail({ ok: false, mismatch }, costRow.error, "อัปเดตทุนใบรับของไม่สำเร็จ");
         }
       }
+      await syncMissingReferencePricesFromReceiptLines(input.lines);
       return result({ ok: true, mismatch });
     }
     for (const line of priced) {
@@ -877,6 +903,7 @@ export async function confirmHqGoodsReceiptAction(input: {
       });
       if (ledger.error) return fail({ ok: false, mismatch }, ledger.error, "ลงสต็อกรับเข้าไม่สำเร็จ");
     }
+    await syncMissingReferencePricesFromReceiptLines(input.lines);
     return result({ ok: true, mismatch });
   } catch (error) {
     return caught({ ok: false, mismatch: false }, error, "ชนบิลภาษีไม่สำเร็จ");

@@ -288,6 +288,7 @@ function MenuDirectory(props: {
             const cost = props.showCost ? menu.theoretical_cost_thb : null;
             const profit = cost == null ? null : menu.retail_price - cost;
             const pct = cost != null && menu.retail_price > 0 && profit != null ? (profit / menu.retail_price) * 100 : 0;
+            const missingCost = menu.missing_cost_items_count ?? 0;
             const expanded = isMobileView && selectedId === menu.id;
             const cue = expanded ? "พับเก็บ ⌃" : isMobileView ? (menu.is_bom_pending ? "ผูกสูตร ⌄" : "ดูสูตร ⌄") : (menu.is_bom_pending ? "ผูกสูตร ›" : "ดูสูตร ›");
             return (
@@ -309,7 +310,7 @@ function MenuDirectory(props: {
                   <span className="hidden truncate text-sm text-slate-500 md:block">{recipeBlurb(menu, props.lines, props.catalog)}</span>
                   <span className="text-right tabular-nums">
                     <span className="block font-semibold text-slate-900">{baht(menu.retail_price)}</span>
-                    {props.showCost && cost != null && profit != null ? <span className={`block text-xs ${marginClass(pct)}`}>ทุน {cost.toFixed(2)} · กำไร {pct.toFixed(0)}%</span> : null}
+                    {props.showCost && cost != null && profit != null ? (missingCost === 0 ? <span className={`block text-xs ${marginClass(pct)}`}>ทุน {cost.toFixed(2)} · กำไร {pct.toFixed(0)}%</span> : cost <= 0 ? <span className="block text-xs text-amber-700">รอลงบิลซื้อ ({missingCost} ตัว)</span> : <span className="block text-xs text-amber-700">ทุนบางส่วน {cost.toFixed(2)} · รอบิลซื้อ {missingCost} ตัว</span>) : null}
                     <span className={`block text-sm ${expanded ? "font-semibold text-slate-900" : menu.is_bom_pending ? "text-orange-700" : "text-slate-500"}`}>{cue}</span>
                   </span>
                 </button>
@@ -580,6 +581,7 @@ function MobileRecipeCard(props: {
           <button className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" disabled={props.pending}>[ 💾 บันทึกราคา ]</button>
         </form>
       ) : <p className="rounded-xl bg-slate-50 px-3 py-3 text-sm font-semibold">ราคาขายหน้าร้านตามสลิป POS: {menu.retail_price.toLocaleString("th-TH")} บาท</p>}
+      {props.showCost && (menu.missing_cost_items_count ?? 0) > 0 ? <p className="text-xs font-medium text-amber-800">⚠️ ต้นทุนสูตรนี้ยังไม่ครบ — รอลงเอกสารซื้อวัตถุดิบอีก {menu.missing_cost_items_count} รายการ</p> : null}
       {props.requested ? <p className="text-sm font-semibold text-sky-800">⏳ ส่งคำขอสูตรแล้ว · รอตรวจอนุมัติ</p> : null}
       <MenuAlbumAndStepsSection key={`media-${menu.id}`} menu={menu} siblingCount={props.siblings.length} isSuperAdmin={props.isSuperAdmin} readOnlyStudy={props.readOnlyStudy} />
       {finished ? <p className="rounded-xl bg-emerald-50 px-3 py-3 text-sm text-emerald-900">📦 สินค้าสำเร็จรูปพร้อมขาย — ตัดสต็อกรายชิ้นอัตโนมัติ</p> : (
@@ -703,6 +705,7 @@ function MenuDrawer(props: {
             <button className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white" disabled={props.pending}>[ 💾 บันทึกราคา ]</button>
           </form>
         ) : <p className="rounded-xl bg-slate-50 px-3 py-3 text-sm font-semibold">ราคาขายหน้าร้านตามสลิป POS: {menu.retail_price.toLocaleString("th-TH")} บาท</p>}
+        {props.showCost && (menu.missing_cost_items_count ?? 0) > 0 ? <p className="text-xs font-medium text-amber-800">⚠️ ต้นทุนสูตรนี้ยังไม่ครบ — รอลงเอกสารซื้อวัตถุดิบอีก {menu.missing_cost_items_count} รายการ</p> : null}
         {props.requested ? <p className="text-sm font-semibold text-sky-800">⏳ ส่งคำขอสูตรแล้ว · รอตรวจอนุมัติ</p> : null}
         <MenuAlbumAndStepsSection key={`media-${menu.id}`} menu={menu} siblingCount={props.siblings.length} isSuperAdmin={props.isSuperAdmin} readOnlyStudy={props.readOnlyStudy} />
         {finished ? <p className="rounded-xl bg-emerald-50 px-3 py-3 text-sm text-emerald-900">📦 รายการสินค้าสำเร็จรูปพร้อมขาย — ระบบตัดสต็อกอัตโนมัติตามจำนวนชิ้นที่ขายจากคลังตู้โชว์หน้าร้าน</p> : (

@@ -42,13 +42,14 @@ function UomCostTranslator(props: { baseUomLabel: string; countUom: string; reci
   const eachPack = packs >= 2 ? price / packs : price;
   const eachBase = total > 0 ? price / total : 0;
   const tiny = Math.abs(eachBase) > 0 && Math.abs(eachBase) < 1 ? 4 : 2;
+  const exEachBase = total > 0 ? ex / total : 0;
   const sameBuy = purchase === count && Math.abs(packs - 1) < 0.001;
   const scoop = props.itemCategory === "ICE_CREAM" && props.recipeUom === "g" && perCount >= 1000;
   return (
     <div className="space-y-1 rounded-lg border border-sky-300 bg-sky-100 px-3 py-2 text-sm leading-6 text-sky-950">
       {sameBuy ? <p>📦 รูปแบบสั่งซื้อ: ซื้อแยกเป็นราย{count}ตรงกับหน่วยนับสต็อก (1 {purchase} = {qtyText(perCount)} {base} · ไม่มียกลัง)</p> : <p>📦 หน่วยสั่งซื้อใหญ่: 1 {purchase} = {qtyText(packs)} {count} (รวมทั้งสิ้น {qtyText(total)} {base})</p>}
       <p>🛍️ หน่วยนับสต็อก: 1 {count} = {qtyText(perCount)} {base} | 🔹 หน่วยย่อยที่สุด: {base}{scoop ? ` · ตักขายลูกละ 60 g (~${Math.round(perCount / 60)} ลูก/${count})` : ""}</p>
-      {props.showCost === false ? null : <p>💰 ราคาต้นทุนอ้างอิง: {amount(price)} บาท/{purchase} ({vatNote}) ➡️ เฉลี่ย{count}ละ {amount(eachPack)} บาท (เฉลี่ย{base}ละ {amount(eachBase, tiny)} บาท){scoop ? ` · ต้นทุนเฉลี่ยต่อ 1 ลูก 60 g = ${amount(eachBase * 60, tiny)} บาท` : ""}</p>}
+      {props.showCost === false ? null : <p>💰 ราคาต้นทุนอ้างอิง: {amount(price)} บาท/{purchase} ({vatNote}) ➡️ เฉลี่ย{count}ละ {amount(eachPack)} บาท (เฉลี่ย{base}ละ {amount(eachBase, tiny)} บาท){price > 0 && props.vatMode === "INC_VAT" ? ` (ต้นทุนเข้าสูตรก่อน VAT = ${amount(exEachBase, tiny)} บาท/${base})` : ""}{scoop ? ` · ต้นทุนเฉลี่ยต่อ 1 ลูก 60 g = ${amount(eachBase * 60, tiny)} บาท` : ""}</p>}
     </div>
   );
 }
@@ -107,20 +108,26 @@ function uomLine(item: FnbItemRow) {
 
 function priceLine(item: FnbItemRow) {
   const price = item.reference_purchase_price;
-  if (!(price > 0)) return "";
+  const moving = item.moving_avg_cost_per_recipe_unit || 0;
   const perCount = item.recipe_per_count_uom || 0;
   const perPurchase = item.recipe_per_purchase_uom || 0;
   const packs = perCount > 0 ? perPurchase / perCount : 0;
   const count = item.count_uom || "หน่วย";
   const purchase = item.default_purchase_uom || count;
-  const each = packs >= 2 ? price / packs : price;
-  return `฿${amount(price)} / ${purchase} (เฉลี่ย ฿${amount(each)}/${count})`;
+  const movingPerCount = moving > 0 && perCount > 0 ? moving * perCount : 0;
+  if (price > 0 && movingPerCount > 0) return `฿${amount(price)} / ${purchase} · ทุนเฉลี่ย(ก่อน VAT) ฿${amount(movingPerCount)}/${count}`;
+  if (price > 0) {
+    const each = packs >= 2 ? price / packs : price;
+    return `฿${amount(price)} / ${purchase} (เฉลี่ย ฿${amount(each)}/${count})`;
+  }
+  if (movingPerCount > 0) return `ทุนเฉลี่ย(ก่อน VAT) ฿${amount(movingPerCount)}/${count}`;
+  return "";
 }
 
 function matchesStatus(item: FnbItemRow, status: StatusFilter) {
   if (status === "photo") return hasPhoto(item);
   if (status === "nophoto") return !hasPhoto(item);
-  if (status === "nocost") return !(item.reference_purchase_price > 0);
+  if (status === "nocost") return !(item.reference_purchase_price > 0 || (item.moving_avg_cost_per_recipe_unit || 0) > 0);
   if (status === "pending") return item.approval_status === "PENDING_APPROVAL";
   return true;
 }
@@ -191,7 +198,7 @@ export function ItemsWorkspace({ items, packs, initialTab = "items", brand, admi
     all: activePool.length,
     photo: activePool.filter((row) => hasPhoto(row)).length,
     nophoto: activePool.filter((row) => !hasPhoto(row)).length,
-    nocost: activePool.filter((row) => !(row.reference_purchase_price > 0)).length,
+    nocost: activePool.filter((row) => !(row.reference_purchase_price > 0 || (row.moving_avg_cost_per_recipe_unit || 0) > 0)).length,
     pending: activePool.filter((row) => row.approval_status === "PENDING_APPROVAL").length,
     inactive: searched.filter((row) => row.is_active === false).length,
   };

@@ -447,6 +447,7 @@ export type FnbMenuRow = {
   image_visibilities?: FnbMenuPhotoVisibility[];
   brewing_steps_th?: string | null;
   line_search_keywords?: string[];
+  missing_cost_items_count?: number;
 };
 
 export type FnbPosCategoryOption = {
