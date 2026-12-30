@@ -408,6 +408,27 @@ export function ClosingShowcaseDesk(props: { branch: string; workDate: string; a
           ) : null}
         </article>
       ) : null}
+      {board !== null && !showSummary && groups.every((g) => g.items.length === 0) ? (
+        <article className="space-y-2 rounded-xl border p-3 text-sm">
+          <p>สาขานี้ไม่มีสินค้าตู้โชว์หน้าร้านที่ต้องนับปิดร้าน</p>
+          <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => {
+            void confirmStageSectionAction({
+              branchCode: props.branch,
+              workDate: props.workDate,
+              stageCode: "CLOSING",
+              sectionKey: "CLOSE_3_SHOWCASE",
+              sectionTitle: "หมวดที่ 3 ปิดร้าน: ตรวจนับสินค้าตู้หน้าร้าน",
+              actorSource: props.actorSource,
+              brandLock: props.brandLock,
+              clientShiftSlot: live.shiftSlot,
+              enteredByName: author.name,
+            }).then((saved) => {
+              if (saved.error || !saved.data.ok) toast.error(saved.error || "ยืนยันหมวดที่ 3 ไม่สำเร็จ");
+              else { toast.success("ยืนยันหมวดที่ 3 แล้ว"); props.onConfirmed?.(); }
+            });
+          }}>✅ ยืนยันผ่านหมวดที่ 3</button>
+        </article>
+      ) : null}
       {showSummary ? null : groups.map((group) => {
         const saved = group.items.filter((item) => (qty[item.itemId] != null && qty[item.itemId] !== "") || item.actual != null).length;
         const shown = open[group.code] !== false;

@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { UnifiedCountRow } from "@/components/fnb/unified-count-row";
 import { listOvernightCarryAction } from "@/lib/actions/fnb-closing-showcase";
 import { replenishZoneAction, saveDisplaySectionCountsAction } from "@/lib/actions/fnb-store-day";
+import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
 import { postFnbInstantSave } from "@/lib/fnb/instant-client";
 import { hhmm, UnsavedDraftBar } from "@/components/fnb/section-confirm-card";
 import { crewAssist, useLiveBranch } from "@/components/fnb/shift-crew-bar";
@@ -374,6 +375,29 @@ export function DisplayCabinetGrid(props: {
     return isScoopIce(line) ? (qtyNow >= 1 ? 1 : 0) : qtyNow;
   }
   async function saveSection(key: "SEC_4_BAKERY_ICE" | "SEC_5_MERCH", title: string, lines: FnbZoneCountLine[]) {
+    if (lines.length === 0) {
+      if (busyKey) return;
+      setBusyKey(key);
+      const saved = await confirmStageSectionAction({
+        branchCode: props.branch,
+        workDate: props.workDate,
+        stageCode: "OPENING",
+        sectionKey: key,
+        sectionTitle: title,
+        actorSource: props.actorSource,
+        brandLock: props.brand,
+        shiftSlot: "SHIFT_1",
+        clientShiftSlot: live.shiftSlot,
+        payload: { items: [], no_showcase_items: true },
+        ...crewAssist(live),
+      });
+      setBusyKey("");
+      if (saved.error || saved.data.ok !== true) { toast.error(saved.error || "ยืนยันหมวดไม่สำเร็จ"); return; }
+      toast.success(key === "SEC_4_BAKERY_ICE" ? "บันทึกยืนยันหมวดที่ 4 แล้ว" : "บันทึกยืนยันหมวดที่ 5 แล้ว");
+      void live.refresh();
+      props.onDone(key);
+      return;
+    }
     if (!props.frontCode) { toast.error("ยังไม่พบจุดคลังหลังร้านหรือตู้โชว์"); return; }
     if (busyKey) return;
     for (const line of lines) {
@@ -471,11 +495,11 @@ export function DisplayCabinetGrid(props: {
           <CountLockedCard sectionNo={4} row={sec4} items={sec4Items.length ? sec4Items : stockItems(stock, bakeryIce)} groups={familyBlocks(sec4Items.length ? sec4Items : stockItems(stock, bakeryIce), bakeryIce)} onRevise={props.onRevise ? () => props.onRevise?.("SEC_4_BAKERY_ICE") : undefined} />
         ) : (
           <>
-            <p className="text-[11px] leading-snug text-slate-500">💡 กรอกจำนวนที่นับได้จริงเช้านี้ · หากไม่ตรงกับยอดปิดร้านเมื่อคืน สามารถเลือกสาเหตุ/พิมพ์หมายเหตุสั้นๆ แล้วยืนยันผ่านได้เลย</p>
-            <h4 className="font-semibold">🥐 ตู้แช่โชว์เบเกอรี่</h4>
-            <CabinetRows lines={bakery} lots={props.lots} today={props.today} night={night} qty={qty} onQty={onQty} marks={marks} bakery evening={evening} setEvening={setEvening} onReplenish={(line, count) => void replenish(line, count)} reasons={reasons} onReason={onReason} onFillZero={() => fillZero(bakery)} />
-            <h4 className="font-semibold">🍦 ตู้แช่แข็งไอศกรีม & โคน</h4>
-            <CabinetRows lines={ice} lots={props.lots} today={props.today} night={night} qty={qty} subQty={subQty} onQty={onQty} onSubQty={onSubQty} marks={marks} bakery={false} evening={evening} setEvening={setEvening} onReplenish={() => undefined} reasons={reasons} onReason={onReason} onFillZero={() => fillZero(ice)} />
+            {bakeryIce.length === 0 ? <p className="text-sm text-slate-600">สาขานี้ไม่มีรายการสินค้าตู้โชว์ในหมวดนี้ — กดปุ่มด้านล่างเพื่อยืนยันผ่านหมวดนี้ได้ทันที</p> : <p className="text-[11px] leading-snug text-slate-500">💡 กรอกจำนวนที่นับได้จริงเช้านี้ · หากไม่ตรงกับยอดปิดร้านเมื่อคืน สามารถเลือกสาเหตุ/พิมพ์หมายเหตุสั้นๆ แล้วยืนยันผ่านได้เลย</p>}
+            {bakeryIce.length === 0 ? null : <h4 className="font-semibold">🥐 ตู้แช่โชว์เบเกอรี่</h4>}
+            {bakeryIce.length === 0 ? null : <CabinetRows lines={bakery} lots={props.lots} today={props.today} night={night} qty={qty} onQty={onQty} marks={marks} bakery evening={evening} setEvening={setEvening} onReplenish={(line, count) => void replenish(line, count)} reasons={reasons} onReason={onReason} onFillZero={() => fillZero(bakery)} />}
+            {bakeryIce.length === 0 ? null : <h4 className="font-semibold">🍦 ตู้แช่แข็งไอศกรีม & โคน</h4>}
+            {bakeryIce.length === 0 ? null : <CabinetRows lines={ice} lots={props.lots} today={props.today} night={night} qty={qty} subQty={subQty} onQty={onQty} onSubQty={onSubQty} marks={marks} bakery={false} evening={evening} setEvening={setEvening} onReplenish={() => undefined} reasons={reasons} onReason={onReason} onFillZero={() => fillZero(ice)} />}
             <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busyKey !== ""} onClick={() => void saveSection("SEC_4_BAKERY_ICE", "หมวดที่ 4: ตู้แช่เบเกอรี่และตู้ไอศกรีมหน้าร้าน", bakeryIce)}>{busyKey === "SEC_4_BAKERY_ICE" ? "กำลังบันทึก..." : "💾 บันทึกยืนยันหมวดที่ 4 (เบเกอรี่และไอศกรีม)"}</button>
             {bakeryIce.some((line) => dirty.current.has(line.itemId)) ? <UnsavedDraftBar sectionNo={4} /> : null}
           </>
@@ -487,8 +511,8 @@ export function DisplayCabinetGrid(props: {
           <CountLockedCard sectionNo={5} row={sec5} items={sec5Items.length ? sec5Items : stockItems(stock, merch)} onRevise={props.onRevise ? () => props.onRevise?.("SEC_5_MERCH") : undefined} />
         ) : (
           <>
-            <p className="text-[11px] leading-snug text-slate-500">💡 กรอกจำนวนที่นับได้จริงเช้านี้ · หากไม่ตรงกับยอดปิดร้านเมื่อคืน สามารถเลือกสาเหตุ/พิมพ์หมายเหตุสั้นๆ แล้วยืนยันผ่านได้เลย</p>
-            <CabinetRows lines={merch} lots={props.lots} today={props.today} night={night} qty={qty} onQty={onQty} marks={marks} bakery={false} evening={evening} setEvening={setEvening} onReplenish={() => undefined} reasons={reasons} onReason={onReason} onFillZero={() => fillZero(merch)} />
+            {merch.length === 0 ? <p className="text-sm text-slate-600">สาขานี้ไม่มีรายการสินค้าตู้โชว์ในหมวดนี้ — กดปุ่มด้านล่างเพื่อยืนยันผ่านหมวดนี้ได้ทันที</p> : <p className="text-[11px] leading-snug text-slate-500">💡 กรอกจำนวนที่นับได้จริงเช้านี้ · หากไม่ตรงกับยอดปิดร้านเมื่อคืน สามารถเลือกสาเหตุ/พิมพ์หมายเหตุสั้นๆ แล้วยืนยันผ่านได้เลย</p>}
+            {merch.length === 0 ? null : <CabinetRows lines={merch} lots={props.lots} today={props.today} night={night} qty={qty} onQty={onQty} marks={marks} bakery={false} evening={evening} setEvening={setEvening} onReplenish={() => undefined} reasons={reasons} onReason={onReason} onFillZero={() => fillZero(merch)} />}
             <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={busyKey !== ""} onClick={() => void saveSection("SEC_5_MERCH", "หมวดที่ 5: ชั้นโชว์ของพรีเมียมหน้าร้าน", merch)}>{busyKey === "SEC_5_MERCH" ? "กำลังบันทึก..." : "💾 บันทึกยืนยันหมวดที่ 5 (ชั้นโชว์ของพรีเมียม)"}</button>
             {merch.some((line) => dirty.current.has(line.itemId)) ? <UnsavedDraftBar sectionNo={5} /> : null}
           </>

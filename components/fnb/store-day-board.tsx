@@ -28,6 +28,7 @@ import { DisplayCabinetGrid } from "@/components/fnb/display-cabinet-grid";
 import { ShiftDrinkRemakeModal } from "@/components/fnb/shift-incident-block";
 import { WriteOffBreakdownCard, WriteOffButton } from "@/components/fnb/write-off-panel";
 import { confirmStageSectionAction, listStageConfirmationsAction, stampDailyWasteEditReasonAction } from "@/lib/actions/fnb-stage";
+import { ChatornClosingOvernightBaseDesk, ChatornOpeningBaseCarryCard } from "@/components/fnb/chatorn-overnight-base-desk";
 import { findSection, hhmm, LockedSectionCard, UnsavedDraftBar } from "@/components/fnb/section-confirm-card";
 import { bangkokWeekday } from "@/lib/fnb/stage-progress";
 import { crewAssist, useLiveBranch } from "@/components/fnb/shift-crew-bar";
@@ -103,6 +104,7 @@ function prepLines(row: FnbStageConfirmation, activeCodes: Set<string>, names: M
     const ml = Number(rec.ml) || 0;
     if (activeCodes.size > 0 && !activeCodes.has(code) && ml <= 0) return [];
     const name = names.get(code) || String(rec.name ?? code);
+    if (rec.portion === "CARRY_OVER") return [{ code, name, badge: ml > 0 ? `ยกยอดพร้อมขาย ${ml} ml` : "มีของเดิม" }];
     if (rec.portion === "SKIP" || rec.portion === "SKIP_EXISTING") return [{ code, name, badge: "มีของเดิม" }];
     const pct = Math.round(Number(rec.portion) * 100);
     return [{ code, name, badge: `${pct}% · ${ml} ml` }];
@@ -283,8 +285,8 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
         </div>
       </div>
       {error ? <p className="text-sm text-red-700">{error}</p> : null}
-      <SectionFold title="หมวดที่ 1: เตรียมวัตถุดิบเบสและหั่นเลมอน" open={isOpen(1)} status={sectionStatus(sectionDone(1) ? prepSaved : null)} onToggle={() => setCollapsedOpen((current) => ({ ...current, 1: isOpen(1) }))} anchorRef={(node) => { sectionRefs.current[1] = node; }}>
-        {prepSaved && reopen !== "SEC_1_PREP" ? <LockedSectionCard hideTitle row={prepSaved} summary={<PrepLineList lines={prepLines(prepSaved, new Set(shownBases.map((base) => base.base_code)), new Map(shownBases.map((base) => [base.base_code, base.base_name_th || base.base_code])))} />} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_1_PREP"); } : undefined} /> : <div className="space-y-2">
+      <SectionFold title={brand === "CHATORN" ? "หมวดที่ 1: ตรวจรับเบสบ่มข้ามคืนและเตรียมวัตถุดิบเปิดร้าน" : "หมวดที่ 1: เตรียมวัตถุดิบเบสและหั่นเลมอน"} open={isOpen(1)} status={sectionStatus(sectionDone(1) ? prepSaved : null)} onToggle={() => setCollapsedOpen((current) => ({ ...current, 1: isOpen(1) }))} anchorRef={(node) => { sectionRefs.current[1] = node; }}>
+        {brand === "CHATORN" ? <ChatornOpeningBaseCarryCard branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} staffName={props.staffName} fruits={fruits.map((item) => { const profile = produceProfile(item); return { itemId: item.id, code: item.short_code, name: item.name_th, label: profile.label, usablePerPiece: profile.usablePerPiece, pieces: 0, grams: 0 }; })} savedRow={prepSaved} canRevise={canRevise} reopen={reopen === "SEC_1_PREP"} onRequestRevise={() => { setReviseReason(""); setReviseKey("SEC_1_PREP"); }} onConfirmed={() => { setReopen(null); advance(1); void live.refresh(); bump(); }} /> : prepSaved && reopen !== "SEC_1_PREP" ? <LockedSectionCard hideTitle row={prepSaved} summary={<PrepLineList lines={prepLines(prepSaved, new Set(shownBases.map((base) => base.base_code)), new Map(shownBases.map((base) => [base.base_code, base.base_name_th || base.base_code])))} />} onRevise={canRevise ? () => { setReviseReason(""); setReviseKey("SEC_1_PREP"); } : undefined} /> : <div className="space-y-2">
           {[...shownBases].sort((left, right) => (left.sort_order ?? 0) - (right.sort_order ?? 0) || left.base_code.localeCompare(right.base_code)).map((base) => {
             const paused = base.availability_mode === "FRANCHISE_SHORTAGE_PAUSED";
             const shortage = (live.snapshot?.shortages ?? []).find((row) => row.status !== "RESTOCKED_RESOLVED" && row.targetCode === base.base_code);
@@ -791,9 +793,10 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
     else if (saved.error) toast.error(saved.error);
   }
   useEffect(() => {
+    if (brand === "CHATORN") return;
     if (closeWaste || wasteProgress.total === 0 || wasteProgress.done < wasteProgress.total) return;
     void confirmWasteSection();
-  }, [wasteProgress, closeWaste]);
+  }, [wasteProgress, closeWaste, brand]);
   return (
     <SectionAuthorPicker shift="SHIFT_2" onChange={(name) => setAuthorName(name)}>
     <section className="space-y-4 rounded-xl border border-red-100 bg-white p-4">
@@ -819,7 +822,19 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
           <SectionFold title="หมวดที่ 3: ตรวจนับสินค้าตู้หน้าร้าน" open={closeOpen(3)} status={sectionStatus(closeDone(3) ? closeShowcase : null)} onToggle={() => setCollapsedClose((current) => ({ ...current, 3: closeOpen(3) }))} anchorRef={(node) => { closeRefs.current[3] = node; }}>
             <ClosingShowcaseDesk branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brandLock={brand} onConfirmed={() => { void live.refresh(); setConfirmTick((value) => value + 1); advanceClose(3); }} />
           </SectionFold>
-          <SectionFold title="หมวดที่ 4: บันทึกเททิ้งเบสและผลไม้" open={closeOpen(4)} status={sectionStatus(closeDone(4) ? closeWaste : null)} onToggle={() => setCollapsedClose((current) => ({ ...current, 4: closeOpen(4) }))} anchorRef={(node) => { closeRefs.current[4] = node; }}>
+          <SectionFold title={brand === "CHATORN" ? "หมวดที่ 4: บันทึกเบสคงเหลือยกยอด & ต้มเบสบ่มข้ามคืน" : "หมวดที่ 4: บันทึกเททิ้งเบสและผลไม้"} open={closeOpen(4)} status={sectionStatus(closeDone(4) ? closeWaste : null)} onToggle={() => setCollapsedClose((current) => ({ ...current, 4: closeOpen(4) }))} anchorRef={(node) => { closeRefs.current[4] = node; }}>
+            {brand === "CHATORN" ? (
+              <>
+                <ChatornClosingOvernightBaseDesk branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} staffName={props.staffName} savedConfirmation={closeWaste} onConfirmed={() => { void live.refresh(); setConfirmTick((value) => value + 1); advanceClose(4); }} />
+                <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} locations={board?.locations ?? []} onDone={() => { void live.refresh(); setConfirmTick((value) => value + 1); reload(); }} />
+                <WriteOffBreakdownCard branch={props.branch} workDate={props.workDate} brand={props.brandLock ?? "LUCKY_CUP"} actorSource={props.actorSource} showCost={false} onChanged={() => { void live.refresh(); reload(); }} />
+                <p className="text-[11px] leading-snug text-slate-500">ขวดซอสหน้าบาร์ที่ป้ายสติกเกอร์ครบกำหนดวันนี้: ใช้หมดพอดีจะไม่ตัดของเสีย หรือชั่งก้นขวดที่เททิ้งเป็นกรัม/มล.จริง</p>
+                {(board?.sauces ?? []).filter((sauce) => (sauce.expiresAt || "").slice(0, 10) === props.workDate).map((sauce) => (
+                  <ExpiredSauceClear key={sauce.code} sauce={sauce} branch={props.branch} brand={brand || "LUCKY_CUP"} workDate={props.workDate} actorSource={props.actorSource} onDone={() => { void live.refresh(); reload(); }} />
+                ))}
+              </>
+            ) : (
+              <>
             <EodWasteBreakdown breakdown={live.snapshot?.eodWaste ?? null} showCost={props.actorSource !== "liff" && live.snapshot?.viewer.canViewCostPrice === true} />
             <BaseWasteList branch={props.branch} workDate={props.workDate} staffName={props.staffName} onProgress={setWasteProgress} onConfirm={() => { void confirmWasteSection(); }} />
             <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} locations={board?.locations ?? []} onDone={() => { void live.refresh(); setConfirmTick((value) => value + 1); reload(); }} />
@@ -828,6 +843,8 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
             {(board?.sauces ?? []).filter((sauce) => (sauce.expiresAt || "").slice(0, 10) === props.workDate).map((sauce) => (
               <ExpiredSauceClear key={sauce.code} sauce={sauce} branch={props.branch} brand={brand || "LUCKY_CUP"} workDate={props.workDate} actorSource={props.actorSource} onDone={() => { void live.refresh(); reload(); }} />
             ))}
+              </>
+            )}
           </SectionFold>
         </>
       )}

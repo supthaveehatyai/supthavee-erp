@@ -84,7 +84,7 @@ export async function listOpenShelfRulesAction(): Promise<FnbActionResult<{ lock
     const [items, rules, bases] = await Promise.all([
       db.from("items").select("id, short_code, name_th, brand_scope").eq("is_active", true).order("short_code", { ascending: true }).limit(2000),
       db.from("item_open_shelf_life_rules").select("*").limit(2000),
-      db.from("prep_bases").select("base_code, base_name_th, open_shelf_life_mode, open_shelf_life_value").limit(20),
+      db.from("prep_bases").select("base_code, base_name_th, brand_code, open_shelf_life_mode, open_shelf_life_value").eq("is_active", true).limit(30),
     ]);
     if (items.error) return fail(empty, items.error, "อ่านวัตถุดิบไม่สำเร็จ");
     const byItem = new Map<string, Record<string, unknown>[]>();
@@ -93,13 +93,13 @@ export async function listOpenShelfRulesAction(): Promise<FnbActionResult<{ lock
       byItem.set(id, [...(byItem.get(id) ?? []), row]);
     }
     const locked: FnbOpenShelfRule[] = asRows(bases.data)
-      .filter((row) => LOCKED.has(text(row.base_code)))
+      .filter((row) => LOCKED.has(text(row.base_code)) && text(row.open_shelf_life_mode) === "DAILY_EOD")
       .map((row) => ({
         id: null,
         item_id: null,
         short_code: text(row.base_code),
         name_th: text(row.base_name_th),
-        brand_code: "ALL",
+        brand_code: (text(row.brand_code) === "CHATORN" ? "CHATORN" : "LUCKY_CUP") as "CHATORN" | "LUCKY_CUP",
         open_shelf_life_mode: "DAILY_EOD",
         open_shelf_life_value: 1,
         require_expiry_clear_photo: true,
@@ -277,6 +277,7 @@ export async function listWipBoardAction(input: {
       brews: rows.filter((row) => row.batch.batch_kind === "PREP_BASE" && row.work_date === input.work_date).map((row) => row.batch),
       todayOpenedItems: rows.filter((row) => row.batch.batch_kind === "OPEN_ITEM" && row.work_date === input.work_date).map((row) => row.batch),
       containers: rows.filter((row) => {
+        if (row.batch.batch_kind === "PREP_BASE") return false;
         const category = text(asRows(items.data).find((item) => text(item.id) === text(row.batch.item_id))?.item_category);
         if (category === "ICE_CREAM" || category === "CONE") return false;
         return row.batch.batch_status === "ACTIVE" && (row.batch.shelf_life_mode === "HOURS_AFTER_OPEN" || row.batch.shelf_life_mode === "DAYS_AFTER_OPEN" || (row.batch.item_id != null && sauceExpiry.has(row.batch.item_id)));
