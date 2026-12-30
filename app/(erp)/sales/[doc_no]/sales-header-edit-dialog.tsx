@@ -451,7 +451,7 @@ export function SalesHeaderEditDialog({
                 disabled={pending}
                 feeId="issued-shipping-fee"
                 methodId="issued-shipping-method"
-                showFee={shippingFee > 0}
+                showFee={shippingFee > 0 || Number(shippingText) > 0 || Boolean(carrier)}
                 showMethod={false}
                 onFeeChange={setShippingText}
                 onMethodChange={setCarrier}

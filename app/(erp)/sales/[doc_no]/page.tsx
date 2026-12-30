@@ -4,6 +4,14 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, Eye, FileText, Link2, Lock, Pencil, Undo2 } from "lucide-react";
 import { getDocumentByNo, listActiveBankAccounts } from "@/lib/actions/document-actions";
 import {
+  checkIssuedSoAmendmentEligibility,
+  getSoAmendmentContextAction,
+} from "@/lib/actions/so-amendment-actions";
+import {
+  SoAmendmentAuditHistoryCard,
+  SoPendingAmendmentBanner,
+} from "@/components/sales/so-amendment-governance-panels";
+import {
   getDepositAllocationHistory,
   getDocumentAllocationsByReceiptId,
 } from "@/lib/actions/finance/allocations";
@@ -423,12 +431,22 @@ export default async function SalesDocumentDetailPage({ params }: PageProps) {
     doc.status !== "VOID" &&
     doc.status !== "DRAFT" &&
     !hasReceiptChild;
+  const soAmendCtx =
+    doc.doc_type === "SO" ? await getSoAmendmentContextAction(doc.id) : null;
+  const soAmendElig =
+    doc.doc_type === "SO" ? await checkIssuedSoAmendmentEligibility(doc) : null;
+  const soAmendPending = Boolean(soAmendCtx?.pendingRequest);
+  const soRevisionCount =
+    soAmendCtx?.history.filter(
+      (row) => row.status === "AUTO_APPLIED" || row.status === "APPROVED",
+    ).length ?? 0;
   const canReceivePayment =
     (doc.doc_type === "SO" ||
       doc.doc_type === "INV_DO" ||
       doc.doc_type === "TAX_INV") &&
     doc.status === "ISSUED" &&
-    amountDue > 0;
+    amountDue > 0 &&
+    !soAmendPending;
   const receiptMethod =
     String(doc.payment_channel ?? "").trim() === "CASH"
       ? "💵 เงินสดหน้าร้าน"
@@ -469,7 +487,8 @@ export default async function SalesDocumentDetailPage({ params }: PageProps) {
     ((doc.doc_type === "QT" && doc.status === "COMPLETED") ||
       ((doc.doc_type === "SO" || doc.doc_type === "INV_DO") &&
         doc.status === "ISSUED")) &&
-    !isAlreadyConverted;
+    !isAlreadyConverted &&
+    !soAmendPending;
   const canUpgradeAbb = doc.doc_type === "ABB" && doc.status === "ISSUED";
   const canVoid =
     doc.status === "ISSUED" && Number(doc.paid_amount ?? 0) === 0;
@@ -610,6 +629,11 @@ export default async function SalesDocumentDetailPage({ params }: PageProps) {
               ) : (
                 statusBadge(doc.status)
               )}
+              {soRevisionCount > 0 ? (
+                <Badge className="border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-50">
+                  แก้ไขครั้งที่ {soRevisionCount} (Rev.{soRevisionCount})
+                </Badge>
+              ) : null}
               {doc.status !== "VOID" &&
               doc.status !== "CANCELLED" &&
               doc.is_voided !== true &&
@@ -764,6 +788,15 @@ export default async function SalesDocumentDetailPage({ params }: PageProps) {
               }
             />
           ) : null}
+          {soAmendElig?.eligible && !soAmendCtx?.pendingRequest ? (
+            <Link
+              className="inline-flex h-10 items-center gap-2 rounded-xl bg-amber-600 px-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-amber-700"
+              href={`/sales/edit/${encodeURIComponent(doc.id)}`}
+            >
+              <Pencil className="size-4" />
+              📝 แก้ไขรายการสินค้า / ค่าส่ง (Amend SO)
+            </Link>
+          ) : null}
           {doc.status !== "VOID" ? (
             <VoidSalesDocumentButton documentId={doc.id} docNo={doc.doc_no} />
           ) : null}
@@ -832,6 +865,12 @@ export default async function SalesDocumentDetailPage({ params }: PageProps) {
 
       {/* Screen-only interactive / card view */}
       <div className="flex flex-col gap-4 print:hidden">
+        {soAmendCtx?.pendingRequest ? (
+          <SoPendingAmendmentBanner
+            request={soAmendCtx.pendingRequest}
+            isAdmin={soAmendCtx.isAdmin}
+          />
+        ) : null}
         {isCreditNoteIssued ? (
           <div
             role="status"
@@ -1598,6 +1637,10 @@ export default async function SalesDocumentDetailPage({ params }: PageProps) {
             </CardContent>
           </Card>
         )}
+
+        {soAmendCtx && soAmendCtx.history.length > 0 ? (
+          <SoAmendmentAuditHistoryCard history={soAmendCtx.history} />
+        ) : null}
 
         {isReceiptDoc ? (
           <ReferenceDocumentsSection

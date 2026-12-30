@@ -5,6 +5,10 @@ import {
   listActiveBankAccounts,
   listActiveCustomers,
 } from "@/lib/actions/document-actions";
+import {
+  checkIssuedSoAmendmentEligibility,
+  getSoAmendmentContextAction,
+} from "@/lib/actions/so-amendment-actions";
 import { SALES_DOC_TYPES } from "@/lib/constants/document";
 import type { DocumentType } from "@/types/document";
 import SalesEditWorkspace from "./sales-edit-workspace";
@@ -31,6 +35,7 @@ function isSalesDocType(docType: DocumentType): boolean {
 
 /**
  * Server Component — load DRAFT by UUID, then Client edit workspace.
+ * Issued SO amendments reuse the same workspace in SO_AMENDMENT mode.
  */
 export default async function EditSalesDocumentPage({ params }: PageProps) {
   const { id: rawId } = await params;
@@ -54,16 +59,37 @@ export default async function EditSalesDocumentPage({ params }: PageProps) {
     notFound();
   }
 
-  if (doc.status !== "DRAFT") {
-    redirect(`/sales/${encodeURIComponent(doc.doc_no)}`);
+  if (doc.status === "DRAFT") {
+    return (
+      <SalesEditWorkspace
+        mode="DRAFT"
+        document={doc}
+        customers={customersResult.data}
+        customersError={customersResult.error}
+        bankAccounts={bankAccounts.data}
+      />
+    );
   }
 
-  return (
-    <SalesEditWorkspace
-      document={doc}
-      customers={customersResult.data}
-      customersError={customersResult.error}
-      bankAccounts={bankAccounts.data}
-    />
-  );
+  if (doc.doc_type === "SO" && doc.status === "ISSUED") {
+    const [elig, amendCtx] = await Promise.all([
+      checkIssuedSoAmendmentEligibility(doc),
+      getSoAmendmentContextAction(doc.id),
+    ]);
+    if (!elig.eligible || amendCtx.pendingRequest !== null) {
+      redirect(`/sales/${encodeURIComponent(doc.doc_no)}`);
+    }
+    return (
+      <SalesEditWorkspace
+        mode="SO_AMENDMENT"
+        amendmentContext={amendCtx}
+        document={doc}
+        customers={customersResult.data}
+        customersError={customersResult.error}
+        bankAccounts={bankAccounts.data}
+      />
+    );
+  }
+
+  redirect(`/sales/${encodeURIComponent(doc.doc_no)}`);
 }

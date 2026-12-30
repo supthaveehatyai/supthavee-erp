@@ -58,6 +58,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ParameterApprovalTable } from "@/app/(dashboard)/settings/parameters/parameter-approval-table";
 import type { PendingParameterChangeRequest } from "@/types/parameter";
+import { SoAmendmentApprovalCenterCard } from "@/components/sales/so-amendment-governance-panels";
+import type { SoAmendmentRecordDto } from "@/lib/system/pure/so-amendment-policy";
 
 export type ApprovalCenterPanelProps = {
   data: PendingApprovalsPayload;
@@ -65,6 +67,7 @@ export type ApprovalCenterPanelProps = {
   parameterRequests: PendingParameterChangeRequest[];
   parameterIsAdmin: boolean;
   parameterError: string | null;
+  soAmendments?: SoAmendmentRecordDto[];
 };
 
 function formatMoney(value: number): string {
@@ -367,6 +370,7 @@ export function ApprovalCenterPanel({
   parameterRequests,
   parameterIsAdmin,
   parameterError,
+  soAmendments = [],
 }: ApprovalCenterPanelProps) {
   const router = useRouter();
   const pathname = usePathname();
@@ -385,7 +389,7 @@ export function ApprovalCenterPanel({
     router.replace(`${pathname}?${params.toString()}`);
   }
 
-  const documentCount = data.documents.length;
+  const documentCount = data.documents.length + soAmendments.length;
   const expenseCount = data.expenses.length;
   const parameterCount = parameterRequests.length;
 
@@ -434,6 +438,7 @@ export function ApprovalCenterPanel({
         </TabsList>
 
         <TabsContent value="documents" className="mt-4">
+          {soAmendments.length > 0 ? <SoAmendmentApprovalCenterCard items={soAmendments} /> : null}
           <Card className="border-slate-200 shadow-sm">
             <CardHeader className="pb-3">
               <CardTitle className="text-base">เอกสารระบบ (Documents)</CardTitle>

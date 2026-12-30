@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { getPendingApprovals } from "@/app/actions/approval";
+import { listPendingSoAmendmentsForApprovalCenterAction } from "@/lib/actions/so-amendment-actions";
 import { getParameterSettingsPageData } from "@/lib/actions/parameter-actions";
 import { DocumentPreviewSheet } from "@/components/finance/DocumentPreviewSheet";
 import type { ApprovalTab } from "@/types/approval";
@@ -43,9 +44,10 @@ async function ApprovalCenterContent({ searchParams }: PageProps) {
   const tab = resolveTab(params.tab);
   const viewExpenseId = params.view_expense?.trim() || null;
   const previewDocId = params.preview_doc_id?.trim() || null;
-  const [result, parameterResult] = await Promise.all([
+  const [result, parameterResult, soAmendmentsResult] = await Promise.all([
     getPendingApprovals(),
     getParameterSettingsPageData(),
+    listPendingSoAmendmentsForApprovalCenterAction(),
   ]);
 
   if (!result.success) {
@@ -68,6 +70,7 @@ async function ApprovalCenterContent({ searchParams }: PageProps) {
           parameterResult.success ? parameterResult.data.isAdmin : false
         }
         parameterError={parameterResult.success ? null : parameterResult.error}
+        soAmendments={soAmendmentsResult.data}
       />
       <DocumentPreviewSheet previewDocId={previewDocId}>
         {previewDocId ? (

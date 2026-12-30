@@ -53,6 +53,16 @@ import {
 import { ServiceLineShortcuts } from "@/components/sales/service-line-shortcuts";
 import { SalesMockupCard } from "@/components/sales/sales-mockup-card";
 import { moneyAfterQtyPrice } from "@/lib/sales/service-line-price";
+import {
+  submitSalesOrderAmendmentAction,
+  uploadSoAmendmentEvidenceAction,
+} from "@/lib/actions/so-amendment-actions";
+import {
+  evaluateSoAmendmentPolicyB,
+  SO_AMENDMENT_REASON_CATEGORIES,
+  type SoAmendmentLineSnapshot,
+  type SoAmendmentReasonCategory,
+} from "@/lib/system/pure/so-amendment-policy";
 import type {
   ContactPersonOption,
   CustomerOption,
@@ -164,16 +174,25 @@ function createServiceLine(): SalesLineItem {
   };
 }
 
+type EditLine = SalesLineItem & {
+  existing_item_id?: string | null;
+  is_locked_production?: boolean;
+  production_job_no?: string | null;
+  original_qty?: number;
+};
+
 function isShippingLine(row: SalesLineItem): boolean {
   return !row.product_id && isSalesShippingServiceDescription(row.description);
 }
 
-function syncShippingLineItems(items: SalesLineItem[], feeRaw: string): SalesLineItem[] {
+function syncShippingLineItems(items: EditLine[], feeRaw: string): EditLine[] {
   const amount = Math.round(Math.max(0, Number(feeRaw) || 0) * 100) / 100;
   const index = items.findIndex((row) => isShippingLine(row));
   if (amount > 0) {
-    const next = {
-      key: index >= 0 ? items[index].key : "sales-shipping-line",
+    const previous = index >= 0 ? items[index] : null;
+    const next: EditLine = {
+      ...(previous ?? {}),
+      key: previous?.key ?? "sales-shipping-line",
       product_id: null,
       sku: "SERVICE",
       description: SALES_SHIPPING_LINE_DESCRIPTION,
@@ -188,14 +207,15 @@ function syncShippingLineItems(items: SalesLineItem[], feeRaw: string): SalesLin
       is_service_item: true,
       is_service: true,
       is_manufactured: false,
-    } satisfies SalesLineItem;
+      existing_item_id: previous?.existing_item_id ?? null,
+    };
     if (index >= 0) return items.map((row, rowIndex) => (rowIndex === index ? next : row));
     return [...items, next];
   }
   return items.filter((row) => !isShippingLine(row));
 }
 
-function seedEditShipping(doc: DocumentDetail): { items: SalesLineItem[]; fee: string } {
+function seedEditShipping(doc: DocumentDetail): { items: EditLine[]; fee: string } {
   const items = linesFromDocument(doc);
   const replacement = isCancelAndReplaceDraft({
     refDocumentId: doc.ref_document_id,
@@ -210,7 +230,7 @@ function seedEditShipping(doc: DocumentDetail): { items: SalesLineItem[]; fee: s
   return { items: next, fee: Number(line?.line_total ?? 0).toFixed(2) };
 }
 
-function linesFromDocument(doc: DocumentDetail): SalesLineItem[] {
+function linesFromDocument(doc: DocumentDetail): EditLine[] {
   const children = new Map<string, DocumentDetail["items"]>();
   for (const item of doc.items) {
     if (!item.is_bundle_component || !item.parent_item_id) continue;
@@ -253,7 +273,39 @@ function linesFromDocument(doc: DocumentDetail): SalesLineItem[] {
         qty: Number(child.qty ?? 0),
         unit_cost_price: Number(child.unit_cost_price ?? 0),
       })),
+      existing_item_id: item.id || null,
+      is_locked_production:
+        item.is_sent_to_production === true ||
+        item.production_status === "IN_PRODUCTION" ||
+        item.production_status === "COMPLETED" ||
+        Boolean(item.production_job_no),
+      production_job_no: item.production_job_no ?? null,
+      original_qty: Number(item.qty ?? 0),
     }));
+}
+
+function snapshotLines(rows: EditLine[]): SoAmendmentLineSnapshot[] {
+  return rows.map((row, index) => ({
+    existing_item_id: row.existing_item_id ?? null,
+    product_id: row.product_id,
+    sku: row.sku,
+    description: row.description,
+    qty: row.qty,
+    uom_used: row.uom_used,
+    unit_price: row.unit_price,
+    unit_cost_price: row.cost_price,
+    discount_text: row.discount_text,
+    discount_amount: row.discount_amount,
+    line_total: row.line_total,
+    sort_order: index,
+    is_service_item: row.is_service_item === true || !row.product_id,
+    is_shipping_line: isSalesShippingServiceDescription(row.description),
+    is_locked_production: row.is_locked_production === true,
+    production_job_no: row.production_job_no ?? null,
+    bundle_kit_id: row.bundle_kit_id ?? null,
+    is_bundle_header: row.is_bundle_header === true,
+    bundle_components: row.bundle_components,
+  }));
 }
 
 export type SalesEditWorkspaceProps = {
@@ -261,6 +313,12 @@ export type SalesEditWorkspaceProps = {
   customers: CustomerOption[];
   customersError?: string | null;
   bankAccounts?: ActiveBankAccount[];
+  mode?: "DRAFT" | "SO_AMENDMENT";
+  amendmentContext?: {
+    isAdmin: boolean;
+    currentUserName: string;
+    catalogPricesByProductId: Record<string, number>;
+  };
 };
 
 export default function SalesEditWorkspace({
@@ -268,7 +326,10 @@ export default function SalesEditWorkspace({
   customers,
   customersError = null,
   bankAccounts = [],
+  mode = "DRAFT",
+  amendmentContext,
 }: SalesEditWorkspaceProps) {
+  const isSoAmendment = mode === "SO_AMENDMENT";
   const [contactId, setContactId] = useState(initialDocument.contact_id);
   const [contactPersonId, setContactPersonId] = useState(
     initialDocument.contact_person_id ?? "",
@@ -279,7 +340,11 @@ export default function SalesEditWorkspace({
   );
   const [isPersonsLoading, setIsPersonsLoading] = useState(false);
   const seededShipping = seedEditShipping(initialDocument);
-  const [lineItems, setLineItems] = useState<SalesLineItem[]>(seededShipping.items);
+  const [lineItems, setLineItems] = useState<EditLine[]>(seededShipping.items);
+  const [reasonCategory, setReasonCategory] = useState<SoAmendmentReasonCategory>("ADD_ITEMS_OR_SERVICE");
+  const [reasonDetail, setReasonDetail] = useState("");
+  const [evidenceUrl, setEvidenceUrl] = useState("");
+  const [evidencePreview, setEvidencePreview] = useState("");
   const [discountText, setDiscountText] = useState(
     initialDocument.discount_text ?? "",
   );
@@ -401,13 +466,34 @@ export default function SalesEditWorkspace({
         discountText,
         vatType,
         vatRate: DEFAULT_VAT_RATE,
-        depositGross: Number(initialDocument.deposit_deducted ?? 0),
-        depositNet: Number(initialDocument.deposit_net_deducted ?? 0),
-        depositVat: Number(initialDocument.deposit_vat_deducted ?? 0),
+        depositGross: isSoAmendment ? 0 : Number(initialDocument.deposit_deducted ?? 0),
+        depositNet: isSoAmendment ? 0 : Number(initialDocument.deposit_net_deducted ?? 0),
+        depositVat: isSoAmendment ? 0 : Number(initialDocument.deposit_vat_deducted ?? 0),
         shippingFee: 0,
       }),
-    [lineItems, discountText, vatType, initialDocument],
+    [lineItems, discountText, vatType, initialDocument, isSoAmendment],
   );
+  const beforeAmendmentItems = useMemo(() => snapshotLines(linesFromDocument(initialDocument)), [initialDocument]);
+  const afterAmendmentItems = useMemo(() => snapshotLines(lineItems), [lineItems]);
+  const policyEval = useMemo(() => {
+    if (!isSoAmendment) return null;
+    return evaluateSoAmendmentPolicyB({
+      beforeItems: beforeAmendmentItems,
+      afterItems: afterAmendmentItems,
+      beforeHeaderShippingFee: Number(initialDocument.shipping_fee ?? 0),
+      beforeShippingMethod: initialDocument.shipping_method ?? "",
+      afterShippingMethod: shippingMethod,
+      beforeDiscountAmount: Number(initialDocument.discount_amount ?? 0),
+      afterDiscountAmount: billSummary.discount_amount,
+      beforeVatType: initialDocument.vat_type ?? "EXCLUSIVE",
+      afterVatType: vatType,
+      beforeGrandTotal: Number(initialDocument.grand_total ?? 0),
+      afterGrandTotal: billSummary.grand_total,
+      depositDeducted: Number(initialDocument.deposit_deducted ?? 0),
+      paidAmount: Number(initialDocument.paid_amount ?? 0),
+      catalogPricesByProductId: amendmentContext?.catalogPricesByProductId,
+    });
+  }, [isSoAmendment, beforeAmendmentItems, afterAmendmentItems, initialDocument, shippingMethod, billSummary, vatType, amendmentContext]);
   const needsProductionMockup = useMemo(
     () =>
       lineItems.some(
@@ -528,7 +614,8 @@ export default function SalesEditWorkspace({
     setLineItems((current) => {
       const next = current.map((row) => {
         if (row.key !== key) return row;
-        const nextQty = Number.isFinite(qty) && qty >= 0 ? qty : 0;
+        const lockedMin = isSoAmendment && row.is_locked_production ? Number(row.original_qty ?? row.qty) : 0;
+        const nextQty = Number.isFinite(qty) && qty >= lockedMin ? qty : lockedMin;
         const money = moneyAfterQtyPrice({
           qty: nextQty,
           unitPrice: row.unit_price,
@@ -628,8 +715,61 @@ export default function SalesEditWorkspace({
     if (isReplacement) return;
     setLineItems((current) => {
       const target = current.find((row) => row.key === key);
+      if (isSoAmendment && target?.is_locked_production) {
+        toast.error("ไม่สามารถลบรายการที่ส่งเข้างานผลิตแล้วได้");
+        return current;
+      }
       if (target && isShippingLine(target)) setShippingFee("0");
       return current.filter((row) => row.key !== key);
+    });
+  }
+
+  function handleSubmitAmendment() {
+    if (!policyEval) return;
+    if (policyEval.blockedError) {
+      toast.error(policyEval.blockedError);
+      return;
+    }
+    if (reasonDetail.trim().length < 4) {
+      toast.error("กรุณาระบุรายละเอียดเหตุผลอย่างน้อย 4 ตัวอักษร");
+      return;
+    }
+    if (!amendmentContext?.isAdmin && !evidenceUrl.trim()) {
+      toast.error("กรุณาแนบรูปหลักฐานประกอบการแก้ไข");
+      return;
+    }
+    startTransition(async () => {
+      const result = await submitSalesOrderAmendmentAction({
+        documentId: initialDocument.id,
+        contactId: hideContactPicker ? null : contactId,
+        contactPersonId: hideContactPicker ? null : contactPersonId || null,
+        docDate,
+        handwrittenDocRef: handwrittenDocRef.trim() || null,
+        notes: notes.trim() || null,
+        discountText: discountText.trim() || null,
+        vatType,
+        shippingMethod: shippingMethod || null,
+        salesChannel: salesChannelFields.sales_channel,
+        ecommerceOrderNo: salesChannelFields.ecommerce_order_no,
+        ecommerceBuyerName: salesChannelFields.ecommerce_buyer_name,
+        trackingNo: salesChannelFields.tracking_no,
+        oneTimeAddress: salesChannelFields.one_time_address,
+        mockupImageUrl: mockupUrl.trim() || null,
+        reasonCategory,
+        reasonDetail: reasonDetail.trim(),
+        evidenceImageUrl: evidenceUrl.trim() || null,
+        items: afterAmendmentItems,
+      });
+      if (!result.success) {
+        toast.error(result.error || "บันทึกแก้ไขใบสั่งขายไม่สำเร็จ");
+        return;
+      }
+      toast.success(
+        result.mode === "PENDING_APPROVAL"
+          ? `ส่งคำขอ ${result.amendmentNo} ให้ผู้บริหารอนุมัติแล้ว`
+          : `บันทึกแก้ไขใบสั่งขาย ${result.docNo} แล้ว`,
+      );
+      window.location.assign(`/sales/${encodeURIComponent(result.docNo || initialDocument.doc_no)}`);
     });
   }
 
@@ -867,7 +1007,7 @@ export default function SalesEditWorkspace({
             >
               🔼 ย่อหัวเอกสาร
             </Button>
-            {!isReplacement ? (
+            {!isReplacement && !isSoAmendment ? (
               <Button
                 type="button"
                 size="sm"
@@ -878,6 +1018,7 @@ export default function SalesEditWorkspace({
                 ออกบิลทันที
               </Button>
             ) : null}
+            {!isSoAmendment ? (
             <Button
               type="button"
               size="sm"
@@ -887,6 +1028,7 @@ export default function SalesEditWorkspace({
             >
               บันทึกร่าง
             </Button>
+            ) : null}
           </div>
         </CardHeader>
         <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-4">
@@ -1117,6 +1259,11 @@ export default function SalesEditWorkspace({
                       </TableCell>
                       <TableCell className="px-3 font-mono text-xs font-semibold">
                         {row.sku}
+                        {isSoAmendment && row.is_locked_production ? (
+                          <span className="mt-1 block text-[10px] font-semibold text-amber-800">
+                            🔒 ส่งผลิตแล้ว{row.production_job_no ? ` (${row.production_job_no})` : ""}
+                          </span>
+                        ) : null}
                       </TableCell>
                       <TableCell className="max-w-[14rem] px-3 text-sm">
                         {!isReplacement && serviceLine ? (
@@ -1165,7 +1312,7 @@ export default function SalesEditWorkspace({
                         ) : (
                           <Input
                             type="number"
-                            min={0}
+                            min={isSoAmendment && row.is_locked_production ? Number(row.original_qty ?? row.qty) : 0}
                             step="any"
                             value={row.qty}
                             onChange={(event) =>
@@ -1228,7 +1375,7 @@ export default function SalesEditWorkspace({
                           <button
                             type="button"
                             onClick={() => removeLine(row.key)}
-                            disabled={isPending}
+                            disabled={isPending || (isSoAmendment && row.is_locked_production === true)}
                             className="grid size-8 place-items-center rounded-lg text-slate-400 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
                             aria-label="ลบรายการ"
                           >
@@ -1325,7 +1472,28 @@ export default function SalesEditWorkspace({
                   onSlipUrlChange={setSlipUrl}
                 />
               ) : null}
-              {billSummary.deposit_deducted > 0 ? (
+              {isSoAmendment && Number(initialDocument.deposit_deducted ?? 0) > 0 ? (
+                <>
+                  <p>
+                    รวมทั้งบิล (ก่อนหักมัดจำ):{" "}
+                    <span className="font-semibold tabular-nums text-slate-900">
+                      {formatMoney(billSummary.grand_total)} ฿
+                    </span>
+                  </p>
+                  <p>
+                    หักเงินมัดจำเดิม:{" "}
+                    <span className="font-semibold tabular-nums text-red-600">
+                      −{formatMoney(Number(initialDocument.deposit_deducted ?? 0))} ฿
+                    </span>
+                  </p>
+                  <p>
+                    ยอดสุทธิค้างชำระ (หลังหักมัดจำ):{" "}
+                    <span className="font-semibold tabular-nums text-blue-700">
+                      {formatMoney(Math.max(0, billSummary.grand_total - Number(initialDocument.deposit_deducted ?? 0)))} ฿
+                    </span>
+                  </p>
+                </>
+              ) : billSummary.deposit_deducted > 0 ? (
                 <p>
                   หักเงินมัดจำ (รวม VAT):{" "}
                   <span className="font-semibold tabular-nums text-red-600">
@@ -1376,7 +1544,79 @@ export default function SalesEditWorkspace({
                 </span>
               </p>
             </div>
+            {isSoAmendment && policyEval ? (
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                <p className="text-sm font-semibold">🛡️ บันทึกเหตุผลและหลักฐานการแก้ไขใบสั่งขาย (นโยบายควบคุมภายใน แบบ B)</p>
+                {policyEval.blockedError ? (
+                  <p className="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-800">{policyEval.blockedError}</p>
+                ) : policyEval.riskLevel === "LOW" ? (
+                  <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">🟢 เพิ่มรายการ / ค่าจัดส่งตามราคามาตรฐาน — มีผลอัปเดตบิลทันทีหลังระบุเหตุผลและแนบรูปหลักฐาน</p>
+                ) : amendmentContext?.isAdmin ? (
+                  <p className="rounded-lg bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-900">🛡️ สิทธิ์ผู้บริหาร (Admin) — อนุมัติและอัปเดตการแก้ไข ({policyEval.riskReasons.join(" · ")}) มีผลทันที</p>
+                ) : (
+                  <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950">🟠 รายการนี้มีการลดยอด / ลดจำนวน / เปลี่ยนไซส์หรือปรับราคา ({policyEval.riskReasons.join(" · ")}) — ระบบจะส่งคำขอให้ผู้บริหารอนุมัติก่อนมีผล</p>
+                )}
+                {policyEval.diffRows.length > 0 ? (
+                  <ul className="space-y-1 text-xs">
+                    {policyEval.diffRows.map((row, index) => (
+                      <li key={`${row.kind}-${index}`}>{row.label}: {row.beforeText} → {row.afterText}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                <label className="block text-sm">หมวดสาเหตุการแก้ไข *
+                  <select className="mt-1 h-10 w-full rounded-md border px-2" value={reasonCategory} onChange={(event) => setReasonCategory(event.target.value as SoAmendmentReasonCategory)}>
+                    {SO_AMENDMENT_REASON_CATEGORIES.map((option) => (
+                      <option key={option.value} value={option.value}>{option.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-sm">รายละเอียดเหตุผล * (อย่างน้อย 4 ตัวอักษร)
+                  <textarea className="mt-1 min-h-20 w-full rounded-md border px-3 py-2" value={reasonDetail} onChange={(event) => setReasonDetail(event.target.value)} />
+                </label>
+                <label className="block text-sm">แนบรูปหลักฐาน (รูปถ่ายบิลมือ / แชทลูกค้า) *
+                  <input
+                    className="mt-1 block w-full text-sm"
+                    type="file"
+                    accept="image/*,application/pdf"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (!file) return;
+                      const body = new FormData();
+                      body.set("file", file);
+                      body.set("documentId", initialDocument.id);
+                      void uploadSoAmendmentEvidenceAction(body).then((uploaded) => {
+                        if (!uploaded.success || !uploaded.url) {
+                          toast.error(uploaded.error || "อัปโหลดหลักฐานไม่สำเร็จ");
+                          return;
+                        }
+                        setEvidenceUrl(uploaded.url);
+                        setEvidencePreview(uploaded.url);
+                      });
+                    }}
+                  />
+                </label>
+                {evidencePreview ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={evidencePreview} alt="หลักฐาน" className="h-20 w-20 rounded-lg object-cover" />
+                ) : null}
+              </div>
+            ) : null}
             <div className="flex flex-wrap justify-end gap-2">
+              {isSoAmendment ? (
+                <Button
+                  type="button"
+                  disabled={isPending || Boolean(policyEval?.blockedError)}
+                  className="h-10 w-auto gap-2 bg-amber-600 px-5 text-white hover:bg-amber-700"
+                  onClick={() => handleSubmitAmendment()}
+                >
+                  {isPending
+                    ? "กำลังบันทึก..."
+                    : policyEval?.riskLevel === "HIGH" && !amendmentContext?.isAdmin
+                      ? "📤 ส่งคำขออนุมัติแก้ไขใบสั่งขาย"
+                      : "✅ บันทึกแก้ไขใบสั่งขาย (มีผลทันที)"}
+                </Button>
+              ) : (
+                <>
               {!isReplacement ? (
                 <Button
                   type="button"
@@ -1401,6 +1641,8 @@ export default function SalesEditWorkspace({
                     ? "บันทึกข้อมูลลูกค้า"
                     : DOCUMENT_ACTIONS.SAVE_DRAFT}
               </Button>
+                </>
+              )}
             </div>
           </div>
         </CardContent>
