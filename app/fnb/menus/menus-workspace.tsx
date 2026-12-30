@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { archivePrepBaseAction, copyBrandStarterAction, copyMenuToChatornAction, deleteFnbMenuPermanentlyAction, getBomUsageForecastAction, restorePrepBaseAction, saveMenuAction, saveMenuBomAction, savePrepBaseAction, setFnbMenuActiveStatusAction, updateMenuChannelPricesAction, updateMenuCoreAttributesAction } from "@/lib/actions/fnb-menus";
 import { setPrepBaseAvailabilityAction } from "@/lib/actions/fnb-shortage";
+import { CategoryPosterButtonAndModal, MenuAlbumAndStepsSection, MenuPhotoThumbBadge } from "@/components/fnb/menu-media-gallery-editor";
 import { PosAliasPanel } from "@/components/fnb/pos-shift-desk";
 import { MenuProposalBanner, StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -257,9 +258,15 @@ function MenuDirectory(props: {
       {groups.length === 0 ? <p className="rounded-xl bg-white p-4 text-sm text-slate-500">ไม่พบเมนูที่ตรงกับคำค้น</p> : null}
       {groups.map((group) => (
         <section key={group.key} className="overflow-hidden rounded-xl border bg-white">
-          <button type="button" className="flex w-full items-center justify-between px-4 py-3 text-left font-semibold" onClick={() => setCollapsed((current) => { const next = new Set(current); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; })}>
-            <span>{group.label}</span><span className="text-sm font-normal text-slate-500">{collapsed.has(group.key) ? "กาง" : "พับ"} · {group.rows.length}</span>
-          </button>
+          <div className="flex w-full items-center justify-between gap-2 px-4 py-3">
+            <button type="button" className="min-w-0 flex-1 text-left font-semibold" onClick={() => setCollapsed((current) => { const next = new Set(current); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; })}>
+              <span>{group.label}</span>
+            </button>
+            <CategoryPosterButtonAndModal category={categories.find((item) => item.code === group.key)} brand={props.brand} isSuperAdmin={props.isSuperAdmin} />
+            <button type="button" className="text-sm font-normal text-slate-500" onClick={() => setCollapsed((current) => { const next = new Set(current); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; })}>
+              {collapsed.has(group.key) ? "กาง" : "พับ"} · {group.rows.length}
+            </button>
+          </div>
           {collapsed.has(group.key) ? null : group.rows.map((menu) => {
             const badge = tempBadge(menu);
             const cost = props.showCost ? menu.theoretical_cost_thb : null;
@@ -270,7 +277,9 @@ function MenuDirectory(props: {
             return (
               <div key={menu.id}>
                 <button type="button" className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t px-4 py-3 text-left hover:bg-slate-50 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_auto]" onClick={() => setSelectedId(expanded ? null : menu.id)}>
-                  <span className="min-w-0">
+                  <span className="flex min-w-0 items-start gap-2">
+                    <MenuPhotoThumbBadge urls={menu.image_urls ?? []} title={menu.menu_name_th} />
+                    <span className="min-w-0">
                     <span className="block font-semibold text-slate-900">{menu.menu_name_th}</span>
                     <span className="mt-1 flex flex-wrap items-center gap-1.5">
                       <span className="font-mono text-xs text-slate-400">{menu.menu_code}</span>
@@ -278,6 +287,7 @@ function MenuDirectory(props: {
                       {menu.is_bom_pending ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">🆕 รอผูกสูตร</span> : null}
                       {!menu.is_active ? <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">⏸️ พักขาย: {menu.archive_reason || "เมนูตามฤดูกาล"}</span> : null}
                       {requested.has(menu.id) ? <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs text-sky-900">⏳ รอตรวจสูตร</span> : null}
+                    </span>
                     </span>
                   </span>
                   <span className="hidden truncate text-sm text-slate-500 md:block">{recipeBlurb(menu, props.lines, props.catalog)}</span>
@@ -555,6 +565,7 @@ function MobileRecipeCard(props: {
         </form>
       ) : <p className="rounded-xl bg-slate-50 px-3 py-3 text-sm font-semibold">ราคาขายหน้าร้านตามสลิป POS: {menu.retail_price.toLocaleString("th-TH")} บาท</p>}
       {props.requested ? <p className="text-sm font-semibold text-sky-800">⏳ ส่งคำขอสูตรแล้ว · รอตรวจอนุมัติ</p> : null}
+      <MenuAlbumAndStepsSection key={`media-${menu.id}`} menu={menu} siblingCount={props.siblings.length} isSuperAdmin={props.isSuperAdmin} readOnlyStudy={props.readOnlyStudy} />
       {finished ? <p className="rounded-xl bg-emerald-50 px-3 py-3 text-sm text-emerald-900">📦 สินค้าสำเร็จรูปพร้อมขาย — ตัดสต็อกรายชิ้นอัตโนมัติ</p> : (
         <div className="space-y-2">
           <RecipeBox title="🫖 น้ำเบสเตรียมขาย" rows={buckets.base} catalog={props.catalog} bases={props.bases} brand={props.brand} admin={props.isSuperAdmin} />
@@ -677,6 +688,7 @@ function MenuDrawer(props: {
           </form>
         ) : <p className="rounded-xl bg-slate-50 px-3 py-3 text-sm font-semibold">ราคาขายหน้าร้านตามสลิป POS: {menu.retail_price.toLocaleString("th-TH")} บาท</p>}
         {props.requested ? <p className="text-sm font-semibold text-sky-800">⏳ ส่งคำขอสูตรแล้ว · รอตรวจอนุมัติ</p> : null}
+        <MenuAlbumAndStepsSection key={`media-${menu.id}`} menu={menu} siblingCount={props.siblings.length} isSuperAdmin={props.isSuperAdmin} readOnlyStudy={props.readOnlyStudy} />
         {finished ? <p className="rounded-xl bg-emerald-50 px-3 py-3 text-sm text-emerald-900">📦 รายการสินค้าสำเร็จรูปพร้อมขาย — ระบบตัดสต็อกอัตโนมัติตามจำนวนชิ้นที่ขายจากคลังตู้โชว์หน้าร้าน</p> : (
           <div className="space-y-3">
             <RecipeBox title="🫖 น้ำเบสเตรียมขาย (Prep Base)" rows={buckets.base} catalog={props.catalog} bases={props.bases} brand={props.brand} admin={props.isSuperAdmin} />

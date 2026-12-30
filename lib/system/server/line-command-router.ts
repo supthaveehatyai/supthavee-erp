@@ -4,6 +4,7 @@ import { schemaAdmin } from "@/lib/holding/schema-db";
 import { replyLineMessages } from "@/lib/line/line-oa";
 import { replyHoldingBankQr } from "@/lib/line/bank-qr-reply";
 import { catalogUsageGuideText } from "@/lib/line/catalog-sales-bot";
+import { parseFnbMenuLineCommand, replyFnbMenuCatalogLineCommand } from "@/lib/line/fnb-menu-catalog-reply";
 import { handleLineTranslateCommand, isTranslateLineCommand } from "@/lib/system/server/line-chat-translator";
 import {
   executeSlipToDraftCommand,
@@ -138,6 +139,22 @@ export async function handleSystemLineCommand(input: {
     return replyText(input.token, input.replyToken, lines.join("\n").trim());
   }
   const custom = commands.find((row) => row.is_active !== false && matches(row, parsed.verb));
+  const menuParsed = parseFnbMenuLineCommand(input.text);
+  if (custom?.system_handler_code === "FNB_MENU_CATALOG" || menuParsed) {
+    if (custom && String(custom.audience_scope ?? "") === "INTERNAL_ONLY" && !auth.ok) {
+      return { status: "SKIPPED", error: null };
+    }
+    const outcome = await replyFnbMenuCatalogLineCommand({
+      channelCode: input.channelCode,
+      workspaceKey: input.workspaceKey,
+      token: input.token,
+      replyToken: input.replyToken,
+      query: menuParsed?.query ?? parsed.rest,
+      groupId: input.groupId,
+      isAuthorizedInternal: auth.ok,
+    });
+    if (outcome.status !== "SKIPPED") return outcome;
+  }
   if (custom && String(custom.audience_scope ?? "") === "INTERNAL_ONLY" && !auth.ok) return { status: "SKIPPED", error: null };
   if (custom?.system_handler_code === "SLIP_TO_DRAFT") {
     const text = parseSlipCommand(input.text)

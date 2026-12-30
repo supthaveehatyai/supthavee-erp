@@ -419,6 +419,8 @@ export type FnbPrepBaseRow = {
   shortage_pause_note: string;
 };
 
+export type FnbMenuPhotoVisibility = "PUBLIC_CUSTOMER" | "INTERNAL_SOP";
+
 export type FnbMenuRow = {
   id: string;
   brand_code: string;
@@ -440,6 +442,11 @@ export type FnbMenuRow = {
   pos_cat_sort?: number;
   pos_cat_label?: string;
   linked_item_id?: string | null;
+  image_urls?: string[];
+  image_captions?: string[];
+  image_visibilities?: FnbMenuPhotoVisibility[];
+  brewing_steps_th?: string | null;
+  line_search_keywords?: string[];
 };
 
 export type FnbPosCategoryOption = {
@@ -449,6 +456,9 @@ export type FnbPosCategoryOption = {
   sortOrder: number;
   groupType: string;
   brandCode: string;
+  posterImageUrls?: string[];
+  posterCaptions?: string[];
+  lineSearchKeywords?: string[];
 };
 
 export type FnbMenuBomLineRow = {

@@ -1,10 +1,36 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+import { uploadFnbMenuMediaJpeg } from "@/lib/fnb/menu-media-jpeg";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
-import type { FnbActionResult, FnbBomCatalogItem, FnbBomVarianceRow, FnbMenuBomLineRow, FnbMenuRow, FnbPosCategoryOption, FnbPrepBaseCost, FnbPrepBaseRow } from "@/types/fnb";
+import type { FnbActionResult, FnbBomCatalogItem, FnbBomVarianceRow, FnbMenuBomLineRow, FnbMenuPhotoVisibility, FnbMenuRow, FnbPosCategoryOption, FnbPrepBaseCost, FnbPrepBaseRow } from "@/types/fnb";
+
+function textList(value: unknown): string[] {
+  return Array.isArray(value) ? value.map((item) => text(item)).filter(Boolean) : [];
+}
+
+function albumOf(urlsValue: unknown, captionsValue: unknown, visValue: unknown): {
+  urls: string[];
+  captions: string[];
+  visibilities: FnbMenuPhotoVisibility[];
+} {
+  const urlsRaw = Array.isArray(urlsValue) ? urlsValue.map((item) => text(item)) : [];
+  const captionsRaw = Array.isArray(captionsValue) ? captionsValue.map((item) => text(item)) : [];
+  const visRaw = Array.isArray(visValue) ? visValue.map((item) => text(item)) : [];
+  const urls: string[] = [];
+  const captions: string[] = [];
+  const visibilities: FnbMenuPhotoVisibility[] = [];
+  urlsRaw.forEach((url, index) => {
+    if (!url) return;
+    urls.push(url);
+    captions.push(captionsRaw[index] ?? "");
+    visibilities.push(visRaw[index] === "INTERNAL_SOP" ? "INTERNAL_SOP" : "PUBLIC_CUSTOMER");
+  });
+  return { urls, captions, visibilities };
+}
 
 function cupRank(size: string): number {
   if (size === "R") return 1;
@@ -25,14 +51,17 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
       db.from("menu_bom_lines").select("*").limit(4000),
       db.from("items").select("id,short_code,name_th,recipe_uom,base_uom_label,count_uom,moving_avg_cost_per_recipe_unit,brand_scope,is_active,item_category,is_provisional_hidden").eq("is_active", true).limit(800),
       db.from("prep_base_lines").select("brand_code,base_code,item_id,input_recipe_qty").limit(400),
-      db.from("pos_slip_categories").select("brand_code,pos_cat_code,display_name_th,slip_header_text,sort_order,category_group_type,is_active").eq("is_active", true).order("sort_order", { ascending: true }).limit(60),
+      db.from("pos_slip_categories").select("brand_code,pos_cat_code,display_name_th,slip_header_text,sort_order,category_group_type,is_active,poster_image_urls,poster_captions,line_search_keywords").eq("is_active", true).order("sort_order", { ascending: true }).limit(60),
     ]);
+    const categoryRows = categories.error
+      ? await db.from("pos_slip_categories").select("brand_code,pos_cat_code,display_name_th,slip_header_text,sort_order,category_group_type,is_active").eq("is_active", true).order("sort_order", { ascending: true }).limit(60)
+      : categories;
     const empty = { bases: [] as FnbPrepBaseRow[], menus: [] as FnbMenuRow[], lines: [] as FnbMenuBomLineRow[], catalog: [] as FnbBomCatalogItem[], prepCosts: [] as FnbPrepBaseCost[], posCategories: [] as FnbPosCategoryOption[] };
     if (bases.error) return fail(empty, bases.error, "อ่านเบสไม่สำเร็จ");
     if (menus.error) return fail(empty, menus.error, "อ่านเมนูไม่สำเร็จ");
     if (lines.error) return fail(empty, lines.error, "อ่านสูตรไม่สำเร็จ");
-    if (categories.error) return fail(empty, categories.error, "อ่านหมวดสลิป POS ไม่สำเร็จ");
-    const categoryByKey = new Map(asRows(categories.data).map((row) => [`${text(row.brand_code)}|${text(row.pos_cat_code)}`, row]));
+    if (categoryRows.error) return fail(empty, categoryRows.error, "อ่านหมวดสลิป POS ไม่สำเร็จ");
+    const categoryByKey = new Map(asRows(categoryRows.data).map((row) => [`${text(row.brand_code)}|${text(row.pos_cat_code)}`, row]));
     const itemCost = new Map(asRows(items.data).map((row) => [text(row.id), num(row.moving_avg_cost_per_recipe_unit)]));
     const yieldMl = new Map(asRows(bases.data).map((row) => [`${text(row.brand_code)}|${text(row.base_code)}`, num(row.yield_qty_ml) || 1]));
     const prepCost = new Map<string, number>();
@@ -89,6 +118,11 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         pos_cat_sort: category ? num(category.sort_order) : 999,
         pos_cat_label: category ? text(category.display_name_th) : (text(row.menu_category) || "ไม่ระบุหมวด"),
         linked_item_id: row.linked_item_id == null ? null : text(row.linked_item_id),
+        image_urls: albumOf(row.image_urls, row.image_captions, row.image_visibilities).urls,
+        image_captions: albumOf(row.image_urls, row.image_captions, row.image_visibilities).captions,
+        image_visibilities: albumOf(row.image_urls, row.image_captions, row.image_visibilities).visibilities,
+        brewing_steps_th: text(row.brewing_steps_th) || null,
+        line_search_keywords: textList(row.line_search_keywords),
         theoretical_cost_thb: canCost ? mappedLines.filter((line) => line.menu_id === text(row.id)).reduce((sum, line) => {
           if (line.component_type === "UTILITY") return sum;
           if (line.component_type === "PREP_BASE") {
@@ -115,13 +149,16 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         base_code: key.split("|")[1] || "",
         cost_per_ml: batch / (yieldMl.get(key) || 1),
       })) : [],
-      posCategories: asRows(categories.data).map((row) => ({
+      posCategories: asRows(categoryRows.data).map((row) => ({
         code: text(row.pos_cat_code),
         label: text(row.display_name_th),
         slipHeader: text(row.slip_header_text) || text(row.display_name_th),
         sortOrder: num(row.sort_order),
         groupType: text(row.category_group_type),
         brandCode: text(row.brand_code),
+        posterImageUrls: albumOf(row.poster_image_urls, row.poster_captions, []).urls,
+        posterCaptions: albumOf(row.poster_image_urls, row.poster_captions, []).captions,
+        lineSearchKeywords: textList(row.line_search_keywords),
       })),
     });
   } catch (error) {
@@ -455,6 +492,10 @@ export async function copyMenuToChatornAction(menuId: string): Promise<FnbAction
       is_active: true,
     });
     if (copied.error) return fail({ menu_code: "" }, copied.error, "คัดลอกเมนูไม่สำเร็จ");
+    const brewingSteps = text(source.brewing_steps_th);
+    if (brewingSteps) {
+      await db.from("menus").update({ brewing_steps_th: brewingSteps }).eq("id", id);
+    }
     const pending = await copyIsolatedBomLines(menuId, id, "CHATORN", sourceItems.byId, targetItems.byCode, new Set(asRows(bases.data).map((row) => text(row.base_code))));
     if (pending) await db.from("menus").update({ is_bom_pending: true }).eq("id", id);
     return result({ menu_code: code });
@@ -728,5 +769,127 @@ export async function deleteFnbMenuPermanentlyAction(input: { menuId: string }):
     return result({ ok: true });
   } catch (error) {
     return caught(blank, error, "ลบเมนูไม่สำเร็จ");
+  }
+}
+
+export async function uploadFnbMenuAlbumPhotoAction(
+  formData: FormData,
+): Promise<FnbActionResult<{ url: string }>> {
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ url: "" }, "เฉพาะผู้บริหารอัปโหลดรูปเมนูได้");
+    const file = formData.get("file");
+    if (!(file instanceof File) || file.size === 0) return result({ url: "" }, "ไม่พบไฟล์รูปสำหรับอัปโหลด");
+    if (file.size > 10 * 1024 * 1024) return result({ url: "" }, "ไฟล์ใหญ่เกิน 10MB");
+    const brandCode = text(formData.get("brandCode") || formData.get("brand_code"));
+    const folderKind = text(formData.get("folderKind") || formData.get("folder_kind")) === "category" ? "category" : "item";
+    const codeKey = text(formData.get("codeKey") || formData.get("code_key")) || "menu";
+    if (brandCode !== "LUCKY_CUP" && brandCode !== "CHATORN") return result({ url: "" }, "แบรนด์ไม่ถูกต้อง");
+    const uploaded = await uploadFnbMenuMediaJpeg({
+      raw: Buffer.from(await file.arrayBuffer()),
+      mimeType: file.type || "application/octet-stream",
+      brandCode,
+      folderKind,
+      codeKey,
+    });
+    return result({ url: uploaded.publicUrl });
+  } catch (error) {
+    return caught({ url: "" }, error, "อัปโหลดรูปเมนูไม่สำเร็จ");
+  }
+}
+
+export async function saveFnbMenuAlbumAndStepsAction(input: {
+  menuId: string;
+  applyToSiblings?: boolean;
+  imageUrls: string[];
+  imageCaptions: string[];
+  imageVisibilities: ("PUBLIC_CUSTOMER" | "INTERNAL_SOP")[];
+  brewingStepsTh: string | null;
+  lineSearchKeywords: string[];
+}): Promise<FnbActionResult<{ ok: boolean; updatedCount: number }>> {
+  const blank = { ok: false, updatedCount: 0 };
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result(blank, "เฉพาะผู้บริหารบันทึกอัลบั้มเมนูได้");
+    const urls = input.imageUrls.map((item) => item.trim()).filter(Boolean).slice(0, 12);
+    const captions = urls.map((_, index) => text(input.imageCaptions[index]));
+    const visibilities = urls.map((_, index) => (input.imageVisibilities[index] === "INTERNAL_SOP" ? "INTERNAL_SOP" : "PUBLIC_CUSTOMER"));
+    const keywords = [...new Set(input.lineSearchKeywords.map((item) => item.trim()).filter(Boolean))].slice(0, 24);
+    const brewingSteps = input.brewingStepsTh?.trim() || null;
+    const db = schemaAdmin().schema("fnb");
+    const current = await db.from("menus").select("id,brand_code,menu_name_th").eq("id", input.menuId).maybeSingle();
+    if (current.error || !current.data) return fail(blank, current.error, "ไม่พบเมนู");
+    const row = current.data as Record<string, unknown>;
+    const nowIso = new Date().toISOString();
+    const saved = await db.from("menus").update({
+      image_urls: urls,
+      image_captions: captions,
+      image_visibilities: visibilities,
+      brewing_steps_th: brewingSteps,
+      line_search_keywords: keywords,
+      updated_by_name: ctx.displayActorName,
+      updated_at: nowIso,
+    }).eq("id", input.menuId);
+    if (saved.error) return fail(blank, saved.error, "บันทึกอัลบั้มเมนูไม่สำเร็จ");
+    let updatedCount = 1;
+    if (input.applyToSiblings === true) {
+      const siblings = await db
+        .from("menus")
+        .select("id,brewing_steps_th")
+        .eq("brand_code", text(row.brand_code))
+        .eq("menu_name_th", text(row.menu_name_th))
+        .neq("id", input.menuId)
+        .limit(40);
+      if (siblings.error) return fail({ ok: false, updatedCount }, siblings.error, "ซิงก์รูปไซส์อื่นไม่สำเร็จ");
+      for (const sibling of asRows(siblings.data)) {
+        const siblingSteps = text(sibling.brewing_steps_th);
+        const patch: Record<string, unknown> = {
+          image_urls: urls,
+          image_captions: captions,
+          image_visibilities: visibilities,
+          line_search_keywords: keywords,
+          updated_at: nowIso,
+        };
+        if (!siblingSteps && brewingSteps) patch.brewing_steps_th = brewingSteps;
+        const synced = await db.from("menus").update(patch).eq("id", text(sibling.id));
+        if (synced.error) return fail({ ok: false, updatedCount }, synced.error, "ซิงก์รูปไซส์อื่นไม่สำเร็จ");
+        updatedCount += 1;
+      }
+    }
+    revalidatePath("/fnb/menus");
+    return result({ ok: true, updatedCount });
+  } catch (error) {
+    return caught(blank, error, "บันทึกอัลบั้มเมนูไม่สำเร็จ");
+  }
+}
+
+export async function saveFnbCategoryPosterAlbumAction(input: {
+  brandCode: "LUCKY_CUP" | "CHATORN";
+  posCatCode: string;
+  posterImageUrls: string[];
+  posterCaptions: string[];
+  lineSearchKeywords: string[];
+}): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกใบเมนูหมวดได้");
+    const urls = input.posterImageUrls.map((item) => item.trim()).filter(Boolean).slice(0, 12);
+    const captions = urls.map((_, index) => text(input.posterCaptions[index]));
+    const keywords = [...new Set(input.lineSearchKeywords.map((item) => item.trim()).filter(Boolean))].slice(0, 24);
+    const saved = await schemaAdmin()
+      .schema("fnb")
+      .from("pos_slip_categories")
+      .update({
+        poster_image_urls: urls,
+        poster_captions: captions,
+        line_search_keywords: keywords,
+      })
+      .eq("brand_code", input.brandCode)
+      .eq("pos_cat_code", input.posCatCode);
+    if (saved.error) return fail({ ok: false }, saved.error, "บันทึกใบเมนูหมวดไม่สำเร็จ");
+    revalidatePath("/fnb/menus");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกใบเมนูหมวดไม่สำเร็จ");
   }
 }
