@@ -40,23 +40,30 @@ function cupRank(size: string): number {
   return 9;
 }
 
-export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: FnbPrepBaseRow[]; menus: FnbMenuRow[]; lines: FnbMenuBomLineRow[]; catalog: FnbBomCatalogItem[]; prepCosts: FnbPrepBaseCost[]; posCategories: FnbPosCategoryOption[] }>> {
+export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: FnbPrepBaseRow[]; menus: FnbMenuRow[]; lines: FnbMenuBomLineRow[]; catalog: FnbBomCatalogItem[]; prepCosts: FnbPrepBaseCost[]; posCategories: FnbPosCategoryOption[]; brandMenuPosterUrlsByBrand: Record<string, string[]> }>> {
   try {
     const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "own_branch_menu_sales"]);
     const canCost = ctx.isSuperAdmin;
     const db = schemaAdmin().schema("fnb");
-    const [bases, menus, lines, items, prepLines, categories] = await Promise.all([
+    const [bases, menus, lines, items, prepLines, categories, policies] = await Promise.all([
       db.from("prep_bases").select("*").order("base_code", { ascending: true }).limit(50),
       db.from("menus").select("*").order("menu_code", { ascending: true }).limit(400),
       db.from("menu_bom_lines").select("*").limit(4000),
       db.from("items").select("id,short_code,name_th,recipe_uom,base_uom_label,count_uom,moving_avg_cost_per_recipe_unit,brand_scope,is_active,item_category,is_provisional_hidden").eq("is_active", true).limit(800),
       db.from("prep_base_lines").select("brand_code,base_code,item_id,input_recipe_qty").limit(400),
       db.from("pos_slip_categories").select("brand_code,pos_cat_code,display_name_th,slip_header_text,sort_order,category_group_type,is_active,poster_image_urls,poster_captions,line_search_keywords").eq("is_active", true).order("sort_order", { ascending: true }).limit(60),
+      db.from("store_ops_policies").select("brand_code,brand_menu_poster_urls").limit(10),
     ]);
     const categoryRows = categories.error
       ? await db.from("pos_slip_categories").select("brand_code,pos_cat_code,display_name_th,slip_header_text,sort_order,category_group_type,is_active").eq("is_active", true).order("sort_order", { ascending: true }).limit(60)
       : categories;
-    const empty = { bases: [] as FnbPrepBaseRow[], menus: [] as FnbMenuRow[], lines: [] as FnbMenuBomLineRow[], catalog: [] as FnbBomCatalogItem[], prepCosts: [] as FnbPrepBaseCost[], posCategories: [] as FnbPosCategoryOption[] };
+    const empty = { bases: [] as FnbPrepBaseRow[], menus: [] as FnbMenuRow[], lines: [] as FnbMenuBomLineRow[], catalog: [] as FnbBomCatalogItem[], prepCosts: [] as FnbPrepBaseCost[], posCategories: [] as FnbPosCategoryOption[], brandMenuPosterUrlsByBrand: {} as Record<string, string[]> };
+    const brandMenuPosterUrlsByBrand: Record<string, string[]> = {};
+    if (!policies.error) {
+      for (const row of asRows(policies.data)) {
+        brandMenuPosterUrlsByBrand[text(row.brand_code)] = textList(row.brand_menu_poster_urls).filter((url) => url.startsWith("https://")).slice(0, 4);
+      }
+    }
     if (bases.error) return fail(empty, bases.error, "อ่านเบสไม่สำเร็จ");
     if (menus.error) return fail(empty, menus.error, "อ่านเมนูไม่สำเร็จ");
     if (lines.error) return fail(empty, lines.error, "อ่านสูตรไม่สำเร็จ");
@@ -160,9 +167,10 @@ export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: Fnb
         posterCaptions: albumOf(row.poster_image_urls, row.poster_captions, []).captions,
         lineSearchKeywords: textList(row.line_search_keywords),
       })),
+      brandMenuPosterUrlsByBrand,
     });
   } catch (error) {
-    return caught({ bases: [], menus: [], lines: [], catalog: [], prepCosts: [], posCategories: [] }, error, "อ่านเมนูไม่สำเร็จ");
+    return caught({ bases: [], menus: [], lines: [], catalog: [], prepCosts: [], posCategories: [], brandMenuPosterUrlsByBrand: {} }, error, "อ่านเมนูไม่สำเร็จ");
   }
 }
 
@@ -891,5 +899,32 @@ export async function saveFnbCategoryPosterAlbumAction(input: {
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกใบเมนูหมวดไม่สำเร็จ");
+  }
+}
+
+export async function saveFnbBrandMenuPostersAction(input: {
+  brandCode: "LUCKY_CUP" | "CHATORN";
+  posterUrls: string[];
+}): Promise<FnbActionResult<{ ok: boolean }>> {
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกป้ายเมนูทั้งร้านได้");
+    if (input.brandCode !== "LUCKY_CUP" && input.brandCode !== "CHATORN") return result({ ok: false }, "แบรนด์ไม่ถูกต้อง");
+    const urls = input.posterUrls.map((item) => item.trim()).filter((item) => item.startsWith("https://")).slice(0, 4);
+    const saved = await schemaAdmin()
+      .schema("fnb")
+      .from("store_ops_policies")
+      .upsert({
+        brand_code: input.brandCode,
+        mgmt_line_channel_code: input.brandCode === "CHATORN" ? "FNB_CHATORN" : "FNB_LUCKY_CUP",
+        brand_menu_poster_urls: urls,
+        updated_by: ctx.userId,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "brand_code" });
+    if (saved.error) return fail({ ok: false }, saved.error, "บันทึกป้ายเมนูทั้งร้านไม่สำเร็จ");
+    revalidatePath("/fnb/menus");
+    return result({ ok: true });
+  } catch (error) {
+    return caught({ ok: false }, error, "บันทึกป้ายเมนูทั้งร้านไม่สำเร็จ");
   }
 }

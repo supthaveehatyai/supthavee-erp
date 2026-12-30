@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
+  saveFnbBrandMenuPostersAction,
   saveFnbCategoryPosterAlbumAction,
   saveFnbMenuAlbumAndStepsAction,
   uploadFnbMenuAlbumPhotoAction,
@@ -351,6 +352,109 @@ export function CategoryPosterButtonAndModal(props: {
         </div>
       ) : null}
       {lightbox ? <PhotoLightbox src={lightbox} label={props.category.label} onClose={() => setLightbox(null)} /> : null}
+    </>
+  );
+}
+
+export function BrandMenuPostersButtonAndModal(props: {
+  brand: "LUCKY_CUP" | "CHATORN";
+  posterUrls: string[];
+  isSuperAdmin: boolean;
+}) {
+  const router = useRouter();
+  const posters = props.posterUrls.filter((url) => url.startsWith("https://")).slice(0, 4);
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState(posters);
+  const [lightbox, setLightbox] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (!props.isSuperAdmin && posters.length === 0) return null;
+
+  return (
+    <>
+      <button
+        type="button"
+        className="rounded-full border border-slate-900 bg-white px-3 py-2 text-sm"
+        onClick={() => {
+          setDraft(props.posterUrls.filter((url) => url.startsWith("https://")).slice(0, 4));
+          setOpen(true);
+        }}
+      >
+        {props.isSuperAdmin ? `🖼️ ป้ายเมนูทั้งร้าน (${posters.length}/4)` : `🖼️ ดูป้ายเมนูทั้งร้าน (${posters.length})`}
+      </button>
+      {open ? (
+        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/50 p-3 sm:items-center" onClick={() => setOpen(false)}>
+          <div className="max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-4" onClick={(event) => event.stopPropagation()}>
+            <div className="mb-3 flex items-center justify-between">
+              <p className="font-semibold">ป้ายเมนูทั้งร้าน · {props.brand === "CHATORN" ? "ชาทรตะโหมด" : "Lucky Cup"}</p>
+              <button type="button" onClick={() => setOpen(false)}>✕</button>
+            </div>
+            {props.isSuperAdmin ? (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-500">อัปโหลดได้สูงสุด 4 รูป สำหรับตอบลูกค้าเมื่อพิมพ์ #เมนู บน LINE OA</p>
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  disabled={busy || draft.length >= 4}
+                  onChange={(event) => {
+                    const files = [...(event.target.files ?? [])].slice(0, Math.max(0, 4 - draft.length));
+                    event.target.value = "";
+                    if (files.length === 0) return;
+                    setBusy(true);
+                    void uploadFiles(files, props.brand, "category", "brand-board")
+                      .then((urls) => setDraft((current) => [...current, ...urls].slice(0, 4)))
+                      .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "อัปโหลดป้ายเมนูไม่สำเร็จ"))
+                      .finally(() => setBusy(false));
+                  }}
+                />
+                {draft.map((url, posterIndex) => (
+                  <div key={`${url}-${posterIndex}`} className="space-y-2 rounded-lg border p-2">
+                    <button type="button" onClick={() => setLightbox(url)}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={url} alt={`ป้ายเมนู ${posterIndex + 1}`} className="h-28 w-full rounded object-cover" />
+                    </button>
+                    <div className="flex gap-1">
+                      <button type="button" className="rounded border px-2 py-1 text-xs" onClick={() => setDraft((current) => { const next = [...current]; if (posterIndex === 0) return next; [next[posterIndex - 1], next[posterIndex]] = [next[posterIndex], next[posterIndex - 1]]; return next; })}>[◀]</button>
+                      <button type="button" className="rounded border px-2 py-1 text-xs" onClick={() => setDraft((current) => { const next = [...current]; if (posterIndex >= next.length - 1) return next; [next[posterIndex + 1], next[posterIndex]] = [next[posterIndex], next[posterIndex + 1]]; return next; })}>[▶]</button>
+                      <button type="button" className="rounded border px-2 py-1 text-xs text-red-700" onClick={() => setDraft((current) => current.filter((_, itemIndex) => itemIndex !== posterIndex))}>[✕ ลบ]</button>
+                    </div>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white"
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    void saveFnbBrandMenuPostersAction({ brandCode: props.brand, posterUrls: draft }).then((saved) => {
+                      if (saved.error || !saved.data.ok) {
+                        toast.error(saved.error || "บันทึกป้ายเมนูทั้งร้านไม่สำเร็จ");
+                        return;
+                      }
+                      toast.success("บันทึกป้ายเมนูทั้งร้านแล้ว");
+                      setOpen(false);
+                      router.refresh();
+                    }).finally(() => setBusy(false));
+                  }}
+                >
+                  บันทึกป้ายเมนูทั้งร้าน
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {posters.map((url) => (
+                  <button key={url} type="button" className="block w-full" onClick={() => setLightbox(url)}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={url} alt="ป้ายเมนูทั้งร้าน" className="w-full rounded-xl object-contain" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
+      {lightbox ? <PhotoLightbox src={lightbox} label="ป้ายเมนูทั้งร้าน" onClose={() => setLightbox(null)} /> : null}
     </>
   );
 }

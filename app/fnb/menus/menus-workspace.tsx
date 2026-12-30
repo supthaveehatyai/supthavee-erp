@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import * as XLSX from "xlsx";
 import { archivePrepBaseAction, copyBrandStarterAction, copyMenuToChatornAction, deleteFnbMenuPermanentlyAction, getBomUsageForecastAction, restorePrepBaseAction, saveMenuAction, saveMenuBomAction, savePrepBaseAction, setFnbMenuActiveStatusAction, updateMenuChannelPricesAction, updateMenuCoreAttributesAction } from "@/lib/actions/fnb-menus";
 import { setPrepBaseAvailabilityAction } from "@/lib/actions/fnb-shortage";
-import { CategoryPosterButtonAndModal, MenuAlbumAndStepsSection, MenuPhotoThumbBadge } from "@/components/fnb/menu-media-gallery-editor";
+import { BrandMenuPostersButtonAndModal, CategoryPosterButtonAndModal, MenuAlbumAndStepsSection, MenuPhotoThumbBadge } from "@/components/fnb/menu-media-gallery-editor";
 import { PosAliasPanel } from "@/components/fnb/pos-shift-desk";
 import { MenuProposalBanner, StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -107,6 +107,7 @@ export function MenusWorkspace({
   activeBranch = "",
   actorSource = "desktop",
   readOnlyStudy = false,
+  brandMenuPosterUrls = [],
 }: {
   bases: FnbPrepBaseRow[];
   menus: FnbMenuRow[];
@@ -121,6 +122,7 @@ export function MenusWorkspace({
   activeBranch?: string;
   actorSource?: "desktop" | "liff";
   readOnlyStudy?: boolean;
+  brandMenuPosterUrls?: string[];
 }) {
   const showCost = isSuperAdmin && canViewCost && !readOnlyStudy;
   const [tab, setTab] = useState<"directory" | "forecast">("directory");
@@ -136,7 +138,7 @@ export function MenusWorkspace({
         </div>
       ) : null}
       {tab === "forecast" && isSuperAdmin ? <ForecastPanel branches={branches} canViewCost={showCost} /> : (
-        <MenuDirectory bases={bases} menus={menus} lines={lines} catalog={catalog} posCategories={posCategories} brand={brand} branchCode={branchCode} isSuperAdmin={isSuperAdmin} showCost={showCost} actorSource={actorSource} readOnlyStudy={readOnlyStudy} />
+        <MenuDirectory bases={bases} menus={menus} lines={lines} catalog={catalog} posCategories={posCategories} brand={brand} branchCode={branchCode} isSuperAdmin={isSuperAdmin} showCost={showCost} actorSource={actorSource} readOnlyStudy={readOnlyStudy} brandMenuPosterUrls={brandMenuPosterUrls} />
       )}
     </div>
   );
@@ -161,6 +163,7 @@ function MenuDirectory(props: {
   showCost: boolean;
   actorSource: "desktop" | "liff";
   readOnlyStudy?: boolean;
+  brandMenuPosterUrls?: string[];
 }) {
   const [query, setQuery] = useState("");
   const [cat, setCat] = useState("ALL");
@@ -237,6 +240,7 @@ function MenuDirectory(props: {
           <button type="button" className="rounded-full border bg-white px-3 py-2 text-sm" onClick={() => setBasesOpen(true)}>[ 🫖 เบสเตรียมขาย & ช้อนตวง ({visibleBases.length}) ]</button>
           {props.readOnlyStudy ? null : <button type="button" className="rounded-full bg-[#DC2626] px-3 py-2 text-sm text-white" onClick={() => setProposal({ mode: "NEW_MENU" })}>[ ➕ ขอเพิ่มเมนู / ไซส์ / ปรับสูตร ]</button>}
           {props.isSuperAdmin ? <button type="button" className="rounded-full border border-slate-900 px-3 py-2 text-sm" onClick={() => setCreateOpen(true)}>[ ⚡ เพิ่มเมนูใหม่ (Admin) ]</button> : null}
+          <BrandMenuPostersButtonAndModal brand={props.brand} posterUrls={props.brandMenuPosterUrls ?? []} isSuperAdmin={props.isSuperAdmin} />
         </div>
       </div>
       <div className="sticky top-0 z-20 space-y-2 bg-white/95 py-2 backdrop-blur">

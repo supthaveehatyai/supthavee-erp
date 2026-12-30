@@ -285,6 +285,15 @@ export async function replyFnbMenuCatalogLineCommand(input: {
   }
 
   if (!query) {
+    const policy = await schemaAdmin()
+      .schema("fnb")
+      .from("store_ops_policies")
+      .select("brand_menu_poster_urls")
+      .eq("brand_code", resolved.brand)
+      .maybeSingle();
+    const boardUrls = Array.isArray((policy.data as { brand_menu_poster_urls?: unknown } | null)?.brand_menu_poster_urls)
+      ? ((policy.data as { brand_menu_poster_urls: unknown[] }).brand_menu_poster_urls.map((item) => text(item)).filter((url) => url.startsWith("https://")).slice(0, 4))
+      : [];
     const lines = [
       `${meta.label} · ใบเมนู`,
       "พิมพ์หมวดหรือชื่อเมนูต่อท้ายได้เลยค่ะ",
@@ -298,7 +307,7 @@ export async function replyFnbMenuCatalogLineCommand(input: {
       lines.push(`• ${category.display_name_th} (${count} เมนู) → #เมนู ${category.slip_header_text || category.display_name_th}`);
     }
     lines.push("", "ตัวอย่าง:", ...categoryExamples(resolved.brand, catalog.categories));
-    return reply(input.token, input.replyToken, [textMessage(lines.join("\n"))]);
+    return reply(input.token, input.replyToken, [...boardUrls.map(imageMessage), textMessage(lines.join("\n"))]);
   }
 
   const category = matchCategory(query, catalog.categories);

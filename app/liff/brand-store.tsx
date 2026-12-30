@@ -158,6 +158,7 @@ function LiffRecipeBook(props: { brand: FnbBrandCode; branch: string }) {
       canViewCost={false}
       activeBranch={props.branch}
       actorSource="liff"
+      brandMenuPosterUrls={data.brandMenuPosterUrlsByBrand[props.brand] ?? []}
     />
   );
 }
