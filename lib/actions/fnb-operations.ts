@@ -75,7 +75,7 @@ async function filesOf(formData: FormData, field: string): Promise<File[]> {
 export async function listFnbBranchOptionsAction(brandLock?: FnbBrandCode | null): Promise<FnbActionResult<FnbBranchOption[]>> {
   try {
     const baseColumns = "branch_code, branch_name_th, brand_code, legal_entity_id, vat_branch_code, branch_status, target_open_date, standard_cash_float, enable_shift_3, opening_time, closing_time, opening_deadline_time, shift_1_start, shift_1_end, shift_2_start, shift_2_end, shift_3_start, shift_3_end, max_staff_per_shift, coffee_dose_min_g, coffee_dose_max_g, espresso_time_min_s, espresso_time_max_s, espresso_yield_min_g, espresso_yield_max_g";
-    const extended = await schemaAdmin().schema("fnb").from("branches").select(`${baseColumns}, address, phone, pos_system, default_bank_account_id, vat_branch_status`).neq("branch_status", "INACTIVE").order("sort_order", { ascending: true }).limit(20);
+    const extended = await schemaAdmin().schema("fnb").from("branches").select(`${baseColumns}, address, phone, pos_system, default_bank_account_id, vat_branch_status, roster_free_checkin_enabled, gps_checkin_enabled, gps_latitude, gps_longitude, gps_radius_meters, require_checkin_photo`).neq("branch_status", "INACTIVE").order("sort_order", { ascending: true }).limit(20);
     const listed = extended.error
       ? await schemaAdmin().schema("fnb").from("branches").select(baseColumns).neq("branch_status", "INACTIVE").order("sort_order", { ascending: true }).limit(20)
       : extended;
@@ -111,6 +111,12 @@ export async function listFnbBranchOptionsAction(brandLock?: FnbBrandCode | null
       pos_system: row.pos_system == null ? null : text(row.pos_system),
       default_bank_account_id: row.default_bank_account_id == null ? null : text(row.default_bank_account_id),
       vat_branch_status: row.vat_branch_status == null ? null : text(row.vat_branch_status),
+      roster_free_checkin_enabled: row.roster_free_checkin_enabled == null ? text(row.brand_code) === "CHATORN" : row.roster_free_checkin_enabled === true,
+      gps_checkin_enabled: row.gps_checkin_enabled === true,
+      gps_latitude: row.gps_latitude == null ? null : num(row.gps_latitude),
+      gps_longitude: row.gps_longitude == null ? null : num(row.gps_longitude),
+      gps_radius_meters: Math.max(20, Math.min(5000, Math.round(num(row.gps_radius_meters) || 100))),
+      require_checkin_photo: row.require_checkin_photo === true,
     })).filter((branch) => !brandLock || branch.brand_code === brandLock));
   } catch (error) {
     return caught([], error, "อ่านสาขาไม่สำเร็จ");

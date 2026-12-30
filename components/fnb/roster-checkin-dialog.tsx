@@ -2,9 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { checkInShiftCrewAction, getEmployeeDailyCheckinContextAction, listShiftTakeoverApproversAction } from "@/lib/actions/fnb-live-sync";
+import { checkInShiftCrewAction, getBranchCheckinSecurityConfigAction, getEmployeeDailyCheckinContextAction, listShiftTakeoverApproversAction } from "@/lib/actions/fnb-live-sync";
+import { BranchPresenceGate, type BranchPresenceState } from "@/components/fnb/branch-presence-gate";
 import { FnbPinInput } from "@/components/fnb/fnb-pin-input";
+import type { BranchCheckinSecurityConfig } from "@/lib/system/pure/branch-geofence";
 import type { FnbCheckinSeat, FnbShiftTakeoverPayload, FnbTakeoverApproverOption, FnbTakeoverMode } from "@/types/fnb-wfm";
+
+const EMPTY_PRESENCE: BranchPresenceState = { ready: true, gpsLat: null, gpsLng: null, gpsAccuracyM: null, checkinPhotoUrl: "" };
 
 type DeviationKind = "SHIFT_SWAP" | "SHIFT_COVER" | "EXTRA_SHIFT_ADD";
 
@@ -44,13 +48,18 @@ export function RosterDeviationSheet(props: {
   const needsOwner = kind !== "EXTRA_SHIFT_ADD";
   const extraAllowed = props.extraAuthorizedBranches == null || props.extraAuthorizedBranches.includes(props.branchCode);
   const swapUnlocked = !props.alreadyInOtherSlot || Boolean(returnDate && props.workDate && returnDate !== props.workDate);
-
-  useEffect(() => {
-    if (!takeoverSeat) {
+  const takeoverId = takeoverSeat?.employeeId || "";
+  const [loadedTakeoverId, setLoadedTakeoverId] = useState(takeoverId);
+  if (takeoverId !== loadedTakeoverId) {
+    setLoadedTakeoverId(takeoverId);
+    if (!takeoverId) {
       setApprovers([]);
       setApproverError("");
-      return;
     }
+  }
+
+  useEffect(() => {
+    if (!takeoverSeat) return;
     let active = true;
     void listShiftTakeoverApproversAction({
       branchCode: props.branchCode,
@@ -186,6 +195,9 @@ export function RosterCheckInButton(props: {
   const [alreadyInOtherSlot, setAlreadyInOtherSlot] = useState(false);
   const [extraBranches, setExtraBranches] = useState<string[] | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  const [presenceOpen, setPresenceOpen] = useState(false);
+  const [security, setSecurity] = useState<BranchCheckinSecurityConfig | null>(null);
+  const [presence, setPresence] = useState<BranchPresenceState>(EMPTY_PRESENCE);
 
   async function submit(extra?: DeviationConfirm) {
     setBusy(true);
@@ -198,6 +210,10 @@ export function RosterCheckInButton(props: {
       swapReturnDate: extra?.swapReturnDate,
       deviationReason: extra?.deviationReason,
       takeover: extra?.takeover,
+      gpsLat: presence.gpsLat,
+      gpsLng: presence.gpsLng,
+      gpsAccuracyM: presence.gpsAccuracyM,
+      checkinPhotoUrl: presence.checkinPhotoUrl || null,
     });
     setBusy(false);
     if (saved.data.needsDeviationConfirm && !extra) {
@@ -213,13 +229,54 @@ export function RosterCheckInButton(props: {
       return;
     }
     setOpen(false);
+    setPresenceOpen(false);
     toast.success(saved.data.provisionalDeviation ? "เข้างานแล้ว และส่งรายการให้ผู้จัดการอนุมัติภายหลัง" : "ลงชื่อเข้ากะแล้ว");
     props.onSuccess(saved.data.provisionalDeviation === true);
   }
 
+  async function startCheckIn() {
+    setBusy(true);
+    const loaded = await getBranchCheckinSecurityConfigAction(props.branchCode);
+    setBusy(false);
+    if (loaded.error) {
+      toast.error(loaded.error);
+      return;
+    }
+    const cfg = loaded.data;
+    if (cfg.gpsCheckinEnabled || cfg.requireCheckinPhoto) {
+      setSecurity(cfg);
+      setPresence({ ...EMPTY_PRESENCE, ready: false });
+      setPresenceOpen(true);
+      return;
+    }
+    await submit();
+  }
+
   return (
     <>
-      <button type="button" className={props.className} onClick={() => { void submit(); }}>{props.label}</button>
+      <button type="button" className={props.className} disabled={busy} onClick={() => { void startCheckIn(); }}>{props.label}</button>
+      {presenceOpen && security ? (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center">
+          <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-4">
+            <h3 className="text-lg font-bold">ยืนยันการเข้ากะ</h3>
+            <BranchPresenceGate
+              branchCode={props.branchCode}
+              shiftSlot={props.shiftSlot}
+              actorName="พนักงาน"
+              gpsEnabled={security.gpsCheckinEnabled}
+              branchLat={security.gpsLatitude}
+              branchLng={security.gpsLongitude}
+              radiusMeters={security.gpsRadiusMeters}
+              requirePhoto={security.requireCheckinPhoto}
+              onStateChange={setPresence}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" className="rounded-xl border px-3 py-3 text-sm" onClick={() => setPresenceOpen(false)}>↩️ ย้อนกลับ</button>
+              <button type="button" className="rounded-xl bg-slate-900 px-3 py-3 text-sm font-bold text-white" disabled={busy || !presence.ready} onClick={() => { void submit(); }}>{busy ? "กำลังลงชื่อ..." : "✅ ยืนยันเข้ากะ"}</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {open ? <RosterDeviationSheet branchCode={props.branchCode} shiftSlot={props.shiftSlot} seats={seats} busy={busy} workDate={props.workDate} alreadyInOtherSlot={alreadyInOtherSlot} extraAuthorizedBranches={extraBranches} onCancel={() => setOpen(false)} onConfirm={(input) => { void submit(input); }} /> : null}
     </>
   );

@@ -16,6 +16,7 @@ export function LiveWatermarkCamera({
   taskTitle,
   taskKey,
   liveCameraOnly,
+  preferRearCameraCapture,
   buttonLabel,
   hidePreview,
   maxSelectable,
@@ -32,6 +33,7 @@ export function LiveWatermarkCamera({
   taskTitle: string;
   taskKey?: string;
   liveCameraOnly?: boolean;
+  preferRearCameraCapture?: boolean;
   buttonLabel?: string;
   hidePreview?: boolean;
   maxSelectable?: number;
@@ -145,7 +147,7 @@ export function LiveWatermarkCamera({
           {uploading ? "⏳ กำลังอัปโหลดและตรวจเวลาถ่าย..." : showFrame ? "🔄 เปลี่ยนรูปใหม่" : (buttonLabel || "📷 ถ่ายรูป / เลือกรูปจากอัลบั้ม")}
         </button>
       )}
-      <input ref={inputRef} type="file" accept="image/*,.heic,.heif" multiple={several} className="sr-only" onChange={onPick} />
+      <input ref={inputRef} type="file" accept="image/*,.heic,.heif" capture={preferRearCameraCapture ? "environment" : undefined} multiple={several} className="sr-only" onChange={onPick} />
       {pending.length > 0 && !uploading ? (
         <button type="button" className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-semibold text-amber-950" onClick={() => { void send(pending); }}>⚠️ เน็ตสะดุด — แตะส่งรูปนี้ซ้ำ</button>
       ) : null}

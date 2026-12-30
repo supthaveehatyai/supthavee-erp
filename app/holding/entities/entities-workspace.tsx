@@ -2,7 +2,8 @@
 
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
-import { removeHoldingMapImageAction, saveHoldingBranchProfileAction, saveLegalEntityAction, uploadHoldingMapImageAction } from "@/lib/actions/holding-entities";
+import { removeHoldingMapImageAction, resolveGoogleMapsShortUrlCoordinatesAction, saveHoldingBranchProfileAction, saveLegalEntityAction, uploadHoldingMapImageAction } from "@/lib/actions/holding-entities";
+import { parseCoordinatesFromMapInput } from "@/lib/system/pure/branch-geofence";
 import { bangkokNowParts, buildStorefrontHoursFromPreset, evaluateRealtimeStoreStatus, formatStorefrontScheduleLines, normalizeStorefrontHours, type StorefrontDaySlot, type StorefrontScheduleMode } from "@/lib/holding/storefront-hours";
 import { WORKSPACE_THEMES, type HoldingBranchProfileRow, type LegalEntityRow, type WorkspaceKey } from "@/types/holding";
 import { Button } from "@/components/ui/button";
@@ -200,7 +201,13 @@ function BranchCard({ branch, entities }: { branch: HoldingBranchProfileRow; ent
   const [pending, startTransition] = useTransition();
   const [branchStatus, setBranchStatus] = useState(branch.branch_status || "ACTIVE");
   const [targetOpen, setTargetOpen] = useState(branch.target_open_date ?? "");
+  const [googleMapsUrl, setGoogleMapsUrl] = useState(branch.google_maps_url ?? "");
+  const [gpsLat, setGpsLat] = useState(branch.gps_latitude == null ? "" : String(branch.gps_latitude));
+  const [gpsLng, setGpsLng] = useState(branch.gps_longitude == null ? "" : String(branch.gps_longitude));
+  const [gpsEnabled, setGpsEnabled] = useState(branch.gps_checkin_enabled === true);
+  const [gpsRadius, setGpsRadius] = useState(String(branch.gps_radius_meters || 100));
   const entity = entities.find((item) => item.id === branch.legal_entity_id);
+  const gpsConfigured = Boolean(gpsLat.trim() && gpsLng.trim());
   return (
     <form action={(formData) => startTransition(async () => {
       const saved = await saveHoldingBranchProfileAction(formData);
@@ -231,7 +238,57 @@ function BranchCard({ branch, entities }: { branch: HoldingBranchProfileRow; ent
         <textarea name="tax_invoice_address_override" defaultValue={branch.tax_invoice_address_override ?? ""} className="min-h-16 rounded border border-slate-200 px-3 py-2 text-sm md:col-span-2" placeholder="ที่อยู่ในใบกำกับ ถ้าต่างจากที่อยู่หน้าร้าน" />
         <input name="landmark_note" defaultValue={branch.landmark_note ?? ""} className={FIELD} placeholder="จุดสังเกตหน้าร้าน" />
         <input name="line_aliases" defaultValue={branch.line_aliases.join(", ")} className={FIELD} placeholder="คำเรียกย่อ LINE เช่น มอ" />
-        <input name="google_maps_url" defaultValue={branch.google_maps_url ?? ""} className={`${FIELD} md:col-span-2`} placeholder="https://maps.google.com/..." />
+        <input name="google_maps_url" value={googleMapsUrl} onChange={(event) => setGoogleMapsUrl(event.target.value)} className={`${FIELD} md:col-span-2`} placeholder="https://maps.google.com/..." />
+      </div>
+      <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+        <p className="text-sm font-semibold">📍 กติกาเข้ากะ · พิกัด GPS หน้าร้าน & รูปถ่ายป้องกันกดเข้างานจากบ้าน</p>
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="roster_free_checkin_enabled" defaultChecked={branch.roster_free_checkin_enabled === true} />⚡ โหมดเข้ากะ 2 คนอัตโนมัติ ไม่ต้องจัดตารางกะล่วงหน้า (คนแรก = กะเช้า · คนที่สอง = กะบ่าย)</label>
+        <div className="grid gap-2 md:grid-cols-4">
+          <label className="text-xs">กะเช้า เริ่ม<input type="time" name="shift_1_start" defaultValue={(branch.shift_1_start || "").slice(0, 5)} className={FIELD} /></label>
+          <label className="text-xs">กะเช้า เลิก<input type="time" name="shift_1_end" defaultValue={(branch.shift_1_end || "").slice(0, 5)} className={FIELD} /></label>
+          <label className="text-xs">กะบ่าย เริ่ม<input type="time" name="shift_2_start" defaultValue={(branch.shift_2_start || "").slice(0, 5)} className={FIELD} /></label>
+          <label className="text-xs">กะบ่าย เลิก<input type="time" name="shift_2_end" defaultValue={(branch.shift_2_end || "").slice(0, 5)} className={FIELD} /></label>
+        </div>
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="gps_checkin_enabled" checked={gpsEnabled} onChange={(event) => setGpsEnabled(event.target.checked)} />📍 จำกัดระยะพิกัด GPS รอบร้านตอนกดเข้ากะ</label>
+        <label className="text-xs">รัศมีอนุญาต (เมตร)<input name="gps_radius_meters" type="number" min={20} max={5000} value={gpsRadius} onChange={(event) => setGpsRadius(event.target.value)} className={FIELD} /></label>
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" name="require_checkin_photo" defaultChecked={branch.require_checkin_photo === true} />📸 บังคับถ่ายรูปหน้าร้านสดตอนกดเข้ากะ (อายุรูปไม่เกิน 30 นาที · ห้ามรูปซ้ำ / ป้องกันแอปหลอก GPS)</label>
+        <div className="grid gap-2 md:grid-cols-2">
+          <input name="gps_latitude" value={gpsLat} onChange={(event) => setGpsLat(event.target.value)} className={FIELD} placeholder="ละติจูด เช่น 7.0081234" />
+          <input name="gps_longitude" value={gpsLng} onChange={(event) => setGpsLng(event.target.value)} className={FIELD} placeholder="ลองจิจูด เช่น 100.4741234" />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="rounded-lg border bg-white px-3 py-2 text-xs font-semibold" onClick={() => {
+            const local = parseCoordinatesFromMapInput(googleMapsUrl);
+            if (local) {
+              setGpsLat(String(local.lat));
+              setGpsLng(String(local.lng));
+              toast.success("ดึงพิกัดจากลิงก์แผนที่แล้ว");
+              return;
+            }
+            void resolveGoogleMapsShortUrlCoordinatesAction(googleMapsUrl).then((resolved) => {
+              if (resolved.error || resolved.data.lat == null || resolved.data.lng == null) toast.error(resolved.error || "ไม่พบพิกัดในลิงก์นี้");
+              else {
+                setGpsLat(String(resolved.data.lat));
+                setGpsLng(String(resolved.data.lng));
+                toast.success("ดึงพิกัดจากลิงก์แผนที่แล้ว");
+              }
+            });
+          }}>🔗 ดึงพิกัดจากลิงก์ Google Maps</button>
+          <button type="button" className="rounded-lg border bg-white px-3 py-2 text-xs font-semibold" onClick={() => {
+            if (!navigator.geolocation) {
+              toast.error("เครื่องนี้ไม่รองรับ GPS");
+              return;
+            }
+            navigator.geolocation.getCurrentPosition((position) => {
+              setGpsLat(String(Math.round(position.coords.latitude * 1e7) / 1e7));
+              setGpsLng(String(Math.round(position.coords.longitude * 1e7) / 1e7));
+              toast.success("ดึงพิกัดจุดที่ยืนอยู่แล้ว");
+            }, () => toast.error("เปิดอนุญาตตำแหน่งที่ตั้งก่อนดึงพิกัด"), { enableHighAccuracy: true });
+          }}>📍 ดึงพิกัดจุดที่ยืนอยู่ตอนนี้</button>
+        </div>
+        <p className={`rounded-md px-2 py-1 text-xs font-semibold ${gpsEnabled && gpsConfigured ? "bg-emerald-100 text-emerald-900" : gpsEnabled ? "bg-amber-100 text-amber-950" : "bg-slate-200 text-slate-700"}`}>
+          {gpsEnabled && gpsConfigured ? `🟢 ล็อกพิกัด GPS ทำงานแล้ว (รัศมี ${gpsRadius || 100} ม.)` : gpsEnabled ? "🟡 เปิดโหมด GPS แล้ว แต่ยังไม่ได้กรอกพิกัดร้าน (ระบบยังไม่บล็อกพนักงานจนกว่าจะปักหมุด)" : "⚪ ปิดการจำกัดระยะ GPS สำหรับสาขานี้"}
+        </p>
       </div>
       <HoursPanel seed={{ ...branch, command: `#เวลาทำการ ${branch.branch_code}`, branchStatus, targetOpenDate: targetOpen }} />
       <MapPanel kind="BRANCH" code={branch.branch_code} url={branch.map_image_url} />

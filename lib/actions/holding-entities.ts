@@ -5,6 +5,7 @@ import { requireSuperAdmin } from "@/lib/holding/workspace-access";
 import { convertMapUploadToLineSafeImage } from "@/lib/holding/map-image-jpeg";
 import { isSchemaUnavailable, schemaAdmin, schemaErrorMessage, SCHEMA_SETUP_MESSAGE } from "@/lib/holding/schema-db";
 import { normalizeStorefrontHours } from "@/lib/holding/storefront-hours";
+import { parseCoordinatesFromMapInput } from "@/lib/system/pure/branch-geofence";
 import type {
   FnbBranchRow,
   HoldingActionResult,
@@ -25,7 +26,7 @@ const STOREFRONT_COLUMNS =
 const LEGAL_ENTITY_COLUMNS = `${LEGAL_ENTITY_COLUMNS_BASE}, ${STOREFRONT_COLUMNS}`;
 const BRANCH_PROFILE_COLUMNS_BASE =
   "branch_code, brand_code, branch_name_th, legal_entity_id, business_unit_code, vat_branch_code, tax_billing_mode, tax_invoice_address_override, branch_status, is_active, address, phone, landmark_note, google_maps_url, map_image_url, map_image_storage_path, line_aliases, opening_time, closing_time, sort_order";
-const BRANCH_PROFILE_COLUMNS = `${BRANCH_PROFILE_COLUMNS_BASE}, ${STOREFRONT_COLUMNS}, target_open_date`;
+const BRANCH_PROFILE_COLUMNS = `${BRANCH_PROFILE_COLUMNS_BASE}, ${STOREFRONT_COLUMNS}, target_open_date, shift_1_start, shift_1_end, shift_2_start, shift_2_end, roster_free_checkin_enabled, gps_checkin_enabled, gps_latitude, gps_longitude, gps_radius_meters, require_checkin_photo`;
 const HOLDING_BANK_COLUMNS =
   "id, legal_entity_id, business_unit_code, workspace_key, branch_code, bank_code, bank_name, account_no, account_name, branch_name, qr_image_url, qr_storage_path, qr_label, is_qr_customer_visible, promptpay_id, payment_instruction, effective_from, effective_to, is_default_receiving, is_active, sort_order, created_at, updated_at";
 
@@ -354,7 +355,32 @@ function branchProfileFromRow(row: Record<string, unknown>): HoldingBranchProfil
     sort_order: Number(row.sort_order ?? 0) || 0,
     ...storefrontFields(row),
     target_open_date: dateOrNull(row.target_open_date),
+    roster_free_checkin_enabled: row.roster_free_checkin_enabled === true,
+    gps_checkin_enabled: row.gps_checkin_enabled === true,
+    gps_latitude: row.gps_latitude == null || row.gps_latitude === "" ? null : Number(row.gps_latitude),
+    gps_longitude: row.gps_longitude == null || row.gps_longitude === "" ? null : Number(row.gps_longitude),
+    gps_radius_meters: Math.max(20, Math.min(5000, Math.round(Number(row.gps_radius_meters) || 100))),
+    require_checkin_photo: row.require_checkin_photo === true,
+    shift_1_start: textOrNull(row.shift_1_start),
+    shift_1_end: textOrNull(row.shift_1_end),
+    shift_2_start: textOrNull(row.shift_2_start),
+    shift_2_end: textOrNull(row.shift_2_end),
   };
+}
+
+function clockOrNull(value: unknown): string | null {
+  const text = textOrNull(value);
+  if (!text) return null;
+  const match = text.match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  return `${match[1].padStart(2, "0")}:${match[2]}:00`;
+}
+
+function coordOrNull(value: unknown): number | null {
+  const text = textOrNull(value);
+  if (!text) return null;
+  const num = Number(text);
+  return Number.isFinite(num) ? num : null;
 }
 
 export async function listHoldingBranchesProfileAction(): Promise<HoldingActionResult<HoldingBranchProfileRow[]>> {
@@ -386,6 +412,19 @@ export async function saveHoldingBranchProfileAction(formData: FormData): Promis
     const status = ["ACTIVE", "PRE_OPENING", "PIPELINE", "INACTIVE"].includes(String(formData.get("branch_status") ?? "")) ? String(formData.get("branch_status")) : "ACTIVE";
     const hours = normalizeStorefrontHours(storefront.payload.storefront_hours_json);
     const monday = hours.days["1"];
+    let gpsLat = coordOrNull(formData.get("gps_latitude"));
+    let gpsLng = coordOrNull(formData.get("gps_longitude"));
+    if ((gpsLat == null || gpsLng == null) && maps.url) {
+      const parsed = parseCoordinatesFromMapInput(maps.url);
+      if (parsed) {
+        gpsLat = parsed.lat;
+        gpsLng = parsed.lng;
+      }
+    }
+    const shift1Start = clockOrNull(formData.get("shift_1_start"));
+    const shift1End = clockOrNull(formData.get("shift_1_end"));
+    const shift2Start = clockOrNull(formData.get("shift_2_start"));
+    const shift2End = clockOrNull(formData.get("shift_2_end"));
     const saved = await schemaAdmin().schema("fnb").from("branches").update({
       branch_name_th: String(formData.get("branch_name_th") ?? "").trim(),
       legal_entity_id: textOrNull(formData.get("legal_entity_id")),
@@ -401,6 +440,16 @@ export async function saveHoldingBranchProfileAction(formData: FormData): Promis
       target_open_date: dateOrNull(formData.get("target_open_date")),
       ...storefront.payload,
       ...(storefront.payload.is_hours_published === true ? { opening_time: `${monday.open}:00`, closing_time: `${monday.close}:00` } : {}),
+      roster_free_checkin_enabled: formData.get("roster_free_checkin_enabled") === "on" || formData.get("roster_free_checkin_enabled") === "true",
+      gps_checkin_enabled: formData.get("gps_checkin_enabled") === "on" || formData.get("gps_checkin_enabled") === "true",
+      require_checkin_photo: formData.get("require_checkin_photo") === "on" || formData.get("require_checkin_photo") === "true",
+      gps_latitude: gpsLat,
+      gps_longitude: gpsLng,
+      gps_radius_meters: Math.max(20, Math.min(5000, Math.round(Number(formData.get("gps_radius_meters")) || 100))),
+      ...(shift1Start ? { shift_1_start: shift1Start } : {}),
+      ...(shift1End ? { shift_1_end: shift1End } : {}),
+      ...(shift2Start ? { shift_2_start: shift2Start } : {}),
+      ...(shift2End ? { shift_2_end: shift2End } : {}),
       updated_at: new Date().toISOString(),
     }).eq("branch_code", branchCode);
     if (saved.error) return empty({ ok: false }, schemaErrorMessage(saved.error, "บันทึกสาขาไม่สำเร็จ"), !isSchemaUnavailable(saved.error));
@@ -947,5 +996,28 @@ export async function listFnbBranchesAction(): Promise<HoldingActionResult<FnbBr
   } catch (error) {
     rethrowNavigation(error);
     return empty([], error instanceof Error ? error.message : "อ่านสาขาเครื่องดื่มไม่สำเร็จ", false);
+  }
+}
+
+export async function resolveGoogleMapsShortUrlCoordinatesAction(rawUrl: string): Promise<HoldingActionResult<{ lat: number | null; lng: number | null; expandedUrl: string | null }>> {
+  const blank = { lat: null as number | null, lng: null as number | null, expandedUrl: null as string | null };
+  try {
+    await requireSuperAdmin();
+    const raw = String(rawUrl ?? "").trim();
+    const direct = parseCoordinatesFromMapInput(raw);
+    if (direct) return empty({ lat: direct.lat, lng: direct.lng, expandedUrl: raw });
+    if (!raw.startsWith("https://")) return empty(blank, "ลิงก์แผนที่ต้องขึ้นต้นด้วย https://");
+    const response = await fetch(raw, { method: "GET", redirect: "follow", signal: AbortSignal.timeout(6000) });
+    const expandedUrl = response.url || raw;
+    const fromUrl = parseCoordinatesFromMapInput(expandedUrl);
+    if (fromUrl) return empty({ lat: fromUrl.lat, lng: fromUrl.lng, expandedUrl });
+    const html = await response.text();
+    const mapsHref = html.match(/https:\/\/www\.google\.com\/maps[^"'\\\s]*/i)?.[0] || "";
+    const fromHtml = parseCoordinatesFromMapInput(mapsHref) || parseCoordinatesFromMapInput(html);
+    if (fromHtml) return empty({ lat: fromHtml.lat, lng: fromHtml.lng, expandedUrl });
+    return empty({ lat: null, lng: null, expandedUrl }, "ไม่พบพิกัดในลิงก์ Google Maps นี้");
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty(blank, error instanceof Error ? error.message : "ดึงพิกัดจากลิงก์แผนที่ไม่สำเร็จ", false);
   }
 }

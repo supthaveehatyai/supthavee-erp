@@ -261,6 +261,16 @@ export type HoldingBranchProfileRow = {
   lineman_url: string | null;
   grabfood_url: string | null;
   target_open_date: string | null;
+  roster_free_checkin_enabled?: boolean;
+  gps_checkin_enabled?: boolean;
+  gps_latitude?: number | null;
+  gps_longitude?: number | null;
+  gps_radius_meters?: number;
+  require_checkin_photo?: boolean;
+  shift_1_start?: string | null;
+  shift_1_end?: string | null;
+  shift_2_start?: string | null;
+  shift_2_end?: string | null;
 };
 
 export type BusinessUnitRow = {

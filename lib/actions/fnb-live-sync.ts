@@ -9,6 +9,7 @@ import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb
 import { notifyManagerRealtimeShiftChange } from "@/lib/line/fnb-wfm-line";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
+import { detectGpsTelemetryAnomaly, evaluateBranchGeofence, type BranchCheckinSecurityConfig } from "@/lib/system/pure/branch-geofence";
 import type { FnbActionResult, FnbCrewMember, FnbLiveSnapshot, FnbShiftRoster, FnbStageConfirmation } from "@/types/fnb";
 import type { FnbCheckinSeat, FnbDailyCheckinContext, FnbShiftTakeoverPayload, FnbTakeoverApproverOption } from "@/types/fnb-wfm";
 
@@ -545,6 +546,154 @@ export async function listShiftTakeoverApproversAction(input: {
   }
 }
 
+function blankCheckinSecurity(branchCode: string): BranchCheckinSecurityConfig {
+  return {
+    branchCode,
+    brandCode: "",
+    rosterFreeCheckinEnabled: false,
+    gpsCheckinEnabled: false,
+    gpsLatitude: null,
+    gpsLongitude: null,
+    gpsRadiusMeters: 100,
+    requireCheckinPhoto: false,
+    shift1Start: null,
+    shift1End: null,
+    shift2Start: null,
+    shift2End: null,
+  };
+}
+
+function securityFromBranchRow(branchCode: string, row: Record<string, unknown> | null): BranchCheckinSecurityConfig {
+  const brandCode = text(row?.brand_code);
+  return {
+    branchCode: text(row?.branch_code) || branchCode,
+    brandCode,
+    rosterFreeCheckinEnabled: row?.roster_free_checkin_enabled == null ? brandCode === "CHATORN" : row.roster_free_checkin_enabled === true,
+    gpsCheckinEnabled: row?.gps_checkin_enabled === true,
+    gpsLatitude: row?.gps_latitude == null ? null : num(row.gps_latitude),
+    gpsLongitude: row?.gps_longitude == null ? null : num(row.gps_longitude),
+    gpsRadiusMeters: Math.max(20, Math.min(5000, Math.round(num(row?.gps_radius_meters) || 100))),
+    requireCheckinPhoto: row?.require_checkin_photo === true,
+    shift1Start: row?.shift_1_start == null ? null : text(row.shift_1_start),
+    shift1End: row?.shift_1_end == null ? null : text(row.shift_1_end),
+    shift2Start: row?.shift_2_start == null ? null : text(row.shift_2_start),
+    shift2End: row?.shift_2_end == null ? null : text(row.shift_2_end),
+  };
+}
+
+async function loadBranchCheckinSecurity(branchCode: string): Promise<BranchCheckinSecurityConfig> {
+  const db = schemaAdmin().schema("fnb");
+  const full = await db.from("branches").select("branch_code, brand_code, roster_free_checkin_enabled, gps_checkin_enabled, gps_latitude, gps_longitude, gps_radius_meters, require_checkin_photo, shift_1_start, shift_1_end, shift_2_start, shift_2_end").eq("branch_code", branchCode).maybeSingle();
+  if (full.error) {
+    const fallback = await db.from("branches").select("branch_code, brand_code, shift_1_start, shift_1_end, shift_2_start, shift_2_end").eq("branch_code", branchCode).maybeSingle();
+    const row = fallback.data && typeof fallback.data === "object" ? fallback.data as Record<string, unknown> : null;
+    return securityFromBranchRow(branchCode, row);
+  }
+  const row = full.data && typeof full.data === "object" ? full.data as Record<string, unknown> : null;
+  return securityFromBranchRow(branchCode, row);
+}
+
+function coordKey(lat: number, lng: number): string {
+  return `${lat.toFixed(6)},${lng.toFixed(6)}`;
+}
+
+async function verifyCheckinPresence(input: {
+  branchCode: string;
+  workDate: string;
+  gpsLat?: number | null;
+  gpsLng?: number | null;
+  gpsAccuracyM?: number | null;
+  checkinPhotoUrl?: string | null;
+}, userId: string): Promise<{ error: string | null; geo: ReturnType<typeof evaluateBranchGeofence>; anomaly: string | null; cfg: BranchCheckinSecurityConfig }> {
+  const cfg = await loadBranchCheckinSecurity(input.branchCode);
+  const geo = evaluateBranchGeofence({
+    gpsEnabled: cfg.gpsCheckinEnabled,
+    branchLat: cfg.gpsLatitude,
+    branchLng: cfg.gpsLongitude,
+    radiusMeters: cfg.gpsRadiusMeters,
+    userLat: input.gpsLat,
+    userLng: input.gpsLng,
+  });
+  if (!geo.allowed) return { error: geo.error || "พิกัดอยู่นอกพื้นที่ร้าน", geo, anomaly: null, cfg };
+  let priorSame = 0;
+  if (input.gpsLat != null && input.gpsLng != null && Number.isFinite(input.gpsLat) && Number.isFinite(input.gpsLng)) {
+    const prior = await schemaAdmin().schema("fnb").from("wfm_attendance_checkins").select("gps_lat,gps_lng,work_date").eq("user_id", userId).limit(20);
+    if (!prior.error) {
+      const key = coordKey(input.gpsLat, input.gpsLng);
+      priorSame = asRows(prior.data).filter((row) => {
+        const day = text(row.work_date).slice(0, 10);
+        if (!day || day >= input.workDate) return false;
+        if (row.gps_lat == null || row.gps_lng == null) return false;
+        return coordKey(num(row.gps_lat), num(row.gps_lng)) === key;
+      }).length;
+    }
+  }
+  const anomaly = detectGpsTelemetryAnomaly({
+    userLat: input.gpsLat,
+    userLng: input.gpsLng,
+    accuracyMeters: input.gpsAccuracyM,
+    priorSameExactCoordCount: priorSame,
+  });
+  if (cfg.requireCheckinPhoto) {
+    const photoUrl = text(input.checkinPhotoUrl);
+    if (!photoUrl.startsWith("https://")) return { error: "กรุณาถ่ายรูปหน้าร้านสดใหม่ (ภายใน 30 นาที) ก่อนกดยืนยันเข้ากะ", geo, anomaly, cfg };
+    const hashed = await schemaAdmin().schema("fnb").from("uploaded_media_hashes").select("storage_url,stage_instance,created_at").eq("storage_url", photoUrl).order("created_at", { ascending: false }).limit(1);
+    const hashRow = asRows(hashed.data)[0];
+    const createdMs = Date.parse(text(hashRow?.created_at));
+    if (!hashRow || !text(hashRow.stage_instance).startsWith("CHECKIN") || !(createdMs > 0) || Date.now() - createdMs > 35 * 60 * 1000) {
+      return { error: "รูปถ่ายเข้างานหมดอายุ (เกิน 30 นาที) หรือไม่ถูกต้อง กรุณาถ่ายรูปหน้าร้านใหม่", geo, anomaly, cfg };
+    }
+    const used = await schemaAdmin().schema("fnb").from("wfm_attendance_checkins").select("id").eq("checkin_photo_url", photoUrl).limit(1);
+    if (!used.error && asRows(used.data).length > 0) {
+      return { error: "รูปถ่ายนี้ถูกใช้เช็กอินไปแล้ว ห้ามใช้รูปซ้ำ กรุณาถ่ายใหม่", geo, anomaly, cfg };
+    }
+  }
+  return { error: null, geo, anomaly, cfg };
+}
+
+async function stampCheckinPresence(input: {
+  branchCode: string;
+  workDate: string;
+  shiftSlot: string;
+  gpsLat?: number | null;
+  gpsLng?: number | null;
+  gpsAccuracyM?: number | null;
+  checkinPhotoUrl?: string | null;
+}, userId: string, geo: ReturnType<typeof evaluateBranchGeofence>, anomaly: string | null, actorName: string, brandCode: string) {
+  const photoUrl = text(input.checkinPhotoUrl);
+  const updated = await schemaAdmin().schema("fnb").from("wfm_attendance_checkins").update({
+    gps_lat: input.gpsLat ?? null,
+    gps_lng: input.gpsLng ?? null,
+    gps_accuracy_m: input.gpsAccuracyM ?? null,
+    gps_distance_m: geo.distanceMeters,
+    gps_anomaly_flag: anomaly,
+    ...(photoUrl ? { checkin_photo_url: photoUrl } : {}),
+  }).eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_slot", input.shiftSlot).eq("user_id", userId);
+  if (updated.error && !/column|schema cache|gps_|checkin_photo/i.test(updated.error.message || "")) {
+    console.warn("[fnb/checkin] presence stamp skipped:", updated.error.message);
+  }
+  if (anomaly) {
+    void notifyManagerRealtimeShiftChange({
+      brand: brandCode === "CHATORN" ? "CHATORN" : "LUCKY_CUP",
+      heading: "⚠️ ตรวจพบสัญญาณพิกัด GPS นิ่งผิดปกติ",
+      branchCode: input.branchCode,
+      lines: [`⚠️ ตรวจพบสัญญาณพิกัด GPS นิ่งผิดปกติ (${anomaly}) — กรุณาตรวจสอบรูปถ่ายเข้างานของ ${actorName}`],
+    });
+  }
+}
+
+export async function getBranchCheckinSecurityConfigAction(branchCode: string): Promise<FnbActionResult<BranchCheckinSecurityConfig>> {
+  noStore();
+  const blank = blankCheckinSecurity(branchCode);
+  try {
+    const gate = await requireFnbStoreOperationAccess(branchCode);
+    if (!gate.ok) return result(blank, gate.error);
+    return result(await loadBranchCheckinSecurity(branchCode));
+  } catch (error) {
+    return caught(blank, error, "อ่านกติกาเข้ากะไม่สำเร็จ");
+  }
+}
+
 export async function checkInShiftCrewAction(input: {
   branchCode: string;
   workDate: string;
@@ -554,6 +703,10 @@ export async function checkInShiftCrewAction(input: {
   swapReturnDate?: string;
   deviationReason?: string;
   takeover?: FnbShiftTakeoverPayload;
+  gpsLat?: number | null;
+  gpsLng?: number | null;
+  gpsAccuracyM?: number | null;
+  checkinPhotoUrl?: string | null;
 }): Promise<FnbActionResult<{ ok: boolean; needsDeviationConfirm?: boolean; provisionalDeviation?: boolean; linkedRequestId?: string | null }>> {
   noStore();
   const blank = { ok: false, needsDeviationConfirm: false, provisionalDeviation: false, linkedRequestId: null as string | null };
@@ -563,6 +716,8 @@ export async function checkInShiftCrewAction(input: {
     if (gate.ctx.isSuperAdmin) {
       return result(blank, "ผู้บริหารไม่ใช้ที่นั่งพนักงาน — ใช้โหมดช่วยเหลือพร้อมระบุเหตุผล");
     }
+    const presence = await verifyCheckinPresence(input, gate.userId);
+    if (presence.error) return result(blank, presence.error);
     if (input.takeover) {
       if (!input.replacedEmployeeId) return result(blank, "เลือกเจ้าของกะเดิมก่อน");
       if ((input.deviationReason || "").trim().length < 4) return result(blank, "ระบุเหตุผลอย่างน้อย 4 ตัวอักษร");
@@ -626,6 +781,7 @@ export async function checkInShiftCrewAction(input: {
           input.deviationReason ? `เหตุผล ${input.deviationReason.trim()}` : "",
         ],
       });
+      await stampCheckinPresence(input, gate.userId, presence.geo, presence.anomaly, gate.displayActorName, presence.cfg.brandCode);
       return result({
         ok: true,
         needsDeviationConfirm: false,
@@ -655,6 +811,7 @@ export async function checkInShiftCrewAction(input: {
     }
     if (body.ok === false) return result({ ok: false, needsDeviationConfirm: needs, provisionalDeviation: false, linkedRequestId: linked }, text(body.error) || "ลงชื่อเข้ากะไม่สำเร็จ");
     if (provisional) void notifyOffRosterCheckin(input, gate.displayActorName);
+    await stampCheckinPresence(input, gate.userId, presence.geo, presence.anomaly, gate.displayActorName, presence.cfg.brandCode);
     return result({ ok: true, needsDeviationConfirm: false, provisionalDeviation: provisional, linkedRequestId: linked });
   } catch (error) {
     return caught(blank, error, "ลงชื่อเข้ากะไม่สำเร็จ");

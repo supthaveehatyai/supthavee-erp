@@ -180,6 +180,12 @@ export type FnbBranchOption = {
   pos_system?: string | null;
   default_bank_account_id?: string | null;
   vat_branch_status?: string | null;
+  roster_free_checkin_enabled?: boolean;
+  gps_checkin_enabled?: boolean;
+  gps_latitude?: number | null;
+  gps_longitude?: number | null;
+  gps_radius_meters?: number;
+  require_checkin_photo?: boolean;
 };
 
 export type ChatornReadinessBranch = {
