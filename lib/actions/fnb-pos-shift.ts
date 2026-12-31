@@ -58,7 +58,7 @@ export async function listPosSlipCatalogAction(brand: string): Promise<FnbAction
     const db = schemaAdmin().schema("fnb");
     const [categories, menus, items, proposals] = await Promise.all([
       db.from("pos_slip_categories").select("pos_cat_code,slip_header_text,display_name_th,sort_order,is_active,category_group_type").eq("brand_code", brand).eq("is_active", true).order("sort_order", { ascending: true }).limit(30),
-      db.from("menus").select("id,menu_code,menu_name_th,menu_category,cup_size,pos_menu_name,pos_cat_code,is_active,is_bom_pending,retail_price,linked_item_id,is_provisional_hidden").eq("brand_code", brand).eq("is_active", true).order("menu_name_th", { ascending: true }).limit(800),
+      db.from("menus").select("id,menu_code,menu_name_th,menu_category,cup_size,temperature,pos_menu_name,pos_cat_code,is_active,is_bom_pending,retail_price,linked_item_id,is_provisional_hidden").eq("brand_code", brand).eq("is_active", true).order("menu_name_th", { ascending: true }).limit(800),
       db.from("items").select("id,short_code,name_th,item_category,count_uom,is_active,closing_count_mode,is_provisional_hidden").eq("brand_scope", brand).eq("is_active", true).limit(800),
       db.from("store_menu_proposals").select("target_menu_id,assigned_approver_name,status").order("created_at", { ascending: false }).limit(200),
     ]);
@@ -103,7 +103,21 @@ export async function listPosSlipCatalogAction(brand: string): Promise<FnbAction
     const comboCodes = new Set(cats.filter((cat) => cat.groupType === "COMBO_VIRTUAL").map((cat) => cat.code));
     const linkedItemIds = new Set<string>();
     const grouped = new Map<string, PosCatalogRow>();
-    for (const row of asRows(menus.error ? [] : menus.data)) {
+    const menuRows = asRows(menus.error ? [] : menus.data);
+    const chatornTempCounts = new Map<string, Set<string>>();
+    if (brand === "CHATORN") {
+      for (const row of menuRows) {
+        if (row.is_provisional_hidden === true) continue;
+        const name = text(row.menu_name_th) || text(row.pos_menu_name);
+        const savedCat = text(row.pos_cat_code);
+        const temp = text(row.temperature).toUpperCase() || "ICE";
+        const countKey = `${savedCat}:${name}`;
+        const temps = chatornTempCounts.get(countKey) ?? new Set<string>();
+        temps.add(temp);
+        chatornTempCounts.set(countKey, temps);
+      }
+    }
+    for (const row of menuRows) {
       if (row.is_provisional_hidden === true) continue;
       const name = text(row.menu_name_th) || text(row.pos_menu_name);
       const size = text(row.cup_size).toUpperCase() || "R";
@@ -112,6 +126,31 @@ export async function listPosSlipCatalogAction(brand: string): Promise<FnbAction
       const linked = text(row.linked_item_id);
       if (linked) linkedItemIds.add(linked);
       if (comboCodes.has(categoryCode)) continue;
+      if (brand === "CHATORN") {
+        const temp = text(row.temperature).toUpperCase() || "ICE";
+        const key = `${categoryCode}:${name}:${temp}`;
+        const hasMultipleTemps = (chatornTempCounts.get(`${savedCat}:${name}`)?.size ?? 0) > 1;
+        const tempSuffix = temp === "FRAPPE" ? " (ปั่น)" : temp === "HOT" ? " (ร้อน)" : hasMultipleTemps ? " (เย็น)" : "";
+        const displayLabel = `${name}${tempSuffix}`;
+        const price = num(row.retail_price);
+        grouped.set(key, {
+          key,
+          categoryCode,
+          label: displayLabel,
+          shortCode: text(row.menu_code),
+          menuIdR: text(row.id),
+          menuIdL: null,
+          itemId: linked || null,
+          unitLabel: "จำนวน",
+          isSizedDrink: size === "R" || size === "L" || size === "16A",
+          sizeLabel: size === "SINGLE" ? "จำนวน" : size,
+          isBomPending: row.is_bom_pending === true || price === 0,
+          approverName: (row.is_bom_pending === true || price === 0) ? (approverByMenu.get(text(row.id)) || "") : "",
+          retailPrice: price,
+          bindMenuId: (row.is_bom_pending === true || price === 0) ? text(row.id) : null,
+        });
+        continue;
+      }
       const key = `${categoryCode}:${name}`;
       const current = grouped.get(key) || { key, categoryCode, label: name, shortCode: text(row.menu_code), menuIdR: null, menuIdL: null, itemId: null, unitLabel: "จำนวน", isSizedDrink: false, sizeLabel: "R", isBomPending: false, approverName: "", retailPrice: num(row.retail_price), bindMenuId: null };
       if (linked && !current.itemId) current.itemId = linked;
@@ -203,9 +242,15 @@ export async function loadMorningShiftFiguresAction(branchCode: string, workDate
 
 type ShiftLine = { key: string; label: string; menuIdR: string | null; menuIdL: string | null; itemId: string | null; qtyR: number; qtyL: number; categoryCode?: string; categoryName?: string };
 
+function isPastLastWorkDate(row: Record<string, unknown>, todayIso: string): boolean {
+  const last = text(row.scheduled_last_work_date).slice(0, 10);
+  return Boolean(last && /^\d{4}-\d{2}-\d{2}$/.test(last) && last < todayIso);
+}
+
 async function readEmployeePin(employeeId: string): Promise<{ pin: string; name: string } | null> {
-  const employee = asRows((await schemaAdmin().schema("fnb").from("employees").select("id,nickname,full_name_th,user_id,employment_status,is_active").eq("id", employeeId).limit(1)).data)[0];
+  const employee = asRows((await schemaAdmin().schema("fnb").from("employees").select("id,nickname,full_name_th,user_id,employment_status,is_active,scheduled_last_work_date").eq("id", employeeId).limit(1)).data)[0];
   if (!employee || text(employee.employment_status) !== "ACTIVE" || employee.is_active === false) return null;
+  if (isPastLastWorkDate(employee, todayBangkok())) return null;
   const userId = text(employee.user_id);
   if (!userId) return null;
   const profile = await schemaAdmin().from("user_profiles").select("pin_code").eq("id", userId).maybeSingle();
@@ -887,10 +932,12 @@ export async function listShiftCheckersAction(branchCode: string, makerEmployeeI
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result([], access.error);
-    const people = await schemaAdmin().schema("fnb").from("employees").select("id,nickname,full_name_th,user_id,primary_branch_code,allowed_branch_codes,employment_status,is_active").eq("employment_status", "ACTIVE").eq("is_active", true).limit(200);
+    try { await callFnbRpc("enforce_due_scheduled_resignations", {}); } catch { /* ignore */ }
+    const people = await schemaAdmin().schema("fnb").from("employees").select("id,nickname,full_name_th,user_id,primary_branch_code,allowed_branch_codes,employment_status,is_active,scheduled_last_work_date").eq("employment_status", "ACTIVE").eq("is_active", true).limit(200);
     if (people.error) return fail([], people.error, "อ่านพนักงานไม่สำเร็จ");
     return result(asRows(people.data).filter((row) => {
       if (makerEmployeeId && text(row.id) === makerEmployeeId) return false;
+      if (isPastLastWorkDate(row, todayBangkok())) return false;
       const allowed = Array.isArray(row.allowed_branch_codes) ? row.allowed_branch_codes.map((code) => text(code)) : [];
       return text(row.primary_branch_code) === branchCode || allowed.includes(branchCode);
     }).map((row) => ({ id: text(row.id), name: text(row.nickname) || text(row.full_name_th), userId: text(row.user_id) })));
@@ -949,8 +996,8 @@ async function deductApprovedShift(closingId: string, actorName: string): Promis
   await db.from("stock_ledger").delete().eq("ref_table", "shift_closings").eq("ref_id", closingId).eq("tx_type", "POS_SALE_OUT");
   if (saleRows.length === 0) return null;
   const menuIds = saleRows.map((item) => text(item.menu_id)).filter(Boolean);
-  const menus = menuIds.length > 0 ? await db.from("menus").select("id,name_th,is_bom_pending").limit(800) : null;
-  const menuNameMap = new Map(asRows(menus?.data).map((item) => [text(item.id), text(item.name_th)]));
+  const menus = menuIds.length > 0 ? await db.from("menus").select("id,menu_name_th,is_bom_pending").limit(800) : null;
+  const menuNameMap = new Map(asRows(menus?.data).map((item) => [text(item.id), text(item.menu_name_th)]));
   const pending = new Set(asRows(menus?.data).filter((item) => menuIds.includes(text(item.id)) && item.is_bom_pending === true).map((item) => text(item.id)));
   const ready = saleRows.filter((item) => !pending.has(text(item.menu_id)));
   const bom = menuIds.length > 0 ? await db.from("menu_bom_lines").select("menu_id,component_type,item_id,usage_qty").limit(2000) : null;

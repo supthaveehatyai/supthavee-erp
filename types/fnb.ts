@@ -1092,6 +1092,8 @@ export type FnbInspectorMatrixRow = {
   branchCode: string;
   branchName: string;
   openingDone: number;
+  openingTotal?: number;
+  targetOpenDate?: string | null;
   openingFinishedAt: string | null;
   staffNames: string[];
   shift1Crew: string[];

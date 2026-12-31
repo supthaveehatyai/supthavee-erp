@@ -76,6 +76,7 @@ export function WipPanel({
   const [voids, setVoids] = useState<{ targetId: string; status: string; requestNo: string; reason: string }[]>([]);
   const [, start] = useTransition();
   const live = useLiveBranch();
+  const hasShowcaseCatalog = (board?.items ?? []).some((item) => ["BAKERY_FROZEN", "ICE_CREAM", "CONE", "MERCHANDISE"].includes(item.item_category || ""));
 
   function reload() {
     void listWipBoardAction({ branch_code: branch, work_date: workDate, brand_lock: brand, actor_source: actorSource }).then((loaded) => {
@@ -107,7 +108,7 @@ export function WipPanel({
       {message ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{message}</p> : null}
       {sticker ? <p className="rounded-lg bg-slate-900 px-3 py-3 text-sm font-semibold text-white">🏷️ เขียนป้ายติดภาชนะ: {sticker}</p> : null}
       <section className="space-y-2 rounded-xl border bg-white p-4">
-        <h3 className="font-semibold">🫖 ต้มเบสชา / มัทฉะเพิ่มระหว่างวัน</h3>
+        <h3 className="font-semibold">{brand === "CHATORN" ? "🫖 ต้มเบส · กวนซอสสตรอว์เบอร์รี่ · ต้มไข่มุกระหว่างวัน" : "🫖 ต้มเบสชา / มัทฉะเพิ่มระหว่างวัน"}</h3>
         {(board?.brews ?? []).length === 0 ? <p className="text-sm text-slate-500">ยังไม่มีรอบต้มของวันนี้</p> : board?.brews.map((row, index) => (
           <WipHistoryCard key={row.id} batchId={row.id} branch={branch} brand={brand} workDate={workDate} pending={voids.find((item) => item.targetId === row.id && item.status === "PENDING_APPROVAL")} rejected={voids.find((item) => item.targetId === row.id && item.status === "REJECTED")} onDone={() => { reload(); void listBranchStockVoidStatusesAction(branch, workDate).then((loaded) => setVoids(loaded.data ?? [])).catch((error) => { const note = handleFnbClientActionError(error); if (note) setMessage(note); }); }} title={`รอบที่ ${index + 1} · ${clock(row.opened_at)} น.`} lines={[`${row.item_label} · ${row.actual_usable_qty.toFixed(0)} ${row.recipe_uom} · ${brewPortionLabel(row)}`, row.sticker_label_text || "", `ผู้ต้ม ${row.opened_by_name}`]} photos={row.photo_urls ?? []} />
         ))}
@@ -121,7 +122,7 @@ export function WipPanel({
       <section className="space-y-2 rounded-xl border bg-white p-4">
         <h3 className="font-semibold">🥫 เบิกเปิดซอส · นม · เมล็ดกาแฟ · หั่นเลมอนขึ้นบาร์ (เฉพาะวัตถุดิบชงเครื่องดื่ม)</h3>
         <p className="text-[11px] leading-snug text-slate-500">💡 เฉพาะของที่ &quot;แกะฝา/ฉีกซองเปิดใช้ชงบนบาร์จริง&quot; (ระบบจะออกป้ายวันหมดอายุหลังเปิดและปิดขวดเดิม) · หากเพียงหยิบของที่ยังไม่แกะมาแช่/เก็บสำรองไว้ที่ &quot;ใต้เคาน์เตอร์&quot; ให้กดปุ่ม &quot;🔁 ย้ายของระหว่างคลังเก็บ (ยังไม่แกะ)&quot; ด้านบนแทน</p>
-        <p className="text-sm text-slate-500">สำหรับยกไอศกรีม โคน เบเกอรี่ หรือของพรีเมียมมาเติมตู้หน้าร้าน ให้ใช้หมวดที่ 3 ด้านล่าง</p>
+        {hasShowcaseCatalog || brand !== "CHATORN" ? <p className="text-sm text-slate-500">สำหรับยกไอศกรีม โคน เบเกอรี่ หรือของพรีเมียมมาเติมตู้หน้าร้าน ให้ใช้หมวดที่ 3 ด้านล่าง</p> : null}
         <div className="space-y-2 rounded-lg bg-emerald-50 p-3">
           <p className="font-semibold text-emerald-950">✅ รายการเบิกเปิดขึ้นบาร์และหั่นผลไม้ที่บันทึกแล้ววันนี้ ({(board?.todayOpenedItems ?? []).length} รายการ)</p>
           {(board?.todayOpenedItems ?? []).length === 0 ? <p className="text-sm text-emerald-900">ยังไม่มีรายการเบิกเปิดของวันนี้</p> : (board?.todayOpenedItems ?? []).map((row) => (
@@ -130,10 +131,12 @@ export function WipPanel({
         </div>
         <OpenItemForm brand={brand} actorSource={actorSource} branch={branch} workDate={workDate} actorName={actorName} enableShift3={enableShift3} items={board?.items ?? []} busy={busy} onDone={(label) => { setSticker(label); toast.success(`🏷️ ป้ายวันหมดอายุหลังเปิด: ${label}`); reload(); }} onError={(note) => { toast.error(note); setMessage(note); }} />
       </section>
+      {hasShowcaseCatalog || brand !== "CHATORN" ? (
       <section className="space-y-3 rounded-xl border bg-white p-4">
         <h3 className="font-semibold">🍦🥐 เบิกไอศกรีม · โคน · เบเกอรี่ · ของพรีเมียม เติมตู้หน้าร้าน (คลังหลังร้าน → ตู้หน้าร้าน)</h3>
         <ShowcaseRestockPanel items={board?.items ?? []} branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brand} onDone={reload} />
       </section>
+      ) : null}
       <section className="space-y-3 rounded-xl border bg-white p-4">
         <h3 className="font-semibold">🫙 ขวดซอสและนมที่เปิดค้างหน้าบาร์</h3>
         <div className="flex flex-wrap gap-2">
@@ -156,6 +159,16 @@ function brewPortionLabel(row: FnbWipBatchRow): string {
   const pct = Math.round((row.packs_deducted || 1) * 100);
   if (pct === 100) return "100% (เต็มสูตร)";
   return `สัดส่วน ${pct}% (ตัดวัตถุดิบ ${pct}% ของสูตร)`;
+}
+
+function chatornMiddayPresets(baseCode: string, yieldQty: number): { ratio: number; label: string }[] {
+  if (baseCode === "BT") return [{ ratio: Number((1000 / Math.max(yieldQty, 1)).toFixed(6)), label: "1 กระป๋อง (1,000 ml)" }, { ratio: Number((2000 / Math.max(yieldQty, 1)).toFixed(6)), label: "2 กระป๋อง (2,000 ml)" }, { ratio: 0.5, label: "ครึ่งหม้อ (3,000 ml)" }, { ratio: 1, label: "เต็มหม้อ (6,000 ml)" }];
+  if (baseCode === "MT") return [{ ratio: 0.5, label: "ครึ่งกระป๋อง (500 ml)" }, { ratio: 1, label: "1 กระป๋อง (1,000 ml)" }, { ratio: 2, label: "2 กระป๋อง (2,000 ml)" }];
+  if (baseCode === "CM") return [{ ratio: 0.5, label: "ครึ่งสูตร (1,500 ml)" }, { ratio: 1, label: "1 สูตร (3,000 ml)" }, { ratio: 2, label: "2 สูตร (6,000 ml)" }];
+  if (baseCode === "CS") return [{ ratio: 0.5, label: "น้ำตาล 1 กก. (1,400 ml)" }, { ratio: 1, label: "น้ำตาล 2 กก. (2,800 ml)" }, { ratio: 2, label: "น้ำตาล 4 กก. (5,600 ml)" }];
+  if (baseCode === "SJ") return [{ ratio: 1, label: "กวน 1 กก. (~1,450 g)" }, { ratio: 2, label: "กวน 2 กก. (~2,900 g)" }];
+  if (baseCode === "PL") return [{ ratio: 0.5, label: "ต้มครึ่งถุง 500g (~1,000 g)" }, { ratio: 1, label: "ต้มเต็มถุง 1 กก. (~2,000 g)" }];
+  return [0.5, 1, 2].map((r) => ({ ratio: r, label: `${Math.round(yieldQty * r).toLocaleString("th-TH")} ml` }));
 }
 
 function ShiftSlotSelect({ enableShift3 }: { enableShift3: boolean }) {
@@ -184,7 +197,7 @@ function BrewForm(props: {
   const [baseCode, setBaseCode] = useState(props.bases[0]?.base_code ?? "BT");
   const selected = props.bases.find((base) => base.base_code === baseCode) ?? props.bases[0];
   const shortage = selected ? <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="MIDDAY" targetKey={selected.base_code} code={selected.base_code} name={selected.base_name_th || selected.base_code} label="🚫 วัตถุดิบเบสหมดคลังสาขา" /> : null;
-  if (!open) return <div className="flex flex-wrap items-center gap-2"><button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => setOpen(true)}>➕ ต้มเบสเพิ่ม</button>{shortage}</div>;
+  if (!open) return <div className="flex flex-wrap items-center gap-2"><button type="button" className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white" onClick={() => setOpen(true)}>{props.brand === "CHATORN" ? "➕ ต้มเบส / กวนซอส / ต้มไข่มุกเพิ่ม" : "➕ ต้มเบสเพิ่ม"}</button>{shortage}</div>;
   return (
     <form className="space-y-2 rounded-lg bg-red-50 p-3" onSubmit={(event) => {
       event.preventDefault();
@@ -207,15 +220,24 @@ function BrewForm(props: {
         if (note) props.onError(note);
       }).finally(() => setSubmitting(false));
     }}>
-      <select className="h-10 w-full rounded-md border px-3 text-base" name="prep_base_code" value={baseCode} onChange={(event) => setBaseCode(event.target.value)}>{[...props.bases].sort((left, right) => left.sort_order - right.sort_order || left.base_code.localeCompare(right.base_code)).map((base) => <option key={base.base_code} value={base.base_code}>{prepBaseLabel(base)}</option>)}</select>
+      <select className="h-10 w-full rounded-md border px-3 text-base" name="prep_base_code" value={baseCode} onChange={(event) => {
+        const next = event.target.value;
+        setBaseCode(next);
+        if (props.brand === "CHATORN") {
+          const nextBase = props.bases.find((base) => base.base_code === next);
+          const presets = chatornMiddayPresets(next, nextBase?.yield_qty_ml ?? 0);
+          setPct(presets.some((item) => item.ratio === 1) ? 1 : (presets[0]?.ratio ?? 1));
+          setPortion("FULL_RECIPE");
+        }
+      }}>{[...props.bases].sort((left, right) => left.sort_order - right.sort_order || left.base_code.localeCompare(right.base_code)).map((base) => <option key={base.base_code} value={base.base_code}>{prepBaseLabel(base)}</option>)}</select>
       {selected?.availability_mode === "FRANCHISE_SHORTAGE_PAUSED" ? <FranchisePauseBanner note={selected.shortage_pause_note} /> : null}
       {selected ? <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="MIDDAY" targetKey={selected.base_code} code={selected.base_code} name={selected.base_name_th || selected.base_code} label="🚫 วัตถุดิบเบสหมดคลังสาขา" /> : null}
-      {portion === "FULL_RECIPE" ? <div className="flex flex-wrap gap-2">{[0.25, 0.5, 0.75, 1].map((part) => <button key={part} type="button" className={`rounded-full px-3 py-1 text-sm ${pct === part ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setPct(part)}>{Math.round(part * 100)}% ({Math.round((selected?.yield_qty_ml ?? 0) * part)} ml)</button>)}</div> : null}
+      {portion === "FULL_RECIPE" ? <div className="flex flex-wrap gap-2">{props.brand === "CHATORN" ? chatornMiddayPresets(selected?.base_code ?? baseCode, selected?.yield_qty_ml ?? 0).map((preset) => <button key={`${preset.ratio}-${preset.label}`} type="button" className={`rounded-full px-3 py-1 text-sm ${pct === preset.ratio ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setPct(preset.ratio)}>{preset.label}</button>) : [0.25, 0.5, 0.75, 1].map((part) => <button key={part} type="button" className={`rounded-full px-3 py-1 text-sm ${pct === part ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setPct(part)}>{Math.round(part * 100)}% ({Math.round((selected?.yield_qty_ml ?? 0) * part)} ml)</button>)}</div> : null}
       <ShiftSlotSelect enableShift3={props.enableShift3} />
       <label className="flex gap-2 text-sm"><input type="radio" checked={portion === "FULL_RECIPE"} onChange={() => setPortion("FULL_RECIPE")} />ต้มตามสัดส่วน % ที่เลือก ({Math.round(pct * 100)}% · ได้น้ำเบส {Math.round((selected?.yield_qty_ml ?? 0) * pct)} ml · ระบบตัดวัตถุดิบ {Math.round(pct * 100)}% ตามจริง)</label>
       <p className="text-xs text-slate-600">💡 หากนำวัตถุดิบที่เหลือจากซอง/กล่องเดิมที่แกะค้างไว้มาต้มต่อ ระบบจะหักเฉพาะ % ที่ต้มเพิ่มในรอบนี้เท่านั้น (ไม่ต้องกด &quot;เบิกเปิดของขึ้นบาร์&quot; ซ้ำ)</p>
-      <label className="flex gap-2 text-sm"><input type="radio" checked={portion === "HALF_LIQUID_FULL_PACK"} onChange={() => setPortion("HALF_LIQUID_FULL_PACK")} />ต้มครึ่งสูตรช่วงเย็นใกล้ปิดร้าน (ได้น้ำเบสครึ่งหม้อ — ระบบตัดสต็อกเต็ม 1 ถุงตามมาตรฐานแฟรนไชส์)</label>
-      {portion === "HALF_LIQUID_FULL_PACK" ? <p className="text-sm text-amber-900">เหมาะสำหรับช่วงเย็น เช่น 16:00 น. ก่อนร้านปิด 20:00 น. เพื่อลดน้ำชาเหลือทิ้ง โดยระบบยังคงตัดสต็อกใบชาเต็ม 1 ถุงตามเกณฑ์แฟรนไชส์</p> : null}
+      {props.brand === "CHATORN" ? null : <label className="flex gap-2 text-sm"><input type="radio" checked={portion === "HALF_LIQUID_FULL_PACK"} onChange={() => setPortion("HALF_LIQUID_FULL_PACK")} />ต้มครึ่งสูตรช่วงเย็นใกล้ปิดร้าน (ได้น้ำเบสครึ่งหม้อ — ระบบตัดสต็อกเต็ม 1 ถุงตามมาตรฐานแฟรนไชส์)</label>}
+      {props.brand !== "CHATORN" && portion === "HALF_LIQUID_FULL_PACK" ? <p className="text-sm text-amber-900">เหมาะสำหรับช่วงเย็น เช่น 16:00 น. ก่อนร้านปิด 20:00 น. เพื่อลดน้ำชาเหลือทิ้ง โดยระบบยังคงตัดสต็อกใบชาเต็ม 1 ถุงตามเกณฑ์แฟรนไชส์</p> : null}
       <LiveWatermarkCamera branchCode={props.branch} stage="WIP" staffName={props.actorName} taskTitle="ต้มเบสเพิ่ม" liveCameraOnly onUploadingChange={setUploadingPhoto} onUploaded={(url) => setUrls((current) => [...current, url])} />
       {uploadingPhoto ? <p className="text-sm">⏳ กำลังอัปโหลดรูป...</p> : null}
       <button className="rounded-md bg-[var(--fnb-brand)] px-3 py-2 text-sm text-white disabled:opacity-60" disabled={props.busy || submitting || uploadingPhoto}>{uploadingPhoto ? "⏳ กำลังอัปโหลดรูป..." : submitting || props.busy ? "⏳ กำลังบันทึก..." : "บันทึกต้มเบสเพิ่ม"}</button>

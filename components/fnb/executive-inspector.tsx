@@ -31,13 +31,20 @@ function baht(value: number): string {
   return `${value.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ฿`;
 }
 
-function openingLabel(done: number, at: string | null, workDate: string): string {
-  const past = workDate < today() || (workDate === today() && bangkokHour() >= 10);
+function openingLabel(done: number, total: number | undefined, at: string | null, workDate: string, targetOpenDate?: string | null): string {
+  const reqTotal = total && total > 0 ? total : 7;
   const clock = hm(at);
+  if (targetOpenDate && /^\d{4}-\d{2}-\d{2}$/.test(targetOpenDate) && workDate < targetOpenDate) {
+    const [, mm, dd] = targetOpenDate.split("-");
+    if (done <= 0) return `🗓️ เตรียมเปิด ${Number(dd)}/${Number(mm)}`;
+    if (done < reqTotal) return `🧪 ซ้อมเปิด ${done}/${reqTotal}`;
+    return `🟢 ซ้อมครบ ${done}/${reqTotal}${clock ? ` · ${clock} น.` : ""}`;
+  }
+  const past = workDate < today() || (workDate === today() && bangkokHour() >= 10);
   if (done <= 0) return past ? "🔴 ส่งสาย" : "⚪ ยังไม่เริ่ม";
-  if (done < 7) return past ? `🔴 ส่งสาย ${done}/7` : `🟡 กำลังทำ ${done}/7`;
-  if (clock > "09:30") return `🔴 ส่งสาย 7/7 · ${clock} น.`;
-  return `🟢 ครบ 7/7${clock ? ` · ${clock} น.` : ""}`;
+  if (done < reqTotal) return past ? `🔴 ส่งสาย ${done}/${reqTotal}` : `🟡 กำลังทำ ${done}/${reqTotal}`;
+  if (clock > "09:30") return `🔴 ส่งสาย ${reqTotal}/${reqTotal} · ${clock} น.`;
+  return `🟢 ครบ ${reqTotal}/${reqTotal}${clock ? ` · ${clock} น.` : ""}`;
 }
 
 function simpleLabel(done: boolean, at: string | null, empty: string, doneText: string): string {
@@ -230,7 +237,7 @@ export function ExecutiveInspector(props: {
             {matrix.map((row) => (
               <tr key={row.branchCode} className={`cursor-pointer border-t ${row.branchCode === props.branch ? "bg-amber-50" : ""}`} onClick={() => props.onPickBranch(row.branchCode)}>
                 <td className="px-3 py-2 font-semibold">{row.branchCode}<div className="text-xs font-normal text-slate-600">☀️ กะเช้า: {row.shift1Crew.join(", ") || "ยังไม่ลงชื่อ"}</div><div className="text-xs font-normal text-slate-600">🌤️ กะบ่าย: {row.shift2Crew.join(", ") || "ยังไม่ลงชื่อ"}</div></td>
-                <td className="px-3 py-2">{openingLabel(row.openingDone, row.openingFinishedAt, props.workDate)}</td>
+                <td className="px-3 py-2">{openingLabel(row.openingDone, row.openingTotal, row.openingFinishedAt, props.workDate, row.targetOpenDate)}</td>
                 <td className="px-3 py-2">{simpleLabel(row.wipCount > 0, row.wipAt, "⚪ ยังไม่เริ่ม", `🟢 มีบันทึก ${row.wipCount} รายการ`)}</td>
                 <td className="px-3 py-2">{simpleLabel(Boolean(row.shift1Staff), row.shift1At, "⚪ ยังไม่เริ่ม", `🟢 ${row.shift1Staff}`)}</td>
                 <td className="px-3 py-2">{simpleLabel(Boolean(row.shift2Staff), row.shift2At, "⚪ ยังไม่เริ่ม", `🟢 ${row.shift2Staff}`)}</td>
@@ -256,7 +263,7 @@ export function ExecutiveInspector(props: {
         {props.roster}
         <div className="flex flex-wrap gap-2">
           {STAGES.map((item) => (
-            <button key={item.id} type="button" className={`rounded-full px-3 py-1.5 text-sm ${props.stage === item.id ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => props.onStage(item.id)}>{item.label}</button>
+            <button key={item.id} type="button" className={`rounded-full px-3 py-1.5 text-sm ${props.stage === item.id ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => props.onStage(item.id)}>{item.id === "OPENING" ? (props.brand === "CHATORN" ? "☀️ 1. เปิดร้าน (มาตรฐานหน้าบาร์)" : item.label) : item.label}</button>
           ))}
         </div>
         <InspectorStage stage={props.stage} detail={detail} showCost={showCost} actorName={props.actorName} branch={props.branch} workDate={props.workDate} brand={props.brand} onTick={() => setTick((value) => value + 1)} />
@@ -527,7 +534,7 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
             <ZoomThumbs photos={(detail?.closingSpots ?? []).map((spot) => ({ url: spot.url, caption: spot.name, staff: spot.staff, at: spot.at }))} />
           )}
         </section>
-        <section className="rounded-xl border p-3 text-sm">
+        {props.brand === "CHATORN" && (detail?.shrinkage.length ?? 0) === 0 ? null : <section className="rounded-xl border p-3 text-sm">
           <h3 className="font-semibold">หมวดปิดร้านที่ 3: ตารางเช็คสต็อกและของหายหน้าร้าน (Shrinkage Reconciliation)</h3>
           {(detail?.shrinkage.length ?? 0) === 0 ? <p className="text-slate-500">ยังไม่มีรายการโชว์ใหเทียบยอด</p> : (
             <div className="overflow-auto">
@@ -585,7 +592,7 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
               </table>
             </div>
           )}
-        </section>
+        </section>}
         <WriteOffBreakdownCard branch={props.branch} workDate={props.workDate} brand={props.brand} actorSource="desktop" showCost={props.showCost} onChanged={props.onTick} />
         <EodWasteBreakdown breakdown={detail?.eodWaste ?? null} showCost={props.showCost} />
       </div>

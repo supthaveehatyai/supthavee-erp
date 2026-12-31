@@ -171,7 +171,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     const scope = brandOf(brand);
     const db = schemaAdmin().schema("fnb");
     const [branches, confirms, batches, transfers, shifts, sales, equipment, writeOffs, counts, items, rosters, bases, cleaningLogs, cleaningSpots, menuSales, wasteLogs, remakeLogs, headConfigs] = await Promise.all([
-      db.from("branches").select("branch_code,branch_name_th,brand_code,branch_status,coffee_dose_min_g,coffee_dose_max_g,espresso_time_min_s,espresso_time_max_s,espresso_yield_min_g,espresso_yield_max_g").eq("brand_code", scope).neq("branch_status", "INACTIVE").limit(20),
+      db.from("branches").select("branch_code,branch_name_th,brand_code,branch_status,target_open_date,coffee_dose_min_g,coffee_dose_max_g,espresso_time_min_s,espresso_time_max_s,espresso_yield_min_g,espresso_yield_max_g").eq("brand_code", scope).neq("branch_status", "INACTIVE").limit(20),
       db.from("daily_stage_section_confirmations").select("id,branch_code,stage_code,section_key,section_title_th,status_flag,numeric_amount,expected_amount,confirmed_by_name,confirmed_at,photo_urls,payload_json").eq("work_date", workDate).limit(2000),
       db.from("bar_wip_batches").select("id,branch_code,batch_kind,prep_base_code,item_id,brew_portion_mode,packs_deducted,pack_uom,opened_at,opened_by_name,expires_at,sticker_label_text,open_photo_urls,batch_status,notes,is_voided_duplicate,sliced_piece_count,actual_usable_qty,is_estimated_net_weight,source_ref_type,shift_instance,voided_at,voided_by_name,void_reason,stock_reversed_summary").eq("work_date", workDate).limit(1000),
       db.from("internal_zone_transfers").select("id,branch_code,item_id,qty_in_count_uom,created_at,staff_name,photo_url,from_location_code,to_location_code,notes").eq("work_date", workDate).limit(1000),
@@ -197,6 +197,10 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const itemBrand = text(row.brand_scope);
       return !itemBrand || itemBrand === scope || itemBrand === "ALL";
     });
+    const brandHasSec4 = itemRows.some((row) => text(row.brand_scope) === scope && ["BAKERY_FROZEN", "ICE_CREAM", "CONE"].includes(text(row.item_category)));
+    const brandHasSec5 = itemRows.some((row) => text(row.brand_scope) === scope && text(row.item_category) === "MERCHANDISE");
+    const requiredOpeningSections = [1, 2, 3, ...(brandHasSec4 ? [4] : []), ...(brandHasSec5 ? [5] : []), 6, 7];
+    const requiredClosingSections = [1, 2, ...((brandHasSec4 || brandHasSec5) ? [3] : []), 4];
     const itemName = new Map(itemRows.map((row) => [text(row.id), `${text(row.short_code)} · ${text(row.name_th)}`]));
     const itemMeta = new Map(itemRows.map((row) => [text(row.id), { name: text(row.name_th) || text(row.short_code), code: text(row.short_code), category: text(row.item_category), uom: text(row.count_uom) || "ชิ้น", walk: num(row.display_walk_order), subgroup: text(row.display_sub_group), boxPar: text(row.item_category) === "ICE_CREAM" && text(row.short_code) !== "CONE" && (text(row.closing_count_mode) === "FULL_BOX_PAR_CHECK" || text(row.closing_count_mode) === "") }]));
     const displayIds = new Set(asRows(items.data).filter((row) => ["BAKERY_FROZEN", "ICE_CREAM", "MERCHANDISE"].includes(text(row.item_category))).map((row) => text(row.id)));
@@ -280,10 +284,14 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const second = shiftRows.find((row) => text(row.shift_type) === "AFTERNOON");
       const closingRows = asRows(confirms.data).filter((row) => text(row.branch_code) === code && text(row.stage_code) === "CLOSING");
       const sale = asRows(sales.data).find((row) => text(row.branch_code) === code);
+      const requiredDoneCount = [...done].filter((n) => requiredOpeningSections.includes(n)).length;
+      const closingDoneSet = new Set(closingRows.map((row) => sectionNumber("CLOSING", text(row.section_key))).filter((v): v is number => v != null));
       return {
         branchCode: code,
         branchName: text(branch.branch_name_th),
-        openingDone: done.size,
+        openingDone: requiredDoneCount,
+        openingTotal: requiredOpeningSections.length,
+        targetOpenDate: branch.target_open_date == null ? null : text(branch.target_open_date).slice(0, 10),
         openingFinishedAt: finished,
         staffNames: [...new Set(opening.map((row) => text(row.confirmed_by_name)).filter(Boolean))],
         shift1Crew: crewNames(asRows(rosters.data).find((row) => text(row.branch_code) === code && text(row.shift_slot) === "SHIFT_1")?.crew_members_json),
@@ -294,7 +302,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
         shift1At: first ? text(first.created_at) : null,
         shift2Staff: second ? text(second.staff_name) : null,
         shift2At: second ? text(second.created_at) : null,
-        closingDone: closingRows.length > 0 || Boolean(sale),
+        closingDone: requiredClosingSections.every((n) => closingDoneSet.has(n)) || Boolean(sale),
         closingAt: text(closingRows[0]?.confirmed_at) || text(sale?.created_at) || null,
       };
     });
@@ -532,7 +540,8 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       { no: 6, title: "หมวดที่ 6: เงินสดในเก๊ะ", staff: text(sec6?.confirmed_by_name), at: text(sec6?.confirmed_at), lines: [sec6 ? moneyLabel(num(sec6.numeric_amount)) : "ยังไม่บันทึกเงินสด"], zeroNote: "", photos: photoCards(sec6, "หมวด 6") },
       { no: 7, title: "หมวดที่ 7: ความสะอาดเปิดร้าน", staff: text(sec7?.confirmed_by_name) || text(openingLogs[0]?.checked_by_name), at: text(sec7?.confirmed_at) || text(openingLogs[0]?.checked_at), lines: [sec7 ? `ยืนยันแล้ว ${sec7Photos.size} / ${sec7Total} จุด` : `ถ่ายแล้ว ${openingLogs.length} / ${openingSpots.length} จุด`], zeroNote: "", photos: [...sec7Photos.entries()].map(([url, caption]) => ({ url, caption })) },
     ];
-    for (const card of openingCards) {
+    const visibleOpeningCards = openingCards.filter((card) => (card.no !== 4 || brandHasSec4 || Boolean(sec4)) && (card.no !== 5 || brandHasSec5 || Boolean(sec5)));
+    for (const card of visibleOpeningCards) {
       card.photos.forEach((photo) => pushPhoto({ url: photo.url, staff: card.staff, at: card.at, caption: photo.caption, confirmationId: null, submissionId: null }));
     }
     const focusShifts = asRows(shifts.data).filter((row) => text(row.branch_code) === focus);
@@ -800,7 +809,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       showCost,
       detail: {
         sections,
-        openingCards,
+        openingCards: visibleOpeningCards,
         wip,
         prepRows,
         openRows,
@@ -907,6 +916,12 @@ export async function getAuditSummaryAction(brand: string, startDate: string, en
     const db = schemaAdmin().schema("fnb");
     const branches = await db.from("branches").select("branch_code,branch_status").eq("brand_code", scope).neq("branch_status", "INACTIVE").limit(20);
     const codes = new Set(asRows(branches.data).map((row) => text(row.branch_code)));
+    const showcaseItems = await db.from("items").select("item_category").eq("brand_scope", scope).eq("is_active", true).in("item_category", ["BAKERY_FROZEN", "ICE_CREAM", "CONE", "MERCHANDISE"]).limit(50);
+    const showcaseRows = asRows(showcaseItems.data);
+    const hasSec4 = showcaseRows.some((row) => ["BAKERY_FROZEN", "ICE_CREAM", "CONE"].includes(text(row.item_category)));
+    const hasSec5 = showcaseRows.some((row) => text(row.item_category) === "MERCHANDISE");
+    const requiredOpeningTotal = 5 + (hasSec4 ? 1 : 0) + (hasSec5 ? 1 : 0);
+    const requiredOpeningSections = [1, 2, 3, ...(hasSec4 ? [4] : []), ...(hasSec5 ? [5] : []), 6, 7];
     const [confirms, shifts, waste, writeOffs, counts] = await Promise.all([
       db.from("daily_stage_section_confirmations").select("branch_code,work_date,stage_code,section_key,confirmed_at").gte("work_date", startDate).lte("work_date", endDate).limit(8000),
       db.from("shift_closings").select("branch_code,work_date,net_sales_inc_vat,bank_deposit_amount,seven_eleven_deposit_amount").gte("work_date", startDate).lte("work_date", endDate).limit(4000),
@@ -940,7 +955,7 @@ export async function getAuditSummaryAction(brand: string, startDate: string, en
       const [code, date] = key.split("|");
       const bucket = ensure(bucketOf(date, grain), code);
       bucket.days.add(date);
-      if (slot.done.size >= 7) {
+      if ([...slot.done].filter((n) => requiredOpeningSections.includes(n)).length >= requiredOpeningTotal) {
         bucket.opening += 1;
         if (clock(slot.at) <= "09:30") bucket.punctual += 1;
       }

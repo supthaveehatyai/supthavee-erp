@@ -204,12 +204,17 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
     if (no === 6) return Boolean(cashSaved);
     return Boolean(cleanSaved);
   }
-  const firstPending = [1, 2, 3, 4, 5, 6, 7].find((no) => !sectionDone(no)) ?? null;
+  const hasSec4 = board ? (board.frontOpeningLines ?? []).some((row) => row.category !== "MERCHANDISE") : brand !== "CHATORN";
+  const hasSec5 = board ? (board.frontOpeningLines ?? []).some((row) => row.category === "MERCHANDISE") : brand !== "CHATORN";
+  const showSec4 = hasSec4 || Boolean(sec4Saved);
+  const showSec5 = hasSec5 || Boolean(sec5Saved);
+  const activeOpeningNos = [1, 2, 3, ...(showSec4 ? [4] : []), ...(showSec5 ? [5] : []), 6, 7];
+  const firstPending = activeOpeningNos.find((no) => !sectionDone(no)) ?? null;
   function isOpen(no: number): boolean {
     return foldOpen(collapsedOpen, no, sectionDone(no), firstPending);
   }
   function advance(from: number) {
-    const next = [1, 2, 3, 4, 5, 6, 7].find((no) => no !== from && !sectionDone(no)) ?? null;
+    const next = activeOpeningNos.find((no) => no !== from && !sectionDone(no)) ?? null;
     setCollapsedOpen((current) => ({ ...current, [from]: false, ...(next == null ? {} : { [next]: false }) }));
     if (next != null) window.setTimeout(() => sectionRefs.current[next]?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 120);
   }
@@ -278,7 +283,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
     <section className="space-y-4 rounded-xl border border-red-100 bg-white p-4">
       <CoworkerBanner branch={props.branch} workDate={props.workDate} stage="OPENING" actorSource={props.actorSource} brandLock={brand} reloadToken={confirmTick} />
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold">ช่วงที่ 1 — เปิดร้าน 7 หมวด</h2>
+        <h2 className="text-lg font-semibold">{`ช่วงที่ 1 — เปิดร้าน ${activeOpeningNos.length} หมวด`}</h2>
         <div className="flex gap-1">
           <button type="button" className="rounded-full border px-2 py-1 text-xs" onClick={() => setCollapsedOpen({ 1: false, 2: false, 3: false, 4: false, 5: false, 6: false, 7: false })}>[ 🔽 กางดูทุกหมวด ]</button>
           <button type="button" className="rounded-full border px-2 py-1 text-xs" onClick={() => setCollapsedOpen({ 1: true, 2: true, 3: true, 4: true, 5: true, 6: true, 7: true })}>[ 🔼 พับย่อทั้งหมด ]</button>
@@ -438,6 +443,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
         })}>💾 บันทึกยืนยันหมวดที่ 3</button>
         </>}
       </SectionFold>
+      {showSec4 ? (
       <SectionFold title="หมวดที่ 4: ตู้แช่เบเกอรี่และตู้ไอศกรีมหน้าร้าน" open={isOpen(4)} status={sectionStatus(sectionDone(4) ? sec4Saved : null)} onToggle={() => setCollapsedOpen((current) => ({ ...current, 4: isOpen(4) }))} anchorRef={(node) => { sectionRefs.current[4] = node; }}>
         <DisplayCabinetGrid
           onlySection={4}
@@ -455,6 +461,8 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
           onDone={(key) => { setReopen(null); bump(); if (key === "SEC_4_BAKERY_ICE") advance(4); }}
         />
       </SectionFold>
+      ) : null}
+      {showSec5 ? (
       <SectionFold title="หมวดที่ 5: ชั้นโชว์ของพรีเมียมหน้าร้าน" open={isOpen(5)} status={sectionStatus(sectionDone(5) ? sec5Saved : null)} onToggle={() => setCollapsedOpen((current) => ({ ...current, 5: isOpen(5) }))} anchorRef={(node) => { sectionRefs.current[5] = node; }}>
         <DisplayCabinetGrid
           onlySection={5}
@@ -472,6 +480,7 @@ export function OpeningChecklist(props: { branch: string; workDate: string; acto
           onDone={(key) => { setReopen(null); bump(); if (key === "SEC_5_MERCH") advance(5); }}
         />
       </SectionFold>
+      ) : null}
       <WriteOffButton branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={props.brandLock ?? "LUCKY_CUP"} staffName={props.staffName} locations={board?.locations ?? []} onDone={bump} />
       <WriteOffBreakdownCard branch={props.branch} workDate={props.workDate} brand={props.brandLock ?? "LUCKY_CUP"} actorSource={props.actorSource} showCost={false} onChanged={bump} />
       <SectionFold title="หมวดที่ 6: เงินสดตั้งต้นในเก๊ะ" open={isOpen(6)} status={sectionStatus(sectionDone(6) ? cashSaved : null)} onToggle={() => setCollapsedOpen((current) => ({ ...current, 6: isOpen(6) }))} anchorRef={(node) => { sectionRefs.current[6] = node; }}>
@@ -759,12 +768,15 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
     if (no === 3) return Boolean(closeShowcase);
     return Boolean(closeWaste);
   }
-  const firstClosePending = [1, 2, 3, 4].find((no) => !closeDone(no)) ?? null;
+  const hasCloseShowcase = board ? (board.frontLines ?? []).length > 0 : brand !== "CHATORN";
+  const showClose3 = hasCloseShowcase || Boolean(closeShowcase);
+  const activeClosingNos = [1, 2, ...(showClose3 ? [3] : []), 4];
+  const firstClosePending = activeClosingNos.find((no) => !closeDone(no)) ?? null;
   function closeOpen(no: number): boolean {
     return foldOpen(collapsedClose, no, closeDone(no), firstClosePending);
   }
   function advanceClose(from: number) {
-    const next = [1, 2, 3, 4].find((no) => no !== from && !closeDone(no)) ?? null;
+    const next = activeClosingNos.find((no) => no !== from && !closeDone(no)) ?? null;
     setCollapsedClose((current) => ({ ...current, [from]: false, ...(next == null ? {} : { [next]: false }) }));
     if (next != null) window.setTimeout(() => closeRefs.current[next]?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 120);
   }
@@ -819,9 +831,11 @@ export function NightCloseCount(props: { branch: string; workDate: string; actor
           <SectionFold title="หมวดที่ 2: ความสะอาดปิดร้าน" open={closeOpen(2)} status={sectionStatus(closeDone(2) ? closeClean : null, { done: closeSpotDone, total: closeSpotTotal })} onToggle={() => setCollapsedClose((current) => ({ ...current, 2: closeOpen(2) }))} anchorRef={(node) => { closeRefs.current[2] = node; }}>
             <CleaningSpots title={`หมวดที่ 2 ปิดร้าน: ความสะอาดและล้างอุปกรณ์ปิดร้าน (${closeSpotTotal} จุด)`} stage="CLOSING" spots={board?.closingSpots ?? []} confirmations={closingRows} branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brand={brand} staffName={props.staffName} onDone={() => { void live.refresh(); setConfirmTick((value) => value + 1); }} onConfirmed={() => { void live.refresh(); advanceClose(2); }} />
           </SectionFold>
+          {showClose3 ? (
           <SectionFold title="หมวดที่ 3: ตรวจนับสินค้าตู้หน้าร้าน" open={closeOpen(3)} status={sectionStatus(closeDone(3) ? closeShowcase : null)} onToggle={() => setCollapsedClose((current) => ({ ...current, 3: closeOpen(3) }))} anchorRef={(node) => { closeRefs.current[3] = node; }}>
             <ClosingShowcaseDesk branch={props.branch} workDate={props.workDate} actorSource={props.actorSource} brandLock={brand} onConfirmed={() => { void live.refresh(); setConfirmTick((value) => value + 1); advanceClose(3); }} />
           </SectionFold>
+          ) : null}
           <SectionFold title={brand === "CHATORN" ? "หมวดที่ 4: บันทึกเบสคงเหลือยกยอด & ต้มเบสบ่มข้ามคืน" : "หมวดที่ 4: บันทึกเททิ้งเบสและผลไม้"} open={closeOpen(4)} status={sectionStatus(closeDone(4) ? closeWaste : null)} onToggle={() => setCollapsedClose((current) => ({ ...current, 4: closeOpen(4) }))} anchorRef={(node) => { closeRefs.current[4] = node; }}>
             {brand === "CHATORN" ? (
               <>

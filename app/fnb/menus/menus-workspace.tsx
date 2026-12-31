@@ -552,9 +552,12 @@ function MobileRecipeCard(props: {
   const cost = props.showCost ? menu.theoretical_cost_thb : null;
   function channelNote(price: number | null): string {
     if (cost == null || price == null || !(price > 0)) return "";
+    const missing = menu.missing_cost_items_count ?? 0;
+    if (missing > 0 && cost <= 0) return "รอลงบิลซื้อ";
     const profit = price - cost;
     const pct = (profit / price) * 100;
-    return `ทุน ${cost.toFixed(2)} · กำไร ${pct.toFixed(0)}%`;
+    const costText = missing > 0 && cost > 0 ? `ทุนบางส่วน ${cost.toFixed(2)}` : `ทุน ${cost.toFixed(2)}`;
+    return `${costText} · กำไร ${pct.toFixed(0)}%`;
   }
   return (
     <article className="mx-3 mb-3 space-y-3 rounded-2xl border border-red-100 bg-white p-3 shadow-sm ring-1 ring-slate-200">
@@ -662,16 +665,22 @@ function MenuDrawer(props: {
   const cost = props.showCost ? menu.theoretical_cost_thb : null;
   function channelNote(price: number | null): string {
     if (cost == null || price == null || !(price > 0)) return "";
+    const missing = menu.missing_cost_items_count ?? 0;
+    if (missing > 0 && cost <= 0) return "รอลงบิลซื้อ";
     const profit = price - cost;
     const pct = (profit / price) * 100;
-    return `ทุน ${cost.toFixed(2)} บาท · กำไร ${profit.toFixed(2)} บาท (${pct.toFixed(0)}%)`;
+    const costText = missing > 0 && cost > 0 ? `ทุนบางส่วน ${cost.toFixed(2)}` : `ทุน ${cost.toFixed(2)}`;
+    return `${costText} บาท · กำไร ${profit.toFixed(2)} บาท (${pct.toFixed(0)}%)`;
   }
   function netNote(price: number | null, keep: number): string {
     if (cost == null || price == null || !(price > 0)) return "";
+    const missing = menu.missing_cost_items_count ?? 0;
+    if (missing > 0 && cost <= 0) return "รอลงบิลซื้อ";
     const net = price * keep;
     const profit = net - cost;
     const pct = net > 0 ? (profit / net) * 100 : 0;
-    return `ทุน ${cost.toFixed(2)} บาท · หลังหัก GP รับสุทธิ ${net.toFixed(2)} บาท · กำไร ${profit.toFixed(2)} บาท (${pct.toFixed(0)}%)`;
+    const costText = missing > 0 && cost > 0 ? `ทุนบางส่วน ${cost.toFixed(2)}` : `ทุน ${cost.toFixed(2)}`;
+    return `${costText} บาท · หลังหัก GP รับสุทธิ ${net.toFixed(2)} บาท · กำไร ${profit.toFixed(2)} บาท (${pct.toFixed(0)}%)`;
   }
   return (
     <>
