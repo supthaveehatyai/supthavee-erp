@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { bulkAttachFnbInternalSopSlidesAction, uploadFnbMenuAlbumPhotoAction } from "@/lib/actions/fnb-menus";
+import { bulkAttachFnbInternalSopSlidesAction, stagePausedPrelaunchMenuFromSopAction, uploadFnbMenuAlbumPhotoAction } from "@/lib/actions/fnb-menus";
 import { PhotoLightbox } from "@/components/fnb/photo-attachment-slot";
 import type { FnbMenuRow, FnbPrepBaseRow } from "@/types/fnb";
 
@@ -65,6 +65,11 @@ function foldMatchKey(value: string): string {
     ["เอสเพสโซ", "เอสเพรสโซ"],
     ["เอสเปรสโซ", "เอสเพรสโซ"],
     ["คาราเมลล", "คาราเมล"],
+    ["บีสคอฟ", "บิสคอฟ"],
+    ["บิทคอฟ", "บิสคอฟ"],
+    ["บีทคอฟ", "บิสคอฟ"],
+    ["บานอฟฟี", "บานอฟ"],
+    ["บานอฟฟ", "บานอฟ"],
   ];
   for (const [from, to] of swaps) key = key.split(from).join(to);
   return key.replace(/[^ก-๙a-z0-9]/g, "");
@@ -160,6 +165,14 @@ function paperBagOk(slideText: string, menuName: string): boolean {
   return slideText.includes("ถุงกระดาษ") === menuName.includes("ถุงกระดาษ");
 }
 
+const COMPOUND_MODIFIER_SKELS = ["บสคอฟ", "บานอฟ", "ครมชส", "วป", "เงาะ", "นเทล", "โตนด", "มะพราว", "ปโป", "โอรโอ", "โยเกรต", "นาผง", "ภเขาไฟ", "คาราเมล"];
+
+function modifiersConsistent(title: string, menuName: string): boolean {
+  const titleSkel = foldSkeletonKey(title);
+  const menuSkel = foldSkeletonKey(menuName);
+  return COMPOUND_MODIFIER_SKELS.every((mod) => titleSkel.includes(mod) === menuSkel.includes(mod));
+}
+
 function scoreMenu(candidateTitle: string, menu: FnbMenuRow, slideText: string): number {
   const titleKey = foldMatchKey(candidateTitle);
   if (!titleKey) return 0;
@@ -170,21 +183,25 @@ function scoreMenu(candidateTitle: string, menu: FnbMenuRow, slideText: string):
     const key = foldMatchKey(name);
     if (!key) continue;
     if (titleKey === key) best = Math.max(best, 1000 + key.length * 10);
-    else if (key.length >= 4 && (titleKey.includes(key) || key.includes(titleKey))) {
+    else if (key.length >= 4 && (titleKey.includes(key) || key.includes(titleKey)) && modifiersConsistent(candidateTitle, name)) {
       const matchedKeyLen = Math.min(titleKey.length, key.length);
       best = Math.max(best, 500 + matchedKeyLen * 10 - Math.abs(titleKey.length - matchedKeyLen) * 2);
     }
   }
   if (best === 0) {
     const titleSkel = foldSkeletonKey(candidateTitle);
+    const titleSkelBase = titleSkel.replace(/(ปน|เยน|รอน)$/, "");
     for (const name of names) {
       if (!paperBagOk(slideText, name)) continue;
       const nameSkel = foldSkeletonKey(name);
-      if (titleSkel.length >= 4 && titleSkel === nameSkel) best = Math.max(best, 720 + nameSkel.length * 8);
+      const nameSkelBase = nameSkel.replace(/(ปน|เยน|รอน)$/, "");
+      if (titleSkel.length >= 4 && (titleSkel === nameSkel || (titleSkelBase.length >= 4 && titleSkelBase === nameSkelBase && modifiersConsistent(candidateTitle, name)))) {
+        best = Math.max(best, 720 + nameSkel.length * 8);
+      }
     }
   }
   if (best <= 0) return 0;
-  if ((menu.temperature === "FRAPPE") === /ปั่น|สมูทตี้|สมูตตี้/.test(candidateTitle)) best += 25;
+  if ((menu.temperature === "FRAPPE") === /ปั่น|ปน|สมูทตี้|สมูตตี้/.test(candidateTitle)) best += 25;
   if (menu.is_active) best += 3;
   return best;
 }
@@ -250,8 +267,8 @@ function classifySlide(input: {
       const code = baseTarget.slice(5);
       const base = input.bases.find((item) => item.base_code === code);
       const assigned = { targetValue: baseTarget, caption: `SOP วิธีต้มเบส · ${base?.base_name_th || code}`, reason: "จับคู่เบสเตรียมขาย", continueFlag };
-      if (input.prevContinue && input.prevTarget && input.prevTarget !== "SKIP" && (assigned.targetValue === input.prevTarget)) {
-        return { ...assigned, caption: `${assigned.caption} (แผ่นต่อ)`, reason: "หน้าต่อจากสไลด์ก่อนหน้า" };
+      if (input.prevTarget && input.prevTarget !== "SKIP" && assigned.targetValue === input.prevTarget) {
+        return { ...assigned, caption: assigned.caption.includes("(แผ่นต่อ)") ? assigned.caption : `${assigned.caption} (แผ่นต่อ)`, reason: "หน้าต่อจากสไลด์ก่อนหน้า" };
       }
       return assigned;
     }
@@ -298,6 +315,10 @@ function classifySlide(input: {
     }
   }
   if (!targetValue) return { targetValue: "SKIP", caption: "", reason: "ยังจับคู่ไม่ได้", continueFlag };
+  if (targetValue !== "SKIP" && input.prevTarget && targetValue === input.prevTarget && !caption.includes("(แผ่นต่อ)")) {
+    caption = `${caption} (แผ่นต่อ)`;
+    reason = "หน้าต่อจากสไลด์ก่อนหน้า";
+  }
   return { targetValue, caption, reason, continueFlag };
 }
 
@@ -340,6 +361,13 @@ export function SopPdfBulkImporterModal(props: {
   const [shareSiblings, setShareSiblings] = useState(true);
   const [targetQuery, setTargetQuery] = useState("");
   const [lightbox, setLightbox] = useState<string | null>(null);
+  const [stagedMenus, setStagedMenus] = useState<FnbMenuRow[]>([]);
+  const [stagingSlideId, setStagingSlideId] = useState<string | null>(null);
+  const [stageName, setStageName] = useState("");
+  const [stageSize, setStageSize] = useState<"R" | "L" | "16A" | "SINGLE">("L");
+  const [stageTemp, setStageTemp] = useState<"ICE" | "HOT" | "FRAPPE" | "READY">("ICE");
+  const [stagingBusy, setStagingBusy] = useState(false);
+  const allMenus = useMemo(() => [...props.menus, ...stagedMenus], [props.menus, stagedMenus]);
   const assignedCount = slides.filter((slide) => slide.targetValue && slide.targetValue !== "SKIP").length;
   const matchedMenus = slides.filter((slide) => slide.targetValue.startsWith("MENU:")).length;
   const matchedBases = slides.filter((slide) => slide.targetValue.startsWith("BASE:")).length;
@@ -350,8 +378,8 @@ export function SopPdfBulkImporterModal(props: {
     return true;
   });
   const menuNeedle = targetQuery.trim().toLowerCase();
-  const activeMenus = props.menus.filter((menu) => menu.is_active && (!menuNeedle || `${menu.menu_name_th} ${menu.menu_code} ${(menu.pos_aliases ?? []).join(" ")}`.toLowerCase().includes(menuNeedle)));
-  const pausedMenus = props.menus.filter((menu) => !menu.is_active && (!menuNeedle || `${menu.menu_name_th} ${menu.menu_code} ${(menu.pos_aliases ?? []).join(" ")}`.toLowerCase().includes(menuNeedle)));
+  const activeMenus = allMenus.filter((menu) => menu.is_active && (!menuNeedle || `${menu.menu_name_th} ${menu.menu_code} ${(menu.pos_aliases ?? []).join(" ")}`.toLowerCase().includes(menuNeedle)));
+  const pausedMenus = allMenus.filter((menu) => !menu.is_active && (!menuNeedle || `${menu.menu_name_th} ${menu.menu_code} ${(menu.pos_aliases ?? []).join(" ")}`.toLowerCase().includes(menuNeedle)));
   const activeBases = props.bases.filter((base) => base.is_active && (!menuNeedle || `${base.base_code} ${base.base_name_th}`.toLowerCase().includes(menuNeedle)));
 
   const summary = useMemo(() => ({ total: slides.length, matchedMenus, matchedBases, skipped }), [slides.length, matchedMenus, matchedBases, skipped]);
@@ -370,7 +398,7 @@ export function SopPdfBulkImporterModal(props: {
       for (const file of files) {
         if (file.type.startsWith("image/")) {
           const rendered = await renderImageFile(file);
-          const classified = classifySlide({ blank: rendered.blank, text: rendered.text, menus: props.menus, bases: props.bases, prevContinue, prevTarget });
+          const classified = classifySlide({ blank: rendered.blank, text: rendered.text, menus: allMenus, bases: props.bases, prevContinue, prevTarget });
           next.push({
             id: `${file.name}-1-${next.length}`,
             fileName: file.name,
@@ -413,7 +441,7 @@ export function SopPdfBulkImporterModal(props: {
           const extracted = lines.join("\n");
           const blank = isNearBlank(canvas, extracted);
           const blob = await canvasToJpeg(canvas);
-          const classified = classifySlide({ blank, text: extracted, menus: props.menus, bases: props.bases, prevContinue, prevTarget });
+          const classified = classifySlide({ blank, text: extracted, menus: allMenus, bases: props.bases, prevContinue, prevTarget });
           next.push({
             id: `${file.name}-${pageNo}-${next.length}`,
             fileName: file.name,
@@ -457,7 +485,7 @@ export function SopPdfBulkImporterModal(props: {
           const targetKind = slide.targetValue.startsWith("BASE:") ? "PREP_BASE" : "MENU";
           const targetCode = slide.targetValue.startsWith("BASE:")
             ? slide.targetValue.slice(5)
-            : (props.menus.find((menu) => menu.id === slide.targetValue.slice(5))?.menu_code || slide.targetValue.slice(5));
+            : (allMenus.find((menu) => menu.id === slide.targetValue.slice(5))?.menu_code || slide.targetValue.slice(5));
           const body = new FormData();
           body.set("file", new File([slide.blob], `${targetCode}-${slide.pageNo}.jpg`, { type: "image/jpeg" }));
           body.set("brandCode", props.brand);
@@ -494,6 +522,45 @@ export function SopPdfBulkImporterModal(props: {
     } finally {
       setBusy(false);
       setProgress("");
+    }
+  }
+
+  async function confirmStagePausedMenu(slide: SlideDraft) {
+    setStagingBusy(true);
+    try {
+      const saved = await stagePausedPrelaunchMenuFromSopAction({
+        brandCode: props.brand,
+        menuNameTh: stageName,
+        cupSize: stageSize,
+        temperature: stageTemp,
+      });
+      if (saved.error || !saved.data.ok || !saved.data.menu) throw new Error(saved.error || "พักเก็บเมนูเตรียมเปิดขายไม่สำเร็จ");
+      const menu = saved.data.menu;
+      setStagedMenus((current) => current.some((item) => item.id === menu.id) ? current : [...current, menu]);
+      const currentTitle = foldMatchKey(candidateTitles(slide.text.split("\n"))[0] || "");
+      setSlides((current) => {
+        const index = current.findIndex((item) => item.id === slide.id);
+        return current.map((item, itemIndex) => {
+          if (item.id === slide.id) {
+            return { ...item, targetValue: `MENU:${menu.id}`, caption: `SOP วิธีชง · ${menu.menu_name_th}`, reason: "พักเก็บเมนูเตรียมเปิดขาย" };
+          }
+          if (index >= 0 && itemIndex === index + 1 && (!item.targetValue || item.targetValue === "SKIP")) {
+            const nextTitle = foldMatchKey(candidateTitles(item.text.split("\n"))[0] || "");
+            const sameTitle = Boolean(currentTitle) && currentTitle === nextTitle;
+            const continuation = item.text.includes("มีต่อหน้าถัดไป") || slide.text.includes("มีต่อหน้าถัดไป");
+            if (sameTitle || continuation) {
+              return { ...item, targetValue: `MENU:${menu.id}`, caption: `SOP วิธีชง · ${menu.menu_name_th} (แผ่นต่อ)`, reason: "หน้าต่อจากสไลด์ก่อนหน้า" };
+            }
+          }
+          return item;
+        });
+      });
+      setStagingSlideId(null);
+      toast.success(`พักเก็บเมนู ${menu.menu_name_th} และผูกสไลด์หน้านี้แล้ว`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "พักเก็บเมนูเตรียมเปิดขายไม่สำเร็จ");
+    } finally {
+      setStagingBusy(false);
     }
   }
 
@@ -580,7 +647,7 @@ export function SopPdfBulkImporterModal(props: {
                       <optgroup label="🍹 เมนูเปิดขาย">
                         {activeMenus.map((menu) => <option key={menu.id} value={`MENU:${menu.id}`}>{menu.menu_name_th} · {menu.temperature} · {menu.cup_size}</option>)}
                         {slide.targetValue.startsWith("MENU:") && !activeMenus.some((menu) => `MENU:${menu.id}` === slide.targetValue) && !pausedMenus.some((menu) => `MENU:${menu.id}` === slide.targetValue) ? (
-                          <option value={slide.targetValue}>{props.menus.find((menu) => `MENU:${menu.id}` === slide.targetValue)?.menu_name_th || slide.targetValue} · ค่าที่จับคู่ไว้</option>
+                          <option value={slide.targetValue}>{allMenus.find((menu) => `MENU:${menu.id}` === slide.targetValue)?.menu_name_th || slide.targetValue} · ค่าที่จับคู่ไว้</option>
                         ) : null}
                       </optgroup>
                       <optgroup label="⏸️ เมนูพักขาย / ในเล่ม">
@@ -593,6 +660,43 @@ export function SopPdfBulkImporterModal(props: {
                       placeholder="คำบรรยายสไลด์"
                       onChange={(event) => setSlides((current) => current.map((item) => item.id === slide.id ? { ...item, caption: event.target.value } : item))}
                     />
+                    {(!slide.targetValue || slide.targetValue === "SKIP") && slide.reason !== "หน้าปก / หน้าว่าง" ? (
+                      stagingSlideId === slide.id ? (
+                        <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
+                          <input className="h-9 w-full rounded-md border px-2 text-sm" value={stageName} placeholder="ชื่อเมนูใหม่" onChange={(event) => setStageName(event.target.value)} />
+                          <div className="grid gap-2 md:grid-cols-2">
+                            <select className="h-9 rounded-md border px-2 text-sm" value={stageSize} onChange={(event) => setStageSize(event.target.value === "R" || event.target.value === "16A" || event.target.value === "SINGLE" ? event.target.value : "L")}>
+                              <option value="L">ขนาดแก้ว L</option>
+                              <option value="R">ขนาดแก้ว R</option>
+                              <option value="16A">ขนาดแก้ว 16A</option>
+                              <option value="SINGLE">ขนาดแก้ว SINGLE</option>
+                            </select>
+                            <select className="h-9 rounded-md border px-2 text-sm" value={stageTemp} onChange={(event) => setStageTemp(event.target.value === "HOT" || event.target.value === "FRAPPE" || event.target.value === "READY" ? event.target.value : "ICE")}>
+                              <option value="ICE">รูปแบบ ICE</option>
+                              <option value="FRAPPE">รูปแบบ FRAPPE</option>
+                              <option value="HOT">รูปแบบ HOT</option>
+                              <option value="READY">รูปแบบ READY</option>
+                            </select>
+                          </div>
+                          <button type="button" className="rounded-md bg-amber-800 px-3 py-1.5 text-sm text-white disabled:opacity-60" disabled={stagingBusy || stageName.trim().length < 2} onClick={() => void confirmStagePausedMenu(slide)}>
+                            [ 💾 สร้างเมนูพักขาย & ผูกสไลด์หน้านี้ ]
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="rounded-md border border-amber-300 bg-amber-50 px-2 py-1 text-xs"
+                          onClick={() => {
+                            setStagingSlideId(slide.id);
+                            setStageName(candidateTitles(slide.text.split("\n"))[0] || "");
+                            setStageSize(slide.text.includes("16 ออนซ์") ? "R" : props.brand === "CHATORN" ? "L" : "R");
+                            setStageTemp(/ปั่น|ปน|สมูทตี้|สมูตตี้/.test(slide.text) ? "FRAPPE" : "ICE");
+                          }}
+                        >
+                          [ ➕ พักเก็บเป็นเมนูเตรียมเปิดขาย (รอขึ้น POS) ]
+                        </button>
+                      )
+                    ) : null}
                   </div>
                 </article>
               ))}

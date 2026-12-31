@@ -405,6 +405,38 @@ export async function updateMenuChannelPricesAction(menuId: string, retailPrice:
   }
 }
 
+function mapFnbMenuRow(row: Record<string, unknown>, category?: Record<string, unknown> | null): FnbMenuRow {
+  return {
+    id: text(row.id),
+    brand_code: text(row.brand_code),
+    menu_code: text(row.menu_code),
+    menu_name_th: text(row.menu_name_th),
+    cup_size: text(row.cup_size),
+    temperature: text(row.temperature),
+    retail_price: num(row.retail_price),
+    lineman_price: row.lineman_price == null || row.lineman_price === "" ? null : num(row.lineman_price),
+    grab_price: row.grab_price == null || row.grab_price === "" ? null : num(row.grab_price),
+    menu_category: text(row.menu_category) || "เตรียมเปิดขาย",
+    is_active: row.is_active !== false,
+    archive_reason: text(row.archive_reason),
+    archived_at: row.archived_at == null ? null : text(row.archived_at),
+    is_bom_pending: row.is_bom_pending === true,
+    is_auto_discovered: row.is_auto_discovered === true,
+    theoretical_cost_thb: null,
+    pos_cat_code: text(row.pos_cat_code),
+    pos_cat_sort: category ? num(category.sort_order) : 999,
+    pos_cat_label: category ? text(category.display_name_th) : (text(row.menu_category) || "เตรียมเปิดขาย"),
+    linked_item_id: row.linked_item_id == null ? null : text(row.linked_item_id),
+    image_urls: albumOf(row.image_urls, row.image_captions, row.image_visibilities).urls,
+    image_captions: albumOf(row.image_urls, row.image_captions, row.image_visibilities).captions,
+    image_visibilities: albumOf(row.image_urls, row.image_captions, row.image_visibilities).visibilities,
+    brewing_steps_th: text(row.brewing_steps_th) || null,
+    line_search_keywords: textList(row.line_search_keywords),
+    pos_aliases: textList(row.pos_aliases),
+    missing_cost_items_count: 0,
+  };
+}
+
 function chatornPosCode(name: string): string {
   if (/ชาไทย|ชาใต้/.test(name)) return "CT_SIGNATURE_TEA";
   if (/ชาเขียว|มัทฉะ/.test(name)) return "CT_GREEN_MATCHA";
@@ -1029,6 +1061,69 @@ function mergeMenuInternalSopAlbum(
     captions: captions.slice(0, 12),
     visibilities: visibilities.slice(0, 12),
   };
+}
+
+export async function stagePausedPrelaunchMenuFromSopAction(input: {
+  brandCode: "LUCKY_CUP" | "CHATORN";
+  menuNameTh: string;
+  cupSize: "R" | "L" | "16A" | "SINGLE";
+  temperature: "ICE" | "HOT" | "FRAPPE" | "READY";
+  retailPrice?: number;
+}): Promise<FnbActionResult<{ ok: boolean; menu: FnbMenuRow | null }>> {
+  const blank = { ok: false, menu: null as FnbMenuRow | null };
+  try {
+    const ctx = await requireFnbModuleAccess("master_items_bom");
+    if (!ctx.isSuperAdmin) return result(blank, "เฉพาะผู้บริหารพักเก็บเมนูเตรียมเปิดขายได้");
+    if (input.brandCode !== "LUCKY_CUP" && input.brandCode !== "CHATORN") return result(blank, "แบรนด์ไม่ถูกต้อง");
+    const name = input.menuNameTh.trim();
+    if (name.length < 2) return result(blank, "ชื่อเมนูสั้นเกินไป");
+    const db = schemaAdmin().schema("fnb");
+    const categoriesListed = await db.from("pos_slip_categories").select("pos_cat_code,display_name_th,sort_order,category_group_type").eq("brand_code", input.brandCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(60);
+    if (categoriesListed.error) return fail(blank, categoriesListed.error, "อ่านหมวดสลิป POS ไม่สำเร็จ");
+    const categories = asRows(categoriesListed.data);
+    const mappedCode = input.brandCode === "CHATORN" ? chatornPosCode(name) : "";
+    const category = categories.find((row) => text(row.pos_cat_code) === mappedCode)
+      || categories.find((row) => text(row.category_group_type) === "BEVERAGE")
+      || categories[0]
+      || null;
+    const existing = await db.from("menus").select("*").eq("brand_code", input.brandCode).eq("menu_name_th", name).eq("cup_size", input.cupSize).eq("temperature", input.temperature).limit(1).maybeSingle();
+    if (existing.error) return fail(blank, existing.error, "ค้นหาเมนูเดิมไม่สำเร็จ");
+    if (existing.data && typeof existing.data === "object") {
+      return result({ ok: true, menu: mapFnbMenuRow(existing.data as Record<string, unknown>, category) });
+    }
+    const nowIso = new Date().toISOString();
+    const menuId = crypto.randomUUID();
+    const menuCode = `${input.brandCode === "CHATORN" ? "CT" : "LC"}-PRE-${Date.now().toString(36).slice(-4).toUpperCase()}${input.temperature === "FRAPPE" ? "F" : input.temperature === "HOT" ? "H" : "I"}`;
+    const inserted = await db.from("menus").insert({
+      id: menuId,
+      brand_code: input.brandCode,
+      menu_code: menuCode,
+      menu_name_th: name,
+      pos_menu_name: name,
+      cup_size: input.cupSize,
+      temperature: input.temperature,
+      retail_price: Math.max(0, Number(input.retailPrice) || 0),
+      pos_cat_code: category ? text(category.pos_cat_code) || null : null,
+      menu_category: category ? text(category.display_name_th) || "เตรียมเปิดขาย" : "เตรียมเปิดขาย",
+      is_active: false,
+      archive_reason: "เมนูเตรียมเปิดขาย (ผูกสไลด์ SOP ไว้ล่วงหน้า รอขึ้นเครื่อง POS)",
+      archived_at: nowIso,
+      archived_by_name: ctx.displayActorName,
+      is_bom_pending: true,
+      pos_aliases: [name],
+      line_search_keywords: [name],
+      created_by_name: ctx.displayActorName,
+      updated_by_name: ctx.displayActorName,
+    });
+    if (inserted.error) return fail(blank, inserted.error, "พักเก็บเมนูเตรียมเปิดขายไม่สำเร็จ");
+    const loaded = await db.from("menus").select("*").eq("id", menuId).maybeSingle();
+    if (loaded.error) return fail(blank, loaded.error, "อ่านเมนูที่พักเก็บไม่สำเร็จ");
+    if (!loaded.data || typeof loaded.data !== "object") return result(blank, "พักเก็บเมนูเตรียมเปิดขายไม่สำเร็จ");
+    revalidatePath("/fnb/menus");
+    return result({ ok: true, menu: mapFnbMenuRow(loaded.data as Record<string, unknown>, category) });
+  } catch (error) {
+    return caught(blank, error, "พักเก็บเมนูเตรียมเปิดขายไม่สำเร็จ");
+  }
 }
 
 export async function bulkAttachFnbInternalSopSlidesAction(input: {
