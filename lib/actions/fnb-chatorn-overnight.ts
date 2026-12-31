@@ -67,6 +67,23 @@ function todayCarry(rows: Record<string, unknown>[], baseCode: string, workDate:
   return rows.find((row) => text(row.base_code) === baseCode && text(row.work_date).slice(0, 10) === workDate) ?? null;
 }
 
+function missingOvernightCarryColumn(error: { message?: string } | null): boolean {
+  return text(error?.message).includes("is_daily_overnight_carry");
+}
+
+async function listChatornOvernightCarryBases(selectCols: string, ordered: boolean) {
+  const db = schemaAdmin().schema("fnb");
+  let query = db.from("prep_bases").select(selectCols).eq("brand_code", "CHATORN").eq("is_active", true).neq("is_daily_overnight_carry", false);
+  if (ordered) query = query.order("sort_order", { ascending: true });
+  const listed = await query.limit(20);
+  if (listed.error && missingOvernightCarryColumn(listed.error)) {
+    let fallback = db.from("prep_bases").select(selectCols).eq("brand_code", "CHATORN").eq("is_active", true);
+    if (ordered) fallback = fallback.order("sort_order", { ascending: true });
+    return fallback.limit(20);
+  }
+  return listed;
+}
+
 function openingFromPrepPayload(payload: Record<string, unknown> | null, baseCode: string): number | null {
   const bases = Array.isArray(payload?.bases) ? payload.bases : [];
   for (const item of bases) {
@@ -90,7 +107,7 @@ export async function getChatornBaseCarryContextAction(input: {
     if (!actor.ok) return result(blank, actor.error);
     const db = schemaAdmin().schema("fnb");
     const [basesListed, carryRows, batchesListed, openingListed] = await Promise.all([
-      db.from("prep_bases").select("base_code,base_name_th,yield_qty_ml,open_shelf_life_value,availability_mode,shortage_pause_note,sort_order,is_active,brand_code").eq("brand_code", "CHATORN").eq("is_active", true).order("sort_order", { ascending: true }).limit(20),
+      listChatornOvernightCarryBases("base_code,base_name_th,yield_qty_ml,open_shelf_life_value,availability_mode,shortage_pause_note,sort_order,is_active,brand_code", true),
       loadCarryRows(input.branchCode, input.workDate),
       db.from("bar_wip_batches").select("prep_base_code,actual_usable_qty,source_ref_type,is_voided_duplicate,voided_at,batch_status").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("batch_kind", "PREP_BASE").limit(80),
       db.from("daily_stage_section_confirmations").select("payload_json").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("stage_code", "OPENING").eq("section_key", "SEC_1_PREP").maybeSingle(),
@@ -190,7 +207,7 @@ export async function confirmChatornMorningBaseCarryAction(input: {
     });
     if (blocked) return result(blank, blocked);
     const db = schemaAdmin().schema("fnb");
-    const basesListed = await db.from("prep_bases").select("base_code,base_name_th,yield_qty_ml,open_shelf_life_value").eq("brand_code", "CHATORN").eq("is_active", true).limit(20);
+    const basesListed = await listChatornOvernightCarryBases("base_code,base_name_th,yield_qty_ml,open_shelf_life_value", false);
     if (basesListed.error) return fail(blank, basesListed.error, "อ่านเบสชาทรไม่สำเร็จ");
     const bases = asRows(basesListed.data);
     const carryRows = await loadCarryRows(input.branchCode, input.workDate);

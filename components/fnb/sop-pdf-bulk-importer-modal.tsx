@@ -50,16 +50,28 @@ function foldMatchKey(value: string): string {
     ["สตรอเบอรรี", "สตอเบอรี"],
     ["สตอเบอรรี", "สตอเบอรี"],
     ["สตรอเบอรี", "สตอเบอรี"],
+    ["สตอรอวเบอรี", "สตอเบอรี"],
+    ["สตอรเบอรรี", "สตอเบอรี"],
+    ["สตอรเบอรี", "สตอเบอรี"],
     ["บลูเบอรรี", "บลูเบอรี"],
+    ["บูลเบอรรี", "บลูเบอรี"],
     ["สมูตตี", "สมูทตี"],
     ["ช็อค", "ช็อก"],
     ["ชอค", "ช็อก"],
     ["ชอก", "ช็อก"],
     ["มินต", "มิน"],
     ["โอวันติน", "โอวัลติน"],
+    ["โอรีโอ", "โอริโอ"],
+    ["เอสเพสโซ", "เอสเพรสโซ"],
+    ["เอสเปรสโซ", "เอสเพรสโซ"],
+    ["คาราเมลล", "คาราเมล"],
   ];
   for (const [from, to] of swaps) key = key.split(from).join(to);
   return key.replace(/[^ก-๙a-z0-9]/g, "");
+}
+
+function foldSkeletonKey(value: string): string {
+  return foldMatchKey(value).replace(/ำ/g, "า").replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, "");
 }
 
 function collapseSpacedThai(line: string): string {
@@ -90,21 +102,36 @@ function reconstructPdfLines(items: unknown[]): string[] {
     if (!current || Math.abs(row.y - current.y) > 3) lines.push({ y: row.y, parts: [row] });
     else current.parts.push(row);
   }
-  return lines.map((line) => {
+  return lines.flatMap((line) => {
     const parts = [...line.parts].sort((left, right) => left.x - right.x);
+    const kept: typeof parts = [];
+    for (const part of parts) {
+      const duplicate = kept.slice(-4).some((prev) => prev.str === part.str && Math.abs(part.x - prev.x) <= Math.max(2.2, part.fontSize * 0.35));
+      if (!duplicate) kept.push(part);
+    }
+    const segments: string[] = [];
     let built = "";
     let prevRight = 0;
-    parts.forEach((part, index) => {
+    kept.forEach((part, index) => {
       if (index > 0) {
         const gap = part.x - prevRight;
+        if (gap > part.fontSize * 3.2) {
+          const flushed = collapseSpacedThai(built);
+          if (flushed) segments.push(flushed);
+          built = part.str;
+          prevRight = part.x + Math.max(part.str.length, 1) * part.fontSize * 0.5;
+          return;
+        }
         if (gap > part.fontSize * 0.9) built += "  ";
         else if (gap > 0.4) built += " ";
       }
       built += part.str;
       prevRight = part.x + Math.max(part.str.length, 1) * part.fontSize * 0.5;
     });
-    return collapseSpacedThai(built);
-  }).filter(Boolean);
+    const flushed = collapseSpacedThai(built);
+    if (flushed) segments.push(flushed);
+    return segments;
+  });
 }
 
 function isNearBlank(canvas: HTMLCanvasElement, extracted: string): boolean {
@@ -148,6 +175,14 @@ function scoreMenu(candidateTitle: string, menu: FnbMenuRow, slideText: string):
       best = Math.max(best, 500 + matchedKeyLen * 10 - Math.abs(titleKey.length - matchedKeyLen) * 2);
     }
   }
+  if (best === 0) {
+    const titleSkel = foldSkeletonKey(candidateTitle);
+    for (const name of names) {
+      if (!paperBagOk(slideText, name)) continue;
+      const nameSkel = foldSkeletonKey(name);
+      if (titleSkel.length >= 4 && titleSkel === nameSkel) best = Math.max(best, 720 + nameSkel.length * 8);
+    }
+  }
   if (best <= 0) return 0;
   if ((menu.temperature === "FRAPPE") === /ปั่น|สมูทตี้|สมูตตี้/.test(candidateTitle)) best += 25;
   if (menu.is_active) best += 3;
@@ -157,9 +192,11 @@ function scoreMenu(candidateTitle: string, menu: FnbMenuRow, slideText: string):
 function candidateTitles(lines: string[]): string[] {
   const cleaned = lines.map((line) => line
     .replace(/ชาทรตะโหมด/g, "")
-    .replace(/คู่มือมาตรฐานการทำเครื่องดื่ม/g, "")
-    .replace(/คู่มือวิธีการทำเครื่องดื่ม/g, "")
+    .replace(/คู่มือ(?:มาตรฐาน|วิธี)การท[ำา]เครื่?องดื่?ม/g, "")
+    .replace(/\|\s*sop\b/gi, "")
     .replace(/\bsop\b/gi, "")
+    .replace(/^วิธีการท[ำา]\s*/g, "")
+    .replace(/^ขั้?นตอน(?:การท[ำา])?\s*/g, "")
     .trim()).filter(Boolean);
   const titles: string[] = [];
   const add = (value: string) => {
@@ -167,13 +204,15 @@ function candidateTitles(lines: string[]): string[] {
     if (next && !titles.includes(next)) titles.push(next);
   };
   cleaned.forEach((line, index) => {
-    if (/1 แก้ว|ขนาด 16 ออนซ์|ขนาด 22 ออนซ์/.test(line)) {
+    if (/1\s*แก้ว|ขนาด\s*(?:16|22)\s*ออนซ์/.test(line)) {
+      const prefix = line.split(/\/?1\s*แก้ว|ขนาด\s*(?:16|22)\s*ออนซ์/)[0]?.trim() || "";
+      if (prefix) add(prefix);
       if (cleaned[index - 1]) add(cleaned[index - 1] || "");
       if (cleaned[index + 1]) add(cleaned[index + 1] || "");
     }
-    if (line.startsWith("ขั้นตอน")) add(line);
+    if (line.startsWith("ขั้นตอน") || line.startsWith("ขันตอน")) add(line);
     const ingredient = /ml|กรัม|ช้อน|นาที|องศา|รอบ/.test(line);
-    if (!ingredient && line.length >= 3 && line.length <= 42) add(line);
+    if (!ingredient && line.length >= 3 && line.length <= 65) add(line);
   });
   return titles;
 }
@@ -181,10 +220,14 @@ function candidateTitles(lines: string[]): string[] {
 function matchPrepBase(text: string, bases: FnbPrepBaseRow[]): string {
   const active = bases.filter((base) => base.is_active);
   const has = (code: string) => active.some((base) => base.base_code === code);
-  if (text.includes("ชานมไต้หวัน") && has("MT")) return "BASE:MT";
-  if ((text.includes("ชักชา") || text.includes("ถุงกรอง") || text.includes("สกัดชา") || text.includes("เบสชาไทย")) && has("BT")) return "BASE:BT";
-  if ((text.includes("นมสดชาทร") || (text.includes("นมข้นหวาน") && text.includes("นมข้นจืด") && (text.includes("3,000") || text.includes("3000") || text.includes("เหยือก")))) && has("CM")) return "BASE:CM";
-  if ((text.includes("น้ำหวาน") || text.includes("เคี่ยวน้ำตาล") || (text.includes("น้ำตาลทราย") && text.includes("2,800"))) && has("CS")) return "BASE:CS";
+  const folded = foldMatchKey(text);
+  const skel = foldSkeletonKey(text);
+  if (has("SJ") && (folded.includes("ซอสสตอเบอรี") || (folded.includes("สตอเบอรีแชแข็ง") && folded.includes("1กิโล")) || folded.includes("กวนสตอเบอรี"))) return "BASE:SJ";
+  if (has("PL") && (folded.includes("ตมไขมุก") || skel.includes("ตมไขมก") || (folded.includes("ไขมุก") && (folded.includes("ตะแกรง") || folded.includes("4ลิตร") || folded.includes("4000ml"))))) return "BASE:PL";
+  if (has("CS") && (folded.includes("นำหวานสูตรชาทร") || folded.includes("เคียวนำตาล") || ((folded.includes("นำหวาน") || folded.includes("นำตาลทราย")) && (folded.includes("2800") || folded.includes("2กิโล") || folded.includes("2กก") || folded.includes("เก็บไดประมาณ7"))))) return "BASE:CS";
+  if (has("MT") && folded.includes("ชานมไตหวัน") && !folded.includes("1แก้ว")) return "BASE:MT";
+  if (has("BT") && (folded.includes("ชักชา") || folded.includes("ถุงกรอง") || folded.includes("สกัดชา") || folded.includes("เบสชาไทย"))) return "BASE:BT";
+  if (has("CM") && (folded.includes("นมสดชาทร") || folded.includes("นมสดสูตรชาทร") || (folded.includes("นมขนหวาน") && folded.includes("นมขนจืด") && folded.includes("3000")))) return "BASE:CM";
   return "";
 }
 
@@ -200,6 +243,18 @@ function classifySlide(input: {
   const lower = input.text.toLowerCase();
   if (input.blank || lower.includes("standard operating procedure") || input.text.includes("จัดทำเพื่อใช้เป็นมาตรฐานเดียวกันทุกสาขา")) {
     return { targetValue: "SKIP", caption: "", reason: "หน้าปก / หน้าว่าง", continueFlag };
+  }
+  if (!/1\s*แก้ว|ขนาด\s*(?:16|22)\s*ออนซ์|ถุงกระดาษ/.test(input.text)) {
+    const baseTarget = matchPrepBase(input.text, input.bases);
+    if (baseTarget) {
+      const code = baseTarget.slice(5);
+      const base = input.bases.find((item) => item.base_code === code);
+      const assigned = { targetValue: baseTarget, caption: `SOP วิธีต้มเบส · ${base?.base_name_th || code}`, reason: "จับคู่เบสเตรียมขาย", continueFlag };
+      if (input.prevContinue && input.prevTarget && input.prevTarget !== "SKIP" && (assigned.targetValue === input.prevTarget)) {
+        return { ...assigned, caption: `${assigned.caption} (แผ่นต่อ)`, reason: "หน้าต่อจากสไลด์ก่อนหน้า" };
+      }
+      return assigned;
+    }
   }
   const titles = candidateTitles(input.text.split("\n"));
   let bestMenu: FnbMenuRow | null = null;
@@ -295,9 +350,9 @@ export function SopPdfBulkImporterModal(props: {
     return true;
   });
   const menuNeedle = targetQuery.trim().toLowerCase();
-  const activeMenus = props.menus.filter((menu) => menu.is_active && (!menuNeedle || `${menu.menu_name_th} ${menu.menu_code}`.toLowerCase().includes(menuNeedle)));
-  const pausedMenus = props.menus.filter((menu) => !menu.is_active && (!menuNeedle || `${menu.menu_name_th} ${menu.menu_code}`.toLowerCase().includes(menuNeedle)));
-  const activeBases = props.bases.filter((base) => base.is_active);
+  const activeMenus = props.menus.filter((menu) => menu.is_active && (!menuNeedle || `${menu.menu_name_th} ${menu.menu_code} ${(menu.pos_aliases ?? []).join(" ")}`.toLowerCase().includes(menuNeedle)));
+  const pausedMenus = props.menus.filter((menu) => !menu.is_active && (!menuNeedle || `${menu.menu_name_th} ${menu.menu_code} ${(menu.pos_aliases ?? []).join(" ")}`.toLowerCase().includes(menuNeedle)));
+  const activeBases = props.bases.filter((base) => base.is_active && (!menuNeedle || `${base.base_code} ${base.base_name_th}`.toLowerCase().includes(menuNeedle)));
 
   const summary = useMemo(() => ({ total: slides.length, matchedMenus, matchedBases, skipped }), [slides.length, matchedMenus, matchedBases, skipped]);
 
@@ -518,9 +573,15 @@ export function SopPdfBulkImporterModal(props: {
                       <optgroup label="⏭️ ข้าม"><option value="SKIP">ข้ามหน้านี้</option></optgroup>
                       <optgroup label="🫖 เบสเตรียมขาย">
                         {activeBases.map((base) => <option key={base.base_code} value={`BASE:${base.base_code}`}>{base.base_code} · {base.base_name_th}</option>)}
+                        {slide.targetValue.startsWith("BASE:") && !activeBases.some((base) => `BASE:${base.base_code}` === slide.targetValue) ? (
+                          <option value={slide.targetValue}>{slide.targetValue.slice(5)} · ค่าที่จับคู่ไว้</option>
+                        ) : null}
                       </optgroup>
                       <optgroup label="🍹 เมนูเปิดขาย">
                         {activeMenus.map((menu) => <option key={menu.id} value={`MENU:${menu.id}`}>{menu.menu_name_th} · {menu.temperature} · {menu.cup_size}</option>)}
+                        {slide.targetValue.startsWith("MENU:") && !activeMenus.some((menu) => `MENU:${menu.id}` === slide.targetValue) && !pausedMenus.some((menu) => `MENU:${menu.id}` === slide.targetValue) ? (
+                          <option value={slide.targetValue}>{props.menus.find((menu) => `MENU:${menu.id}` === slide.targetValue)?.menu_name_th || slide.targetValue} · ค่าที่จับคู่ไว้</option>
+                        ) : null}
                       </optgroup>
                       <optgroup label="⏸️ เมนูพักขาย / ในเล่ม">
                         {pausedMenus.map((menu) => <option key={menu.id} value={`MENU:${menu.id}`}>{menu.menu_name_th} · {menu.temperature} · {menu.cup_size}</option>)}
