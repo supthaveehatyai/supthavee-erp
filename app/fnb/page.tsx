@@ -13,7 +13,7 @@ const FALLBACK_BRANCHES: FnbBranchRow[] = [
   { id: "LC-PSU", branch_code: "LC-PSU", branch_name: "Lucky Cup สาขา PSU (ทุ่งรี-ม.อ.)", brand_code: "LUCKY_CUP", brand_name: "Lucky Cup", is_active: true, countdown_until: null },
   { id: "CT-KLN", branch_code: "CT-KLN", branch_name: "ชาทรตะโหมด สาขาคลองแงะ", brand_code: "CHATORN", brand_name: "ชาทรตะโหมด", is_active: true, countdown_until: null },
   { id: "CT-BNP", branch_code: "CT-BNP", branch_name: "ชาทรตะโหมด สาขาบ้านพรุ", brand_code: "CHATORN", brand_name: "ชาทรตะโหมด", is_active: true, countdown_until: "2026-12-26" },
-  { id: "CT-NMM", branch_code: "CT-NMM", branch_name: "ชาทรตะโหมด สาขานาหม่อม", brand_code: "CHATORN", brand_name: "ชาทรตะโหมด", is_active: true, countdown_until: null },
+  { id: "CT-NMM", branch_code: "CT-NMM", branch_name: "ชาทรตะโหมด สาขานาหม่อม", brand_code: "CHATORN", brand_name: "ชาทรตะโหมด", is_active: true, countdown_until: "2027-01-07" },
 ];
 
 export default async function FnbPage({

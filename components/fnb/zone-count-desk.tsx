@@ -59,7 +59,9 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
   const [pulled, setPulled] = useState<Record<string, { qty: number; zone: string }>>({});
   const [voidMove, setVoidMove] = useState<Desk["todayMoves"][number] | null>(null);
   const [voids, setVoids] = useState<{ targetId: string; status: string }[]>([]);
+  const [bulkCountConfirmed, setBulkCountConfirmed] = useState(false);
   useEffect(() => blockWindowFileDrop(), []);
+  useEffect(() => { setBulkCountConfirmed(false); }, [props.branch]);
   function releaseMoved(itemId: string, detail?: { qty: number; fromLocationCode: string; toLocationCode: string }) {
     const zones = desk.zones;
     const source = zones.find((row) => row.mapped === detail?.fromLocationCode);
@@ -258,9 +260,10 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
     }
     const hasTodayCount = Boolean(savedRecord(itemId));
     const hasZoneLots = (desk.existingLots ?? []).some((lot) => lot.zone === zone && lot.itemId === itemId);
-    if (!isFrontSubUnitCount(item, zone, currentZone) && !hasTodayCount && !hasZoneLots && ((item.packsPerCarton >= 2 && sealedTotal >= item.packsPerCarton) || sealedTotal >= 10)) {
+    if (!bulkCountConfirmed && !isFrontSubUnitCount(item, zone, currentZone) && !hasTodayCount && !hasZoneLots && ((item.packsPerCarton >= 2 && sealedTotal >= item.packsPerCarton) || sealedTotal >= 10)) {
       const confirmed = window.confirm("คุณกำลังปรับเพิ่มสต็อกจำนวนมากผ่านหน้า 'นับสต็อก'\n• หากเป็นของที่มาส่งใหม่จากร้านค้า/ซัพพลายเออร์ แนะนำให้กด 'ยกเลิก' แล้วไปบันทึกที่เมนู '🚛 รับของมาส่งใหม่' เพื่อออกใบรับของชนบิลบัญชี\n• กด 'ตกลง' หากเป็นการตรวจนับเช็กสต็อกเดิมที่มีอยู่แล้วในคลังจริง");
       if (!confirmed) return;
+      setBulkCountConfirmed(true);
     }
     const saved = await saveZoneItemCountAction({
       branchCode: props.branch,
@@ -298,6 +301,8 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
     if (saved.error) toast.error(saved.error);
     else { toast.success("บันทึกรูปปกแล้ว"); reload(); }
   }
+  const presentCatKeys = FNB_OVERVIEW_CATEGORIES.filter((g) => visible.some((item) => item.category === g.key)).map((g) => g.key);
+  const allCatsOpen = presentCatKeys.length > 0 && presentCatKeys.every((k) => openCat[k] === true);
   return (
     <section className="space-y-3">
       <FnbApprovalBanner brand={props.brand} />
@@ -326,7 +331,10 @@ export function ZoneCountDesk(props: { branch: string; workDate: string; brand: 
           return <button key={row.code} type="button" className={`rounded-full px-3 py-1 text-sm ${zone === row.code ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setZone(row.code)}>{label} · บันทึกแล้ว {done}/{desk.items.length}</button>;
         })}
       </div>
-      <input className="h-10 w-full rounded-md border px-3 text-sm" placeholder="🔍 ค้นหาชื่อ/รหัสสินค้า" value={query} onChange={(event) => setQuery(event.target.value)} />
+      <div className="flex flex-wrap items-center gap-2">
+        <input className="h-10 min-w-48 flex-1 rounded-md border px-3 text-sm" placeholder="🔍 ค้นหาชื่อ/รหัสสินค้า" value={query} onChange={(event) => setQuery(event.target.value)} />
+        <button type="button" className="h-10 shrink-0 rounded-md border bg-white px-3 text-xs font-semibold" onClick={() => setOpenCat(allCatsOpen ? {} : Object.fromEntries(presentCatKeys.map((k) => [k, true])))}>{allCatsOpen ? "[ ยุบทุกหมวด ]" : "[ ขยายทุกหมวด ]"}</button>
+      </div>
       {FNB_OVERVIEW_CATEGORIES.map((group) => {
         const rows = visible.filter((item) => item.category === group.key);
         if (rows.length === 0) return null;

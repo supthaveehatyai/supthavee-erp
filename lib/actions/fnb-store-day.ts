@@ -490,7 +490,7 @@ export async function getStoreDayBoardAction(branchCode: string, workDate: strin
       frontOpeningLines: front && frontItems.length ? frontItems.map((item) => lineFor(item, front.locationCode, "OPENING")) : [],
       frontLines: front && frontItems.length ? frontItems.map((item) => lineFor(item, front.locationCode, "CLOSING")) : [],
       backroomLines: back ? dueBack.map((item) => lineFor(item, back.locationCode, "CLOSING")) : [],
-      warehouseLines: warehouse ? catalog.filter((item) => receivedItemIds.has(item.id) || item.category === "PACKAGING" || item.category === "CLEANING_SUPPLY").slice(0, 40).map((item) => lineFor(item, warehouse.locationCode, "CLOSING")) : [],
+      warehouseLines: warehouse ? catalog.filter((item) => receivedItemIds.size === 0 || receivedItemIds.has(item.id) || item.category === "PACKAGING" || item.category === "CLEANING_SUPPLY").slice(0, 200).map((item) => lineFor(item, warehouse.locationCode, "CLOSING")) : [],
       warehouseDue,
       sauces: visibleSauces,
       displayLots: asRows(lots.data).filter((row) => num(row.remaining_qty) > 0).map((row) => ({

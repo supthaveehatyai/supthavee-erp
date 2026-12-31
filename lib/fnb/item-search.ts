@@ -1,4 +1,4 @@
-const BAR_OPEN_PRIORITY = ["SB", "MB", "CS", "BS", "PF", "X", "CJ", "WMK", "CW", "CMK", "MK", "LEM"];
+const BAR_OPEN_PRIORITY = ["SB", "MB", "CS", "BS", "PF", "X", "CJ", "WMK", "CW", "CMK", "MK", "LEM", "SCM", "EVM", "CF-BEAN", "BT-LEAF", "JT-LEAF", "MT-LEAF", "MP", "COCOA", "OVALTINE", "MILO", "TARO", "LIME-J", "COCO-W", "WTR-MLN", "HB-RED", "HB-GRN", "MITR-SYR", "PALM-SYR", "SYR-CAR", "SYR-STR", "SYR-BLU"];
 
 export function barOpenItems<T extends { short_code: string; item_category?: string; has_open_shelf_rule?: boolean }>(items: T[]): T[] {
   const rank = new Map(BAR_OPEN_PRIORITY.map((code, index) => [code, index]));
