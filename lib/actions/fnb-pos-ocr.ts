@@ -1,6 +1,7 @@
 "use server";
 
 import { runUnifiedOcrGenerate } from "@/lib/ai/ocr-gateway";
+import { parseWongnaiPosWorkbook } from "@/lib/fnb/excel";
 import { fnbOperationsStoragePath } from "@/lib/fnb/sign-operations-photo";
 import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -844,5 +845,76 @@ export async function runFullDaySlipAuditSpotCheckAction(input: { branchCode: st
     return result(audit);
   } catch (error) {
     return caught(blank, error, "สุ่มตรวจสลิปรวมทั้งวันไม่สำเร็จ");
+  }
+}
+
+export async function extractWongnaiPosExcelForShiftAction(formData: FormData): Promise<FnbActionResult<{ slipDate: string; detectedBranch: string | null; hasFinancial: boolean; hasTenders: boolean; financial: FnbPosFinancialSlip | null; lines: FnbPosMenuSlipLine[]; productQtyReported: number; toppingQtyReported: number; totalAmountReported: number }>> {
+  const blank = { slipDate: "", detectedBranch: null as string | null, hasFinancial: false, hasTenders: false, financial: null as FnbPosFinancialSlip | null, lines: [] as FnbPosMenuSlipLine[], productQtyReported: 0, toppingQtyReported: 0, totalAmountReported: 0 };
+  try {
+    const branchCode = text(formData.get("branch_code"));
+    const gate = await requireFnbStoreOperationAccess(branchCode);
+    if (!gate.ok) return result(blank, gate.error);
+    const files = formData.getAll("files").filter((item): item is File => item instanceof File).slice(0, 4);
+    if (files.length === 0) return result(blank, "ไม่พบไฟล์ Excel/CSV จาก Wongnai POS");
+    let slipDate = "";
+    let detectedBranch: string | null = null;
+    let daily: ReturnType<typeof parseWongnaiPosWorkbook>["financial"] = null;
+    let tenders: ReturnType<typeof parseWongnaiPosWorkbook>["financial"] = null;
+    const productLines: ReturnType<typeof parseWongnaiPosWorkbook>["productLines"] = [];
+    for (const file of files) {
+      const parsed = parseWongnaiPosWorkbook(await file.arrayBuffer(), file.name);
+      if (parsed.kind === "UNKNOWN") continue;
+      slipDate = slipDate || parsed.workDate;
+      detectedBranch = detectedBranch || parsed.branchCode;
+      if (parsed.kind === "DAILY_SUMMARY" && parsed.financial) daily = parsed.financial;
+      if (parsed.kind === "PAYMENT_SUMMARY" && parsed.financial) tenders = parsed.financial;
+      if (parsed.productLines.length > 0) productLines.push(...parsed.productLines);
+      if (!daily && parsed.financial && parsed.kind !== "PAYMENT_SUMMARY") daily = parsed.financial;
+      if (!tenders && parsed.financial && (parsed.financial.cashAmount != null || parsed.financial.qrAmount != null || parsed.financial.linemanAmount != null || parsed.financial.grabAmount != null || parsed.financial.webAppAmount != null)) {
+        tenders = parsed.financial;
+      }
+    }
+    const productGross = productLines.reduce((sum, row) => sum + row.grossAmount, 0);
+    const productNet = productLines.reduce((sum, row) => sum + row.netAmount, 0);
+    const productDiscount = productLines.reduce((sum, row) => sum + row.discountAmount, 0);
+    const hasFinancial = Boolean(daily) || productLines.length > 0;
+    const hasTenders = Boolean(tenders && (tenders.cashAmount != null || tenders.qrAmount != null || tenders.linemanAmount != null || tenders.grabAmount != null || tenders.webAppAmount != null));
+    const financial: FnbPosFinancialSlip | null = hasFinancial ? {
+      windowStart: "",
+      windowEnd: "",
+      isFullDayCumulative: true,
+      orderCount: daily?.orderCount || 0,
+      grossSales: daily?.grossSales || productGross,
+      discountTotal: (daily?.itemDiscount || 0) + (daily?.billDiscount || 0) || productDiscount,
+      promoCouponDiscount: daily?.billDiscount || 0,
+      deliveryPriceDiffDiscount: 0,
+      storeManualDiscount: daily?.itemDiscount || productDiscount,
+      cashAmount: tenders?.cashAmount || daily?.cashAmount || 0,
+      thaiQrAmount: tenders?.qrAmount || daily?.qrAmount || 0,
+      linemanAmount: tenders?.linemanAmount || daily?.linemanAmount || 0,
+      grabfoodAmount: tenders?.grabAmount || daily?.grabAmount || 0,
+      webAppAmount: tenders?.webAppAmount || daily?.webAppAmount || 0,
+      netSalesReported: daily?.netSales || productNet,
+    } : null;
+    const rawLines: FnbPosMenuSlipLine[] = productLines.map((row) => ({
+      lineNo: row.lineNo,
+      rawMenuName: row.rawMenuName,
+      cupSize: cupSizeOf("", row.rawMenuName),
+      qtySold: row.qtySold,
+      salesAmount: row.netAmount || row.grossAmount,
+      posCategoryName: row.categoryName,
+      menuId: null,
+      matchedName: row.rawMenuName,
+      isToppingAddon: row.isToppingAddon,
+      isNewMenu: true,
+    }));
+    const lines = await matchMenus(branchCode, rawLines);
+    const toppingQtyReported = lines.filter((line) => line.isToppingAddon).reduce((sum, line) => sum + line.qtySold, 0);
+    const productQtyReported = lines.filter((line) => !line.isToppingAddon).reduce((sum, line) => sum + line.qtySold, 0);
+    const totalAmountReported = lines.reduce((sum, line) => sum + line.salesAmount, 0);
+    if (!hasFinancial && lines.length === 0) return result(blank, "อ่านไฟล์ Wongnai POS ไม่สำเร็จ");
+    return result({ slipDate, detectedBranch, hasFinancial, hasTenders, financial, lines, productQtyReported, toppingQtyReported, totalAmountReported });
+  } catch (error) {
+    return caught(blank, error, "อ่านไฟล์ Wongnai POS ไม่สำเร็จ");
   }
 }

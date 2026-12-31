@@ -9,7 +9,7 @@ import { ShiftIncidentBlock } from "@/components/fnb/shift-incident-block";
 import { useLiveBranch } from "@/components/fnb/shift-crew-bar";
 import { useCrossShiftLocked } from "@/components/fnb/shift-write-lock";
 import { MenuProposalBanner, StoreMenuProposalModal } from "@/components/fnb/store-menu-proposal-modal";
-import { extractFnbPosSlipOcrAction, quickCreateMenuFromSlipLineAction, rememberPosSlipAliasAction } from "@/lib/actions/fnb-pos-ocr";
+import { extractFnbPosSlipOcrAction, extractWongnaiPosExcelForShiftAction, quickCreateMenuFromSlipLineAction, rememberPosSlipAliasAction } from "@/lib/actions/fnb-pos-ocr";
 import { acknowledgeMorningCashHandoverAction, resubmitMorningDrawerAction, returnMorningCashForFixAction } from "@/lib/actions/fnb-shift-handover";
 import { appendVerifiedShiftPhotoAction, listPosAliasDeskAction, listPosSlipCatalogAction, listShiftCheckersAction, loadCurrentShiftDeskAction, loadMorningShiftFiguresAction, queueUnmappedMenuAction, returnShiftForEditAction, savePosShiftDraftAction, submitPosShiftAction, verifyShiftByPinAction, verifyShiftBySessionAction, withdrawShiftToDraftAction } from "@/lib/actions/fnb-pos-shift";
 import type { FnbBrandCode, FnbPosCategorySubtotal, FnbPosMenuSlipLine } from "@/types/fnb";
@@ -81,6 +81,8 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const [extraShot, setExtraShot] = useState<FnbPhotoShot[]>([]);
   const [extraReason, setExtraReason] = useState("");
   const [extraOpen, setExtraOpen] = useState(false);
+  const [forceShowHandover, setForceShowHandover] = useState(false);
+  const [importingExcel, setImportingExcel] = useState(false);
   const [money, setMoney] = useState({ orders: "", gross: "", free: "", instant: "", online: "", gap: "", net: "", cash: "", qr: "", lineman: "", grab: "", webapp: "", reason: "", footer: "" });
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [checkerId, setCheckerId] = useState("");
@@ -268,6 +270,47 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   function noteSlipDate(slipDate?: string) {
     if (slipDate && slipDate !== props.workDate) setSlipDateWarn(`⚠️ วันที่พิมพ์บนใบสลิป (${slipDate}) ไม่ตรงกับวันที่ทำงานที่เลือกอยู่ (${props.workDate}) กรุณาตรวจสอบว่าไม่ได้แนบสลิปผิดวัน`);
     else setSlipDateWarn("");
+  }
+  async function importWongnaiExcel(files: File[]) {
+    const body = new FormData();
+    body.set("branch_code", props.branch);
+    for (const file of files.slice(0, 4)) body.append("files", file);
+    setImportingExcel(true);
+    try {
+      const res = await extractWongnaiPosExcelForShiftAction(body);
+      if (res.error || !res.data) { toast.error(res.error || "อ่านไฟล์ Wongnai POS ไม่สำเร็จ"); return; }
+      if (res.data.detectedBranch && res.data.detectedBranch !== props.branch) {
+        toast.error(`ไฟล์นี้เป็นของสาขา ${res.data.detectedBranch} (หน้าจอเลือก ${props.branch} อยู่)`);
+        return;
+      }
+      noteSlipDate(res.data.slipDate);
+      if (res.data.hasFinancial && res.data.financial) {
+        const row = res.data.financial;
+        const net = row.netSalesReported && row.netSalesReported > 0 ? row.netSalesReported : row.grossSales;
+        setMoney((cur) => ({
+          ...cur,
+          orders: String(row.orderCount || ""),
+          gross: String(row.grossSales || ""),
+          instant: String(Math.abs(row.storeManualDiscount || 0) || ""),
+          online: String(Math.abs(row.promoCouponDiscount || 0) || ""),
+          net: String(net || ""),
+          ...(res.data.hasTenders ? { cash: String(row.cashAmount || ""), qr: String(row.thaiQrAmount || ""), lineman: String(row.linemanAmount || ""), grab: String(row.grabfoodAmount || ""), webapp: String(row.webAppAmount || "") } : {}),
+        }));
+        if (props.shiftType === "AFTERNOON") setScope("FULL_DAY");
+      }
+      if (res.data.lines.length > 0) {
+        setOcrLines(res.data.lines);
+        setToppingQty(res.data.toppingQtyReported);
+        setMoney((cur) => ({ ...cur, footer: String(res.data.productQtyReported || res.data.lines.reduce((s, l) => s + l.qtySold, 0)) }));
+        setReviewMode("slip");
+        if (props.shiftType === "AFTERNOON") setMenuScope("FULL_DAY");
+      }
+      toast.success(`นำเข้าแล้ว ${res.data.financial?.orderCount || 0} บิล · ${res.data.lines.length} รายการเมนู`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "อ่านไฟล์ Wongnai POS ไม่สำเร็จ");
+    } finally {
+      setImportingExcel(false);
+    }
   }
   async function scanMoney() {
     if (photos.pos.length === 0) { toast.error("แนบรูปสลิปสรุปยอดเงินประจำกะนี้ก่อน"); return; }
@@ -500,6 +543,9 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const photoVerified = desk?.status === "VERIFIED_BY_CO_WORKER";
   const senderName = morningClose?.makerName || morningClose?.staffName || "กะเช้า";
   const receiverName = morningClose?.handoverAcceptedByName || "";
+  const s1Crew = (live.snapshot?.rosters.find((r) => r.shiftSlot === "SHIFT_1")?.members ?? []).map((m) => m.userId).filter(Boolean);
+  const s2Crew = (live.snapshot?.rosters.find((r) => r.shiftSlot === "SHIFT_2")?.members ?? []).map((m) => m.userId).filter(Boolean);
+  const isSoloFullDayMode = props.shiftType === "AFTERNOON" && !morning?.hasMorning && !morningClose && (s1Crew.length === 0 || (s2Crew.length > 0 && s1Crew.every((id) => s2Crew.includes(id))));
   return (
     <fieldset disabled={crossLocked} className={crossLocked ? "min-w-0 space-y-3 border-0 p-0 [&_button:not([data-nav])]:hidden" : "min-w-0 space-y-3 border-0 p-0"}>
       {!readBack && desk?.status === "VERIFIED_BY_CO_WORKER" ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">บันทึกโดย: {desk.makerName} • ตรวจอนุมัติโดย: {desk.checkerName} ({desk.checkerMethod === "SAME_DEVICE_PIN" ? "PIN" : "เครื่องตัวเอง"})</p> : null}
@@ -508,6 +554,9 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       <button type="button" data-nav="1" className="rounded-md border px-3 py-2 text-sm" onClick={() => { setProposalPreset(null); setProposalOpen(true); }}>➕ ขอเพิ่มไซส์ / เมนูใหม่ / ปรับสูตร</button>
       {proposalOpen ? <StoreMenuProposalModal brand={props.brand} branch={props.branch} preset={proposalPreset} onClose={() => setProposalOpen(false)} onSaved={() => { void listPosSlipCatalogAction(props.brand).then((loaded) => setCatalog(loaded.data)); }} /> : null}
       {props.shiftType === "AFTERNOON" ? (
+        isSoloFullDayMode && !forceShowHandover ? (
+          <article className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-950"><p>👤 <strong>โหมดอยู่ร้านต่อเนื่องเต็มวัน</strong> — ไม่มีกะเช้าแยกส่งมอบเก๊ะ คีย์ยอดขายรวมทั้งวันใบเดียวได้เลย (ฐานเงินทอนตั้งต้น {float.toLocaleString()} ฿)</p><button type="button" className="text-xs font-semibold underline" onClick={() => setForceShowHandover(true)}>มีกะเช้าแยกคน? เปิดรับมอบเก๊ะ</button></article>
+        ) : (
         <article className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">
           <p className="font-semibold">🤝 ตรวจสอบและกดรับยอดเงินสดในเก๊ะจากกะเช้า</p>
           <p>สถานะ {morningClose?.handoverStatus || "ยังไม่ส่ง"} · นับเองโดยไม่ดูยอดที่กะเช้าคีย์ไว้</p>
@@ -527,6 +576,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
           ) : null}
           <button type="button" className="w-full rounded-md border px-3 py-2 text-sm" onClick={() => { const reason = window.prompt("สาเหตุที่ตีกลับให้กะเช้าแก้", "") || ""; void returnMorningCashForFixAction({ branchCode: props.branch, workDate: props.workDate, reason, brandLock: props.brand }).then((saved) => saved.error || !saved.data.ok ? toast.error(saved.error || "ตีกลับไม่สำเร็จ") : (toast.success("ตีกลับให้กะเช้าแล้ว"), void live.refresh())); }}>↩️ ตีกลับให้กะเช้าแก้ไขยอดที่คีย์ผิด</button>
         </article>
+        )
       ) : null}
       {props.shiftType === "AFTERNOON" && morning?.hasMorning && morning.verified === false ? <p className="rounded-md bg-orange-100 px-2 py-1 text-sm font-semibold text-orange-950">กะเช้ามียอดแล้วแต่ยังไม่ถูกยืนยัน — กรุณากดยืนยันกะเช้าให้เรียบร้อยก่อนส่งกะบ่าย</p> : null}
       {readBack && desk ? <ShiftReadCard desk={desk} shiftType={props.shiftType} /> : null}
@@ -534,6 +584,23 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       {readBack ? null : <div className="grid gap-2">
         <section className="space-y-2 rounded-xl border bg-white p-3">
           <h3 className="font-semibold">📸 รูปสลิปประจำกะนี้ (สำหรับกดปุ่ม AI OCR อ่านยอดประจำกะ{props.shiftType === "MORNING" ? "เช้า" : "บ่าย"})</h3>
+          {props.brand === "CHATORN" ? (
+            <div className="rounded-xl border border-[#6B0F1A]/25 bg-[#FDF2F4] p-3 text-sm" onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }} onDrop={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              const files = [...(event.dataTransfer.files ?? [])].filter((file) => /\.(xlsx|xls|csv)$/i.test(file.name)).slice(0, 4);
+              if (files.length === 0 || importingExcel || !photoEditable) return;
+              void importWongnaiExcel(files);
+            }}>
+              <p className="font-semibold text-[#6B0F1A]">📥 นำเข้าไฟล์ Excel/CSV จากเว็บ Wongnai POS (owner.foodstory.co)</p>
+              <p className="mt-1 text-xs text-[#6B0F1A]/80">เลือกไฟล์ &quot;รายงานสรุปยอดขายรายวัน&quot; และ/หรือ &quot;ยอดขายตามสินค้า&quot; พร้อมกันได้ — เติมตัวเลขและจับคู่เมนูแม่นยำ 100% ในคลิกเดียว</p>
+              <input className="mt-2 block w-full text-base" type="file" accept=".xlsx,.xls,.csv" multiple disabled={importingExcel || !photoEditable} onChange={(event) => {
+                const files = [...(event.target.files ?? [])].slice(0, 4);
+                event.target.value = "";
+                if (files.length > 0) void importWongnaiExcel(files);
+              }} />
+            </div>
+          ) : null}
           {props.shiftType === "AFTERNOON" ? (
             <div className="space-y-1 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-950">
               <p className="font-semibold">📌 กติกาแนบสลิปปิดกะบ่าย (มาตรฐานป้องกันยอดรอยต่อกะตกหล่น)</p>

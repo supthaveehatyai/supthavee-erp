@@ -241,7 +241,7 @@ export function OperationsWorkspace({
       {tab === "SHIFT_3" ? <Shift3Panel brandLock={brandLock} branch={branch} workDate={workDate} actorSource={actorSource} busy={busy === "shift3"} run={run} /> : null}
       {tab === "WIP" ? <WipPanel branch={branch} workDate={workDate} brand={brand} actorSource={actorSource} actorName={staffName} enableShift3={Boolean(selected?.enable_shift_3)} /> : null}
       {tab === "CLOSING" ? <><ClosingWipBanner branch={branch} workDate={workDate} actorSource={actorSource} canViewCost={superAdmin} /><NightCloseCount branch={branch} workDate={workDate} actorSource={actorSource} brandLock={brand} staffName={staffName} cashFloat={selected?.standard_cash_float} /></> : null}
-      {brand === "LUCKY_CUP" && superAdmin && tab === "SHIFT_2" ? <PosExcelBox branches={branches.filter((item) => item.brand_code === "LUCKY_CUP")} branch={branch} onBranch={pickBranch} /> : null}
+      {superAdmin && tab === "SHIFT_2" ? <PosExcelBox branches={branches.filter((item) => item.brand_code === brand)} branch={branch} onBranch={pickBranch} /> : null}
       {brandLock && actorSource !== "liff" ? <ReimburseBox brand={brand} brandLock={brandLock} branch={branch} workDate={workDate} staffName={staffName} actorSource={actorSource} /> : null}
       {superAdmin ? <SectionPhotoDrawer workDate={workDate} brand={brand} /> : null}
       {superAdmin ? <SettlementPanel shifts={day?.shifts ?? []} busy={busy === "settle"} run={run} /> : null}
@@ -287,7 +287,7 @@ function ClosePanel(props: {
       )}
       {pending ? <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">รออนุมัติแก้ไขตัวเลขการเงิน ({pending.request_no})</p> : null}
       <ShiftForm {...props} shiftType={activeShift} current={current} />
-      {props.brand === "LUCKY_CUP" && props.superAdmin ? <PosExcelBox branches={props.branches.filter((item) => item.brand_code === "LUCKY_CUP")} branch={props.branch} onBranch={props.onBranch} /> : null}
+      {props.superAdmin ? <PosExcelBox branches={props.branches.filter((item) => item.brand_code === props.brand)} branch={props.branch} onBranch={props.onBranch} /> : null}
     </section>
   );
 }
@@ -502,14 +502,15 @@ function SettlementPanel({
 }
 
 function PosExcelBox({ branches, branch, onBranch }: { branches: FnbBranchOption[]; branch: string; onBranch: (code: string) => void }) {
-  const [preview, setPreview] = useState<FnbPosImportPreview | null>(null);
+  const [preview, setPreview] = useState<(FnbPosImportPreview & { detected_branch_code?: string | null }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [, start] = useTransition();
   return (
     <section className="space-y-3 rounded-xl border bg-white p-4" onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }} onDrop={(event) => { event.preventDefault(); event.stopPropagation(); const file = event.dataTransfer.files?.[0]; if (file) read(file); }}>
       <h2 className="font-semibold">นำเข้า Excel POS</h2>
       <select className={field} value={branch} disabled={branches.length <= 1} onChange={(event) => onBranch(event.target.value)}>{branches.map((item) => <option key={item.branch_code} value={item.branch_code}>{item.branch_code}</option>)}</select>
-      <input type="file" accept=".xlsx,.xls" onChange={(event) => { const file = event.target.files?.[0]; if (file) read(file); }} />
+      <input type="file" accept=".xlsx,.xls,.csv" onChange={(event) => { const file = event.target.files?.[0]; if (file) read(file); }} />
+      {preview ? <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-800">บิลขาย {preview.valid_order_count} บิล · ยอดรวมก่อนลด {money(preview.gross_sales_total)} ฿ · ยอดสุทธิ {money(preview.net_sales_total)} ฿</p> : null}
       {preview ? <button type="button" className="rounded-md bg-[var(--fnb-brand)] px-4 py-2 text-sm text-white" disabled={busy} onClick={() => {
         setBusy(true);
         start(async () => {
@@ -530,7 +531,11 @@ function PosExcelBox({ branches, branch, onBranch }: { branches: FnbBranchOption
       setPreview(parsed.data);
       setBusy(false);
       if (parsed.error || !parsed.data) toast.error(parsed.error || "อ่านไฟล์ไม่สำเร็จ");
-      else toast.success(`อ่านได้ ${parsed.data.valid_order_count} บิลขาย และ ${parsed.data.cancelled_order_count} บิลยกเลิก`);
+      else {
+        const detected = parsed.data.detected_branch_code;
+        if (detected && branches.some((item) => item.branch_code === detected)) onBranch(detected);
+        toast.success(`อ่านได้ ${parsed.data.valid_order_count} บิลขาย และ ${parsed.data.cancelled_order_count} บิลยกเลิก`);
+      }
     });
   }
 }
@@ -611,13 +616,18 @@ function SaveButton({ busy, children }: { busy: boolean; children: string }) {
 function CrossShiftGate({ actorSource, lockedShift, tab, children }: { actorSource: string; lockedShift: "SHIFT_1" | "SHIFT_2" | null; tab: string; children: ReactNode }) {
   const live = useLiveBranch();
   const owner = tab === "OPENING" || tab === "SHIFT_1" ? "SHIFT_1" : tab === "SHIFT_2" || tab === "CLOSING" ? "SHIFT_2" : null;
-  const locked = actorSource === "liff" && Boolean(lockedShift && owner && lockedShift !== owner && !live.assistArmed);
+  const viewerId = live.snapshot?.viewer.userId || "";
+  const seatedInOwner = Boolean(viewerId && owner && (live.snapshot?.rosters ?? []).find((r) => r.shiftSlot === owner)?.members.some((m) => m.userId === viewerId));
+  const locked = actorSource === "liff" && Boolean(lockedShift && owner && lockedShift !== owner && !seatedInOwner && !live.assistArmed);
   const banner = owner === "SHIFT_1"
     ? "🔒 โหมดดูข้อมูลกะเช้าอย่างเดียว — คุณกำลังปฏิบัติงานในกะบ่าย ระบบล็อกป้องกันการแก้ไขหรือเพิ่มเติมข้อมูลกะเช้า"
     : "🔒 โหมดดูข้อมูลกะบ่ายอย่างเดียว — คุณกำลังปฏิบัติงานในกะเช้า ระบบล็อกป้องกันการแก้ไขหรือเพิ่มเติมข้อมูลกะบ่าย";
   return (
     <ShiftWriteLock locked={locked}>
-      {locked ? <p className="rounded-lg bg-slate-900 px-3 py-2 text-sm text-white">{banner}</p> : null}
+      {locked ? <div className="rounded-lg bg-slate-900 px-3 py-2 text-sm text-white">
+        <p>{banner}</p>
+        {lockedShift === "SHIFT_1" && owner === "SHIFT_2" ? <button type="button" data-nav="1" className="mt-2 w-full rounded-lg bg-amber-500 px-3 py-2.5 text-sm font-bold text-white" onClick={() => window.dispatchEvent(new CustomEvent("fnb:request-stay-on-shift2"))}>⚡ วันนี้อยู่ร้านคนเดียว / อยู่ต่อปิดร้านใช่ไหม? แตะที่นี่เพื่อเปิดสิทธิ์กะบ่าย & ปิดร้าน</button> : null}
+      </div> : null}
       {children}
     </ShiftWriteLock>
   );

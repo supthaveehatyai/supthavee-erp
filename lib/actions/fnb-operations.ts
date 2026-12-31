@@ -3,7 +3,7 @@
 import { runUnifiedOcrGenerate } from "@/lib/ai/ocr-gateway";
 import { resolveFnbActor } from "@/lib/fnb/actor";
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
-import { parseLuckyCupPosWorkbook } from "@/lib/fnb/excel";
+import { parsePosWorkbookAuto } from "@/lib/fnb/excel";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
@@ -541,12 +541,12 @@ export async function prefillPosSlipAction(formData: FormData): Promise<FnbActio
   }
 }
 
-export async function previewPosExcelAction(formData: FormData): Promise<FnbActionResult<FnbPosImportPreview | null>> {
+export async function previewPosExcelAction(formData: FormData): Promise<FnbActionResult<(FnbPosImportPreview & { detected_branch_code?: string | null }) | null>> {
   try {
     await requireFnbModuleAccess("all_branch_analytics");
     const file = formData.get("file");
     if (!(file instanceof File)) return result(null, "ไม่พบไฟล์ Excel");
-    return result(parseLuckyCupPosWorkbook(await file.arrayBuffer(), file.name));
+    return result(parsePosWorkbookAuto(await file.arrayBuffer(), file.name));
   } catch (error) {
     return caught(null, error, "อ่านไฟล์ POS ไม่สำเร็จ");
   }
@@ -555,7 +555,7 @@ export async function previewPosExcelAction(formData: FormData): Promise<FnbActi
 export async function commitPosExcelAction(input: FnbPosImportPreview & { branch_code: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const admin = await requireFnbModuleAccess("all_branch_analytics");
-    const denied = await assertBranchBrand(input.branch_code, "LUCKY_CUP");
+    const denied = await assertBranchBrand(input.branch_code, null);
     if (denied) return result({ ok: false }, denied);
     const saved = await schemaAdmin().schema("fnb").from("pos_excel_imports").insert({
       branch_code: input.branch_code,

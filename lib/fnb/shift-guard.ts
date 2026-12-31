@@ -17,7 +17,6 @@ export async function verifyShiftWriteAccess(input: {
   isSupervisorOverride: boolean;
 }): Promise<string | null> {
   if (input.isSupervisorOverride) return null;
-  if (input.clientShiftSlot && input.clientShiftSlot !== input.targetShift) return CROSS_SHIFT;
   const db = schemaAdmin().schema("fnb");
   const rosters = await db.from("shift_crew_rosters").select("shift_slot,crew_members_json").eq("branch_code", input.branchCode).eq("work_date", input.workDate).limit(4);
   const seated = { SHIFT_1: false, SHIFT_2: false };
@@ -25,6 +24,7 @@ export async function verifyShiftWriteAccess(input: {
     const slot = text(row.shift_slot) === "SHIFT_2" ? "SHIFT_2" : "SHIFT_1";
     if (memberIds(row.crew_members_json).includes(input.userId)) seated[slot] = true;
   }
+  if (input.clientShiftSlot && input.clientShiftSlot !== input.targetShift && !seated[input.targetShift]) return CROSS_SHIFT;
   if (input.targetShift === "SHIFT_1" && !seated.SHIFT_1 && seated.SHIFT_2) return CROSS_SHIFT;
   if (input.targetShift === "SHIFT_2" && !seated.SHIFT_2 && seated.SHIFT_1) return CROSS_SHIFT;
   if (input.targetShift === "SHIFT_1") {

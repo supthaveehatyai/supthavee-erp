@@ -473,13 +473,35 @@ function PinnedShiftCard(props: {
   const bangkokHour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Bangkok", hour: "2-digit", hourCycle: "h23" }).format(new Date()));
   const viewerId = snapshot?.viewer.userId ?? "";
   const plannedAfternoon = Boolean(snapshot?.rosters.find((item) => item.shiftSlot === "SHIFT_2")?.members.some((member) => member.userId && member.userId === viewerId));
-  const showStayOn = props.lock.shiftSlot === "SHIFT_1" && (bangkokHour >= 11 || plannedAfternoon);
+  const currentBranch = props.branches.find((item) => item.branch_code === props.lock.branchCode) ?? null;
+  const isRosterFree = rosterFreeOf(currentBranch, props.brand);
+  const inShift1 = Boolean(viewerId && rosterOf(snapshot, "SHIFT_1")?.members.some((m) => m.userId === viewerId));
+  const inShift2 = Boolean(viewerId && rosterOf(snapshot, "SHIFT_2")?.members.some((m) => m.userId === viewerId));
+  const inBothShifts = inShift1 && inShift2;
+  const showStayOn = props.lock.shiftSlot === "SHIFT_1" && !inBothShifts && (isRosterFree || bangkokHour >= 11 || plannedAfternoon);
+  useEffect(() => {
+    const onStayOn = () => {
+      if (inBothShifts) {
+        props.onLock({ ...props.lock, shiftSlot: "SHIFT_2" });
+        return;
+      }
+      const target = props.branches.find((item) => item.branch_code === props.lock.branchCode);
+      const needsPresence = target?.gps_checkin_enabled === true || target?.require_checkin_photo === true;
+      setPresence({ ...EMPTY_PRESENCE, ready: !needsPresence || snapshot?.viewer.isSuperAdmin === true });
+      setNextBranch(props.lock.branchCode);
+      setNextSlot("SHIFT_2");
+      setDialog("switch-confirm");
+    };
+    window.addEventListener("fnb:request-stay-on-shift2", onStayOn);
+    return () => window.removeEventListener("fnb:request-stay-on-shift2", onStayOn);
+  }, [inBothShifts, props.lock, props.branches, props.onLock, snapshot]);
   return (
     <section className="relative rounded-2xl bg-white p-3 shadow-sm" data-brand={props.brand}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-sm font-semibold text-red-800">{props.brand === "LUCKY_CUP" ? "🔴 Lucky Cup" : "🟠 ชาทรตะโหมด"} · {props.lock.branchCode}</p>
           <p className="mt-1 text-base font-bold">{shiftName} {count}: {myNames}</p>
+          {inBothShifts ? <p className="mt-1 inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-900">⚡ โหมดอยู่ต่อเต็มวัน / ควบกะ (เปิดสิทธิ์ทั้งกะเช้าและปิดร้านแล้ว)</p> : null}
           <p className="text-xs text-slate-500">{props.workDate}</p>
           {props.lock.provisionalDeviation ? <p className="mt-1 text-xs font-semibold text-amber-800">⏳ เข้ากะนอกตาราง (รอน้องอัม/ผู้บริหารอนุมัติย้อนหลัง)</p> : null}
         </div>
@@ -491,7 +513,7 @@ function PinnedShiftCard(props: {
             setNextBranch(props.lock.branchCode);
             setNextSlot("SHIFT_2");
             setDialog("switch-confirm");
-          }}>⚡ อยู่ต่อกะบ่าย (ควบกะ)</button> : null}
+          }}>{isRosterFree ? "⚡ อยู่คนเดียวเต็มวัน / ควบกะบ่าย" : "⚡ อยู่ต่อกะบ่าย (ควบกะ)"}</button> : null}
           <button type="button" className="text-xs font-semibold text-slate-600 underline" onClick={() => setDialog("menu")}>⚙️ สลับกะ</button>
           <button type="button" className="rounded-lg bg-slate-900 px-2 py-1 text-xs font-semibold text-white" onClick={() => { void signOut(); }}>ออกจากระบบ</button>
         </div>
