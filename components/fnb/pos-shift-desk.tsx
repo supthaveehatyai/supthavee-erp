@@ -101,6 +101,10 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const [handoverEmployeeId, setHandoverEmployeeId] = useState("");
   const [handoverPin, setHandoverPin] = useState("");
   const [handoverPinOpen, setHandoverPinOpen] = useState(false);
+  const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+  const isLateBackfill = props.workDate < todayIso;
+  const [lateCategory, setLateCategory] = useState("FORGOT_BEFORE_LEAVING");
+  const [lateReason, setLateReason] = useState("");
   const cashReasonRef = useRef<HTMLInputElement>(null);
   const draftBoot = useRef(false);
   const [hydrated, setHydrated] = useState(false);
@@ -114,6 +118,8 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const returned = props.shiftType === "MORNING" && morningClose?.handoverStatus === "RETURNED_FOR_FIX";
   function takeDesk(data: Awaited<ReturnType<typeof loadCurrentShiftDeskAction>>["data"]) {
     setDesk(data);
+    if (data?.lateReasonCategory) setLateCategory(data.lateReasonCategory);
+    if (data?.lateReasonText) setLateReason(data.lateReasonText);
     if (data?.photos) setPhotos(data.photos);
     if (data?.fullDayPhotos) {
       setFullDayPos(data.fullDayPhotos.pos);
@@ -416,6 +422,10 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       toast.error("กรุณากรอกรหัส PIN 6 หลักของผู้คีย์เพื่อยืนยันความถูกต้องของรายการขายตามสลิป");
       return;
     }
+    if (isLateBackfill && !live.assistArmed && lateReason.trim().length < 6) {
+      toast.error("กรุณาระบุคำชี้แจงสาเหตุที่ส่งข้อมูลปิดกะย้อนหลังอย่างน้อย 6 ตัวอักษร");
+      return;
+    }
     if (returned) {
       setBusy(true);
       const resent = await resubmitMorningDrawerAction({ branchCode: props.branch, workDate: props.workDate, actualDrawer, openingFloat: float, cashPos: number(money.cash), brandLock: props.brand });
@@ -469,6 +479,8 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
       makerPin: pinPath === "MAKER" ? makerPin : undefined,
       coWorkerCheckerEmployeeId: pinPath === "PAIR" ? checkerId : undefined,
       coWorkerPin: pinPath === "PAIR" ? pin : undefined,
+      lateReasonCategory: isLateBackfill ? lateCategory : undefined,
+      lateReasonText: isLateBackfill ? lateReason.trim() : undefined,
     });
     setBusy(false);
     setMakerPin("");
@@ -771,6 +783,23 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         <button type="button" className="rounded-md border px-3 text-sm" onClick={() => { if (!aliasText.trim()) return; void queueUnmappedMenuAction({ brand: props.brand, branchCode: props.branch, workDate: props.workDate, label: aliasText, categoryCode: catalog.categories[0]?.code || "OTHER", qty: 0 }).then((saved) => saved.error ? toast.error(saved.error) : toast.success("ส่งเข้าคิวให้ผู้บริหารผูกสูตรแล้ว")); }}>+ แจ้งเมนูใหม่บนสลิป</button>
       </div>
       <ShiftIncidentBlock branch={props.branch} workDate={props.workDate} brand={brandCode} actorSource={props.actorSource === "liff" ? "liff" : "desktop"} staffName={props.staffName} shiftType={props.shiftType} confirmed={noWaste} onConfirmed={setNoWaste} />
+      {!readBack && isLateBackfill ? (
+        <div className="rounded-xl border-2 border-orange-400 bg-orange-50 p-3 text-sm text-orange-950 space-y-2">
+          <p className="font-bold">⏰ บันทึกปิดยอดกะย้อนหลังของวันที่ {props.workDate} (ระบบจะส่งแจ้งเตือนให้พี่มะเส็งกดรับทราบ)</p>
+          <label className="block text-xs font-semibold">หมวดสาเหตุที่ส่งข้อมูลล่าช้า *
+            <select className="mt-1 h-10 w-full rounded-md border px-2 text-sm" value={lateCategory} onChange={(event) => setLateCategory(event.target.value)}>
+              <option value="FORGOT_BEFORE_LEAVING">ลืมกดส่งข้อมูลในระบบก่อนออกจากร้าน</option>
+              <option value="CLOSING_RUSH_OR_OVERTIME">ติดเคลียร์ร้านดึก / ลูกค้าแน่นช่วงปิดร้าน</option>
+              <option value="POS_OR_NETWORK_ISSUE">อินเทอร์เน็ตหรือใบสลิป POS ขัดข้องตอนปิดร้าน</option>
+              <option value="HANDOVER_WAIT">รอตรวจสอบบิลหรือยอดเงินสดร่วมกับคู่กะ</option>
+              <option value="OTHER">สาเหตุอื่นๆ</option>
+            </select>
+          </label>
+          <label className="block text-xs font-semibold">ชี้แจงรายละเอียดเหตุผลต่อผู้บริหาร (อย่างน้อย 6 ตัวอักษร) *
+            <input className="mt-1 h-10 w-full rounded-md border px-2 text-sm" value={lateReason} onChange={(event) => setLateReason(event.target.value)} />
+          </label>
+        </div>
+      ) : null}
       <div className="space-y-3 rounded-xl border border-slate-300 bg-slate-50 p-3">
         <p className="text-sm font-semibold">🔐 ยืนยันความถูกต้องรายการขายและยอดเงินตามสลิป (รหัส PIN 6 หลัก)</p>
         <div className="space-y-2 rounded-lg border border-emerald-200 bg-white p-3">
@@ -859,6 +888,7 @@ function ShiftReadCard(props: { desk: NonNullable<Awaited<ReturnType<typeof load
   return (
     <article className="space-y-3 rounded-xl border border-emerald-200 bg-white p-3 text-sm">
       <h3 className="text-base font-bold">🧾 ใบสรุปข้อมูลปิดกะที่บันทึกเข้าระบบแล้ว (สำหรับตรวจสอบความถูกต้องร่วมกัน)</h3>
+      {props.desk.isLateBackfill ? <p className={`rounded-md px-2 py-2 text-sm font-semibold ${props.desk.lateExecAckStatus === "EXEC_ACKNOWLEDGED" ? "bg-emerald-100 text-emerald-950" : "bg-orange-100 text-orange-950"}`}>{props.desk.lateExecAckStatus === "EXEC_ACKNOWLEDGED" ? "🟢 ส่งข้อมูลย้อนหลัง · พี่มะเส็งรับทราบแล้ว" : `🟠 ส่งข้อมูลย้อนหลัง (ล่าช้า ${props.desk.lateBackfillHours} ชม.) · รอพี่มะเส็งกดรับทราบ`}</p> : null}
       <p className={`rounded-md px-2 py-2 font-semibold ${verified ? "bg-emerald-100 text-emerald-950" : "bg-amber-100 text-amber-950"}`}>{verified ? "✅ คู่กะตรวจอนุมัติเรียบร้อยแล้ว" : "⏳ รอคู่กะตรวจทานยืนยันยอด"}</p>
       <p>ผู้บันทึก {props.desk.makerName}{summary?.makerSubmittedAt ? ` · ${new Intl.DateTimeFormat("th-TH", { timeZone: "Asia/Bangkok", hour: "2-digit", minute: "2-digit" }).format(new Date(summary.makerSubmittedAt))} น.` : ""}{verified ? ` · ผู้ตรวจ ${props.desk.checkerName}` : ""}</p>
       {summary ? (

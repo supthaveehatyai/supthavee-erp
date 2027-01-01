@@ -11,7 +11,8 @@ import { OffDutyPortal } from "@/components/fnb/schedule/off-duty-portal";
 import { getScheduleManageFlagAction } from "@/app/actions/fnb/schedule-actions";
 import { RosterDeviationSheet } from "@/components/fnb/roster-checkin-dialog";
 import { shouldSkipFnbBackgroundSync } from "@/lib/fnb/camera-guard";
-import type { FnbBranchOption, FnbBrandCode, FnbLiveSnapshot } from "@/types/fnb";
+import { OverdueShiftBackfillBanner } from "@/components/fnb/overdue-shift-backfill-banner";
+import type { FnbBranchOption, FnbBrandCode, FnbLiveSnapshot, FnbOverdueShiftTask } from "@/types/fnb";
 import type { FnbDailyCheckinContext, FnbShiftTakeoverPayload } from "@/types/fnb-wfm";
 
 function todayBangkok(): string {
@@ -23,6 +24,9 @@ export type FnbShiftLock = {
   shiftSlot: "SHIFT_1" | "SHIFT_2";
   confirmedAt: string;
   provisionalDeviation?: boolean;
+  isBackfillMode?: boolean;
+  backfillWorkDate?: string;
+  backfillStage?: "SHIFT_1" | "SHIFT_2" | "CLOSING";
 };
 
 const SHIFT_LABEL: Record<FnbShiftLock["shiftSlot"], string> = {
@@ -46,6 +50,12 @@ function shiftLabelOf(slot: FnbShiftLock["shiftSlot"], branch: FnbBranchOption |
   const end = slot === "SHIFT_1" ? branch?.shift_1_end?.slice(0, 5) : branch?.shift_2_end?.slice(0, 5);
   const hours = start && end ? ` ${start}–${end}` : "";
   return slot === "SHIFT_1" ? `☀️ กะเช้า${hours}` : `🌤️ กะบ่าย${hours}`;
+}
+
+function thaiDate(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
+  if (!match) return iso;
+  return `${match[3]}/${match[2]}/${match[1]}`;
 }
 
 function storageKey(userId: string, workDate: string): string {
@@ -99,6 +109,18 @@ export function LiffShiftSession(props: {
   const workDate = todayBangkok();
   const [ready, setReady] = useState(false);
   const [lock, setLock] = useState<FnbShiftLock | null>(null);
+  const [backfillLock, setBackfillLock] = useState<FnbShiftLock | null>(null);
+
+  function enterBackfill(task: FnbOverdueShiftTask) {
+    setBackfillLock({
+      branchCode: task.branchCode,
+      shiftSlot: task.shiftSlot,
+      confirmedAt: new Date().toISOString(),
+      isBackfillMode: true,
+      backfillWorkDate: task.workDate,
+      backfillStage: task.targetStage,
+    });
+  }
 
   function remember(next: FnbShiftLock) {
     if (props.userId) localStorage.setItem(storageKey(props.userId, workDate), JSON.stringify(next));
@@ -137,6 +159,32 @@ export function LiffShiftSession(props: {
   }, [props.userId, workDate, props.branches.map((branch) => branch.branch_code).join("|")]);
 
   if (!ready) return <p className="rounded-xl bg-white px-3 py-4 text-sm text-slate-600">กำลังเปิดกะที่ล็อกไว้...</p>;
+  if (backfillLock) {
+    return (
+      <>
+        <div className="sticky top-0 z-20 mb-3 rounded-2xl border-2 border-orange-600 bg-orange-100 p-3 text-sm text-orange-950">
+          <p className="font-bold">🟠 โหมดลงข้อมูลย้อนหลังของวันที่ {thaiDate(backfillLock.backfillWorkDate || "")} · สาขา {backfillLock.branchCode} ({backfillLock.shiftSlot === "SHIFT_2" ? "กะบ่าย & ปิดร้าน" : "กะเช้า"})</p>
+          <button type="button" data-nav="1" className="mt-2 rounded-lg bg-white px-3 py-2 text-sm font-semibold ring-1 ring-orange-400" onClick={() => setBackfillLock(null)}>[ ↩️ ออกจากโหมดย้อนหลัง กลับสู่งานวันนี้ ]</button>
+        </div>
+        {lock ? (
+          <PinnedShiftCard
+            lock={lock}
+            actorName={props.actorName}
+            branches={props.branches}
+            brand={props.brand}
+            workDate={workDate}
+            onLock={remember}
+            onEnterBackfill={enterBackfill}
+            onClear={() => {
+              if (props.userId) localStorage.removeItem(storageKey(props.userId, workDate));
+              setLock(null);
+            }}
+          />
+        ) : null}
+        {props.children(backfillLock)}
+      </>
+    );
+  }
   if (!lock) {
     return (
       <StartGate
@@ -147,6 +195,7 @@ export function LiffShiftSession(props: {
         workDate={workDate}
         isBranchManager={props.isBranchManager}
         onLock={remember}
+        onEnterBackfill={enterBackfill}
       />
     );
   }
@@ -159,6 +208,7 @@ export function LiffShiftSession(props: {
         brand={props.brand}
         workDate={workDate}
         onLock={remember}
+        onEnterBackfill={enterBackfill}
         onClear={() => {
           if (props.userId) localStorage.removeItem(storageKey(props.userId, workDate));
           setLock(null);
@@ -177,6 +227,7 @@ function StartGate(props: {
   workDate: string;
   isBranchManager?: boolean;
   onLock: (lock: FnbShiftLock) => void;
+  onEnterBackfill: (task: FnbOverdueShiftTask) => void;
 }) {
   const [branchCode, setBranchCode] = useState(props.branches.some((branch) => branch.branch_code === props.preferredBranch) ? props.preferredBranch || "" : props.branches[0]?.branch_code || "");
   const [shiftSlot, setShiftSlot] = useState<FnbShiftLock["shiftSlot"]>("SHIFT_1");
@@ -307,6 +358,7 @@ function StartGate(props: {
         <h2 className="text-xl font-bold">🚪 เริ่มปฏิบัติงานประจำวัน — เลือกสาขาและกะงาน</h2>
         <button type="button" className="shrink-0 rounded-lg border px-2 py-1 text-xs" onClick={() => { void signOut(); }}>ออกจากระบบ</button>
       </div>
+      <OverdueShiftBackfillBanner brand={props.brand} onSelectTask={props.onEnterBackfill} />
       <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3">
         <p className="text-sm font-semibold">🏠 วันหยุด / นอกเวลางาน — เข้าดูข้อมูลโดยไม่ต้องกดเข้ากะ</p>
         <button type="button" className="block w-full rounded-xl bg-white px-3 py-3 text-left text-sm font-semibold ring-1 ring-slate-200" onClick={() => setOffDutyTab("schedule")}>[ 📅 ดูตารางกะ · แจ้งลา / ขอสลับกะ ]</button>
@@ -390,6 +442,7 @@ function PinnedShiftCard(props: {
   brand: FnbBrandCode;
   workDate: string;
   onLock: (lock: FnbShiftLock) => void;
+  onEnterBackfill: (task: FnbOverdueShiftTask) => void;
   onClear: () => void;
 }) {
   const [snapshot, setSnapshot] = useState<FnbLiveSnapshot | null>(null);
@@ -568,6 +621,7 @@ function PinnedShiftCard(props: {
           </div>
         </div>
       )}
+      {!props.lock.isBackfillMode ? <div className="mt-3"><OverdueShiftBackfillBanner brand={props.brand} onSelectTask={props.onEnterBackfill} /></div> : null}
     </section>
   );
 }

@@ -6,6 +6,7 @@ import { reviewStoreItemProposalAction } from "@/lib/actions/fnb-item-proposals"
 import { reviewStoreMenuProposalAction } from "@/lib/actions/fnb-menu-proposals";
 import { reviewShiftChangeAction } from "@/lib/actions/fnb-operations";
 import { reviewStockVoidRequestAction } from "@/lib/actions/fnb-stock-voids";
+import { reviewLateShiftBackfillAckAction } from "@/lib/actions/fnb-late-backfill";
 import { addFnbCalendarDays } from "@/lib/fnb/date-format";
 import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
 import { formatFnbDateTH, formatFnbDateTimeTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
@@ -343,20 +344,24 @@ export async function getFnbApprovalBannerAction(brand: string): Promise<FnbActi
     const show = ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits;
     if (!show) return result({ show: false, count: 0 });
     const db = schemaAdmin().schema("fnb");
-    const [menus, items, uom, shifts, loans, voids] = await Promise.all([
+    const [menus, items, uom, shifts, loans, voids, brandBranches, lateBackfills] = await Promise.all([
       db.from("store_menu_proposals").select("id,status,brand_code").eq("brand_code", brand).limit(200),
       db.from("item_master_proposals").select("id,status,brand_code").eq("brand_code", brand).limit(200),
       db.from("item_uom_conversion_logs").select("id,review_status,brand_code").eq("brand_code", brand).limit(80),
       db.from("wfm_shift_requests").select("id,status,brand_code").eq("brand_code", brand).limit(200),
       db.from("branch_stock_requests").select("id,status,governance_status,brand_code").eq("brand_code", brand).eq("status", "REQUESTED").limit(200),
       db.from("stock_void_requests").select("id,status,brand_code").eq("brand_code", brand).eq("status", "PENDING_APPROVAL").limit(200),
+      db.from("branches").select("branch_code").eq("brand_code", brand).limit(20),
+      ctx.isSuperAdmin ? db.from("shift_closings").select("id,branch_code,late_exec_ack_status").eq("late_exec_ack_status", "PENDING_EXEC_ACK").limit(200) : Promise.resolve({ data: [], error: null }),
     ]);
+    const brandBranchCodes = new Set(asRows(brandBranches.data).map((row) => text(row.branch_code)));
     const count = asRows(menus.data).filter((row) => MANAGER_OPEN.has(text(row.status))).length
       + asRows(items.data).filter((row) => MANAGER_OPEN.has(text(row.status))).length
       + asRows(uom.data).filter((row) => text(row.review_status) === "PENDING_MANAGER_REVIEW").length
       + asRows(shifts.data).filter((row) => MANAGER_OPEN.has(text(row.status)) || (ctx.isSuperAdmin && EXEC_OPEN.has(text(row.status)))).length
       + asRows(loans.data).filter((row) => ["PENDING_LENDER", "PENDING_QUORUM"].includes(text(row.governance_status))).length
-      + (voids.error ? 0 : asRows(voids.data).length);
+      + (voids.error ? 0 : asRows(voids.data).length)
+      + (ctx.isSuperAdmin && !lateBackfills.error ? asRows(lateBackfills.data).filter((row) => brandBranchCodes.has(text(row.branch_code))).length : 0);
     return result({ show: true, count });
   } catch (error) {
     return caught({ show: false, count: 0 }, error, "อ่านคิวอนุมัติไม่สำเร็จ");
@@ -554,6 +559,42 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
           reviewedBy: text(row.exec_ack_by_name) || text(row.rejected_by_name) || text(row.lender_approved_by_name),
         });
       })),
+      readDomain("ส่งปิดกะย้อนหลัง", async () => {
+        const listed = await db.from("shift_closings").select("id,branch_code,work_date,shift_type,staff_name,maker_name,checker_name,verification_status,net_sales_inc_vat,cash_pos_amount,qr_amount,lineman_gross_amount,grab_gross_amount,webapp_amount,actual_drawer_total_cash,expected_drawer_cash,cash_variance_reason,seven_eleven_deposit_amount,slip_image_urls,is_late_backfill,late_backfill_hours,late_reason_category,late_reason_text,late_exec_ack_status,late_exec_ack_by_name,late_exec_ack_at,late_exec_ack_note,maker_submitted_at,updated_at").eq("is_late_backfill", true).order("updated_at", { ascending: false }).limit(80);
+        if (listed.error) return listed;
+        let allowed = new Set(branchBook.keys());
+        if (brand === "ALL") {
+          const allBranches = await db.from("branches").select("branch_code").limit(40);
+          allowed = new Set(asRows(allBranches.data).map((row) => text(row.branch_code)));
+        }
+        return { data: asRows(listed.data).filter((row) => allowed.has(text(row.branch_code))), error: null };
+      }, (rows) => rows.map((row) => {
+        const ack = text(row.late_exec_ack_status) || "PENDING_EXEC_ACK";
+        const shiftLabel = text(row.shift_type) === "AFTERNOON" ? "กะบ่าย" : "กะเช้า";
+        return blankCard({
+          id: text(row.id), tab: "ops", kind: "LATE_SHIFT_BACKFILL", brand, branch: text(row.branch_code),
+          title: `ส่งปิดกะย้อนหลัง · ${text(row.branch_code)} · ${shiftLabel} · ${formatFnbDateTH(text(row.work_date))}`,
+          detail: [
+            `ล่าช้า ${num(row.late_backfill_hours)} ชม.`,
+            `หมวดสาเหตุ: ${text(row.late_reason_category) || "OTHER"}`,
+            `คำชี้แจง: ${text(row.late_reason_text) || "—"}`,
+            `สถานะตรวจทาน: ${text(row.verification_status) || "—"}`,
+            `ยอดสุทธิ ${num(row.net_sales_inc_vat).toLocaleString("th-TH")} บาท`,
+            `เงินสด ${num(row.cash_pos_amount).toLocaleString("th-TH")} · QR ${num(row.qr_amount).toLocaleString("th-TH")} · LINE MAN ${num(row.lineman_gross_amount).toLocaleString("th-TH")} · Grab ${num(row.grab_gross_amount).toLocaleString("th-TH")} · Web/App ${num(row.webapp_amount).toLocaleString("th-TH")}`,
+            `เงินในเก๊ะ ${num(row.actual_drawer_total_cash).toLocaleString("th-TH")} (ควรมี ${num(row.expected_drawer_cash).toLocaleString("th-TH")})${text(row.cash_variance_reason) ? ` · ${text(row.cash_variance_reason)}` : ""}`,
+            `ฝากเงินปิดร้าน ${num(row.seven_eleven_deposit_amount).toLocaleString("th-TH")} บาท`,
+            text(row.late_exec_ack_note) ? `หมายเหตุผู้บริหาร: ${text(row.late_exec_ack_note)}` : "",
+          ].filter(Boolean).join("\n"),
+          status: ack,
+          lane: ack === "PENDING_EXEC_ACK" ? "exec" : "done",
+          photo: photoOf(row.slip_image_urls),
+          effectiveDateLabel: `ยอดขายวันที่ ${formatFnbDateTH(text(row.work_date))}`,
+          requestedAt: text(row.maker_submitted_at) || text(row.updated_at),
+          requestedBy: text(row.maker_name) || text(row.staff_name),
+          reviewedAt: text(row.late_exec_ack_at),
+          reviewedBy: text(row.late_exec_ack_by_name),
+        });
+      })),
       readDomain("ยกเลิกเบิก/ย้ายคลัง", () => db.from("stock_void_requests").select("*").order("created_at", { ascending: false }).limit(120), (rows) => rows.map((row) => blankCard({
         id: text(row.id), tab: "ops", kind: "STOCK_VOID", brand: text(row.brand_code) || brand, branch: text(row.branch_code),
         title: `${text(row.request_no)} · ${text(row.item_label) || "รายการยกเลิก"}`,
@@ -617,6 +658,10 @@ export async function decideFnbApprovalAction(input: {
     }
     if ((input.decision === "FINAL" || input.decision === "SKIP") && !exec) return result({ ok: false }, "ขั้นสุดท้ายเป็นของพี่มะเส็ง");
     const note = input.note?.trim() || (input.decision === "REJECT" ? "ตีกลับจากศูนย์อนุมัติร้านน้ำ" : "ผ่านศูนย์อนุมัติร้านน้ำ");
+    if (input.kind === "LATE_SHIFT_BACKFILL") {
+      const saved = await reviewLateShiftBackfillAckAction({ closingId: input.id, decision: input.decision === "REJECT" ? "RETURN" : "ACK", note });
+      return result({ ok: saved.data.ok }, saved.error);
+    }
     if (input.kind === "MENU") {
       const saved = await reviewStoreMenuProposalAction({ branchCode: input.branch, proposalId: input.id, decision: input.decision, note });
       return result({ ok: saved.data.ok }, saved.error);

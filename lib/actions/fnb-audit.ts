@@ -175,7 +175,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       db.from("daily_stage_section_confirmations").select("id,branch_code,stage_code,section_key,section_title_th,status_flag,numeric_amount,expected_amount,confirmed_by_name,confirmed_at,photo_urls,payload_json").eq("work_date", workDate).limit(2000),
       db.from("bar_wip_batches").select("id,branch_code,batch_kind,prep_base_code,item_id,brew_portion_mode,packs_deducted,pack_uom,opened_at,opened_by_name,expires_at,sticker_label_text,open_photo_urls,batch_status,notes,is_voided_duplicate,sliced_piece_count,actual_usable_qty,is_estimated_net_weight,source_ref_type,shift_instance,voided_at,voided_by_name,void_reason,stock_reversed_summary").eq("work_date", workDate).limit(1000),
       db.from("internal_zone_transfers").select("id,branch_code,item_id,qty_in_count_uom,created_at,staff_name,photo_url,from_location_code,to_location_code,notes").eq("work_date", workDate).limit(1000),
-      db.from("shift_closings").select("branch_code,shift_type,staff_name,closed_by_name,status,cash_variance,created_at,order_count,gross_sales,net_sales_inc_vat,cash_pos_amount,qr_amount,kshop_app_amount,lineman_gross_amount,lineman_app_amount,grab_gross_amount,grab_gp_amount,grab_net_payout_amount,webapp_amount,opening_float_amount,drawer_total_cash_counted,cash_handover_to_next_shift,handover_status,handover_accepted_by_name,handover_accepted_at,handover_counted_drawer_cash,handover_ack_note,deposit_channel,seven_eleven_deposit_amount,seven_eleven_fee_thb,seven_eleven_slip_url,total_cash_for_eod_deposit,slip_image_urls,menu_slip_image_urls,app_screen_image_urls,handover_ack_photo_url,report_attachments_json,pos_promo_coupon_discount,delivery_price_diff_discount,pos_store_manual_discount,maker_name,checker_name,checker_method,full_day_pos_slip_urls,full_day_menu_slip_urls,full_day_audit_status,full_day_audit_result_json,full_day_audited_by_name,full_day_audited_at,full_day_raw_snapshot_json,pos_slip_footer_total_qty,keyed_menu_total_qty").eq("work_date", workDate).limit(200),
+      db.from("shift_closings").select("branch_code,shift_type,staff_name,closed_by_name,status,cash_variance,created_at,order_count,gross_sales,net_sales_inc_vat,cash_pos_amount,qr_amount,kshop_app_amount,lineman_gross_amount,lineman_app_amount,grab_gross_amount,grab_gp_amount,grab_net_payout_amount,webapp_amount,opening_float_amount,drawer_total_cash_counted,cash_handover_to_next_shift,handover_status,handover_accepted_by_name,handover_accepted_at,handover_counted_drawer_cash,handover_ack_note,deposit_channel,seven_eleven_deposit_amount,seven_eleven_fee_thb,seven_eleven_slip_url,total_cash_for_eod_deposit,slip_image_urls,menu_slip_image_urls,app_screen_image_urls,handover_ack_photo_url,report_attachments_json,pos_promo_coupon_discount,delivery_price_diff_discount,pos_store_manual_discount,maker_name,checker_name,checker_method,full_day_pos_slip_urls,full_day_menu_slip_urls,full_day_audit_status,full_day_audit_result_json,full_day_audited_by_name,full_day_audited_at,full_day_raw_snapshot_json,pos_slip_footer_total_qty,keyed_menu_total_qty,is_late_backfill,late_backfill_hours,late_reason_text,late_exec_ack_status,late_exec_ack_by_name").eq("work_date", workDate).limit(200),
       db.from("daily_menu_sales_headers").select("branch_code,created_at").eq("work_date", workDate).limit(50),
       db.from("daily_equipment_calibrations").select("branch_code,grinder_dose_g,calibration_shots,espresso_time_sec,espresso_yield_g,syrup_random_target_g,syrup_measured_actual_g,photo_urls,notes").eq("work_date", workDate).limit(20),
       db.from("item_write_offs").select("id,branch_code,item_id,write_off_reason,qty_in_count_uom,photo_urls,reported_by_name,created_at,shift_type,total_loss_cost_thb,notes,status").eq("work_date", workDate).limit(500),
@@ -191,6 +191,9 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       db.from("equipment_head_configs").select("*").eq("brand_code", scope).eq("is_active", true).limit(200),
     ]);
     if (branches.error) return fail(empty, branches.error, "อ่านสาขาไม่สำเร็จ");
+    const shiftListed = shifts.error
+      ? await db.from("shift_closings").select("branch_code,shift_type,staff_name,closed_by_name,status,cash_variance,created_at,order_count,gross_sales,net_sales_inc_vat,cash_pos_amount,qr_amount,kshop_app_amount,lineman_gross_amount,lineman_app_amount,grab_gross_amount,grab_gp_amount,grab_net_payout_amount,webapp_amount,opening_float_amount,drawer_total_cash_counted,cash_handover_to_next_shift,handover_status,handover_accepted_by_name,handover_accepted_at,handover_counted_drawer_cash,handover_ack_note,deposit_channel,seven_eleven_deposit_amount,seven_eleven_fee_thb,seven_eleven_slip_url,total_cash_for_eod_deposit,slip_image_urls,menu_slip_image_urls,app_screen_image_urls,handover_ack_photo_url,report_attachments_json,pos_promo_coupon_discount,delivery_price_diff_discount,pos_store_manual_discount,maker_name,checker_name,checker_method,full_day_pos_slip_urls,full_day_menu_slip_urls,full_day_audit_status,full_day_audit_result_json,full_day_audited_by_name,full_day_audited_at,full_day_raw_snapshot_json,pos_slip_footer_total_qty,keyed_menu_total_qty").eq("work_date", workDate).limit(200)
+      : shifts;
     const branchRows = asRows(branches.data);
     const codes = new Set(branchRows.map((row) => text(row.branch_code)));
     const itemRows = asRows(items.data).filter((row) => {
@@ -254,13 +257,14 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
         anomalies.push({ branchCode: code, kind: "มาตรฐานอุปกรณ์", detail: warn.startsWith(prefix) ? warn.slice(prefix.length) : warn });
       }
     }
-    for (const row of asRows(shifts.data).filter((item) => codes.has(text(item.branch_code)))) {
+    for (const row of asRows(shiftListed.data).filter((item) => codes.has(text(item.branch_code)))) {
       const variance = num(row.cash_variance);
       if (variance !== 0) anomalies.push({ branchCode: text(row.branch_code), kind: "เงินสด", detail: `${text(row.shift_type)} คลาดเคลื่อน ${variance.toFixed(2)} บาท` });
       const snap = row.full_day_raw_snapshot_json && typeof row.full_day_raw_snapshot_json === "object" ? row.full_day_raw_snapshot_json as Record<string, unknown> : null;
       const raw = snap?.raw && typeof snap.raw === "object" ? snap.raw as Record<string, unknown> : null;
       const overrideReason = text(raw?.menuChecksumOverrideReason);
       if (overrideReason) anomalies.push({ branchCode: text(row.branch_code), kind: "ยืนยันสลิปเมนู", detail: `${text(row.shift_type)} ส่งยอดแบบระบุสาเหตุท้ายสลิป (บันทึก ${num(row.keyed_menu_total_qty)} / ท้ายสลิป ${num(row.pos_slip_footer_total_qty)} ชิ้น): ${overrideReason}` });
+      if (row.is_late_backfill === true) anomalies.push({ branchCode: text(row.branch_code), kind: "ส่งปิดกะย้อนหลัง", detail: `${text(row.shift_type)} ส่งย้อนหลังล่าช้า ${num(row.late_backfill_hours)} ชม. (${text(row.late_reason_text) || "-"}) · ${text(row.late_exec_ack_status) === "EXEC_ACKNOWLEDGED" ? `รับทราบแล้วโดย ${text(row.late_exec_ack_by_name)}` : "รอพี่มะเส็งกดรับทราบ"}` });
     }
     for (const row of asRows(confirms.data).filter((item) => codes.has(text(item.branch_code)) && text(item.status_flag) === "ISSUE_REPORTED")) {
       anomalies.push({ branchCode: text(row.branch_code), kind: "แจ้งซ่อม", detail: text(row.section_title_th) || "พบจุดชำรุด" });
@@ -279,7 +283,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const finished = opening.map((row) => text(row.confirmed_at)).filter(Boolean).sort().at(-1) ?? null;
       const wip = asRows(batches.data).filter((row) => text(row.branch_code) === code && text(row.batch_kind) === "PREP_BASE" && row.is_voided_duplicate !== true);
       const moved = asRows(transfers.data).filter((row) => text(row.branch_code) === code);
-      const shiftRows = asRows(shifts.data).filter((row) => text(row.branch_code) === code);
+      const shiftRows = asRows(shiftListed.data).filter((row) => text(row.branch_code) === code);
       const first = shiftRows.find((row) => text(row.shift_type) === "MORNING");
       const second = shiftRows.find((row) => text(row.shift_type) === "AFTERNOON");
       const closingRows = asRows(confirms.data).filter((row) => text(row.branch_code) === code && text(row.stage_code) === "CLOSING");
@@ -544,7 +548,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     for (const card of visibleOpeningCards) {
       card.photos.forEach((photo) => pushPhoto({ url: photo.url, staff: card.staff, at: card.at, caption: photo.caption, confirmationId: null, submissionId: null }));
     }
-    const focusShifts = asRows(shifts.data).filter((row) => text(row.branch_code) === focus);
+    const focusShifts = asRows(shiftListed.data).filter((row) => text(row.branch_code) === focus);
     const rawShiftCards = focusShifts.flatMap((row) => {
       const shift = text(row.shift_type);
       if (shift !== "MORNING" && shift !== "AFTERNOON") return [];

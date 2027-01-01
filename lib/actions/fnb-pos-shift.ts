@@ -6,8 +6,11 @@ import { syncClosingPosSoldQtyAction } from "@/lib/actions/fnb-closing-showcase"
 import { signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
 import { isConeTempCupActive } from "@/lib/fnb/pos-sold";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
+import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
+import { notifyManagerRealtimeShiftChange } from "@/lib/line/fnb-wfm-line";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
+import type { FnbBrandCode } from "@/types/fnb";
 import type { FnbActionResult, FnbPosMenuSlipLine } from "@/types/fnb";
 
 const FALLBACK_CATEGORIES = [
@@ -421,11 +424,19 @@ export async function submitPosShiftAction(input: {
   makerPin?: string;
   coWorkerCheckerEmployeeId?: string;
   coWorkerPin?: string;
+  lateReasonCategory?: string;
+  lateReasonText?: string;
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const workDate = input.workDate || todayBangkok();
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
+    const today = todayBangkok();
+    const daysLate = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${workDate.slice(0, 10)}T00:00:00Z`)) / 86_400_000);
+    const monthLocked = await fnbMonthLockMessage(input.branchCode, workDate, input.brandCode);
+    if (monthLocked) return result({ ok: false }, monthLocked);
+    if (daysLate > 3 && !access.ctx.isSuperAdmin) return result({ ok: false }, "เกินกรอบเวลาลงข้อมูลปิดกะย้อนหลัง 3 วัน กรุณาแจ้งพี่มะเส็งตรวจสอบและเปิดโหมดช่วยเหลือ");
+    if (daysLate > 0 && !access.ctx.isSuperAdmin && (input.lateReasonText || "").trim().length < 6) return result({ ok: false }, "กรุณาระบุเหตุผลที่ส่งข้อมูลปิดกะย้อนหลังอย่างน้อย 6 ตัวอักษร");
     const blocked = await verifyShiftWriteAccess({
       branchCode: input.branchCode,
       workDate,
@@ -655,6 +666,42 @@ export async function submitPosShiftAction(input: {
       checker_verified_at: null,
     }).eq("id", id);
     if (updated.error) return fail({ ok: false }, updated.error, "บันทึกสถานะตรวจทานไม่สำเร็จ");
+    if (daysLate > 0) {
+      const deadlineMs = Date.parse(`${workDate.slice(0, 10)}T${input.shiftType === "MORNING" ? "14:30:00" : "22:30:00"}+07:00`);
+      const lateHours = Math.max(0.5, Math.round(((Date.now() - deadlineMs) / 3_600_000) * 10) / 10);
+      const latePatch = {
+        is_late_backfill: true,
+        late_backfill_hours: lateHours,
+        late_reason_category: input.lateReasonCategory || "OTHER",
+        late_reason_text: (input.lateReasonText || "ผู้บริหารบันทึกย้อนหลัง").trim(),
+        late_exec_ack_status: access.ctx.isSuperAdmin ? "EXEC_ACKNOWLEDGED" : "PENDING_EXEC_ACK",
+        ...(access.ctx.isSuperAdmin ? {
+          late_exec_ack_by_user_id: access.userId,
+          late_exec_ack_by_name: access.displayActorName,
+          late_exec_ack_at: new Date().toISOString(),
+        } : {}),
+      };
+      const lateSaved = await db.from("shift_closings").update(latePatch).eq("id", id);
+      if (lateSaved.error && !/is_late_backfill|late_/i.test(lateSaved.error.message || "")) {
+        return fail({ ok: false }, lateSaved.error, "บันทึกเหตุผลส่งข้อมูลย้อนหลังไม่สำเร็จ");
+      }
+      if (!access.ctx.isSuperAdmin) {
+        const brand = (input.brandCode === "CHATORN" ? "CHATORN" : "LUCKY_CUP") as FnbBrandCode;
+        void notifyManagerRealtimeShiftChange({
+          brand,
+          heading: "⏰ พนักงานส่งข้อมูลปิดกะย้อนหลัง (รอผู้บริหารกดรับทราบ)",
+          branchCode: input.branchCode,
+          lines: [
+            `วันที่ขาย ${workDate}`,
+            `กะ ${input.shiftType === "MORNING" ? "เช้า" : "บ่าย"}`,
+            `ผู้คีย์ ${resolvedStaffName}`,
+            `ยอดสุทธิ ${input.netSales.toLocaleString("th-TH")} บาท`,
+            `ล่าช้า ${lateHours} ชม.`,
+            `เหตุผล ${(input.lateReasonText || "").trim() || "-"}`,
+          ],
+        }).catch(() => undefined);
+      }
+    }
     if (id) await db.from("stock_ledger").delete().eq("ref_table", "shift_closings").eq("ref_id", id).eq("tx_type", "POS_SALE_OUT");
     await db.from("shift_menu_sales").delete().eq("branch_code", input.branchCode).eq("work_date", workDate).eq("shift_type", input.shiftType);
     if (menuRows.length > 0) {
@@ -750,11 +797,13 @@ function savedSlipLines(value: unknown): FnbPosMenuSlipLine[] {
   });
 }
 
-export async function loadCurrentShiftDeskAction(branchCode: string, workDate: string, shiftType: string): Promise<FnbActionResult<{ id: string; status: string; makerName: string; makerEmployeeId: string; checkerName: string; checkerMethod: string; net: number; keyed: number; footer: number; photos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[]; lineman: { url: string; previewUrl: string }[]; grab: { url: string; previewUrl: string }[]; seven: { url: string; previewUrl: string }[] }; fullDayPhotos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[] }; supplemental: { slot: string; url: string; previewUrl: string; reason: string; addedBy: string; addedAt: string }[]; draft: { periodScope: "SHIFT_ONLY" | "FULL_DAY"; menuPeriodScope?: "SHIFT_ONLY" | "FULL_DAY"; orders: string; gross: string; free: string; instant: string; online: string; gap: string; net: string; cash: string; qr: string; lineman: string; grab: string; webapp: string; reason: string; footer: string; menuChecksumOverrideReason?: string; actualDrawer: string; depositChannel: string; lines: { key: string; qtyR: number; qtyL: number }[]; ocrLines: FnbPosMenuSlipLine[] } | null; submittedSummary: ShiftDeskSummary | null } | null>> {
+export async function loadCurrentShiftDeskAction(branchCode: string, workDate: string, shiftType: string): Promise<FnbActionResult<{ id: string; status: string; makerName: string; makerEmployeeId: string; checkerName: string; checkerMethod: string; net: number; keyed: number; footer: number; photos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[]; lineman: { url: string; previewUrl: string }[]; grab: { url: string; previewUrl: string }[]; seven: { url: string; previewUrl: string }[] }; fullDayPhotos: { pos: { url: string; previewUrl: string }[]; menu: { url: string; previewUrl: string }[] }; supplemental: { slot: string; url: string; previewUrl: string; reason: string; addedBy: string; addedAt: string }[]; draft: { periodScope: "SHIFT_ONLY" | "FULL_DAY"; menuPeriodScope?: "SHIFT_ONLY" | "FULL_DAY"; orders: string; gross: string; free: string; instant: string; online: string; gap: string; net: string; cash: string; qr: string; lineman: string; grab: string; webapp: string; reason: string; footer: string; menuChecksumOverrideReason?: string; actualDrawer: string; depositChannel: string; lines: { key: string; qtyR: number; qtyL: number }[]; ocrLines: FnbPosMenuSlipLine[] } | null; submittedSummary: ShiftDeskSummary | null; isLateBackfill: boolean; lateBackfillHours: number; lateReasonCategory: string; lateReasonText: string; lateExecAckStatus: string } | null>> {
   try {
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result(null, access.error);
-    const listed = await schemaAdmin().schema("fnb").from("shift_closings").select("id,verification_status,maker_name,maker_employee_id,checker_name,checker_method,checker_note,net_sales_inc_vat,keyed_menu_total_qty,pos_slip_footer_total_qty,slip_image_urls,pos_menu_slip_urls,lineman_report_urls,grab_report_urls,seven_eleven_slip_url,full_day_pos_slip_urls,full_day_menu_slip_urls,report_attachments_json,full_day_raw_snapshot_json,slip_period_scope,order_count,gross_sales,free_bill_discount,instant_pos_discount,online_discount_amount,delivery_price_diff_discount,discount_total,cash_pos_amount,qr_amount,lineman_gross_amount,grab_gross_amount,webapp_amount,opening_float_amount,drawer_baseline_from_morning,actual_drawer_total_cash,expected_drawer_cash,cash_counted_amount,cash_variance_reason,deposit_channel,total_cash_for_eod_deposit,seven_eleven_deposit_amount,seven_eleven_fee_thb,maker_submitted_at,checker_verified_at").eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", shiftType).limit(1);
+    const deskSelect = "id,verification_status,maker_name,maker_employee_id,checker_name,checker_method,checker_note,net_sales_inc_vat,keyed_menu_total_qty,pos_slip_footer_total_qty,slip_image_urls,pos_menu_slip_urls,lineman_report_urls,grab_report_urls,seven_eleven_slip_url,full_day_pos_slip_urls,full_day_menu_slip_urls,report_attachments_json,full_day_raw_snapshot_json,slip_period_scope,order_count,gross_sales,free_bill_discount,instant_pos_discount,online_discount_amount,delivery_price_diff_discount,discount_total,cash_pos_amount,qr_amount,lineman_gross_amount,grab_gross_amount,webapp_amount,opening_float_amount,drawer_baseline_from_morning,actual_drawer_total_cash,expected_drawer_cash,cash_counted_amount,cash_variance_reason,deposit_channel,total_cash_for_eod_deposit,seven_eleven_deposit_amount,seven_eleven_fee_thb,maker_submitted_at,checker_verified_at";
+    let listed = await schemaAdmin().schema("fnb").from("shift_closings").select(`${deskSelect},is_late_backfill,late_backfill_hours,late_reason_category,late_reason_text,late_exec_ack_status`).eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", shiftType).limit(1);
+    if (listed.error) listed = await schemaAdmin().schema("fnb").from("shift_closings").select(deskSelect).eq("branch_code", branchCode).eq("work_date", workDate).eq("shift_type", shiftType).limit(1);
     const row = asRows(listed.data)[0];
     if (!row) return result(null);
     const status = text(row.verification_status);
@@ -873,6 +922,11 @@ export async function loadCurrentShiftDeskAction(branchCode: string, workDate: s
       })),
       draft,
       submittedSummary,
+      isLateBackfill: row.is_late_backfill === true,
+      lateBackfillHours: num(row.late_backfill_hours),
+      lateReasonCategory: text(row.late_reason_category),
+      lateReasonText: text(row.late_reason_text),
+      lateExecAckStatus: text(row.late_exec_ack_status),
     });
   } catch (error) {
     return caught(null, error, "อ่านสถานะกะไม่สำเร็จ");

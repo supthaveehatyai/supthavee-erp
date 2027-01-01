@@ -218,6 +218,20 @@ export type ChatornReadinessSnapshot = {
 
 export type FnbBrandCode = "LUCKY_CUP" | "CHATORN";
 
+export type FnbOverdueShiftTask = {
+  key: string;
+  brandCode: FnbBrandCode;
+  branchCode: string;
+  branchNameTh: string;
+  workDate: string;
+  shiftSlot: "SHIFT_1" | "SHIFT_2";
+  targetStage: "SHIFT_1" | "SHIFT_2" | "CLOSING";
+  issueKind: "MISSING_SHIFT_CLOSING" | "PENDING_COWORKER_VERIFY" | "RETURNED_FOR_EDIT" | "MISSING_MORNING_CASH_ACK" | "INCOMPLETE_STORE_CLOSING";
+  summaryTh: string;
+  crewNames: string[];
+  isMyCrewShift: boolean;
+};
+
 export type FnbSubmitResult = {
   ok: boolean;
   mode: string | null;

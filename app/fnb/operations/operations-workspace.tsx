@@ -18,6 +18,7 @@ import { UomReviewBanner } from "@/components/fnb/uom-review-banner";
 import { SectionPhotoDrawer } from "@/components/fnb/section-photo-drawer";
 import { ExecutiveInspector } from "@/components/fnb/executive-inspector";
 import { PinnedLoanBanner } from "@/components/fnb/pinned-loan-banner";
+import { OverdueShiftBackfillBanner } from "@/components/fnb/overdue-shift-backfill-banner";
 import { ShortageOpsBanner } from "@/components/fnb/shortage-ops-banner";
 import { compressToWebpBlob } from "@/lib/fnb/webp-upload";
 import { NightCloseCount, OpeningChecklist } from "@/components/fnb/store-day-board";
@@ -67,6 +68,8 @@ export function OperationsWorkspace({
   initialBranch = "",
   lockedShift = null,
   canApproveLoans = false,
+  forcedWorkDate,
+  initialStage,
 }: {
   branches: FnbBranchOption[];
   shelfItems: FnbItemRow[];
@@ -79,12 +82,14 @@ export function OperationsWorkspace({
   initialBranch?: string;
   lockedShift?: "SHIFT_1" | "SHIFT_2" | null;
   canApproveLoans?: boolean;
+  forcedWorkDate?: string;
+  initialStage?: FnbSopStageInstance | "WIP";
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const [tab, setTab] = useState<FnbSopStageInstance | "WIP">(lockedShift === "SHIFT_2" ? "SHIFT_2" : "OPENING");
+  const [tab, setTab] = useState<FnbSopStageInstance | "WIP">(initialStage || (lockedShift === "SHIFT_2" ? "SHIFT_2" : "OPENING"));
   const [branch, setBranch] = useState(() => branchForBrand(branches, activeBrand, initialBranch || branches[0]?.branch_code || ""));
-  const [workDate, setWorkDate] = useState(today());
+  const [workDate, setWorkDate] = useState(forcedWorkDate || today());
   const staffName = actorName;
   const [message, setMessage] = useState("");
   const [day, setDay] = useState<FnbDayState | null>(null);
@@ -133,6 +138,12 @@ export function OperationsWorkspace({
   useEffect(() => {
     if (lockedShift === "SHIFT_2") setTab("SHIFT_2");
   }, [lockedShift]);
+  useEffect(() => {
+    setWorkDate(forcedWorkDate || today());
+  }, [forcedWorkDate]);
+  useEffect(() => {
+    if (initialStage) setTab(initialStage);
+  }, [initialStage]);
   const sessionShift = actorSource === "liff" ? lockedShift : null;
   const shiftSlot = tab === "CLOSING" || tab === "SHIFT_2" || tab === "SHIFT_3" ? "SHIFT_2" : "SHIFT_1";
 
@@ -218,6 +229,7 @@ export function OperationsWorkspace({
           </label>
         </div>
       )}
+      {actorSource === "desktop" ? <OverdueShiftBackfillBanner brand={brand} activeBackfillDate={workDate} onSelectTask={(task) => { pickBranch(task.branchCode); setWorkDate(task.workDate); setTab(task.targetStage); }} /> : null}
       <PinnedLoanBanner brand={activeBrand} branchCode={branch} actorSource={actorSource} isManagerOrAdmin={superAdmin || canApproveLoans} />
       <ShortageOpsBanner brand={brand} workDate={workDate} branchCode={branch} actorSource={actorSource} canDirectCancel={superAdmin || canApproveLoans} />
       <UomReviewBanner brand={brand} admin={superAdmin || canApproveLoans} />
@@ -634,5 +646,5 @@ function CrossShiftGate({ actorSource, lockedShift, tab, children }: { actorSour
 }
 
 function TabButton({ active, onClick, children }: { active: boolean; onClick: () => void; children: string }) {
-  return <button type="button" onClick={onClick} className={`rounded-full px-3 py-1.5 text-sm ${active ? "bg-[var(--fnb-brand)] text-white" : "bg-white text-red-800 ring-1 ring-red-200"}`}>{children}</button>;
+  return <button type="button" data-nav="1" onClick={onClick} className={`rounded-full px-3 py-1.5 text-sm ${active ? "bg-[var(--fnb-brand)] text-white" : "bg-white text-red-800 ring-1 ring-red-200"}`}>{children}</button>;
 }

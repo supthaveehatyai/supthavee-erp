@@ -82,7 +82,7 @@ export function BrandStore({
             <PinnedLoanBanner brand={brand} branchCode={lock.branchCode} actorSource="liff" isManagerOrAdmin={false} onOpenLoanTab={() => setTab("loan")} onUrgentCount={setLoanUrgent} />
             <FnbApprovalBanner brand={brand} />
             <div className="mb-4 flex flex-wrap gap-2">
-              <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "ops" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("ops")}>ปฏิบัติการร้าน</button>
+              <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "ops" || lock.isBackfillMode ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("ops")}>ปฏิบัติการร้าน</button>
               <button type="button" className={`rounded-full px-3 py-2 text-sm font-semibold ${tab === "stock" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-2 ring-red-400"}`} onClick={() => setTab("stock")}>📦 สต็อกคลัง & ล็อตหมดอายุ</button>
               <LiffRecipeTab brand={brand} branch={lock.branchCode} active={tab === "menus"} onOpen={() => setTab("menus")} />
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "schedule" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("schedule")}>📅 ตารางงาน</button>
@@ -94,18 +94,18 @@ export function BrandStore({
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "loan" ? "bg-[var(--fnb-brand)] text-white" : loanUrgent > 0 ? "bg-amber-100 font-semibold text-amber-950 ring-2 ring-amber-500" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("loan")}>{loanUrgent > 0 ? `🤝 ยืม–โอนสาขา (งานด่วน ${loanUrgent})` : "🤝 ยืม–โอนสาขา"}</button>
               <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "uom" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("uom")}>📐 หน่วยนับ 3 ระดับ</button>
             </div>
-            {tab === "ops" ? <OperationsWorkspace branches={branches} shelfItems={shelfItems} brandLock={brand} activeBrand={brand} superAdmin={false} actorName={actorName} actorSource="liff" initialBranch={lock.branchCode} lockedShift={lock.shiftSlot} /> : null}
-            {tab === "menus" ? <LiffRecipeBook brand={brand} branch={lock.branchCode} /> : null}
-            {tab === "schedule" ? <MySchedulePanel brand={brand} /> : null}
-            {tab === "stock" ? <StaffBranchStockView branches={branches} branchCode={lock.branchCode} onOpenUomInspector={() => setTab("uom")} /> : null}
-            {tab === "uom" ? <StaffUomInspector brand={brand} branchCode={lock.branchCode} /> : null}
-            {tab === "receive" && showGoodsReceipt ? <><button type="button" className="mb-3 rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setItemProposal(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button><ManualReceive branches={branches} items={items} brandLock={brand} revealCost={false} actorSource="liff" branchCode={lock.branchCode} onSwitchToInternalMove={() => setTab("stock")} onViewStock={() => setTab("stock")} /></> : null}
-            {itemProposal ? <StoreItemProposalModal brand={brand} branch={lock.branchCode} onClose={() => setItemProposal(false)} /> : null}
-            {tab === "lots" && showGoodsReceipt ? <ExpiryPanel pending={pendingLots} lots={lots} brandLock={brand} actorSource="liff" /> : null}
-            {tab === "count" ? <LiffStockCount brand={brand} branches={branches} branchCode={lock.branchCode} actorName={actorName} onSwitchToReceive={showGoodsReceipt ? () => setTab("receive") : undefined} /> : null}
-            {tab === "sales" && showMenuSales ? <BranchMenuSales branches={branches} branchCode={lock.branchCode} /> : null}
-            {tab === "reimburse" ? <ReimburseBox brand={brand} brandLock={brand} branch={lock.branchCode} workDate={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date())} staffName={actorName} actorSource="liff" /> : null}
-            {tab === "loan" ? (() => {
+            {tab === "ops" || lock.isBackfillMode ? <OperationsWorkspace branches={branches} shelfItems={shelfItems} brandLock={brand} activeBrand={brand} superAdmin={false} actorName={actorName} actorSource="liff" initialBranch={lock.branchCode} lockedShift={lock.shiftSlot} forcedWorkDate={lock.backfillWorkDate} initialStage={lock.backfillStage} /> : null}
+            {tab === "menus" && !lock.isBackfillMode ? <LiffRecipeBook brand={brand} branch={lock.branchCode} /> : null}
+            {tab === "schedule" && !lock.isBackfillMode ? <MySchedulePanel brand={brand} /> : null}
+            {tab === "stock" && !lock.isBackfillMode ? <StaffBranchStockView branches={branches} branchCode={lock.branchCode} onOpenUomInspector={() => setTab("uom")} /> : null}
+            {tab === "uom" && !lock.isBackfillMode ? <StaffUomInspector brand={brand} branchCode={lock.branchCode} /> : null}
+            {tab === "receive" && showGoodsReceipt && !lock.isBackfillMode ? <><button type="button" className="mb-3 rounded-md bg-red-800 px-3 py-2 text-sm font-semibold text-white" onClick={() => setItemProposal(true)}>📦 ขอเพิ่ม / แก้ไข / ยกเลิกวัตถุดิบ</button><ManualReceive branches={branches} items={items} brandLock={brand} revealCost={false} actorSource="liff" branchCode={lock.branchCode} onSwitchToInternalMove={() => setTab("stock")} onViewStock={() => setTab("stock")} /></> : null}
+            {itemProposal && !lock.isBackfillMode ? <StoreItemProposalModal brand={brand} branch={lock.branchCode} onClose={() => setItemProposal(false)} /> : null}
+            {tab === "lots" && showGoodsReceipt && !lock.isBackfillMode ? <ExpiryPanel pending={pendingLots} lots={lots} brandLock={brand} actorSource="liff" /> : null}
+            {tab === "count" && !lock.isBackfillMode ? <LiffStockCount brand={brand} branches={branches} branchCode={lock.branchCode} actorName={actorName} onSwitchToReceive={showGoodsReceipt ? () => setTab("receive") : undefined} /> : null}
+            {tab === "sales" && showMenuSales && !lock.isBackfillMode ? <BranchMenuSales branches={branches} branchCode={lock.branchCode} /> : null}
+            {tab === "reimburse" && !lock.isBackfillMode ? <ReimburseBox brand={brand} brandLock={brand} branch={lock.branchCode} workDate={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date())} staffName={actorName} actorSource="liff" /> : null}
+            {tab === "loan" && !lock.isBackfillMode ? (() => {
               const loanBranches = (peerBranches ?? branches).filter((row) => row.brand_code === brand && row.branch_status !== "INACTIVE" && row.branch_status !== "PIPELINE").map((row) => ({ code: row.branch_code, name: row.branch_name_th, brandCode: row.brand_code }));
               return <BranchLoanDesk brand={brand} branchCode={lock.branchCode} branches={loanBranches} items={items.map((row) => ({ id: row.id, code: row.short_code, name: row.name_th, uom: row.count_uom, catchWeight: row.is_catch_weight_produce === true, pieceLabel: row.piece_uom_label || "ลูก", front: row.allow_direct_front_receive === true || row.short_code === "LEM" || row.item_category === "ICE_CREAM", packsPerCarton: row.has_carton_uom && (row.packs_per_carton || 0) >= 2 ? row.packs_per_carton || 0 : (row.recipe_per_count_uom || 0) > 0 && (row.recipe_per_purchase_uom || 0) / (row.recipe_per_count_uom || 1) >= 2 ? Math.round(((row.recipe_per_purchase_uom || 0) / (row.recipe_per_count_uom || 1)) * 100) / 100 : 0, cartonLabel: row.carton_uom_label || row.default_purchase_uom || "ลัง" }))} actorSource="liff" isManagerOrAdmin={false} />;
             })() : null}
