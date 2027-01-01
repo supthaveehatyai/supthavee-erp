@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { blockWindowFileDrop } from "@/lib/fnb/client-webp";
+import { isFnbGhostReadOnlyClient } from "@/lib/fnb/instant-client";
 import { FnbPinInput } from "@/components/fnb/fnb-pin-input";
 import { PhotoAttachmentSlot, PhotoLightbox, type FnbPhotoShot } from "@/components/fnb/photo-attachment-slot";
 import { ShiftIncidentBlock } from "@/components/fnb/shift-incident-block";
@@ -278,6 +279,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
     else setSlipDateWarn("");
   }
   async function importWongnaiExcel(files: File[]) {
+    if (isFnbGhostReadOnlyClient()) { toast.info("👻 โหมดมนุษย์ล่องหน — ปิดการสแกน/เขียนทับข้อมูลจริง"); return; }
     const body = new FormData();
     body.set("branch_code", props.branch);
     for (const file of files.slice(0, 4)) body.append("files", file);
@@ -319,6 +321,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
     }
   }
   async function scanMoney() {
+    if (isFnbGhostReadOnlyClient()) { toast.info("👻 โหมดมนุษย์ล่องหน — ปิดการสแกน/เขียนทับข้อมูลจริง"); return; }
     if (photos.pos.length === 0) { toast.error("แนบรูปสลิปสรุปยอดเงินประจำกะนี้ก่อน"); return; }
     const token = scanCancelRef.current + 1;
     scanCancelRef.current = token;
@@ -347,6 +350,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
     }
   }
   async function scanMenus() {
+    if (isFnbGhostReadOnlyClient()) { toast.info("👻 โหมดมนุษย์ล่องหน — ปิดการสแกน/เขียนทับข้อมูลจริง"); return; }
     if (photos.menu.length === 0) { toast.error("แนบรูปสลิปรายการขายเมนูก่อน"); return; }
     const token = scanCancelRef.current + 1;
     scanCancelRef.current = token;
@@ -542,11 +546,13 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   });
   const formStamp = JSON.stringify({ money, qty, drawer, deposit, scope, menuScope, makerId, checksumOverride, checksumOverrideReason });
   useEffect(() => {
+    if (isFnbGhostReadOnlyClient()) return;
     if (!hydrated || !photoEditable) return;
     if (!draftBoot.current) { draftBoot.current = true; return; }
     void savePosShiftDraftAction(draftPayload());
   }, [photoStamp, hydrated, photoEditable]);
   useEffect(() => {
+    if (isFnbGhostReadOnlyClient()) return;
     if (!hydrated || !photoEditable || !draftBoot.current) return;
     const timer = window.setTimeout(() => { void savePosShiftDraftAction(draftPayload()); }, 1500);
     return () => window.clearTimeout(timer);
@@ -607,6 +613,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
               <p className="font-semibold text-[#6B0F1A]">📥 นำเข้าไฟล์ Excel/CSV จากเว็บ Wongnai POS (owner.foodstory.co)</p>
               <p className="mt-1 text-xs text-[#6B0F1A]/80">เลือกไฟล์ &quot;รายงานสรุปยอดขายรายวัน&quot; และ/หรือ &quot;ยอดขายตามสินค้า&quot; พร้อมกันได้ — เติมตัวเลขและจับคู่เมนูแม่นยำ 100% ในคลิกเดียว</p>
               <input className="mt-2 block w-full text-base" type="file" accept=".xlsx,.xls,.csv" multiple disabled={importingExcel || !photoEditable} onChange={(event) => {
+                if (isFnbGhostReadOnlyClient()) { toast.info("👻 โหมดมนุษย์ล่องหน — ปิดการสแกน/เขียนทับข้อมูลจริง"); event.target.value = ""; return; }
                 const files = [...(event.target.files ?? [])].slice(0, 4);
                 event.target.value = "";
                 if (files.length > 0) void importWongnaiExcel(files);

@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { MenusWorkspace } from "@/app/fnb/menus/menus-workspace";
+import { setFnbGhostReadOnlyClient } from "@/lib/fnb/instant-client";
 import { listFnbMenusAction } from "@/lib/actions/fnb-menus";
 import { listPendingMenuProposalsAction } from "@/lib/actions/fnb-menu-proposals";
 import { handleFnbClientActionError, isFnbServerActionSkew } from "@/lib/fnb/action-error-guard";
@@ -41,6 +43,7 @@ export function BrandStore({
   showMenuSales = false,
   isBranchManager = false,
   simulation,
+  isEmbeddedSimulator = false,
 }: {
   brand: FnbBrandCode;
   title: string;
@@ -59,10 +62,22 @@ export function BrandStore({
   showMenuSales?: boolean;
   isBranchManager?: boolean;
   simulation?: { role: "FNB_STORE_STAFF" | "FNB_BRANCH_MANAGER"; stage: "GATE" | "SHIFT_1" | "SHIFT_2"; safeReadOnly: boolean };
+  isEmbeddedSimulator?: boolean;
 }) {
   const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan" | "schedule" | "menus" | "stock" | "uom">("ops");
   const [loanUrgent, setLoanUrgent] = useState(0);
   const [itemProposal, setItemProposal] = useState(false);
+  const [simRole, setSimRole] = useState<"FNB_STORE_STAFF" | "FNB_BRANCH_MANAGER">(simulation?.role ?? "FNB_STORE_STAFF");
+  const [simStage, setSimStage] = useState<"GATE" | "SHIFT_1" | "SHIFT_2">(simulation?.stage ?? "GATE");
+  useEffect(() => {
+    if (simulation?.role) setSimRole(simulation.role);
+    if (simulation?.stage) setSimStage(simulation.stage);
+  }, [simulation?.role, simulation?.stage]);
+  if (typeof document !== "undefined") setFnbGhostReadOnlyClient(Boolean(simulation?.safeReadOnly));
+  useEffect(() => {
+    setFnbGhostReadOnlyClient(Boolean(simulation?.safeReadOnly));
+    return () => setFnbGhostReadOnlyClient(false);
+  }, [simulation?.safeReadOnly]);
   useEffect(() => {
     const onReject = (event: PromiseRejectionEvent) => {
       if (!isFnbServerActionSkew(event.reason)) return;
@@ -72,28 +87,66 @@ export function BrandStore({
     window.addEventListener("unhandledrejection", onReject);
     return () => window.removeEventListener("unhandledrejection", onReject);
   }, []);
+  const activeSim = simulation ? { role: simRole, stage: simStage, safeReadOnly: simulation.safeReadOnly } : undefined;
+  const managerView = activeSim ? activeSim.role === "FNB_BRANCH_MANAGER" : isBranchManager;
+  const menuSales = activeSim ? managerView : showMenuSales;
+  const otherBrandHref = brand === "CHATORN" ? "/liff/luckycup" : "/liff/chatorn";
+  const otherBrandLabel = brand === "CHATORN" ? "Lucky Cup" : "ชาทรตะโหมด";
   const screen = (
     <main
       className={`min-h-screen px-3 py-4 ${brand === "CHATORN" ? "fnb-chatorn bg-[#FDF2F4]" : "fnb-lucky bg-red-50"}`}
-      onSubmitCapture={simulation?.safeReadOnly ? (event) => {
+      onSubmitCapture={activeSim?.safeReadOnly ? (event) => {
         event.preventDefault();
         event.stopPropagation();
-        toast.info("🛡️ โหมดจำลองหน้าจอมือถือ (ปลอดภัย) — บล็อกการบันทึกทับข้อมูลจริงไว้");
+        toast.info("👻 โหมดมนุษย์ล่องหน (ดู UI อย่างเดียว) — บล็อกการแก้ไขข้อมูลจริงไว้");
       } : undefined}
-      onClickCapture={simulation?.safeReadOnly ? (event) => {
-        const btn = (event.target as HTMLElement | null)?.closest("button");
-        if (btn && !btn.hasAttribute("data-nav") && !btn.hasAttribute("data-sim-allow") && (btn.getAttribute("type") === "submit" || /บันทึก|ยืนยันส่ง|ส่งให้คู่กะ|อนุมัติ|ลบ|ระงับ|เททิ้ง|เบิกขึ้นบาร์|ส่งคำขอ|ส่งให้คุณจวง|ตีกลับ|ยืนยัน PIN|ยืนยันตรวจนับ/.test(btn.textContent || ""))) {
+      onChangeCapture={activeSim?.safeReadOnly ? (event) => {
+        const target = event.target as HTMLElement | null;
+        if (target instanceof HTMLInputElement && target.type === "file") {
+          target.value = "";
           event.preventDefault();
           event.stopPropagation();
-          toast.info("🛡️ โหมดจำลองหน้าจอมือถือ (ปลอดภัย) — บล็อกการบันทึกทับข้อมูลจริงไว้");
+          toast.info("👻 โหมดมนุษย์ล่องหน — ปิดการอัปโหลดรูป/ไฟล์จริง");
+        }
+      } : undefined}
+      onClickCapture={activeSim?.safeReadOnly ? (event) => {
+        const target = event.target as HTMLElement | null;
+        const fileInput = target instanceof HTMLInputElement && target.type === "file"
+          ? target
+          : target?.closest("label")?.querySelector('input[type="file"]');
+        if (fileInput || (target instanceof HTMLInputElement && target.type === "file")) {
+          event.preventDefault();
+          event.stopPropagation();
+          toast.info("👻 โหมดมนุษย์ล่องหน — ปุ่มกล้อง/แนบไฟล์พร้อมใช้งาน (ปิดอัปโหลดจริงในโหมดล่องหน)");
+          return;
+        }
+        const btn = target?.closest("button");
+        if (btn && !btn.hasAttribute("data-nav") && !btn.hasAttribute("data-sim-allow") && (btn.getAttribute("type") === "submit" || /บันทึก|ยืนยัน|ส่งให้|ส่งยอด|อนุมัติ|ปฏิเสธ|ลบ|ระงับ|เททิ้ง|เบิก|ย้าย|เพิ่มลงตาราง|สร้างเมนู|จำชื่อ|แจ้งเมนู|แจ้งลาออก|ตีกลับ|ดึงกลับ|ขอเพิ่ม|ขอยกเลิก|ตั้งค่าเริ่มต้น|แกะขวดใหม่|สแกนอ่าน|ออกจากระบบ/.test(btn.textContent || ""))) {
+          event.preventDefault();
+          event.stopPropagation();
+          toast.info("👻 โหมดมนุษย์ล่องหน (ดู UI อย่างเดียว) — บล็อกการแก้ไขข้อมูลจริงไว้");
         }
       } : undefined}
     >
-      {simulation ? <p className="sticky top-0 z-30 mb-3 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white">🛡️ โหมดจำลองหน้าจอมือถือ ({simulation.role === "FNB_BRANCH_MANAGER" ? "หัวหน้ากะ/ผู้จัดการ" : "พนักงานบาริสต้า"}) · สำรวจได้ทุกเมนูโดยไม่กระทบข้อมูลจริง</p> : null}
+      {activeSim ? (
+        <div className="sticky top-0 z-30 mb-3 rounded-xl bg-slate-900 px-3 py-2 text-xs text-white space-y-1.5">
+          <p className="font-semibold">👻 โหมดมนุษย์ล่องหน ({activeSim.role === "FNB_BRANCH_MANAGER" ? "มุมมองผู้จัดการสาขา" : "มุมมองพนักงานบาริสต้า"}) · เข้าดู UI ได้ทุกกะแม้คนเต็ม 2/2 โดยไม่บันทึกหรือกระทบข้อมูลจริง</p>
+          {!isEmbeddedSimulator ? (
+            <div className="flex flex-wrap gap-1.5" data-nav="1">
+              <button type="button" data-nav="1" className={`rounded-full px-2 py-1 ${activeSim.role === "FNB_STORE_STAFF" ? "bg-white text-slate-900" : "bg-slate-700"}`} onClick={() => setSimRole("FNB_STORE_STAFF")}>บาริสต้า</button>
+              <button type="button" data-nav="1" className={`rounded-full px-2 py-1 ${activeSim.role === "FNB_BRANCH_MANAGER" ? "bg-white text-slate-900" : "bg-slate-700"}`} onClick={() => setSimRole("FNB_BRANCH_MANAGER")}>ผู้จัดการ</button>
+              <button type="button" data-nav="1" className={`rounded-full px-2 py-1 ${activeSim.stage === "GATE" ? "bg-white text-slate-900" : "bg-slate-700"}`} onClick={() => setSimStage("GATE")}>ประตูเข้ากะ</button>
+              <button type="button" data-nav="1" className={`rounded-full px-2 py-1 ${activeSim.stage === "SHIFT_1" ? "bg-white text-slate-900" : "bg-slate-700"}`} onClick={() => setSimStage("SHIFT_1")}>กะเช้า</button>
+              <button type="button" data-nav="1" className={`rounded-full px-2 py-1 ${activeSim.stage === "SHIFT_2" ? "bg-white text-slate-900" : "bg-slate-700"}`} onClick={() => setSimStage("SHIFT_2")}>กะบ่าย</button>
+              <Link href={otherBrandHref} data-nav="1" className="rounded-full bg-slate-700 px-2 py-1">สลับไป {otherBrandLabel}</Link>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       <LineBrowserTip />
       <p className="sr-only">{title} {actorName} {branchLabel}</p>
       {schemaMessage ? <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{schemaMessage}</p> : null}
-      <LiffShiftSession userId={userId} actorName={actorName} branches={branches} brand={brand} preferredBranch={initialBranch} isBranchManager={isBranchManager} simulation={simulation}>
+      <LiffShiftSession userId={userId} actorName={actorName} branches={branches} brand={brand} preferredBranch={initialBranch} isBranchManager={managerView} simulation={activeSim}>
         {(lock) => (
           <>
             <AssignedMenuCard brand={brand} branch={lock.branchCode} />
@@ -108,7 +161,7 @@ export function BrandStore({
               {showGoodsReceipt ? <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "receive" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("receive")}>🚛 รับของมาส่งใหม่</button> : null}
               {showGoodsReceipt ? <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "lots" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("lots")}>แกะล็อตหมดอายุ</button> : null}
               <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "count" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("count")}>นับสต็อก</button>
-              {showMenuSales ? <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "sales" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("sales")}>ยอดขายรายเมนูสาขา</button> : null}
+              {menuSales ? <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "sales" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("sales")}>ยอดขายรายเมนูสาขา</button> : null}
               <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "reimburse" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("reimburse")}>💸 ขอโอนคืน / จ่ายตรง</button>
               <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "loan" ? "bg-[var(--fnb-brand)] text-white" : loanUrgent > 0 ? "bg-amber-100 font-semibold text-amber-950 ring-2 ring-amber-500" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("loan")}>{loanUrgent > 0 ? `🤝 ยืม–โอนสาขา (งานด่วน ${loanUrgent})` : "🤝 ยืม–โอนสาขา"}</button>
               <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "uom" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("uom")}>📐 หน่วยนับ 3 ระดับ</button>
@@ -122,7 +175,7 @@ export function BrandStore({
             {itemProposal && !lock.isBackfillMode ? <StoreItemProposalModal brand={brand} branch={lock.branchCode} onClose={() => setItemProposal(false)} /> : null}
             {tab === "lots" && showGoodsReceipt && !lock.isBackfillMode ? <ExpiryPanel pending={pendingLots} lots={lots} brandLock={brand} actorSource="liff" /> : null}
             {tab === "count" && !lock.isBackfillMode ? <LiffStockCount brand={brand} branches={branches} branchCode={lock.branchCode} actorName={actorName} onSwitchToReceive={showGoodsReceipt ? () => setTab("receive") : undefined} /> : null}
-            {tab === "sales" && showMenuSales && !lock.isBackfillMode ? <BranchMenuSales branches={branches} branchCode={lock.branchCode} /> : null}
+            {tab === "sales" && menuSales && !lock.isBackfillMode ? <BranchMenuSales branches={branches} branchCode={lock.branchCode} /> : null}
             {tab === "reimburse" && !lock.isBackfillMode ? <ReimburseBox brand={brand} brandLock={brand} branch={lock.branchCode} workDate={new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date())} staffName={actorName} actorSource="liff" /> : null}
             {tab === "loan" && !lock.isBackfillMode ? (() => {
               const loanBranches = (peerBranches ?? branches).filter((row) => row.brand_code === brand && row.branch_status !== "INACTIVE" && row.branch_status !== "PIPELINE").map((row) => ({ code: row.branch_code, name: row.branch_name_th, brandCode: row.brand_code }));
@@ -133,9 +186,9 @@ export function BrandStore({
       </LiffShiftSession>
     </main>
   );
-  if (!simulation) return screen;
+  if (!activeSim) return screen;
   return (
-    <FnbLiffSimContext.Provider value={{ active: true, role: simulation.role, shiftSlot: simulation.stage === "GATE" ? null : simulation.stage, safeReadOnly: simulation.safeReadOnly }}>
+    <FnbLiffSimContext.Provider value={{ active: true, role: activeSim.role, shiftSlot: activeSim.stage === "GATE" ? null : activeSim.stage, safeReadOnly: activeSim.safeReadOnly }}>
       {screen}
     </FnbLiffSimContext.Provider>
   );

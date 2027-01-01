@@ -110,9 +110,11 @@ export function LiveBranchProvider(props: {
     };
   }, [refresh]);
   useEffect(() => { setViewSlot(props.shiftSlot); }, [props.shiftSlot]);
+  const targetGhostSlot = props.pinSlot || simCtx?.shiftSlot || props.shiftSlot;
   const effectiveSnapshot = useMemo(() => {
     if (!simCtx?.active || !snapshot) return snapshot;
     const viewerId = snapshot.viewer.userId;
+    const ghostSeated = props.pinSlot === "SHIFT_1" || props.pinSlot === "SHIFT_2" || simCtx.shiftSlot === "SHIFT_1" || simCtx.shiftSlot === "SHIFT_2";
     return {
       ...snapshot,
       viewer: {
@@ -123,14 +125,14 @@ export function LiveBranchProvider(props: {
         canViewCostPrice: false,
       },
       rosters: snapshot.rosters.map((item) => {
-        if (simCtx.shiftSlot !== "SHIFT_1" && simCtx.shiftSlot !== "SHIFT_2") return item;
-        if (item.shiftSlot !== simCtx.shiftSlot) return item;
+        if (!ghostSeated) return item;
+        if (item.shiftSlot !== targetGhostSlot) return item;
         if (item.members.some((member) => member.userId === viewerId)) return item;
-        const members = [...item.members, { userId: viewerId, staffName: `${snapshot.viewer.name} (จำลอง)`, role: simCtx.role, checkedInAt: new Date().toISOString() }];
+        const members = [...item.members, { userId: viewerId, staffName: `👻 ${snapshot.viewer.name} (ล่องหน)`, role: simCtx.role, checkedInAt: new Date().toISOString() }];
         return { ...item, members, maxSeats: members.length > item.maxSeats ? members.length : item.maxSeats };
       }),
     };
-  }, [simCtx, snapshot]);
+  }, [props.pinSlot, simCtx, snapshot, targetGhostSlot]);
   const seatSlot = props.pinSlot || props.shiftSlot;
   const roster = effectiveSnapshot?.rosters.find((item) => item.shiftSlot === seatSlot) ?? effectiveSnapshot?.rosters[0];
   const viewerId = effectiveSnapshot?.viewer.userId ?? "";

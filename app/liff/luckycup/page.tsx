@@ -23,7 +23,9 @@ export default async function LuckyCupLiffPage({ searchParams }: { searchParams:
     listReceiveItemsAction("LUCKY_CUP"),
     listExpiryWorkspaceAction("LUCKY_CUP"),
   ]);
-  const simulating = isFnbExecutive(ctx, BRAND) && params.sim === "1";
+  const execObserver = isFnbExecutive(ctx, BRAND);
+  const simulating = execObserver && params.sim !== "0";
+  const isEmbeddedIframe = params.sim === "1";
   const simRole = params.simRole === "FNB_BRANCH_MANAGER" ? "FNB_BRANCH_MANAGER" : "FNB_STORE_STAFF";
   const simStage = params.simStage === "SHIFT_1" || params.simStage === "SHIFT_2" ? params.simStage : "GATE";
   const visible = isFnbExecutive(ctx, BRAND)
@@ -51,6 +53,7 @@ export default async function LuckyCupLiffPage({ searchParams }: { searchParams:
       showGoodsReceipt={simulating ? true : ctx.isSuperAdmin || ctx.fnbModulePermissions.goods_receipt_expiry}
       showMenuSales={simulating ? simRole === "FNB_BRANCH_MANAGER" : ctx.isSuperAdmin || ctx.fnbModulePermissions.own_branch_menu_sales}
       isBranchManager={simulating ? simRole === "FNB_BRANCH_MANAGER" : ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER"}
+      isEmbeddedSimulator={isEmbeddedIframe}
       simulation={simulating ? { role: simRole, stage: simStage, safeReadOnly: params.simSafe !== "0" } : undefined}
     />
   );

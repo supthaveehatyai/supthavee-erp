@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { enterOverdueShiftBackfillSeatAction, listPendingOverdueShiftsAction } from "@/lib/actions/fnb-late-backfill";
+import { isFnbGhostReadOnlyClient } from "@/lib/fnb/instant-client";
 import type { FnbBrandCode, FnbOverdueShiftTask } from "@/types/fnb";
 
 function thaiDate(iso: string): string {
@@ -47,12 +48,17 @@ export function OverdueShiftBackfillBanner(props: {
             <p className="text-xs">{task.summaryTh}</p>
             <button
               type="button"
-              data-nav="1"
+              data-sim-allow="1"
               className="mt-2 w-full rounded-lg bg-orange-600 px-3 py-2 text-left text-sm font-bold text-white disabled:opacity-60"
               disabled={busyKey === task.key}
               onClick={() => {
                 void (async () => {
                   setBusyKey(task.key);
+                  if (isFnbGhostReadOnlyClient()) {
+                    setBusyKey("");
+                    await props.onSelectTask(task);
+                    return;
+                  }
                   const saved = await enterOverdueShiftBackfillSeatAction({ branchCode: task.branchCode, workDate: task.workDate, shiftSlot: task.shiftSlot });
                   setBusyKey("");
                   if (saved.error || !saved.data.ok) {
