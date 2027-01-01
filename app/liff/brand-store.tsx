@@ -88,6 +88,24 @@ export function BrandStore({
     return () => window.removeEventListener("unhandledrejection", onReject);
   }, []);
   const activeSim = simulation ? { role: simRole, stage: simStage, safeReadOnly: simulation.safeReadOnly } : undefined;
+  useEffect(() => {
+    if (!Boolean(activeSim?.safeReadOnly)) return;
+    const origFetch = window.fetch.bind(window);
+    window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const resolved = new URL(rawUrl, window.location.href);
+      const method = (init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
+      if (resolved.origin === window.location.origin && method !== "GET" && method !== "HEAD") {
+        const nextHeaders = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
+        nextHeaders.set("x-fnb-ghost-readonly", "1");
+        return origFetch(input, { ...init, headers: nextHeaders });
+      }
+      return origFetch(input, init);
+    }) as typeof window.fetch;
+    return () => {
+      window.fetch = origFetch;
+    };
+  }, [activeSim?.safeReadOnly]);
   const managerView = activeSim ? activeSim.role === "FNB_BRANCH_MANAGER" : isBranchManager;
   const menuSales = activeSim ? managerView : showMenuSales;
   const otherBrandHref = brand === "CHATORN" ? "/liff/luckycup" : "/liff/chatorn";
@@ -95,11 +113,6 @@ export function BrandStore({
   const screen = (
     <main
       className={`min-h-screen px-3 py-4 ${brand === "CHATORN" ? "fnb-chatorn bg-[#FDF2F4]" : "fnb-lucky bg-red-50"}`}
-      onSubmitCapture={activeSim?.safeReadOnly ? (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        toast.info("👻 โหมดมนุษย์ล่องหน (ดู UI อย่างเดียว) — บล็อกการแก้ไขข้อมูลจริงไว้");
-      } : undefined}
       onChangeCapture={activeSim?.safeReadOnly ? (event) => {
         const target = event.target as HTMLElement | null;
         if (target instanceof HTMLInputElement && target.type === "file") {
@@ -121,10 +134,10 @@ export function BrandStore({
           return;
         }
         const btn = target?.closest("button");
-        if (btn && !btn.hasAttribute("data-nav") && !btn.hasAttribute("data-sim-allow") && (btn.getAttribute("type") === "submit" || /บันทึก|ยืนยัน|ส่งให้|ส่งยอด|อนุมัติ|ปฏิเสธ|ลบ|ระงับ|เททิ้ง|เบิก|ย้าย|เพิ่มลงตาราง|สร้างเมนู|จำชื่อ|แจ้งเมนู|แจ้งลาออก|ตีกลับ|ดึงกลับ|ขอเพิ่ม|ขอยกเลิก|ตั้งค่าเริ่มต้น|แกะขวดใหม่|สแกนอ่าน|ออกจากระบบ/.test(btn.textContent || ""))) {
+        if (btn && (btn.textContent || "").trim() === "ออกจากระบบ") {
           event.preventDefault();
           event.stopPropagation();
-          toast.info("👻 โหมดมนุษย์ล่องหน (ดู UI อย่างเดียว) — บล็อกการแก้ไขข้อมูลจริงไว้");
+          toast.info("👻 โหมดจำลอง — กดปุ่ม '✕ ปิด' ด้านบนเพื่อปิดหน้าต่างจำลอง (ป้องกันการล็อกเอาต์บัญชีหลัก)");
         }
       } : undefined}
     >
