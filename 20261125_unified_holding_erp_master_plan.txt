@@ -1,0 +1,31 @@
+================================================================================
+MASTER ARCHITECTURAL PLAN: UNIFIED HOLDING ERP (MULTI-SCHEMA ISOLATION)
+เอกสารส่งต่อบริบทโครงการสำหรับ: "กันต์" (Gun - Lead Full-Stack Developer & ERP Architect)
+โปรเจกต์ต้นทาง: Supthavee_ERP_Application (Next.js 16 + Supabase Cloud + Vercel)
+วันที่สรุปแผนแม่บท: พฤศจิกายน 2569 (อัปเดตภาคผนวกสถาปัตยกรรมล่าสุด: 1 มกราคม 2570 / rev213)
+ผู้บริหารสูงสุด / เจ้าของระบบ: คุณณัฐวัฒน์ ลิ่มวรวิวัฒน์ (Super Admin)
+================================================================================
+
+1. กฎเหล็กสูงสุดทางสถาปัตยกรรม (CRITICAL ZERO-DISRUPTION GUARDRAILS)
+- ห้ามกระทบระบบทรัพย์ทวีเดิม (`public`) และหน้างานพนักงานร้านน้ำ (`fnb`) 100% ทุกการแก้ไขต้องดึงโค้ดจริงมาตรวจก่อนและกำหนด Allowed File Whitelist เข้มงวด
+- แยกส่วนฐานข้อมูล Multi-Schema 5+1 ห้องบน Supabase Cloud Pro & Vercel Pro:
+  (1) `public` (บจก.ทรัพย์ทวี หาดใหญ่)
+  (2) `holding` (ศูนย์โฮลดิ้ง, ปฏิทินวันทำการกลาง 12 เดือน, IAM/KYC Audit, LINE Hub `@hzr1801v`)
+  (3) `fnb` (Lucky Cup 2 สาขา & ชาทรตะโหมด 3 สาขา ภายใต้ บจก.จัสมิน พลัส จำกัด)
+  (4) `prop` (บ้านเช่า 40 หลัง & ที่ดินเช่า สงขลา/กทม. ภายใต้ บจก.ลิ่มวรวิวัฒน์ จำกัด)
+  (5) `agri` (สวนยางพารา สงขลา 800 ไร่ & สกลนคร ภายใต้ บจก.ลิ่มวรวิวัฒน์ จำกัด)
+  (6) `media` (สตูดิโอผลิตสื่อ 4 แบรนด์ — P'Owen Lab, Supthavee, Lucky Cup, ชาทรตะโหมด)
+
+2. สถานะ Production ล่าสุดถึง `rev213` (01/01/2570)
+- `public`: Mobile Retail POS (`/sales/mobile-pos`), Smart KTB Statement Reconcile (`/sales/reconcile`), 2D IAM (`store_pos`), PDPA KYC Vault (`hr_private_docs`), 3-Tier Thai Color PIM, Spot-Buy LPP Shield, และ Whole-Baht Bill Rounding (`computeReceiptFinancialSnapshot`)
+- `fnb`: ชาทรตะโหมดครบ 3 สาขา (`CT-KLN`, `CT-BNP`, `CT-NMM` เปิด 07/01/2570), Par Levels 19 รายการหลัก, ยกยอดเบสแช่เย็นและต้มบ่มข้ามคืน (`fnb.prep_base_carry_logs`), Trigger บังคับหน่วย `'g'` สำหรับ `SJ` และ `PL`, นำเข้า Excel Wongnai POS พร้อมการ์ดสรุปกระโดดข้ามหมวด, แบนเนอร์งานค้างย้อนหลัง 3 วันแบบหุบเริ่มต้น/พักเตือนรายแบรนด์/ล้างรายการซ้อม (`fnb.overdue_backfill_dismissals`), สิทธิ์ผู้บริหาร `FNB_EXECUTIVE` (คุณจวง) พร้อมปลดล็อกงวดบัญชีเก็บ Tracing Audit 2 ตาราง, โหมดจำลองมือถือพนักงาน LIFF แบบล่องหน (`Server-Gateway Read-Only Shield`), และรายงานสรุปยอดขายอัตโนมัติเข้าห้อง `จัสมินพลัส-ระบบภายใน` (`#สรุปยอด` + Cron เตือนกลุ่มสาขาหลังร้านปิด `+30 นาที`)
+- `holding`: ปฏิทินวันทำการและวันหยุดประจำปี 12 เดือน (`holding.enterprise_calendar_days`) เชื่อมทั้งฝั่งทรัพย์ทวีและร้านน้ำ
+
+3. แผนต่อยอดบัญชีบริหารร้านน้ำ 3 ส่วน (Phase 35.2 — Enterprise Management Accounting Pack)
+3.1 หน้ากระทบยอด Statement ธนาคารร้านน้ำ & ค่า GP เดลิเวอรี (`FnB Bank & Delivery Payout Reconcile`):
+    อัปโหลด Statement ธนาคารของ บจก.จัสมิน พลัส เพื่อชนยอดเงินสดฝาก `7-Eleven` รายกะ ยอดรับโอน `THAI QR` และยอดโอนสุทธิจาก `LINE MAN` / `GrabFood` หลังหักค่า GP & ค่าโฆษณาเทียบกับ `fnb.shift_closings` อัตโนมัติ
+3.2 กระเป๋าคุมงบลงทุนเปิดสาขาใหม่ & คำนวณระยะเวลาคืนทุน (`Branch CAPEX & Payback ROI`):
+    แยกเก็บต้นทุนค่าก่อสร้าง/ตกแต่ง ค่ามัดจำสัญญาเช่า ค่าแฟรนไชส์ และค่าเครื่องชง/อุปกรณ์ตั้งต้น (`CAPEX`) รายสาขาออกจาก `OPEX` รายวัน เพื่อวัดจุดคุ้มทุน (`Break-Even`) และระยะเวลาคืนทุนจริง (`Payback Period / ROI`)
+3.3 ปุ่มออกใบสั่งซื้อเติมของอัตโนมัติจากจุดเตือนของใกล้หมด (`Par-Level Replenishment Sheet`):
+    รวบรายการวัตถุดิบและบรรจุภัณฑ์ที่ต่ำกว่า `fnb.branch_item_par_levels` เทียบอัตราใช้เฉลี่ยต่อวัน ปัดเป็นหน่วยลัง/แพ็กแยกตามซัพพลายเออร์เพื่อออกใบสั่งซื้อในคลิกเดียว
+================================================================================

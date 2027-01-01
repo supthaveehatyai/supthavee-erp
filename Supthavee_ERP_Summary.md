@@ -1,25 +1,14 @@
 # สรุปความคืบหน้า Supthavee & Unified Holding ERP
 
-อัปเดตถึง Phase 34.95 (`FnBSystem rev133`) & **เปิดเฟสพัฒนา Phase 37** — 18/12/2569 (18 ธันวาคม 2026)
+อัปเดตถึง **Phase 35.1 (`rev213`)** — **01/01/2570** (1 มกราคม 2027)
 
-อัปเดตเพิ่มถึง **Phase 34.102 / `rev182`** — 28/12/2569 (28 ธันวาคม 2026) โดยคงสรุปเดิมด้านล่างทั้งหมด
-
-- **ภาพรวม**: Multi-Schema 5 ห้องใช้งานจริง (`public`, `holding`, `fnb`, `prop`, `agri`) บน Supabase Cloud Pro & Vercel Pro + เปิดเฟสพัฒนาห้องที่ 6 `media` (Phase 37 Multi-Brand Media & Content Studio)
-- **ทรัพย์ทวี (`public` สีน้ำเงิน)**: Phase 1–32.5 เสร็จสมบูรณ์ 100% (5,923+ SKUs, TAS 2 Cost, 3-Tier AP Tax, Dual-Lens Payroll, Shopee/Lazada/KTB Reconcile, Factory Materials, `/sales/catalog`, บอท LINE `@hzr1801v`)
-- **โฮลดิ้ง & ร้านเครื่องดื่ม (`holding` & `fnb` สีแดง — คืบหน้า ~70%)**:
-  - `rev103–rev129`: Unified Scope Bar, Dual-Timestamp SLA `DD/MM/2569 · HH:mm น.`, 4-Tier Store Buffer (`SUB_STOCK` ใต้เคาน์เตอร์), POS PDF OCR Normalizer (Lazy `sharp` + Pure `zlib`), ทะเบียนคู่ค้ากลาง `/holding/partners`, โพยคำสั่ง LINE `SYS-17` & `#โอนจ่าย` Google Drive Slip Archiver `SYS-18`
-  - `rev130`: Single-Point Depletion (`PREP_BASE` ไม่ตัดซ้ำตอนขาย), Smart Source-Zone Cascade สำหรับ `OPEN_ITEM`, และแยก `menuPeriodScope` ปิดกะบ่ายหักลบแก้วกะเช้าอัตโนมัติพร้อม Idempotent Ledger Reset
-  - `rev131`: สร้าง `fnb.stock_void_requests` (`FVR-YYMMDD-XXXXX`) บังคับอนุมัติยกเลิกใบบาร์/ย้ายคลังผ่านผู้จัดการกะหรือ Super Admin, แก้ RPC กลับรายการครบ 2 ขา + `REPLACED_RESET`, และเพิ่ม Pop-up เช็กสต็อกสด + ยืนยัน PIN 6 หลักก่อนแจ้ง/ยกเลิกของหมดคลัง
-  - `rev132–rev133`: ศูนย์ตั้งค่า 3 นิติบุคคล & 5 สาขาร้านน้ำใน `/holding/entities` ซิงก์สองทางกับ `/settings/company`, สวิตช์ `tax_billing_mode` (`CT-KLN/BNP/NMM` ออกบิลสำนักงานใหญ่ `00000`), รูปแผนที่ `.jpg` + Google Maps, ตารางเวลาทำการหน้าร้าน + `Last Order` + วันหยุดพิเศษหมดอายุอัตโนมัติ + ลิงก์เดลิเวอรี และคำสั่ง LINE OA `#ออกใบกำกับภาษี`, `#ที่อยู่`, `#แผนที่`, `#เวลาทำการ` (Real-Time Open/Closed)
-  - **ส่วนที่เหลือของ FnB (~30%)**: รอให้พนักงานชาทรตะโหมดลงมือใช้งานจริงเพื่อปรับจูนเข้ากับงานฝั่งชาทร, อัปเดตเลขบัญชีจริงชาทร 3 สาขา, เตรียมเปิดสาขาบ้านพรุ `CT-BNP` (26/12/2569), เชื่อมร่าง `#โอนจ่าย` เข้า `/fnb/procurement` ของคุณจวง และรายงาน Variance & Food Cost
-- **เฟสปัจจุบันที่เริ่มพัฒนาทันที (Phase 37)**: Multi-Brand Media & Content Studio (`P'Owen Lab` + `Supthavee` + `Lucky Cup` + `ชาทรตะโหมด`) เริ่มจาก Step 37.1 Local Windows Python PoC (`tools/media-worker/auto_editor.py`) โดยไม่แตะระบบหน้าร้าน
-- **ทรัพย์ทวีช่วง `rev172–rev182` (Phase 34.102 — 28/12/2569) เสร็จบน Production**:
-  - `rev172` ขายปลีกมือถือ `/sales/mobile-pos` ล็อกราคาป้าย ซ่อนต้นทุน QR เต็มจอ ตรวจสลิป Soft Reservation `MOBILE_POS_META` และคิวอนุมัติ `ABB-YYMM-XXXX`
-  - `rev173` ชนยอดกรุงไทยแยก `tx_code`/`channel` dual hash คำนวณ WHT จากฐานก่อน VAT จำ `CUSTOMER_PAYER` เชื่อมร่างมือถือ และพักเงิน `SUSPENSE`
-  - `rev174` สิทธิ์ 2 มิติ 16 หน้าจอ + 7 Guardrails บทบาท `store_pos` ขอบเขต `ALL`/`TEAM`/`OWN` และคอลัมน์ `default_landing_path` / `sort_order` / `is_system_builtin`
-  - `rev175` โมดูลกลาง IAM/KYC ถัง `hr_private_docs` สำเนาขีดคร่อมลายน้ำ PDPA เชื่อมผู้ใช้ เงินเดือน และบุคคลร้านน้ำ
-  - `rev176–rev177` กันพลาด Product Matrix: ตารางวัดรอบอก ซิงก์ไซส์สองทาง ดัก Enter ปุ่มเพิ่มไซส์รายสี และล็อกชื่อป้ายสีเดิม
-  - `rev178` ซื้อแก้ขัด `is_spot_purchase` และจำราคารายผู้ขายบน `vendor_product_mapping`
-  - `rev179` & `rev182` ปัดยอดรวมท้ายบิลเต็มบาท และสูตรกลาง `computeReceiptFinancialSnapshot` ให้หน้าตรวจรับ หน้าต่างยืนยัน และพรีวิวคีย์มือตรงกัน
-  - `rev180` ช่องติ๊กแปลภาษา TH-ZH บน `holding.line_group_routings` และ `/holding/line-access`
-  - `rev181` บีบอัดรูปบิล OCR ส่ง `/api/procurement/ocr` 120 วินาที และจำโมเดลที่ตายหรือโควตาหมด
+- **ภาพรวมสถาปัตยกรรม**: Multi-Schema 5+1 ห้องบน Supabase Cloud Pro & Vercel Pro (`public` 75, `holding` 21, `fnb` 98, `media` 6, `prop` 1, `agri` 1 = 202 ตาราง/วิว, 279 DB RPCs/Functions, 123 Triggers, 12 Storage Buckets, ~1,052 ไฟล์ซอร์สโค้ด)
+- **กฎเหล็กการทำงานปัจจุบัน (Surgical Fix 100% & Pre-Opening Stability)**: พนักงานทั้งทรัพย์ทวีและร้านน้ำ FnB ใช้งานจริงและคุ้นชินกับระบบแล้ว แช่แข็งโครงสร้างหน้างานพนักงานฝั่ง FnB ชั่วคราวเพื่อรองรับงานเปิดสาขา `CT-NMM` (07/01/2570) และ Grand Opening `LC-PSU` (07–09/01/2570) ทุกการแก้ไขต้องดึงโค้ดจริงมาตรวจ 100% ก่อนสั่งแก้และล็อก Allowed File Whitelist เข้มงวดเสมอ
+- **ไฮไลต์ Production ล่าสุด (`rev184–rev213`)**:
+  - **ชาทรตะโหมดครบวงจร 3 สาขา & นำเข้า Excel Wongnai POS (`rev194–rev206, rev208, rev211`)**: ทะเบียนวัตถุดิบ 60 รายการ + Par Levels 19 รายการหลัก, โซน 1 `หน้าบาร์ชงเครื่องดื่ม`, เบส 6 สูตร (บังคับหน่วย `g` สำหรับซอสสตรอว์เบอร์รี่กวน `SJ` และต้มไข่มุก `PL`), บันทึกยกยอดเบสแช่เย็นและต้มบ่มข้ามคืน (`fnb.prep_base_carry_logs`), เช็กลิสต์เปิดร้าน 5 หมวด (หัวชงเดี่ยว 19g) & ปิดร้าน 3 หมวด, โหมดเข้ากะอิสระ/อยู่คนเดียวเต็มวัน, นำเข้าไฟล์ Excel Wongnai POS พร้อมการ์ดสรุปกระโดดข้ามหมวด, และแบนเนอร์งานค้างย้อนหลัง 3 วันแบบหุบเริ่มต้น/พักเตือนรายแบรนด์/ล้างรายการช่วงทดลอง
+  - **บทบาทผู้บริหารร้านน้ำ `FNB_EXECUTIVE`, ป๊อปอัปยืนยันรีเซ็ต PIN & โหมดจำลองมือถือพนักงานแบบล่องหน (`rev207, rev209–rev210`)**: ป้องกันกดพลาดรีเซ็ต PIN 2 ชั้น, ยกระดับสิทธิ์คุณจวง (`choltirat.pan`) เป็น `FNB_EXECUTIVE` ดูแลครบทั้ง 2 แบรนด์ในห้อง `fnb` พร้อมสิทธิ์ปลดล็อกงวดบัญชีเก็บ Tracing Audit 2 ตาราง, และปุ่ม `📱 จำลองหน้าจอมือถือพนักงาน LIFF` ทะลุกะเต็ม `2/2` แบบมนุษย์ล่องหนด้วยเกราะ `Server-Gateway Read-Only Shield`
+  - **สรุปยอดขายประจำวันอัตโนมัติเข้าห้อง `จัสมินพลัส-ระบบภายใน`, เตือนสาขา `+30 นาที` & คำสั่ง `#สรุปยอด` (`rev212`)**: ยิงการ์ดสรุปยอดขายรายสาขา + ช่องทางรับเงิน + เงินฝาก + MTD ผ่าน LINE OA ทรัพย์ทวี (`@hzr1801v`) ทันทีที่คู่กะกดยืนยัน PIN ครบทุกสาขาที่เปิดขายจริง, Cron เตือนเข้ากลุ่ม LINE สาขาหลังร้านปิด `+30 นาที`, และคำสั่ง `#สรุปยอด` เฉพาะห้องผู้บริหาร
+  - **ปฏิทินวันทำการและวันหยุดประจำปี 12 เดือนข้ามธุรกิจ (`rev213`)**: ตารางกลาง `holding.enterprise_calendar_days` ใช้งานร่วมกันทั้งฝั่งทรัพย์ทวี (`/settings/company?tab=calendar`, `/finance/payroll`) และฝั่งร้านน้ำ (`/fnb/schedule`) ดึงวันหยุดมาตรฐานไทยในคลิกเดียว คัดลอกข้ามบริษัท/แบรนด์ได้ เชื่อมบอท LINE `#เวลาทำการ`, `#สรุปยอด`, กระดานปฏิบัติการ และระบบเงินเดือนรายวัน
+- **แผนต่อยอดถัดไป**:
+  - **Phase 35.2 (FnB Management Accounting 3 Modules)**: (1) กระทบยอด Statement ธนาคารร้านน้ำ & ค่า GP เดลิเวอรี, (2) กระเป๋าคุมงบลงทุนเปิดสาขาใหม่ CAPEX & วัด ROI คืนทุน, (3) ใบสั่งซื้อเติมของอัตโนมัติจากจุดเตือน Par Level
+  - **Phase 37 (`media` Studio Worker)**, **Phase 35 (`prop` บ้านเช่า 40 หลัง)**, และ **Phase 36 (`agri` สวนยาง 800 ไร่)**

@@ -1,51 +1,34 @@
 # แผนการพัฒนาระบบ Supthavee & Unified Holding ERP SuperApp
 
-อัปเดตล่าสุด: Phase 34.95 / `FnBSystem rev133` -> **เปิดเฟสพัฒนา Phase 37** (18/12/2569) — Cloud Production Live (Supthavee + Holding Enterprise Master + Multi-Branch FnB ~70% Ready) & เริ่มพัฒนา Multi-Brand Media & Content Studio
-
-อัปเดตเพิ่ม: **Phase 34.102 / `rev182`** (28/12/2569 — 28 ธันวาคม 2026) — งานทรัพย์ทวี `rev172–rev182` เสร็จและขึ้น Production แล้ว โดยคงแผน Phase 37 และคิว Phase 35–36 ด้านล่างทั้งหมด
+อัปเดตล่าสุด: **Phase 35.1 / `rev213` (01/01/2570)** — Cloud Production Live ครบ 5+1 Schemas (`public`, `holding`, `fnb`, `prop`, `agri`, `media`) ภายใต้กฎเหล็ก **Surgical Fix 100%**
 
 ---
 
-## Phase 1–32.5: Core Supthavee ERP, Finance, Kanban MTO, WHT 50 ทวิ, High-Volume 5,923+ SKUs, TAS 2 Cost & LINE Sales Bot (`public`) — [✅ เสร็จสมบูรณ์ 100%]
+## Phase 1–32.5: Core Supthavee ERP, Finance, Kanban MTO, WHT 50 ทวิ, 6,000+ SKUs, TAS 2 Cost & LINE Sales Bot (`public`) — [✅ เสร็จสมบูรณ์ 100%]
 
-## Phase 33–33.5: Unified Holding Foundation, Multi-Entity/Branch Tax & Map/Hours Master, Central Partners & Universal LINE OA Command Hub (`holding` — `rev103–rev133`) — [✅ เสร็จสมบูรณ์ 100%]
-- [✅] โครงสร้าง PostgreSQL Multi-Schema 5 ห้อง (`public`, `holding`, `fnb`, `prop`, `agri`) + ปุ่มสลับธุรกิจ 4 สีเฉพาะ Super Admin + `corporate_vault` + `/holding/people` + `/holding/partners` + `SYS-17` & `#โอนจ่าย` Google Drive Slip Archiver (`SYS-18` / `rev124`)
-- [✅] ศูนย์ตั้งค่าข้อมูล 3 นิติบุคคล & 5 สาขาร้านน้ำครบวงจร (`/holding/entities` — `rev132–rev133`): ซิงก์สองทางกับ `/settings/company`, กติกา `tax_billing_mode` (`00001–00002` ตามสาขา / `00003–00005` ออกในนามสำนักงานใหญ่ `00000`), รูปแผนที่ `.jpg` + Google Maps, เวลาทำการหน้าร้าน + `Last Order` + วันหยุดพิเศษหมดอายุอัตโนมัติ + ลิงก์เดลิเวอรี และคำสั่ง LINE OA `#ออกใบกำกับภาษี`, `#ที่อยู่`, `#แผนที่`, `#เวลาทำการ` (Real-Time Open/Closed)
+## Phase 33–33.97 (`rev103–rev183`): Unified Holding Foundation, 2D IAM & PDPA KYC Core, 3-Tier PIM, Retail Mobile POS, KTB Smart Reconcile & Procurement Rounding/Spot-Buy (`public` & `holding`) — [✅ เสร็จสมบูรณ์ 100%]
+- [✅] **Multi-Entity/Branch Master & Universal LINE OA Hub (`rev124–rev133`, `rev180`)**: ศูนย์ตั้งค่า 3 นิติบุคคล & 5 สาขาร้านน้ำ (`/holding/entities`), คำสั่ง LINE `#ออกใบกำกับภาษี`, `#ที่อยู่`, `#แผนที่`, `#เวลาทำการ`, `#qr`, `#โอนจ่าย` (`SYS-18`), และสวิตช์แปลแชท LINE ไทย–จีน (`allow_chat_translate`, `auto_translate_enabled`)
+- [✅] **Mobile Storefront Retail POS & Smart KTB Statement Reconciliation (`rev172–rev173`)**: `/sales/mobile-pos` (ร่างบิล `ABB` + Soft Stock Reservation) และ `/sales/reconcile` (คำนวณย้อนกลับ WHT จากฐานก่อน VAT, จำบัญชีผู้โอน, พักยอด `SUSPENSE`)
+- [✅] **2D Supthavee IAM Matrix, PDPA HR KYC Vault, 3-Tier PIM & Spot-Buy/Bill Rounding (`rev174–rev182`)**: ตารางสิทธิ์ 2 มิติ (`store_pos`), ถังนิรภัย `hr_private_docs` พิมพ์สำเนาบัตรตีลายน้ำขีดคร่อม, ระบบสี 3 ระดับชื่อไทยล้วน, Spot-Buy LPP Shield (`is_spot_purchase`), ปัดเศษท้ายบิลเต็มบาทผ่าน `computeReceiptFinancialSnapshot`, และ OCR บิลหลายหน้า 120s
 
-## Phase 34 (34.1–34.95 / `FnBSystem rev133`): Multi-Brand F&B Enterprise Operations, Single-Point Depletion & Maker-Checker Stock Governance (`fnb`) — [✅ Core ~70% Ready — ใช้งานจริงที่ Lucky Cup & รอให้พนักงานชาทรลงมือใช้งานจริงเพื่อปรับจูนอีก ~30%]
-- [✅] 4-Tier Store Buffer (`SUB_STOCK` ใต้เคาน์เตอร์ `rev106`), Dual-Timestamp SLA (`rev104`), POS PDF OCR (`rev107–rev108`), Single-Point Depletion & Idempotent Afternoon POS Menu Deduction (`rev130`), และ Dual-Path Maker-Checker Stock Void Governance + Shortage PIN Poka-Yoke (`rev131`)
+## Phase 34–35.1 (`rev103–rev213`): Multi-Brand F&B Enterprise Operations (Lucky Cup & ชาทรตะโหมด), Cross-Business Daily Sales LINE Digest & Unified 12-Month Enterprise Calendar (`fnb` & `holding`) — [✅ Production Live — Code Freeze หน้างานพนักงานเพื่อรันงานจริง & เตรียมเปิด `CT-NMM` / Grand Opening `LC-PSU` 07–09/01/2570]
+- [✅] **4-Tier Store Buffer & Single-Point Depletion (`rev130–rev183`)**: คลัง 4 ระดับ (`FRONT_DISPLAY`, `SUB_STOCK`, `BACKROOM`, `WAREHOUSE`), `PREP_BASE` & เลมอนตัดจุดเดียว, Catch-Weight หั่นผลไม้, สวิตช์แก้วชั่วคราวแทนโคน, Stock Void Maker-Checker (`FVR-...`), และ Governed Shift Takeover
+- [✅] **Chatorn Tamot 3-Branch Complete Parity & Wongnai POS Importer (`rev194–rev206, rev208, rev211`)**: วัตถุดิบชาทร 60 รายการ + Par Levels 19 รายการหลัก, เบส 6 สูตร (บังคับหน่วย `'g'` สำหรับ `SJ` ซอสสตรอว์เบอร์รี่กวน & `PL` ต้มไข่มุก), ยกยอดเบสแช่เย็นและต้มบ่มข้ามคืน (`fnb.prep_base_carry_logs`), เช็กลิสต์เปิดร้าน 5 หมวด (หัวชงเดี่ยว 19g) & ปิดร้าน 3 หมวด, โหมดเข้ากะอิสระ/อยู่คนเดียวเต็มวัน, นำเข้าไฟล์ Excel Wongnai POS พร้อมการ์ดสรุปกระโดดข้ามหมวด, และแบนเนอร์งานปิดกะค้างย้อนหลัง 3 วันแบบหุบเริ่มต้น/พักเตือนชั่วคราว/ล้างรายการช่วงทดลอง
+- [✅] **Scoped `FNB_EXECUTIVE` Role, PIN Reset Guard & Ghost LIFF Simulator (`rev207, rev209–rev210`)**: ป๊อปอัปยืนยันรีเซ็ต PIN 2 ชั้น, บทบาท `FNB_EXECUTIVE` เลือกเปิดดูแลรายแบรนด์ให้คุณจวง + ปลดล็อกงวดบัญชีพร้อม Tracing Audit 2 ตาราง, และปุ่ม `📱 จำลองหน้าจอมือถือพนักงาน LIFF` ในโหมดมนุษย์ล่องหน (`Server-Gateway Read-Only Shield`)
+- [✅] **Automated Daily Sales LINE Digest, `+30m` Closing SLA Alert & `#สรุปยอด` (`rev212`)**: ยิงสรุปยอดขายประจำวัน + MTD เข้าห้อง `จัสมินพลัส-ระบบภายใน` ผ่าน LINE OA ทรัพย์ทวี (`@hzr1801v`) ทันทีที่คู่กะยืนยัน PIN ครบทุกสาขา, Vercel Cron เตือนกลุ่ม LINE สาขาหลังร้านปิด `+30 นาที`, และคำสั่ง `#สรุปยอด`
+- [✅] **Unified 12-Month Enterprise Operating & Holiday Calendar (`rev213`)**: ปฏิทินกลาง `holding.enterprise_calendar_days` ใช้งานได้ทั้งฝั่งทรัพย์ทวี (`/settings/company?tab=calendar`, `/finance/payroll`) และฝั่งร้านน้ำ (`/fnb/schedule`) พร้อมสวิตช์อนุมัติจ่ายค่าแรงรายวันในวันหยุดประเพณี
+- [🔄] **รายการเติมข้อมูลหน้างานจริงเมื่อพร้อม (ไม่ต้องแก้โค้ด)**: เติมเลขบัญชี + QR สาขา `CT-KLN`, ปักหมุด GPS สาขา `CT-NMM`, ผูก Token LINE OA `FNB_CHATORN` + กลุ่ม LINE พนักงานชาทร 3 สาขา + รูปป้ายเมนูรวม 4 ภาพ, ลงสต็อกตั้งต้น 4 โซน & คีย์บิลรับของจริงคำนวณต้นทุนเฉลี่ยชาทร
 
-## Phase 34.96–34.102: Supthavee Storefront POS, KTB Smart Match, IAM/KYC, Product Matrix, Spot-Buy, Bill Rounding & OCR Resilience (`public` / `holding` — `rev172–rev182`) — [✅ เสร็จสมบูรณ์บน Production 28/12/2569]
-- [✅] **`rev172` `SupthaveeMobileRetailPos`**: `/sales/mobile-pos` สำหรับพี่ไก่และพี่นา ล็อกราคาป้าย ซ่อนต้นทุน ลดราคาเฉพาะท้ายบิล โชว์ QR เต็มจอ สแกนตรวจยอดสลิป Soft Reservation เก็บ `MOBILE_POS_META` ใน `documents.attachments` และคิวอนุมัติออกเลข `ABB-YYMM-XXXX` เรียงตามเวลาโดยไม่แยกหัวเอกสาร ABO
-- [✅] **`rev173` `SupthaveeKtbReconcileSmartMatch`**: แยกคอลัมน์ `tx_code` กับ `channel` ของ Statement กรุงไทย, dual `row_hash` + `legacy_row_hash`, คำนวณย้อนกลับ WHT 1/2/3/5% จากฐานก่อน VAT, จำบัญชีผู้โอน `CUSTOMER_PAYER`, เชื่อมร่างบิลมือถือกับ QR ถุงเงิน และสถานะ `SUSPENSE`
-- [✅] **SQL Phase 34.98 + `rev174` `SupthaveeIamRoleMatrixAndUsers`**: ตารางสิทธิ์ 2 มิติ 16 หน้าจอย่อย + 7 Guardrails, บทบาท `store_pos`, ขอบเขต `ALL` / `TEAM` / `OWN`, `app_roles.default_landing_path` / `sort_order` / `is_system_builtin`, `holding.user_workspace_grants.default_landing_path`, `mst_employees.user_id`
-- [✅] **SQL Phase 34.99 + `rev175` `SupthaveeUnifiedIamKycCore`**: `lib/system/iam/*` และ `components/shared/kyc/*`, ถัง `hr_private_docs`, สำเนาขีดคร่อมลายน้ำ PDPA, เชื่อม `/settings/users` `/finance/payroll` `/fnb/people` และคอลัมน์ KYC บน `mst_employees`
-- [✅] **`rev176–rev177` Product Matrix PIM/MDM Safeguards**: ยึดตารางวัดรอบอกตอนสแกนไซส์ Catalog, ซิงก์ติ๊กไซส์สองทาง, ดัก Enter, ปุ่ม `+ เพิ่มไซส์สีนี้` และล็อกชื่อป้ายสีเดิมไม่ให้ `brand_color_dictionary` เขียนทับ
-- [✅] **SQL Phase 34.100 + `rev178` `SupthaveeSpotBuyAndVendorTaxPriority`**: `documents.is_spot_purchase` และจำราคารายผู้ขายบน `vendor_product_mapping` (`last_invoice_unit_price`, `last_invoice_vat_mode`, `last_ex_vat_unit_cost`, `last_purchased_at`)
-- [✅] **`rev179` & `rev182`**: ปัดยอดรวมท้ายบิลเต็มบาท (`BILL_TOTAL_ROUNDING_RULES`, `ADJUST_TAX_BASE` | `PAYABLE_ONLY`, เพดาน ±1.00 บาท) จำใน `contacts.ocr_pattern_config` และสูตรกลาง `computeReceiptFinancialSnapshot` ให้หน้าตรวจรับ `SaveToLedgerDialog` และพรีวิวคีย์มือตรงกัน
-- [✅] **`rev180` `SupthaveeLineTranslateCheckboxUI`**: `holding.line_group_routings.allow_chat_translate` และ `auto_translate_enabled` บน `/holding/line-access`
-- [✅] **`rev181` `SupthaveeGoodsReceiptOcrResilience`**: บีบอัดรูปบิล `<= 1850px` JPEG `0.86`, REST `/api/procurement/ocr` `maxDuration = 120`, สถานะ `dead_models` / `exhausted_models` และ Timeout รายโมเดล
+## Phase 35.2: FnB Enterprise Management Accounting & ROI Pack (`fnb` & `holding`) — [📋 แผนต่อยอดบัญชีบริหารระดับ Enterprise 3 ส่วน — เริ่มเมื่อธุรกรรมหน้าร้านนิ่ง]
+- [ ] **1. FnB Bank Statement & Delivery Platform GP/Payout Reconciliation (`FnB Bank & Delivery Payout Reconcile`)**:
+  - ต่อยอดต้นแบบ `/sales/reconcile` ของทรัพย์ทวีสู่สมุดบัญชีธนาคารของ บจก. จัสมิน พลัส จำกัด เพื่ออัปโหลด Statement ธนาคาร กระทบยอดเงินสดนำฝาก `7-Eleven` รายกะ ยอดรับโอน `THAI QR` และยอดโอนสุทธิจากแพลตฟอร์ม `LINE MAN` / `GrabFood` หลังหักค่า GP และค่าโฆษณาเทียบกับ `fnb.shift_closings` อัตโนมัติ ลดภาระตรวจมือของคุณจวง
+- [ ] **2. Branch Pre-Opening CAPEX Wallet & Payback Period / ROI Tracker (`Branch CAPEX & Payback ROI`)**:
+  - กระเป๋าคุมงบลงทุนเปิดสาขาใหม่รายสาขา (`LC-PSU`, `CT-BNP`, `CT-NMM`, และสาขาขยายในอนาคต) แยกเก็บค่าก่อสร้าง/ตกแต่ง ค่ามัดจำสัญญาเช่า และค่าเครื่องชง/อุปกรณ์ตั้งต้น ออกจากค่าใช้จ่ายดำเนินงานรายวัน (OPEX) เพื่อวัดจุดคุ้มทุน (Break-Even) และระยะเวลาคืนทุนจริง (Payback Period / ROI) รายสาขาบนแดชบอร์ดผู้บริหาร
+- [ ] **3. Automated Par-Level Replenishment & Supplier Order Sheet (`Par-Level Replenishment Sheet`)**:
+  - ต่อยอดจากจุดเตือนของใกล้หมด (`fnb.branch_item_par_levels`) และอัตราใช้เฉลี่ยรายวัน (`avg_daily_count_qty`) เพื่อรวบยอดวัตถุดิบและบรรจุภัณฑ์ที่ต่ำกว่าเกณฑ์ขั้นต่ำของทุกสาขา ออกเป็นใบสรุปรายการสั่งซื้อเติมคลังแยกตามซัพพลายเออร์และหน่วยลัง (`cartonSuggest`) ในคลิกเดียว
 
----
+## Phase 37: Multi-Brand Media & Content Studio (`media` Schema + `/holding/media-studio/*` + `tools/media-worker/`) — [🚀 Schema & Web Control Plane Deployed (`Phase 37.2`)]
+- [✅] สร้าง Schema `media` 6 ตาราง + ถัง `media_studio` + หน้า `/holding/media-studio/*` เรียบร้อย
+- [🔄] พัฒนาและปรับจูน Local Python Worker (`auto_editor.py` / `worker.py`) สำหรับผลิตคลิปสั้น 9:16 4 แบรนด์ (`P'Owen Lab`, `Supthavee`, `Lucky Cup`, `ชาทรตะโหมด`)
 
-## [🚀 ACTIVE DEVELOPMENT PHASE — เริ่มพัฒนาทันทีในแชทใหม่]
-
-## Phase 37: Multi-Brand Media & Content Studio (`/holding/media-studio/*` + Schema `media` + Local Python `tools/media-worker/`) — [✅ 37.1 เสร็จ · 📝 37.2A รอตรวจทาน]
-- [✅] **Step 37.1 — Local Windows Python Media Plane (`tools/media-worker/auto_editor.py` MediaWorker rev03) + คลัง `C:\STV_MEDIA\`**:
-  รันบนเครื่องพี่มะเส็งเท่านั้น ไม่แตะ Vercel หรือ Supabase ของพนักงานหน้าร้าน แบรนด์คือ `OWEN108` (Owen108, โฟลเดอร์ `owen108`, `#E6B655`), `SUPTHAVEE` (`supthavee`), `LUCKY_CUP` (`lucky_cup`, `#DC2626`), `CHATORN` (`chatorn`, `#6B0F1A`) ไม่ใช้รหัส `POWEN_LAB` / `P'Owen Lab` ตอน `001-SkyBrightDark` เรนเดอร์จริงแล้ว เสียงพูด 0.00–77.46 วินาที ไฟล์จบ 79.27 วินาที
-- [📝] **Step 37.2A — Schema ห้องที่ 6**: ไฟล์ `supabase/migrations/20261219_phase37_2_media_studio_schema.sql` มี 6 ตาราง (`media.brand_kits`, `media.master_assets`, `media.episodes`, `media.episode_scenes`, `media.render_jobs`, `media.social_posts`), RLS ของ `service_role`, ถัง private `media_studio` 100MB และซีด 4 แบรนด์พร้อมมาสเตอร์พี่โอเว่น (`Owen-D.jpeg`, `Under_the_Softened_Sky.mp3`) กับ 9 ฉากของ `001-SkyBrightDark` (`calibrated_chars_per_sec` 11.68) ยังไม่รันบน Supabase Cloud
-- [ ] **Step 37.2B — Web Studio Control Plane (`/holding/media-studio/*` — Super Admin Only)**: AI Storyboard Generator, Read-Only ERP Product Bridge, Web Teleprompter พากย์เสียงสด, Copy Prompt Pack, Hybrid Dropzone
-- [ ] **Step 37.3 — Queue Daemon & Preview Gate**: `tools/media-worker/worker.py` ดึงคิวเรนเดอร์แล้วเปิดประตูพรีวิวก่อนไฟล์ออกอากาศ
-- [ ] **Step 37.4 — Social Publishing Hub**: YouTube Shorts, Facebook Reels, TikTok แบบ `PULL_FROM_URL`, X API v2
-
----
-
-## [QUEUED NEXT PHASES — รอเก็บ Feedback หน้างานชาทร & ขยายครบ 4 ขาธุรกิจ]
-
-## Phase 34.96+: FnB Remaining ~30% Real-World Refinement (รอพนักงานชาทรใช้งานจริง), `CT-BNP` Launch (26/12/2569) & Back-Office Accounting Loop
-- [ ] ให้พนักงานร้านชาทรตะโหมดลงมือใช้งานจริงแล้วปรับจูน Workflow / Wongnai POS / BOM / UOM ให้เหมาะกับหน้างานชาทร
-- [ ] อัปเดตเลขบัญชีจริงของชาทร 3 สาขา (`CT-KLN`, `CT-BNP`, `CT-NMM`) ใน `holding.bank_accounts` แทน `"รอระบุเลขบัญชี"` และเตรียมความพร้อมหน้าร้าน `CT-BNP` ก่อนเปิด 26/12/2569
-- [ ] เชื่อมลูป `#โอนจ่าย` -> หน้าตรวจบิลรับของ/ค่าใช้จ่ายของคุณจวง (`/fnb/procurement?slip_draft=...`) และรายงาน Variance & Food Cost รายสาขา
-
-## Phase 35: Property Rental 40 Houses, Land Estate Grouping & Land Tax (`prop` — โหมดสีน้ำตาล)
-## Phase 36: Rubber Plantation 800 Rai Weighing OCR, Profit Sharing & `thainr.com` Benchmark (`agri` — โหมดสีเขียว)
+## Phase 35 (`prop` บ้านเช่า 40 หลัง & ภาษีที่ดิน) & Phase 36 (`agri` สวนยางพารา 800 ไร่) — [Queued Expansion]
