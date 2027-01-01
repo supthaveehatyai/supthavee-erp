@@ -1,7 +1,7 @@
 import "server-only";
 
 import { schemaAdmin } from "@/lib/holding/schema-db";
-import { pushLineMessages } from "@/lib/line/line-oa";
+import { loadLineChannelAccessToken, pushLineMessages } from "@/lib/line/line-oa";
 import { loadFnbBrandLineToken } from "@/lib/line/fnb-wfm-line";
 import type { FnbBrandCode } from "@/types/fnb";
 
@@ -14,6 +14,7 @@ async function tokenFor(brand: string, channelCode: string): Promise<string | nu
     const listed = await schemaAdmin().schema("holding").from("line_channels").select("channel_access_token,is_active").eq("channel_code", channelCode).maybeSingle();
     const row = listed.data as { channel_access_token?: string; is_active?: boolean } | null;
     if (row?.channel_access_token && row.is_active !== false) return row.channel_access_token;
+    if (channelCode === "SUPTHAVEE_MAIN") return loadLineChannelAccessToken();
   }
   if (brand === "LUCKY_CUP" || brand === "CHATORN") return loadFnbBrandLineToken(brand);
   return null;
@@ -43,12 +44,19 @@ async function pushWithChannelFallback(
   if (!token) return { ok: false, error: "ไม่พบโทเคน LINE ของแบรนด์" };
   const sent = await pushLineMessages(token, groupId, messages);
   if (sent.ok) return { ok: true, error: null };
-  if ((!channelCode || shouldRetryChannel(sent.error) || shouldRetryChannel(sent.errorMessage)) && routed && routed !== primary) {
-    const retryToken = await tokenFor(brand, routed);
-    if (retryToken) {
-      const retried = await pushLineMessages(retryToken, groupId, messages);
-      if (retried.ok) return { ok: true, error: null };
-      return { ok: false, error: retried.error };
+  if (shouldRetryChannel(sent.error) || shouldRetryChannel(sent.errorMessage) || !channelCode) {
+    if (routed && routed !== primary) {
+      const retryToken = await tokenFor(brand, routed);
+      if (retryToken) {
+        const retried = await pushLineMessages(retryToken, groupId, messages);
+        if (retried.ok) return { ok: true, error: null };
+      }
+    }
+    const hubToken = await loadLineChannelAccessToken();
+    if (hubToken && hubToken !== token) {
+      const hubSent = await pushLineMessages(hubToken, groupId, messages);
+      if (hubSent.ok) return { ok: true, error: null };
+      return { ok: false, error: hubSent.error };
     }
   }
   return { ok: false, error: sent.error };

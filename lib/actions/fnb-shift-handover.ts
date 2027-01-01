@@ -5,6 +5,7 @@ import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
+import { tryEvaluateAndSendJasmineDailySalesDigest } from "@/lib/line/fnb-daily-sales-digest";
 import type { FnbActionResult, FnbCashHandoverAckInput, FnbShiftBehavior, FnbShiftHandoverInput } from "@/types/fnb";
 
 function rpcBody(data: unknown): Record<string, unknown> {
@@ -91,6 +92,13 @@ export async function submitShiftClosingAndMenuSalesAction(input: FnbShiftHandov
         handover_status: "PENDING_HANDOVER",
       } : {}),
     }).eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_type", input.shiftType);
+    if (input.shiftType === "AFTERNOON") {
+      try {
+        await tryEvaluateAndSendJasmineDailySalesDigest({ workDate: input.workDate, triggerSource: "SHIFT_HANDOVER_SUBMIT" });
+      } catch {
+        /* best-effort LINE digest */
+      }
+    }
     return result({ ok: true, createdMenus: num(body.auto_created_new_menus) });
   } catch (error) {
     return caught({ ok: false, createdMenus: 0 }, error, "บันทึกส่งยอดกะไม่สำเร็จ");

@@ -8,6 +8,7 @@ import { isConeTempCupActive } from "@/lib/fnb/pos-sold";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { notifyManagerRealtimeShiftChange } from "@/lib/line/fnb-wfm-line";
+import { tryEvaluateAndSendJasmineDailySalesDigest } from "@/lib/line/fnb-daily-sales-digest";
 import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
@@ -726,6 +727,13 @@ export async function submitPosShiftAction(input: {
       const stockError = await deductApprovedShift(id, resolvedStaffName);
       if (stockError) return result({ ok: false }, stockError);
     }
+    if (input.shiftType === "AFTERNOON" || pairPin || input.mode === "PENDING_MANAGER_SOLO") {
+      try {
+        await tryEvaluateAndSendJasmineDailySalesDigest({ workDate, triggerSource: "POS_SHIFT_SUBMIT" });
+      } catch {
+        /* best-effort LINE digest */
+      }
+    }
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "บันทึกปิดกะไม่สำเร็จ");
@@ -1135,6 +1143,11 @@ export async function verifyShiftBySessionAction(input: { branchCode: string; wo
     if (updated.error) return fail({ ok: false }, updated.error, "ยืนยันยอดไม่สำเร็จ");
     const stockError = await deductApprovedShift(text(row.id), access.displayActorName);
     if (stockError) return result({ ok: false }, stockError);
+    try {
+      await tryEvaluateAndSendJasmineDailySalesDigest({ workDate: input.workDate, triggerSource: "COWORKER_PIN_VERIFIED" });
+    } catch {
+      /* best-effort LINE digest */
+    }
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "ยืนยันยอดไม่สำเร็จ");
@@ -1168,6 +1181,11 @@ export async function verifyShiftByPinAction(input: { branchCode: string; workDa
     if (updated.error) return fail({ ok: false }, updated.error, "ยืนยันด้วย PIN ไม่สำเร็จ");
     const stockError = await deductApprovedShift(text(row.id), text(checker.nickname) || access.displayActorName);
     if (stockError) return result({ ok: false }, stockError);
+    try {
+      await tryEvaluateAndSendJasmineDailySalesDigest({ workDate: input.workDate, triggerSource: "COWORKER_PIN_VERIFIED" });
+    } catch {
+      /* best-effort LINE digest */
+    }
     return result({ ok: true });
   } catch (error) {
     return caught({ ok: false }, error, "ยืนยันด้วย PIN ไม่สำเร็จ");

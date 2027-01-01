@@ -5,6 +5,7 @@ import { replyLineMessages } from "@/lib/line/line-oa";
 import { replyHoldingBankQr } from "@/lib/line/bank-qr-reply";
 import { catalogUsageGuideText } from "@/lib/line/catalog-sales-bot";
 import { parseFnbMenuLineCommand, replyFnbMenuCatalogLineCommand } from "@/lib/line/fnb-menu-catalog-reply";
+import { parseFnbSalesSummaryLineCommand, replyFnbSalesSummaryLineCommand } from "@/lib/line/fnb-daily-sales-digest";
 import { handleLineTranslateCommand, isTranslateLineCommand } from "@/lib/system/server/line-chat-translator";
 import {
   executeSlipToDraftCommand,
@@ -139,6 +140,19 @@ export async function handleSystemLineCommand(input: {
     return replyText(input.token, input.replyToken, lines.join("\n").trim());
   }
   const custom = commands.find((row) => row.is_active !== false && matches(row, parsed.verb));
+  const salesParsed = parseFnbSalesSummaryLineCommand(input.text);
+  if (custom?.system_handler_code === "FNB_DAILY_SALES_SUMMARY" || salesParsed) {
+    const salesOutcome = await replyFnbSalesSummaryLineCommand({
+      channelCode: input.channelCode,
+      token: input.token,
+      replyToken: input.replyToken,
+      query: salesParsed?.query ?? parsed.rest,
+      groupId: input.groupId,
+      roomId: input.roomId ?? null,
+      userId: input.userId,
+    });
+    if (salesOutcome.status !== "SKIPPED") return salesOutcome;
+  }
   const menuParsed = parseFnbMenuLineCommand(input.text);
   if (custom?.system_handler_code === "FNB_MENU_CATALOG" || menuParsed) {
     if (custom && String(custom.audience_scope ?? "") === "INTERNAL_ONLY" && !auth.ok) {
