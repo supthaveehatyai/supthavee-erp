@@ -52,13 +52,13 @@ export function AnalyticsWorkspace({ brand, scopeBranch = "ALL" }: { brand: FnbB
               <div className="rounded-lg bg-amber-50 p-3 text-sm">
                 <p className="font-semibold">☀️ {row.branchCode} ช่วงเช้า</p>
                 <p>ยอดขาย {row.morningSales.toFixed(2)} · แก้ว {row.morningCups.toFixed(0)} · บิล {row.morningOrders.toFixed(0)} · เฉลี่ยต่อบิล {morningBill.toFixed(2)}</p>
-                <p>หน้าร้าน Cash+QR {row.morningStore.toFixed(2)} · LineMan+Grab {row.morningDelivery.toFixed(2)} · LuckyCup App {row.morningApp.toFixed(2)}</p>
+                <p>หน้าร้าน Cash+QR {row.morningStore.toFixed(2)} · LineMan+Grab {row.morningDelivery.toFixed(2)} · {brand === "CHATORN" ? "Web & App" : "LuckyCup App"} {row.morningApp.toFixed(2)}</p>
                 <p>สัดส่วนยอด {share(row.morningSales)}</p>
               </div>
               <div className="rounded-lg bg-sky-50 p-3 text-sm">
                 <p className="font-semibold">🌤️ {row.branchCode} ช่วงบ่าย</p>
                 <p>ยอดขาย {row.afternoonSales.toFixed(2)} · แก้ว {row.afternoonCups.toFixed(0)} · บิล {row.afternoonOrders.toFixed(0)} · เฉลี่ยต่อบิล {afternoonBill.toFixed(2)}</p>
-                <p>หน้าร้าน Cash+QR {row.afternoonStore.toFixed(2)} · LineMan+Grab {row.afternoonDelivery.toFixed(2)} · LuckyCup App {row.afternoonApp.toFixed(2)}</p>
+                <p>หน้าร้าน Cash+QR {row.afternoonStore.toFixed(2)} · LineMan+Grab {row.afternoonDelivery.toFixed(2)} · {brand === "CHATORN" ? "Web & App" : "LuckyCup App"} {row.afternoonApp.toFixed(2)}</p>
                 <p>สัดส่วนยอด {share(row.afternoonSales)} · รวมแก้ว {cups.toFixed(0)}</p>
               </div>
               <div className="overflow-x-auto md:col-span-2">
@@ -105,12 +105,14 @@ export function AnalyticsWorkspace({ brand, scopeBranch = "ALL" }: { brand: FnbB
         const revenue = rows.reduce((sum, row) => sum + row.gross_amount, 0);
         const sizeR = rows.filter((row) => row.cup_size === "R").reduce((sum, row) => sum + row.qty_sold, 0);
         const sizeL = rows.filter((row) => row.cup_size === "L").reduce((sum, row) => sum + row.qty_sold, 0);
+        const singleQty = rows.filter((row) => row.cup_size === "SINGLE").reduce((sum, row) => sum + row.qty_sold, 0);
+        const drinkCups = Math.max(0, cups - singleQty);
         const categories = new Map<string, number>();
         for (const row of rows) categories.set(row.category_name || "ไม่ระบุหมวด", (categories.get(row.category_name || "ไม่ระบุหมวด") ?? 0) + row.gross_amount);
         return (
           <section key={branch} className="rounded-xl border bg-white p-4">
             <h2 className="font-semibold">{branch}</h2>
-            <p className="text-sm">แก้วรวม {cups.toFixed(0)} · ยอดเงิน {revenue.toFixed(2)} · ไซส์ R {sizeR.toFixed(0)} / L {sizeL.toFixed(0)}</p>
+            <p className="text-sm">{brand === "CHATORN" ? `เครื่องดื่มรวม ${drinkCups.toFixed(0)} แก้ว (22oz L: ${sizeL.toFixed(0)} · 16oz R: ${sizeR.toFixed(0)})${singleQty > 0 ? ` · ท็อปปิ้ง/ถุง ${singleQty.toFixed(0)} ชิ้น` : ""} · ยอดเงิน ${revenue.toLocaleString("th-TH", { minimumFractionDigits: 2 })} บาท` : `แก้วรวม ${cups.toFixed(0)} · ยอดเงิน ${revenue.toFixed(2)} · ไซส์ R ${sizeR.toFixed(0)} / L ${sizeL.toFixed(0)}`}</p>
             <p className="text-sm">สัดส่วนหมวด { [...categories.entries()].map(([name, amount]) => `${name} ${revenue ? ((amount / revenue) * 100).toFixed(1) : "0"}%`).join(" · ") }</p>
             <ol className="mt-2 list-decimal pl-5 text-sm">
               {rows.slice().sort((a, b) => b.qty_sold - a.qty_sold).slice(0, 8).map((row) => (
@@ -128,7 +130,7 @@ export function AnalyticsWorkspace({ brand, scopeBranch = "ALL" }: { brand: FnbB
             <p>ต้นทุนวัตถุดิบเบิกขึ้นบาร์รวม {row.issued_cost.toFixed(2)} บาท</p>
             <p>ต้นทุนขายตามเมนูจริง {row.sold_cogs.toFixed(2)} บาท</p>
             <p>ความสูญเสียรายวันกลุ่มต้มสด/เลมอน {row.eod_waste.toFixed(2)} บาท ({row.eod_waste_pct.toFixed(1)}%)</p>
-            <p>ต้นทุนส่วนตัดเต็มถุงจากการต้มครึ่งสูตรช่วงเย็น {row.franchise_rule_cost.toFixed(2)} บาท</p>
+            {brand === "CHATORN" && row.franchise_rule_cost === 0 ? null : <p>ต้นทุนส่วนตัดเต็มถุงจากการต้มครึ่งสูตรช่วงเย็น {row.franchise_rule_cost.toFixed(2)} บาท</p>}
             <p>ความสูญเสียตามรอบอายุเปิดกล่อง {row.multi_day_waste.toFixed(2)} บาท ({row.multi_day_waste_pct.toFixed(1)}%)</p>
             <p>ส่วนต่างตวงเกิน/หกหล่นหน้าบาร์ {row.unexplained.toFixed(2)} บาท</p>
           </article>

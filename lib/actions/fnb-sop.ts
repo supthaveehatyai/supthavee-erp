@@ -6,7 +6,8 @@ import { resolveFnbActor } from "@/lib/fnb/actor";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { issueOpeningPrepFromSopAction } from "@/lib/actions/fnb-wip";
-import { requireAnyFnbModule, requireFnbModuleAccess, requireSuperAdmin } from "@/lib/holding/workspace-access";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
+import { requireAnyFnbModule, requireFnbModuleAccess } from "@/lib/holding/workspace-access";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import type {
   FnbActionResult,
@@ -577,31 +578,61 @@ export async function listEarlyWarningsAction(): Promise<FnbActionResult<{ par: 
   try {
     await requireFnbModuleAccess("all_branch_analytics");
     const db = schemaAdmin().schema("fnb");
-    const [pars, lots, items] = await Promise.all([
-      db.from("branch_item_par_levels").select("*").eq("is_below_par", true).limit(200),
+    const [pars, lots, zoneLots, items, stock] = await Promise.all([
+      db.from("branch_item_par_levels").select("*").eq("alert_enabled", true).gt("min_par_count_qty", 0).limit(400),
       db.from("item_expiry_lots").select("branch_code, item_id, expiry_date, remaining_pack_qty, lot_status").eq("lot_status", "ACTIVE").limit(500),
-      db.from("items").select("id, short_code, name_th").limit(2000),
+      db.from("inventory_expiry_lots").select("branch_code, item_id, expiry_date, lot_qty_in_count_uom").gt("lot_qty_in_count_uom", 0).limit(800),
+      db.from("items").select("id, short_code, name_th, recipe_per_count_uom, is_catch_weight_produce").limit(2000),
+      callFnbRpc("get_branch_stock_balances_aggregated", { p_branch_codes: null, p_item_ids: null }),
     ]);
     if (pars.error) return fail(empty, pars.error, "อ่านจุดเตือนไม่สำเร็จ");
     const names = new Map(asRows(items.data).map((row) => [text(row.id), row]));
     const today = new Date(`${todayBangkok()}T00:00:00+07:00`).getTime();
-    const expiry = asRows(lots.data).map((row) => {
-      const expiryDate = text(row.expiry_date).slice(0, 10);
-      const days = Math.ceil((new Date(`${expiryDate}T00:00:00+07:00`).getTime() - today) / 86400000);
-      const item = names.get(text(row.item_id));
-      return {
-        branch_code: text(row.branch_code),
+    const expirySeen = new Set<string>();
+    const expiry = [...asRows(lots.data).map((row) => ({
+      branch_code: text(row.branch_code),
+      item_id: text(row.item_id),
+      expiry_date: text(row.expiry_date).slice(0, 10),
+      remaining_pack_qty: num(row.remaining_pack_qty),
+    })), ...asRows(zoneLots.error ? [] : zoneLots.data).map((row) => ({
+      branch_code: text(row.branch_code),
+      item_id: text(row.item_id),
+      expiry_date: text(row.expiry_date).slice(0, 10),
+      remaining_pack_qty: num(row.lot_qty_in_count_uom),
+    }))].flatMap((row) => {
+      const key = `${row.branch_code}|${row.item_id}|${row.expiry_date}`;
+      if (expirySeen.has(key)) return [];
+      expirySeen.add(key);
+      const days = Math.ceil((new Date(`${row.expiry_date}T00:00:00+07:00`).getTime() - today) / 86400000);
+      const item = names.get(row.item_id);
+      if (days > 14 || row.remaining_pack_qty <= 0) return [];
+      return [{
+        branch_code: row.branch_code,
         name_th: text(item?.name_th) || text(item?.short_code),
-        expiry_date: expiryDate,
-        remaining_pack_qty: num(row.remaining_pack_qty),
+        expiry_date: row.expiry_date,
+        remaining_pack_qty: row.remaining_pack_qty,
         days_left: days,
-      };
-    }).filter((row) => row.days_left <= 14 && row.remaining_pack_qty > 0);
+      }];
+    });
+    const stockBody = stock.data && typeof stock.data === "object" ? stock.data as Record<string, unknown> : {};
+    const stockRows = asRows(Array.isArray(stockBody.rows) ? stockBody.rows : Array.isArray(stock.data) ? stock.data : []);
+    const branchesWithStock = new Set(stockRows.map((row) => text(row.branch_code)).filter(Boolean));
+    const liveQty = new Map<string, number>();
+    for (const row of stockRows) {
+      const item = names.get(text(row.item_id));
+      const key = `${text(row.branch_code)}|${text(row.item_id)}`;
+      const add = item?.is_catch_weight_produce === true ? num(row.piece_qty) : num(row.recipe_qty) / Math.max(num(item?.recipe_per_count_uom), 1);
+      liveQty.set(key, (liveQty.get(key) ?? 0) + add);
+    }
     return result({
-      par: asRows(pars.data).map((row) => {
+      par: asRows(pars.data).flatMap((row) => {
+        const branchCode = text(row.branch_code);
+        if (!branchesWithStock.has(branchCode)) return [];
         const item = names.get(text(row.item_id));
-        return {
-          branch_code: text(row.branch_code),
+        const liveCountQty = liveQty.get(`${branchCode}|${text(row.item_id)}`) ?? 0;
+        if (!(liveCountQty < num(row.min_par_count_qty) || row.is_below_par === true)) return [];
+        return [{
+          branch_code: branchCode,
           item_id: text(row.item_id),
           short_code: text(item?.short_code),
           name_th: text(item?.name_th),
@@ -609,8 +640,8 @@ export async function listEarlyWarningsAction(): Promise<FnbActionResult<{ par: 
           lead_time_days: num(row.lead_time_days),
           alert_enabled: row.alert_enabled !== false,
           is_below_par: true,
-          last_observed_count_qty: row.last_observed_count_qty == null ? null : num(row.last_observed_count_qty),
-        };
+          last_observed_count_qty: Math.max(0, Math.round(liveCountQty * 100) / 100),
+        }];
       }),
       expiry,
     });
@@ -621,7 +652,7 @@ export async function listEarlyWarningsAction(): Promise<FnbActionResult<{ par: 
 
 export async function saveBranchTaxAndLaunchSettingsAction(formData: FormData): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
-    await requireSuperAdmin();
+    const ctx = await requireFnbModuleAccess("sop_shift_settings");
     const branchCode = text(formData.get("branch_code"));
     const status = text(formData.get("branch_status"));
     const pos = text(formData.get("pos_system"));
@@ -633,8 +664,9 @@ export async function saveBranchTaxAndLaunchSettingsAction(formData: FormData): 
     if (!["CONFIRMED", "PENDING_REGISTRATION"].includes(vatStatus)) return result({ ok: false }, "สถานะเลขสาขาภาษีไม่ถูกต้อง");
     const confirmed = vatStatus === "CONFIRMED";
     if (confirmed && !/^\d{5}$/.test(rawCode)) return result({ ok: false }, "เลขสาขาภาษีต้องเป็นตัวเลข 5 หลัก");
-    const current = await schemaAdmin().schema("fnb").from("branches").select("legal_entity_id").eq("branch_code", branchCode).maybeSingle();
+    const current = await schemaAdmin().schema("fnb").from("branches").select("brand_code, legal_entity_id").eq("branch_code", branchCode).maybeSingle();
     if (current.error || !current.data) return result({ ok: false }, "ไม่พบสาขา");
+    if (!isFnbExecutive(ctx, text((current.data as { brand_code?: string })?.brand_code))) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกข้อมูลภาษีและสถานะเปิดสาขาได้");
     const legalId = text((current.data as { legal_entity_id?: string }).legal_entity_id);
     if (confirmed) {
       const dup = await schemaAdmin().schema("fnb").from("branches").select("branch_code, branch_name_th").eq("legal_entity_id", legalId).eq("vat_branch_code", rawCode).neq("branch_code", branchCode).limit(1);

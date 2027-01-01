@@ -256,12 +256,13 @@ function StartGate(props: {
   const selected = props.branches.find((branch) => branch.branch_code === branchCode) ?? null;
   const isRosterFree = rosterFreeOf(selected, props.brand);
   const accent = brandAccent(props.brand);
-  const isSupervisor = Boolean(props.isBranchManager || flags.canManage || flags.canApprove);
+  const isSupervisor = props.simulation ? props.simulation.role === "FNB_BRANCH_MANAGER" : Boolean(props.isBranchManager || flags.canManage || flags.canApprove);
   const pendingCount = flags.pendingCount || 0;
 
   useEffect(() => {
+    if (props.simulation && props.simulation.role !== "FNB_BRANCH_MANAGER") return;
     void getScheduleManageFlagAction().then((loaded) => setFlags(loaded));
-  }, []);
+  }, [props.simulation]);
 
   useEffect(() => {
     let active = true;

@@ -148,7 +148,7 @@ export async function getChatornReadinessSnapshotAction(): Promise<FnbActionResu
       fnb.from("pos_slip_categories").select("pos_cat_code").eq("brand_code", "CHATORN").eq("is_active", true).limit(80),
       fnb.from("menus").select("id, is_bom_pending, is_active").eq("brand_code", "CHATORN").limit(400),
       schemaAdmin().schema("holding").from("business_partners").select("id, allowed_workspaces, is_active").limit(500),
-      fnb.from("branches").select("branch_code, branch_name_th, branch_status, target_open_date, vat_branch_code, vat_branch_status, address, default_bank_account_id").in("branch_code", codes),
+      fnb.from("branches").select("branch_code, branch_name_th, branch_status, target_open_date, vat_branch_code, vat_branch_status, address, default_bank_account_id, tax_billing_mode, gps_latitude, gps_longitude, is_hours_published").in("branch_code", codes),
       schemaAdmin().schema("holding").from("bank_accounts").select("id, branch_code, account_no, is_qr_customer_visible, is_active").eq("workspace_key", "fnb").limit(40),
       fnb.from("employees").select("primary_branch_code, allowed_branch_codes, employment_status").eq("brand_code", "CHATORN").limit(400),
       fnb.from("wfm_roster_assignments").select("branch_code, work_date").gte("work_date", monthStart).lte("work_date", monthEnd).limit(3000),
@@ -197,6 +197,9 @@ export async function getChatornReadinessSnapshotAction(): Promise<FnbActionResu
           rosterSlotsThisMonth: rosterRows.filter((item) => text(item.branch_code) === code).length,
           storageZonesCount: zoneRows.filter((item) => text(item.branch_code) === code).length,
           cleaningSpotsCount: spotRows.filter((item) => text(item.branch_code) === code).length,
+          taxBillingMode: text(row.tax_billing_mode) || "HEAD_OFFICE",
+          hasGpsCoords: row.gps_latitude != null && row.gps_longitude != null,
+          hoursPublished: row.is_hours_published === true,
         };
       }),
     });

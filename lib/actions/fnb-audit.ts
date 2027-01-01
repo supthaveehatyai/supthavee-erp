@@ -165,7 +165,7 @@ function openingCountRows(payload: unknown, fallback: { id: string; name: string
 }
 
 export async function getExecutiveInspectorAction(brand: string, workDate: string, branchCode: string): Promise<FnbActionResult<{ matrix: FnbInspectorMatrixRow[]; anomalies: FnbAuditAnomaly[]; detail: FnbInspectorDetail; showCost: boolean }>> {
-  const empty = { matrix: [] as FnbInspectorMatrixRow[], anomalies: [] as FnbAuditAnomaly[], showCost: false, detail: { sections: [], openingCards: [] as FnbInspectorOpeningCard[], wip: [], prepRows: [], openRows: [], replenishments: [], writeOffs: [], voidedWip: [], remakes: [], shiftCards: [], menus: [], closingCash: null, closingSpots: [], closingSpotTotal: 0, closingSpotDone: 0, shrinkage: [], wasteLogs: [], eodWaste: null, shifts: [], photos: [] } };
+  const empty = { matrix: [] as FnbInspectorMatrixRow[], anomalies: [] as FnbAuditAnomaly[], showCost: false, detail: { sections: [], openingCards: [] as FnbInspectorOpeningCard[], wip: [], prepRows: [], openRows: [], replenishments: [], writeOffs: [], voidedWip: [], remakes: [], shiftCards: [], menus: [], closingCash: null, closingSpots: [], closingSpotTotal: 0, closingSpotDone: 0, shrinkage: [], wasteLogs: [], eodWaste: null, shifts: [], photos: [], chatornBaseCarry: null } };
   try {
     const ctx = await desk();
     const showCost = isFnbExecutive(ctx) || ctx.fnbGuardrailPermissions.can_view_cost_price;
@@ -415,7 +415,9 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       const meta = baseName.get(code);
       if (meta && meta.active === false && ml <= 0) return [];
       const portion = text(rec.portion);
-      const badge = portion === "SKIP" || portion === "SKIP_EXISTING" ? "มีของเดิม" : `${formatPrepPortionPct(Number(portion), portion)}${ml > 0 ? ` · ${formatFnbQty(ml, "ml")}` : ""}`;
+      const badge = portion === "CARRY_OVER"
+        ? `พร้อมขาย ${formatFnbQty(ml, "ml")}${num(rec.morningAddedMl) > 0 ? ` (ยกมา ${formatFnbQty(num(rec.carryFromNightMl), "ml")} + เสริมเช้า ${formatFnbQty(num(rec.morningAddedMl), "ml")})` : num(rec.carryFromNightMl) > 0 ? " (ยกมาจากเมื่อคืน)" : ""}`
+        : portion === "SKIP" || portion === "SKIP_EXISTING" ? "มีของเดิม" : `${formatPrepPortionPct(Number(portion), portion)}${ml > 0 ? ` · ${formatFnbQty(ml, "ml")}` : ""}`;
       return [`${code}\t${meta?.name || code}\t${badge}`];
     });
     if (Array.isArray(sec1Payload.produce)) {
@@ -796,6 +798,39 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
         at: text(row.created_at),
       };
     });
+    let chatornBaseCarry: FnbInspectorDetail["chatornBaseCarry"] = null;
+    if (scope === "CHATORN") {
+      try {
+        const carryListed = await db.from("prep_base_carry_logs").select("base_code,opening_available_ml,midday_brewed_ml,leftover_good_ml,discarded_expired_ml,brewed_tonight_ml,carry_to_tomorrow_ml,implied_consumed_ml,photo_urls,recorded_by_name,updated_at,notes").eq("branch_code", focus).eq("work_date", workDate).limit(20);
+        const carryRows = carryListed.error ? [] : asRows(carryListed.data);
+        const closeWaste = asRows(confirms.data).find((row) => text(row.branch_code) === focus && text(row.section_key) === "CLOSE_4_WASTE");
+        if (carryRows.length > 0 || closeWaste) {
+          const photos = await Promise.all([...new Set(carryRows.flatMap((row) => urls(row.photo_urls)))].map(async (url) => ({ url: await signFnbOperationsPhoto(url), caption: "เบสคงเหลือยกยอด" })));
+          const discarded = carryRows.filter((row) => num(row.discarded_expired_ml) > 0);
+          for (const row of discarded) {
+            anomalies.push({ branchCode: focus, kind: "เบสหมดอายุ", detail: `${baseName.get(text(row.base_code))?.name || text(row.base_code)} เททิ้งหมดอายุ ${formatFnbQty(num(row.discarded_expired_ml), "ml")}` });
+          }
+          chatornBaseCarry = {
+            staff: text(carryRows[0]?.recorded_by_name) || text(closeWaste?.confirmed_by_name),
+            at: text(carryRows[0]?.updated_at) || text(closeWaste?.confirmed_at),
+            notes: carryRows.map((row) => text(row.notes)).filter(Boolean).join(" · ") || text(closeWaste?.section_title_th),
+            photos,
+            lines: carryRows.map((row) => ({
+              code: text(row.base_code),
+              name: baseName.get(text(row.base_code))?.name || text(row.base_code),
+              poolTodayMl: num(row.opening_available_ml) + num(row.midday_brewed_ml),
+              leftoverGoodMl: num(row.leftover_good_ml),
+              discardedExpiredMl: num(row.discarded_expired_ml),
+              brewedTonightMl: num(row.brewed_tonight_ml),
+              carryToTomorrowMl: num(row.carry_to_tomorrow_ml),
+              impliedConsumedMl: num(row.implied_consumed_ml),
+            })),
+          };
+        }
+      } catch {
+        chatornBaseCarry = null;
+      }
+    }
     const loadedWaste = await loadEodWasteBreakdown(focus, workDate);
     const eodWaste = loadedWaste && !showCost ? {
       ...loadedWaste,
@@ -847,6 +882,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
         eodWaste,
         shifts: focusShifts.map((row) => ({ shift: text(row.shift_type), staff: text(row.staff_name), variance: num(row.cash_variance) })),
         photos,
+        chatornBaseCarry,
       },
     });
   } catch (error) {

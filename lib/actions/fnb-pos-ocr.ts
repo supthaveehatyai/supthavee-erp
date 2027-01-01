@@ -861,6 +861,9 @@ export async function extractWongnaiPosExcelForShiftAction(formData: FormData): 
     let daily: ReturnType<typeof parseWongnaiPosWorkbook>["financial"] = null;
     let tenders: ReturnType<typeof parseWongnaiPosWorkbook>["financial"] = null;
     const productLines: ReturnType<typeof parseWongnaiPosWorkbook>["productLines"] = [];
+    const modifierLines: ReturnType<typeof parseWongnaiPosWorkbook>["productLines"] = [];
+    let sawProductSales = false;
+    let sawModifierSales = false;
     for (const file of files) {
       const parsed = parseWongnaiPosWorkbook(await file.arrayBuffer(), file.name);
       if (parsed.kind === "UNKNOWN") continue;
@@ -868,11 +871,22 @@ export async function extractWongnaiPosExcelForShiftAction(formData: FormData): 
       detectedBranch = detectedBranch || parsed.branchCode;
       if (parsed.kind === "DAILY_SUMMARY" && parsed.financial) daily = parsed.financial;
       if (parsed.kind === "PAYMENT_SUMMARY" && parsed.financial) tenders = parsed.financial;
-      if (parsed.productLines.length > 0) productLines.push(...parsed.productLines);
+      if (parsed.kind === "MODIFIER_SALES") {
+        sawModifierSales = true;
+        modifierLines.push(...parsed.productLines);
+      } else if (parsed.productLines.length > 0) {
+        if (parsed.kind === "PRODUCT_SALES") sawProductSales = true;
+        productLines.push(...parsed.productLines);
+      }
       if (!daily && parsed.financial && parsed.kind !== "PAYMENT_SUMMARY") daily = parsed.financial;
       if (!tenders && parsed.financial && (parsed.financial.cashAmount != null || parsed.financial.qrAmount != null || parsed.financial.linemanAmount != null || parsed.financial.grabAmount != null || parsed.financial.webAppAmount != null)) {
         tenders = parsed.financial;
       }
+    }
+    const bothSalesFiles = sawProductSales && sawModifierSales;
+    for (const row of modifierLines) {
+      if (bothSalesFiles && /^(ปั่น|เพิ่มปั่น|เย็น|ร้อน)$/.test(row.rawMenuName.trim())) continue;
+      productLines.push(bothSalesFiles ? { ...row, grossAmount: 0, netAmount: 0, isToppingAddon: true } : row);
     }
     const productGross = productLines.reduce((sum, row) => sum + row.grossAmount, 0);
     const productNet = productLines.reduce((sum, row) => sum + row.netAmount, 0);

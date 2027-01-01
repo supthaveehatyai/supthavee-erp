@@ -57,15 +57,15 @@ export function LiffMobileSimulatorModal(props: {
           <div className="mb-3 flex flex-wrap items-end gap-3 rounded-2xl bg-white p-3 text-sm">
             <label className="space-y-1">
               <span className="block text-xs font-semibold text-slate-600">แบรนด์</span>
-              <select className="rounded-lg border px-2 py-1.5" value={simBrand} onChange={(event) => setSimBrand(event.target.value === "CHATORN" ? "CHATORN" : "LUCKY_CUP")}>
+              <select className="min-w-36 rounded-lg border bg-white px-2 py-1.5 text-slate-900" value={simBrand} onChange={(event) => setSimBrand(event.target.value === "CHATORN" ? "CHATORN" : "LUCKY_CUP")}>
                 {allowed.includes("LUCKY_CUP") ? <option value="LUCKY_CUP">Lucky Cup</option> : null}
                 {allowed.includes("CHATORN") ? <option value="CHATORN">ชาทรตะโหมด</option> : null}
               </select>
             </label>
             <label className="space-y-1">
               <span className="block text-xs font-semibold text-slate-600">สาขา</span>
-              <select className="rounded-lg border px-2 py-1.5" value={simBranch} onChange={(event) => setSimBranch(event.target.value)}>
-                {brandBranches.map((item) => <option key={item.branch_code} value={item.branch_code}>{item.branch_code} {item.branch_name_th}</option>)}
+              <select className="min-w-52 rounded-lg border bg-white px-2 py-1.5 text-slate-900" value={simBranch} onChange={(event) => setSimBranch(event.target.value)}>
+                {brandBranches.length === 0 ? <option value="">กำลังโหลดสาขา...</option> : brandBranches.map((item) => <option key={item.branch_code} value={item.branch_code}>{item.branch_code} {item.branch_name_th}</option>)}
               </select>
             </label>
             <label className="space-y-1">

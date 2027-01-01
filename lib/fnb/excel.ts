@@ -136,7 +136,7 @@ export function parseLuckyCupPosWorkbook(buffer: ArrayBuffer, fileName: string):
 }
 
 export type WongnaiPosParsedWorkbook = {
-  kind: "DAILY_SUMMARY" | "PRODUCT_SALES" | "PAYMENT_SUMMARY" | "UNKNOWN";
+  kind: "DAILY_SUMMARY" | "PRODUCT_SALES" | "MODIFIER_SALES" | "PAYMENT_SUMMARY" | "UNKNOWN";
   branchCode: string | null;
   workDate: string;
   financial: {
@@ -204,10 +204,12 @@ function parseWongnaiDate(value: unknown): string {
   return "";
 }
 
-function detectWongnaiKind(header: unknown[]): WongnaiPosParsedWorkbook["kind"] {
+function detectWongnaiKind(header: unknown[], titleBlob = ""): WongnaiPosParsedWorkbook["kind"] {
   const joined = headerJoined(header);
   if (joined.includes("วันที่") && (joined.includes("ยอดก่อนลด") || joined.includes("รหัสถาดเก็บเงิน") || joined.includes("จำนวนบิล"))) return "DAILY_SUMMARY";
-  if ((joined.includes("ชื่อสินค้า") || joined.includes("ชื่อตัวเลือก")) && joined.includes("จำนวนการขาย")) return "PRODUCT_SALES";
+  const modifierHeader = (joined.includes("ชื่อตัวเลือก") || joined.includes("ตัวเลือก")) && !joined.includes("ชื่อสินค้า");
+  if ((modifierHeader || titleBlob.includes("ยอดขายตามตัวเลือก")) && joined.includes("จำนวนการขาย") && !joined.includes("ชื่อสินค้า")) return "MODIFIER_SALES";
+  if (joined.includes("ชื่อสินค้า") && joined.includes("จำนวนการขาย")) return "PRODUCT_SALES";
   if ((joined.includes("ประเภทการชำระเงิน") || joined.includes("ช่องทางการชำระเงิน") || joined.includes("การชำระเงิน")) && (joined.includes("ยอดเงิน") || joined.includes("ยอดรวม") || joined.includes("จำนวนเงิน"))) return "PAYMENT_SUMMARY";
   return "UNKNOWN";
 }
@@ -236,7 +238,7 @@ export function parseWongnaiPosWorkbook(buffer: ArrayBuffer, fileName: string): 
     const grid = XLSX.utils.sheet_to_json(book.Sheets[name], { header: 1, raw: true }) as unknown[][];
     const topBlob = `${name} ${grid.slice(0, 16).flat().map(cellText).join(" ")}`;
     branchCode = branchCode ?? detectBranch(topBlob);
-    const headerAt = grid.findIndex((row) => detectWongnaiKind(row) !== "UNKNOWN");
+    const headerAt = grid.findIndex((row) => detectWongnaiKind(row, topBlob) !== "UNKNOWN");
     if (headerAt < 0) {
       for (const row of grid.slice(0, 16)) {
         for (const cell of row) {
@@ -247,7 +249,7 @@ export function parseWongnaiPosWorkbook(buffer: ArrayBuffer, fileName: string): 
       continue;
     }
     const header = grid[headerAt];
-    const sheetKind = detectWongnaiKind(header);
+    const sheetKind = detectWongnaiKind(header, topBlob);
     if (kind === "UNKNOWN") kind = sheetKind;
     const branchAt = headerIndex(header, ["สาขา"]);
     const dateAt = headerIndex(header, ["วันที่"]);
@@ -287,8 +289,8 @@ export function parseWongnaiPosWorkbook(buffer: ArrayBuffer, fileName: string): 
       };
     }
 
-    if (sheetKind === "PRODUCT_SALES") {
-      const nameAt = headerIndex(header, ["ชื่อสินค้า", "ชื่อตัวเลือก"]);
+    if (sheetKind === "PRODUCT_SALES" || sheetKind === "MODIFIER_SALES") {
+      const nameAt = headerIndex(header, ["ชื่อสินค้า", "ชื่อตัวเลือก", "ตัวเลือก"]);
       const skuAt = headerIndex(header, ["รหัสสินค้า", "รหัสเมนู", "sku", "รหัส"]);
       const catAt = headerIndex(header, ["หมวดสินค้า"]);
       const qtyAt = headerIndex(header, ["จำนวนการขาย"]);

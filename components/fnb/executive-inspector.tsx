@@ -272,13 +272,13 @@ export function ExecutiveInspector(props: {
   );
 }
 
-function ChannelGrid({ card, title }: { card: FnbInspectorShiftCard; title: string }) {
+function ChannelGrid({ card, title, brand }: { card: FnbInspectorShiftCard; title: string; brand?: FnbBrandCode }) {
   const boxes = [
     ["1. รายการเงินสด (Cash)", baht(card.cash), ""],
     ["2. รายการเงินโอน (ThaiQR)", baht(card.qr), card.kshop > 0 ? `เทียบยอด K SHOP ${baht(card.kshop)}` : ""],
     ["3. ยอดขาย LineMan", baht(card.lineman), card.linemanApp > 0 ? `เทียบแอป LineMan ${baht(card.linemanApp)}` : ""],
     ["4. ยอดขาย GrabFood", baht(card.grab), card.grabGp > 0 || card.grabNet > 0 ? `หัก GP ${baht(card.grabGp)} · สุทธิ ${baht(card.grabNet)}` : ""],
-    ["5. ยอดขาย App-LuckyCup (App&Web)", baht(card.webapp), ""],
+    [brand === "CHATORN" ? "5. ยอดขายแอป/ช่องทางอื่น (Web & App)" : "5. ยอดขาย App-LuckyCup (App&Web)", baht(card.webapp), ""],
   ];
   return (
     <section className="rounded-xl border p-3">
@@ -462,7 +462,7 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
     if (!morning) return <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">⏳ ทีมกะเช้ายังไม่ได้ส่งสรุปยอดปิดกะแรก</p>;
     return (
       <div className="space-y-3">
-        <ChannelGrid card={morning} title="📊 สรุปยอดขายกะเช้าครบ 5 ช่องทาง" />
+        <ChannelGrid card={morning} title="📊 สรุปยอดขายกะเช้าครบ 5 ช่องทาง" brand={props.brand} />
         <CustodyCard morning={morning} shift1={shift1} shift2={shift2} />
         <IncidentCard detail={detail} shift="MORNING" />
         <section className="rounded-xl border p-3">
@@ -495,8 +495,8 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
       <div className="space-y-3">
         {morning ? <CustodyCard morning={morning} shift1={shift1} shift2={shift2} /> : <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm">⏳ ทีมกะเช้ายังไม่ได้ส่งสรุปยอดปิดกะแรก</p>}
         <IncidentCard detail={detail} shift="AFTERNOON" />
-        {afternoon ? <ChannelGrid card={afternoon} title="📊 สรุปยอดขายกะบ่ายครบ 5 ช่องทาง" /> : <p className="rounded-xl border p-3 text-sm">⏳ กะบ่ายยังไม่ได้ปิดยอด</p>}
-        {combined ? <ChannelGrid card={combined} title="ยอดรวมทั้งวัน เช้า+บ่าย" /> : null}
+        {afternoon ? <ChannelGrid card={afternoon} title="📊 สรุปยอดขายกะบ่ายครบ 5 ช่องทาง" brand={props.brand} /> : <p className="rounded-xl border p-3 text-sm">⏳ กะบ่ายยังไม่ได้ปิดยอด</p>}
+        {combined ? <ChannelGrid card={combined} title="ยอดรวมทั้งวัน เช้า+บ่าย" brand={props.brand} /> : null}
         <FullDayAuditDesk branch={props.branch} workDate={props.workDate} afternoon={afternoon} menus={detail?.menus ?? []} onSaved={props.onTick} />
         <section className="rounded-xl border p-3 text-sm">
           <h3 className="font-semibold">🏪 สรุปรวบเงินสดฝาก 7-Eleven ครั้งเดียวหลังปิดร้าน</h3>
@@ -534,6 +534,35 @@ function InspectorStage(props: { stage: FnbSopStageInstance | "WIP"; detail: Fnb
             <ZoomThumbs photos={(detail?.closingSpots ?? []).map((spot) => ({ url: spot.url, caption: spot.name, staff: spot.staff, at: spot.at }))} />
           )}
         </section>
+        {props.brand === "CHATORN" ? (
+          <section className="rounded-xl border p-3 text-sm">
+            <h3 className="font-semibold">🌙 หมวดปิดร้านที่ 4: บันทึกเบสคงเหลือยกยอด & ต้มเบสบ่มข้ามคืน</h3>
+            {detail?.chatornBaseCarry && detail.chatornBaseCarry.lines.length > 0 ? (
+              <>
+                <p>{detail.chatornBaseCarry.staff} · {hm(detail.chatornBaseCarry.at)} น.{detail.chatornBaseCarry.notes ? ` · ${detail.chatornBaseCarry.notes}` : ""}</p>
+                <div className="mt-2 overflow-auto">
+                  <table className="min-w-full border-collapse text-left text-xs">
+                    <thead><tr className="border-b"><th className="py-1">เบส</th><th>รวมวันนี้</th><th>เหลือดีเก็บต่อ</th><th>เททิ้งหมดอายุ</th><th>ต้มบ่มคืนนี้</th><th>🌅 ยกยอดพรุ่งนี้</th><th>ใช้ขายวันนี้</th></tr></thead>
+                    <tbody>
+                      {detail.chatornBaseCarry.lines.map((row) => (
+                        <tr key={row.code} className="border-t">
+                          <td className="py-1">{row.name}</td>
+                          <td>{row.poolTodayMl}</td>
+                          <td>{row.leftoverGoodMl}</td>
+                          <td>{row.discardedExpiredMl}</td>
+                          <td>{row.brewedTonightMl}</td>
+                          <td>{row.carryToTomorrowMl}</td>
+                          <td>{row.impliedConsumedMl}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <ZoomThumbs photos={detail.chatornBaseCarry.photos} />
+              </>
+            ) : <p className="text-slate-500">ยังไม่ได้บันทึกยอดเบสคงเหลือและต้มบ่มข้ามคืนของวันนี้</p>}
+          </section>
+        ) : null}
         {props.brand === "CHATORN" && (detail?.shrinkage.length ?? 0) === 0 ? null : <section className="rounded-xl border p-3 text-sm">
           <h3 className="font-semibold">หมวดปิดร้านที่ 3: ตารางเช็คสต็อกและของหายหน้าร้าน (Shrinkage Reconciliation)</h3>
           {(detail?.shrinkage.length ?? 0) === 0 ? <p className="text-slate-500">ยังไม่มีรายการโชว์ใหเทียบยอด</p> : (

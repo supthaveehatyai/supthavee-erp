@@ -1,9 +1,10 @@
-import { listFnbBranchesAction } from "@/lib/actions/holding-entities";
-import { getChatornReadinessSnapshotAction, getFnbDashboardAction, listPendingShiftApprovalsAction } from "@/lib/actions/fnb-operations";
+import { getChatornReadinessSnapshotAction, getFnbDashboardAction, listFnbBranchOptionsAction, listPendingShiftApprovalsAction } from "@/lib/actions/fnb-operations";
 import { listEarlyWarningsAction } from "@/lib/actions/fnb-sop";
 import { getWipCostAnalyticsAction } from "@/lib/actions/fnb-wip";
+import { allowedFnbBrandsOf } from "@/lib/fnb/active-brand";
 import { requireFnbModuleAccess } from "@/lib/holding/workspace-access";
 import type { FnbBranchRow } from "@/types/holding";
+import type { FnbBrandCode } from "@/types/fnb";
 import { FnbHub } from "@/app/fnb/fnb-hub";
 
 export const dynamic = "force-dynamic";
@@ -21,18 +22,30 @@ export default async function FnbPage({
 }: {
   searchParams: Promise<{ tab?: string }>;
 }) {
-  await requireFnbModuleAccess("all_branch_analytics");
+  const ctx = await requireFnbModuleAccess("all_branch_analytics");
+  const allowedBrands = allowedFnbBrandsOf(ctx);
   const params = await searchParams;
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
   const [listed, dashboard, approvals, warnings, wipCosts, readiness] = await Promise.all([
-    listFnbBranchesAction(),
+    listFnbBranchOptionsAction(),
     getFnbDashboardAction(),
     listPendingShiftApprovalsAction(),
     listEarlyWarningsAction(),
     getWipCostAnalyticsAction(today, today),
     getChatornReadinessSnapshotAction(),
   ]);
-  const branches = listed.data.length > 0 ? listed.data : FALLBACK_BRANCHES;
+  const mapped = listed.data
+    .filter((row) => allowedBrands.includes(row.brand_code as FnbBrandCode))
+    .map((row) => ({
+      id: row.branch_code,
+      branch_code: row.branch_code,
+      branch_name: row.branch_name_th,
+      brand_code: row.brand_code,
+      brand_name: row.brand_code === "CHATORN" ? "ชาทรตะโหมด" : "Lucky Cup",
+      is_active: row.branch_status !== "INACTIVE",
+      countdown_until: row.target_open_date,
+    }));
+  const branches = mapped.length > 0 ? mapped : FALLBACK_BRANCHES.filter((row) => allowedBrands.includes(row.brand_code as FnbBrandCode));
   return (
     <FnbHub
       branches={branches}
@@ -44,6 +57,8 @@ export default async function FnbPage({
       expiryAlerts={warnings.data.expiry}
       wipCosts={wipCosts.data}
       chatornReadiness={readiness.data}
+      isSuperAdmin={ctx.isSuperAdmin}
+      allowedBrands={allowedBrands}
     />
   );
 }

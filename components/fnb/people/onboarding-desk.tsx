@@ -309,15 +309,19 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
       setUsernameHint("");
       return;
     }
+    if (editing?.username && sanitizeStaffUsername(editing.username) === candidate) {
+      setUsernameHint("");
+      return;
+    }
     const timer = window.setTimeout(() => {
-      void previewStaffUsernameAction(form.first_name_en, form.last_name_en, editing?.id ?? null, manualUsername ? effectiveUsername : null)
+      void previewStaffUsernameAction(form.first_name_en, form.last_name_en, editing?.id ?? null, manualUsername ? effectiveUsername : null, editing?.userId ?? null)
         .then((result) => {
           setUsernameHint(result.collision && result.suggested && result.suggested !== result.username ? `ซ้ำในระบบ — แนะนำ ${result.suggested}` : "");
         })
         .catch(() => setUsernameHint(""));
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [effectiveUsername, manualUsername, form.first_name_en, form.last_name_en, editing?.id, suffix]);
+  }, [effectiveUsername, manualUsername, form.first_name_en, form.last_name_en, editing?.id, editing?.username, editing?.userId, suffix]);
 
   useEffect(() => {
     if (editing) return;

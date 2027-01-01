@@ -203,6 +203,9 @@ export type ChatornReadinessBranch = {
   rosterSlotsThisMonth: number;
   storageZonesCount: number;
   cleaningSpotsCount: number;
+  taxBillingMode?: string;
+  hasGpsCoords?: boolean;
+  hoursPublished?: boolean;
 };
 
 export type ChatornReadinessSnapshot = {
@@ -1334,6 +1337,7 @@ export type FnbInspectorDetail = {
   eodWaste: FnbEodWasteBreakdown | null;
   shifts: { shift: string; staff: string; variance: number }[];
   photos: FnbAuditPhoto[];
+  chatornBaseCarry?: { staff: string; at: string; notes: string; photos: { url: string; caption: string }[]; lines: { code: string; name: string; poolTodayMl: number; leftoverGoodMl: number; discardedExpiredMl: number; brewedTonightMl: number; carryToTomorrowMl: number; impliedConsumedMl: number }[] } | null;
 };
 
 export type FnbAuditPeriodRow = {

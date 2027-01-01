@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { extractBankBookOcr, extractThaiIdCardOcr } from "@/lib/ai/fnb-employee-ocr";
+import { allowedFnbBrandsOf, isFnbExecutive } from "@/lib/fnb/active-brand";
 import { findFnbIdentityMatches, nextAvailableUsername } from "@/lib/fnb/employee-identity";
 import { sanitizeStaffUsername, staffUsernameBase, stripEnglishHonorific, thaiNationalIdChecksumOk } from "@/lib/fnb/thai-national-id";
 import { requireFnbPeopleAccess } from "@/lib/holding/workspace-access";
@@ -60,7 +61,9 @@ async function qrDataUrl(value: string): Promise<string | null> {
 
 async function lockedBrand(requested: string): Promise<{ brand: Brand; userId: string; name: string; superAdmin: boolean }> {
   const ctx = await requireFnbPeopleAccess();
-  const brand = ctx.isSuperAdmin ? brandOf(requested) : ctx.assignedBrandCode === "CHATORN" ? "CHATORN" : "LUCKY_CUP";
+  const allowed = allowedFnbBrandsOf(ctx);
+  const wanted = brandOf(requested);
+  const brand = allowed.includes(wanted) ? wanted : (allowed[0] || "LUCKY_CUP");
   return { brand, userId: ctx.userId, name: ctx.displayActorName, superAdmin: ctx.isSuperAdmin };
 }
 
@@ -543,7 +546,7 @@ export async function openEmployeeVaultPreviewAction(employeeId: string, kind: "
     const row = listed.data as Record<string, unknown> | null;
     if (!row) return { data: null, error: "ไม่พบพนักงาน" };
     const brand = brandOf(text(row.brand_code));
-    if (!ctx.isSuperAdmin && ctx.assignedBrandCode && ctx.assignedBrandCode !== brand) return { data: null, error: "ไม่มีสิทธิ์ข้ามแบรนด์" };
+    if (!isFnbExecutive(ctx, brand) && !allowedFnbBrandsOf(ctx).includes(brand)) return { data: null, error: "ไม่มีสิทธิ์ข้ามแบรนด์" };
     const vault = kind === "idcard" ? text(row.id_card_vault_path) : text(row.bank_book_vault_path);
     const legacy = kind === "idcard" ? text(row.id_card_storage_path) : text(row.bank_book_storage_path);
     const bucket = vault ? "corporate_vault" : "hr_private_docs";
@@ -567,11 +570,11 @@ export async function openEmployeeVaultPreviewAction(employeeId: string, kind: "
   }
 }
 
-export async function previewStaffUsernameAction(firstNameEn: string, lastNameEn: string, excludeEmployeeId: string | null, customUsername?: string | null): Promise<{ username: string; collision: boolean; suggested: string }> {
+export async function previewStaffUsernameAction(firstNameEn: string, lastNameEn: string, excludeEmployeeId: string | null, customUsername?: string | null, excludeUserId?: string | null): Promise<{ username: string; collision: boolean; suggested: string }> {
   await requireFnbPeopleAccess();
   const custom = sanitizeStaffUsername(customUsername ?? "");
   const username = custom || staffUsernameBase(firstNameEn, lastNameEn);
   if (!username) return { username: "", collision: false, suggested: "" };
-  const availability = await nextAvailableUsername(username, excludeEmployeeId);
+  const availability = await nextAvailableUsername(username, excludeEmployeeId, excludeUserId || null);
   return { username, collision: availability.taken, suggested: availability.suggested };
 }
