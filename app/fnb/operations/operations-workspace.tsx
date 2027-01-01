@@ -234,7 +234,7 @@ export function OperationsWorkspace({
       <ShortageOpsBanner brand={brand} workDate={workDate} branchCode={branch} actorSource={actorSource} canDirectCancel={superAdmin || canApproveLoans} />
       <UomReviewBanner brand={brand} admin={superAdmin || canApproveLoans} />
       {branch ? <MenuProposalBanner brand={brand} branch={branch} /> : null}
-      <LiveBranchProvider key={`${branch}|${workDate}`} branch={branch} workDate={workDate} shiftSlot={shiftSlot} pinSlot={sessionShift} showCrewChrome={actorSource !== "liff" && !(superAdmin && viewMode === "EXECUTIVE_INSPECTOR")}>
+      <LiveBranchProvider key={`${branch}|${workDate}`} branch={branch} workDate={workDate} shiftSlot={shiftSlot} pinSlot={sessionShift} showCrewChrome={actorSource !== "liff" && !(superAdmin && viewMode === "EXECUTIVE_INSPECTOR")} autoArmSupervisorReason={superAdmin && actorSource === "desktop" && viewMode === "STAFF_ASSIST" ? "ผู้บริหารคีย์ข้อมูลแทนพนักงานบน Desktop" : undefined}>
       <CrossShiftGate actorSource={actorSource} lockedShift={lockedShift ?? null} tab={tab}>
       {superAdmin && viewMode === "EXECUTIVE_INSPECTOR" ? (
         <ExecutiveInspector brand={brand} workDate={workDate} branch={branch} stage={tab} onStage={setTab} onPickBranch={pickBranch} actorName={staffName} roster={<DualShiftRoster interactive={false} />} />

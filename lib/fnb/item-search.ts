@@ -1,4 +1,4 @@
-const BAR_OPEN_PRIORITY = ["SB", "MB", "CS", "BS", "PF", "X", "CJ", "WMK", "CW", "CMK", "MK", "LEM", "SCM", "EVM", "CF-BEAN", "BT-LEAF", "JT-LEAF", "MT-LEAF", "MP", "COCOA", "OVALTINE", "MILO", "TARO", "LIME-J", "COCO-W", "WTR-MLN", "HB-RED", "HB-GRN", "MITR-SYR", "PALM-SYR", "SYR-CAR", "SYR-STR", "SYR-BLU"];
+const BAR_OPEN_PRIORITY = ["SB", "MB", "CS", "BS", "PF", "X", "CJ", "WMK", "CW", "CMK", "MK", "LEM", "SCM", "EVM", "CF-BEAN", "JT-LEAF", "MP", "COCOA", "OVALTINE", "MILO", "TARO", "LIME-J", "COCO-W", "WTR-MLN", "HB-RED", "HB-GRN", "MITR-SYR", "PALM-SYR", "SYR-CAR", "SYR-STR", "SYR-BLU"];
 
 export function barOpenItems<T extends { short_code: string; item_category?: string; has_open_shelf_rule?: boolean }>(items: T[]): T[] {
   const rank = new Map(BAR_OPEN_PRIORITY.map((code, index) => [code, index]));
@@ -19,13 +19,28 @@ export function barOpenItems<T extends { short_code: string; item_category?: str
     });
 }
 
-export function barItemLabel(item: { short_code: string; name_th: string; count_uom?: string }): string {
-  return `${item.short_code} · ${item.name_th}${item.count_uom ? ` (${item.count_uom})` : ""}`;
+export function prepBaseUnit(baseCode: string): "g" | "ml" {
+  const code = String(baseCode ?? "").trim().toUpperCase();
+  return code === "SJ" || code === "PL" ? "g" : "ml";
+}
+
+export function barItemLabel(item: { short_code: string; name_th: string; count_uom?: string; recipe_uom?: string; recipe_per_count_uom?: number }): string {
+  if (item.count_uom) {
+    if ((item.recipe_per_count_uom ?? 0) > 1 && (item.recipe_uom === "g" || item.recipe_uom === "ml" || item.recipe_uom === "pcs")) {
+      const packSpec = `${item.count_uom} ${Number(item.recipe_per_count_uom).toLocaleString("th-TH", { maximumFractionDigits: 0 })} ${item.recipe_uom === "pcs" ? "ชิ้น" : item.recipe_uom}`;
+      return `${item.short_code} · ${item.name_th} (${packSpec})`;
+    }
+    return `${item.short_code} · ${item.name_th} (${item.count_uom})`;
+  }
+  return `${item.short_code} · ${item.name_th}`;
 }
 
 export function prepBaseLabel(base: { base_code: string; base_name_th?: string; yield_qty_ml: number }): string {
-  const ml = base.yield_qty_ml.toLocaleString("th-TH", { maximumFractionDigits: 0 });
-  return `${base.base_code} · ${base.base_name_th || base.base_code} (เต็มสูตร ${ml} ml)`;
+  const uom = prepBaseUnit(base.base_code);
+  const qtyText = base.yield_qty_ml.toLocaleString("th-TH", { maximumFractionDigits: 0 });
+  const title = base.base_name_th || base.base_code;
+  if (title.includes(qtyText)) return `${base.base_code} · ${title}`;
+  return `${base.base_code} · ${title} (เต็มสูตร ${qtyText} ${uom})`;
 }
 
 export function itemMatches(query: string, item: {

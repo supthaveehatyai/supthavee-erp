@@ -37,9 +37,37 @@ async function listAll(run: (from: number, to: number) => PromiseLike<{ data: un
   return { rows, error: "" };
 }
 
+async function loadOverdueBackfillControls(brand: FnbBrandCode): Promise<{ paused: boolean; dismissedKeys: Set<string> }> {
+  const db = schemaAdmin().schema("fnb");
+  const today = todayBangkok();
+  const minDate = addFnbCalendarDays(today, -7);
+  let paused = false;
+  const dismissedKeys = new Set<string>();
+  try {
+    const policy = await db.from("store_ops_policies").select("pause_overdue_backfill_alert").eq("brand_code", brand).maybeSingle();
+    if (!policy.error && policy.data && typeof policy.data === "object") paused = (policy.data as { pause_overdue_backfill_alert?: boolean }).pause_overdue_backfill_alert === true;
+  } catch { /* column may be missing before rev211 */ }
+  try {
+    const listed = await db.from("overdue_backfill_dismissals").select("task_key").eq("brand_code", brand).gte("work_date", minDate).limit(400);
+    if (!listed.error) {
+      for (const row of asRows(listed.data)) {
+        const key = text(row.task_key);
+        if (key) dismissedKeys.add(key);
+      }
+    }
+  } catch { /* table may be missing before rev211 */ }
+  return { paused, dismissedKeys };
+}
+
+function taskDismissed(task: FnbOverdueShiftTask, dismissedKeys: Set<string>): boolean {
+  return dismissedKeys.has(task.key) || dismissedKeys.has(`${task.branchCode}|${task.workDate}|ALL`);
+}
+
 export async function listPendingOverdueShiftsAction(input: { brand: FnbBrandCode; branchFilter?: string }): Promise<FnbActionResult<FnbOverdueShiftTask[]>> {
   try {
     const ctx = await requireAnyFnbModule(["store_portal", "own_branch_menu_sales", "all_branch_analytics"]);
+    const controls = await loadOverdueBackfillControls(input.brand);
+    if (controls.paused) return result([]);
     const today = todayBangkok();
     const minDate = addFnbCalendarDays(today, -3);
     const maxDate = addFnbCalendarDays(today, -1);
@@ -203,9 +231,72 @@ export async function listPendingOverdueShiftsAction(input: { brand: FnbBrandCod
         }
       }
     }
-    return result(tasks);
+    return result(tasks.filter((task) => !taskDismissed(task, controls.dismissedKeys)));
   } catch (error) {
     return caught([], error, "อ่านงานปิดกะค้างส่งย้อนหลังไม่สำเร็จ");
+  }
+}
+
+export async function getPendingOverdueShiftsBundleAction(input: { brand: FnbBrandCode; branchFilter?: string }): Promise<FnbActionResult<{ tasks: FnbOverdueShiftTask[]; paused: boolean; isExecutive: boolean }>> {
+  const blank = { tasks: [] as FnbOverdueShiftTask[], paused: false, isExecutive: false };
+  try {
+    const ctx = await requireAnyFnbModule(["store_portal", "own_branch_menu_sales", "all_branch_analytics"]);
+    const exec = isFnbExecutive(ctx, input.brand);
+    const controls = await loadOverdueBackfillControls(input.brand);
+    if (controls.paused) return result({ tasks: [], paused: true, isExecutive: exec });
+    const listed = await listPendingOverdueShiftsAction(input);
+    if (listed.error) return result({ tasks: [], paused: false, isExecutive: exec }, listed.error);
+    return result({ tasks: listed.data.filter((task) => !taskDismissed(task, controls.dismissedKeys)), paused: false, isExecutive: exec });
+  } catch (error) {
+    return caught(blank, error, "อ่านงานปิดกะค้างส่งย้อนหลังไม่สำเร็จ");
+  }
+}
+
+export async function toggleBrandOverdueBackfillPauseAction(input: { brand: FnbBrandCode; paused: boolean }): Promise<FnbActionResult<{ ok: boolean; paused: boolean }>> {
+  try {
+    const ctx = await requireAnyFnbModule(["store_portal", "own_branch_menu_sales", "all_branch_analytics"]);
+    if (!isFnbExecutive(ctx, input.brand)) return result({ ok: false, paused: input.paused }, "เฉพาะผู้บริหารแบรนด์นี้ที่พักหรือเปิดแจ้งเตือนงานค้างได้");
+    const db = schemaAdmin().schema("fnb");
+    const existing = await db.from("store_ops_policies").select("brand_code").eq("brand_code", input.brand).maybeSingle();
+    const payload = { brand_code: input.brand, pause_overdue_backfill_alert: input.paused, updated_by: ctx.userId, updated_at: new Date().toISOString() };
+    const saved = existing.data
+      ? await db.from("store_ops_policies").update(payload).eq("brand_code", input.brand)
+      : await db.from("store_ops_policies").insert(payload);
+    if (saved.error && /column|updated_by/i.test(saved.error.message || "")) {
+      const retryPayload = { brand_code: input.brand, pause_overdue_backfill_alert: input.paused };
+      const retry = existing.data
+        ? await db.from("store_ops_policies").update(retryPayload).eq("brand_code", input.brand)
+        : await db.from("store_ops_policies").insert(retryPayload);
+      if (retry.error) return result({ ok: false, paused: input.paused }, retry.error.message || "บันทึกสถานะพักแจ้งเตือนไม่สำเร็จ");
+      return result({ ok: true, paused: input.paused });
+    }
+    if (saved.error) return result({ ok: false, paused: input.paused }, saved.error.message || "บันทึกสถานะพักแจ้งเตือนไม่สำเร็จ");
+    return result({ ok: true, paused: input.paused });
+  } catch (error) {
+    return caught({ ok: false, paused: input.paused }, error, "บันทึกสถานะพักแจ้งเตือนไม่สำเร็จ");
+  }
+}
+
+export async function dismissOverdueBackfillTasksAction(input: { brand: FnbBrandCode; items: { key: string; branchCode: string; workDate: string }[]; reason?: string }): Promise<FnbActionResult<{ ok: boolean; dismissedCount: number }>> {
+  try {
+    const ctx = await requireAnyFnbModule(["store_portal", "own_branch_menu_sales", "all_branch_analytics"]);
+    if (!isFnbExecutive(ctx, input.brand)) return result({ ok: false, dismissedCount: 0 }, "เฉพาะผู้บริหารแบรนด์นี้ที่ยกเว้นรายการค้างได้");
+    const reason = (input.reason || "ยกเว้นรายการค้างช่วงทดลองระบบ").trim();
+    const rows = input.items.map((item) => ({
+      brand_code: input.brand,
+      branch_code: item.branchCode,
+      work_date: item.workDate.slice(0, 10),
+      task_key: item.key,
+      dismissed_by_user_id: ctx.userId,
+      dismissed_by_name: ctx.displayActorName,
+      reason,
+    }));
+    if (rows.length === 0) return result({ ok: true, dismissedCount: 0 });
+    const saved = await schemaAdmin().schema("fnb").from("overdue_backfill_dismissals").upsert(rows, { onConflict: "task_key" });
+    if (saved.error) return result({ ok: false, dismissedCount: 0 }, saved.error.message || "ยกเว้นรายการค้างไม่สำเร็จ");
+    return result({ ok: true, dismissedCount: input.items.length });
+  } catch (error) {
+    return caught({ ok: false, dismissedCount: 0 }, error, "ยกเว้นรายการค้างไม่สำเร็จ");
   }
 }
 

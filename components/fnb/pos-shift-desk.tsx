@@ -110,6 +110,10 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   const draftBoot = useRef(false);
   const [hydrated, setHydrated] = useState(false);
   const balanceBannerRef = useRef<HTMLDivElement>(null);
+  const moneySectionRef = useRef<HTMLElement | null>(null);
+  const menuSectionRef = useRef<HTMLElement | null>(null);
+  const manualImportLockRef = useRef(false);
+  const [wongnaiImportBanner, setWongnaiImportBanner] = useState<{ slipDate: string; orderCount: number; grossSales: number; netSales: number; lineCount: number; drinkQty: number; addonQty: number; hasTenders: boolean } | null>(null);
   const [morningReady, setMorningReady] = useState(props.shiftType !== "AFTERNOON");
   const live = useLiveBranch();
   const crossLocked = useCrossShiftLocked();
@@ -147,9 +151,16 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
   useEffect(() => blockWindowFileDrop(), []);
   useEffect(() => {
     draftBoot.current = false;
+    manualImportLockRef.current = false;
+    setWongnaiImportBanner(null);
     setHydrated(false);
     void listPosSlipCatalogAction(props.brand).then((loaded) => setCatalog(loaded.data));
     void loadCurrentShiftDeskAction(props.branch, props.workDate, props.shiftType).then((loaded) => {
+      if (manualImportLockRef.current) {
+        setDesk(loaded.data);
+        setHydrated(true);
+        return;
+      }
       takeDesk(loaded.data);
       if (!loaded.data?.draft) {
         setScope(props.shiftType === "AFTERNOON" ? "FULL_DAY" : "SHIFT_ONLY");
@@ -291,6 +302,8 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         toast.error(`ไฟล์นี้เป็นของสาขา ${res.data.detectedBranch} (หน้าจอเลือก ${props.branch} อยู่)`);
         return;
       }
+      manualImportLockRef.current = true;
+      draftBoot.current = true;
       noteSlipDate(res.data.slipDate);
       if (res.data.hasFinancial && res.data.financial) {
         const row = res.data.financial;
@@ -302,6 +315,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
           instant: String(Math.abs(row.storeManualDiscount || 0) || ""),
           online: String(Math.abs(row.promoCouponDiscount || 0) || ""),
           net: String(net || ""),
+          footer: String(res.data.productQtyReported || cur.footer || ""),
           ...(res.data.hasTenders ? { cash: String(row.cashAmount || ""), qr: String(row.thaiQrAmount || ""), lineman: String(row.linemanAmount || ""), grab: String(row.grabfoodAmount || ""), webapp: String(row.webAppAmount || "") } : {}),
         }));
         if (props.shiftType === "AFTERNOON") setScope("FULL_DAY");
@@ -313,6 +327,16 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         setReviewMode("slip");
         if (props.shiftType === "AFTERNOON") setMenuScope("FULL_DAY");
       }
+      setWongnaiImportBanner({
+        slipDate: res.data.slipDate,
+        orderCount: res.data.financial?.orderCount || 0,
+        grossSales: res.data.financial?.grossSales || res.data.totalAmountReported,
+        netSales: res.data.financial?.netSalesReported || res.data.totalAmountReported,
+        lineCount: res.data.lines.length,
+        drinkQty: res.data.productQtyReported,
+        addonQty: res.data.toppingQtyReported,
+        hasTenders: res.data.hasTenders,
+      });
       toast.success(`นำเข้าแล้ว ${res.data.financial?.orderCount || 0} บิล · ${res.data.lines.length} รายการเมนู`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "อ่านไฟล์ Wongnai POS ไม่สำเร็จ");
@@ -618,6 +642,16 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
                 event.target.value = "";
                 if (files.length > 0) void importWongnaiExcel(files);
               }} />
+              {wongnaiImportBanner ? (
+                <div className="mt-2 space-y-2 rounded-lg border border-emerald-400 bg-emerald-50 p-3 text-xs text-emerald-950">
+                  <p className="font-semibold">✅ ดึงข้อมูลเข้าแบบฟอร์มด้านล่างสำเร็จแล้ว: {wongnaiImportBanner.orderCount > 0 ? `${wongnaiImportBanner.orderCount.toLocaleString()} บิล · ` : ""}ยอดขายสุทธิ {wongnaiImportBanner.netSales.toLocaleString("th-TH", { minimumFractionDigits: 2 })} ฿ · สินค้า {wongnaiImportBanner.lineCount} เมนู (เครื่องดื่ม {wongnaiImportBanner.drinkQty} แก้ว{wongnaiImportBanner.addonQty > 0 ? ` + ท็อปปิ้ง/ถุง ${wongnaiImportBanner.addonQty} ชิ้น` : ""})</p>
+                  {!wongnaiImportBanner.hasTenders ? <p className="text-amber-900">💡 ไฟล์สรุปรายวันของ Wongnai ไม่ได้แยกวิธีชำระเงินมาให้ — กรุณากรอกแยกช่องทางรับเงิน (เงินสด / QR / เดลิเวอรี) และยอดเงินสดในเก๊ะในส่วนที่ 1 ด้านล่าง (หรืออัปโหลดไฟล์ &quot;ยอดขายตามการชำระเงิน&quot; เพิ่ม)</p> : null}
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" data-nav="1" className="rounded-lg bg-white px-2.5 py-1.5 font-semibold text-emerald-950 ring-1 ring-emerald-300" onClick={() => moneySectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>[ ⬇️ เลื่อนไปส่วนที่ 1: ยอดเงิน ({wongnaiImportBanner.netSales.toLocaleString()} ฿) ]</button>
+                    <button type="button" data-nav="1" className="rounded-lg bg-white px-2.5 py-1.5 font-semibold text-emerald-950 ring-1 ring-emerald-300" onClick={() => menuSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>[ ⬇️ เลื่อนไปส่วนที่ 2: ตารางเมนูที่จับคู่แล้ว ({wongnaiImportBanner.lineCount} รายการ) ]</button>
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : null}
           {props.shiftType === "AFTERNOON" ? (
@@ -669,7 +703,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         ) : null}
       </div>}
       {readBack ? null : <>
-      <section className="space-y-2 rounded-xl border bg-white p-3">
+      <section ref={moneySectionRef} className="space-y-2 rounded-xl border bg-white p-3">
         <h3 className="font-semibold">🧾 ส่วนที่ 1: ยอดเงินตามใบสลิปสรุปยอดขาย (หน่วย: บาท)</h3>
         {props.shiftType === "AFTERNOON" ? (
           <div className="space-y-2">
@@ -696,7 +730,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
           <Money label="2. เงินโอน (THAI QR)" value={money.qr} onChange={(value) => setMoney({ ...money, qr: value })} hint={channelHint(money.qr, morning?.qr || 0, qrNet)} />
           <Money label="3. LINEMAN (ยอดเต็มตามใบสลิป POS ก่อนหัก GP)" value={money.lineman} onChange={(value) => setMoney({ ...money, lineman: value })} hint={channelHint(money.lineman, morning?.lineman || 0, linemanNet)} />
           <Money label="4. GRABFOOD (ยอดเต็มตามใบสลิป POS ก่อนหัก GP)" value={money.grab} onChange={(value) => setMoney({ ...money, grab: value })} hint={channelHint(money.grab, morning?.grab || 0, grabNet)} />
-          <Money label="5. Web & App (App-LuckyCup / ออนไลน์)" value={money.webapp} onChange={(value) => setMoney({ ...money, webapp: value })} hint={channelHint(money.webapp, morning?.webapp || 0, webappNet)} />
+          <Money label={props.brand === "CHATORN" ? "5. Web & App / ช่องทางออนไลน์อื่น" : "5. Web & App (App-LuckyCup / ออนไลน์)"} value={money.webapp} onChange={(value) => setMoney({ ...money, webapp: value })} hint={channelHint(money.webapp, morning?.webapp || 0, webappNet)} />
           <div>
             <Money label={props.shiftType === "AFTERNOON" ? `ยอดเงินสดรวมทั้งวันในเก๊ะที่นับได้จริงตอนปิดร้าน (รวมฐานกะเช้า ${drawerBaseline.toLocaleString()} ฿ + ขายสดบ่าย)` : "ยอดเงินสดรวมทั้งหมดที่นับได้จริงในเก๊ะ (รวมเงินทอน 1,200 ฿ แล้ว)"} value={drawer} onChange={(value) => { setDrawer(value); setConfirmHigh(false); }} />
             {props.shiftType === "AFTERNOON" && morningReady && money.cash.trim() !== "" ? <button type="button" className="mt-1 text-xs text-sky-800 underline" onClick={() => { setDrawer(String(expectedDrawer)); setConfirmHigh(false); }}>[ เติมตามยอดที่ควรมีในเก๊ะ {expectedDrawer.toLocaleString()} ฿ ]</button> : null}
@@ -727,7 +761,7 @@ export function PosShiftDesk(props: { branch: string; workDate: string; brand: s
         {netBlank ? <p className="rounded-md bg-amber-100 px-2 py-1 text-sm text-amber-950">⚠️ กรุณากรอกช่อง &apos;ยอดขายสุทธิ (ยอดรวมที่รับจริง)&apos; ด้านบนให้ครบ (ขณะนี้รวม 5 ช่องทางได้ {tenders.toLocaleString()} บาท)</p> : <p className={`rounded-md px-2 py-1 text-sm ${balanced ? "bg-emerald-50 text-emerald-900" : "bg-red-50 font-semibold text-red-800"}`}>รวม 5 ช่องทางรับเงิน {tenders.toLocaleString()} {balanced ? "เท่ากับยอดขายสุทธิ" : `ไม่เท่ากับยอดขายสุทธิ ${netSales.toLocaleString()}`}</p>}
       </div>
       {channelSatang ? <p className="rounded-md bg-red-50 px-2 py-1 text-sm font-semibold text-red-800">💡 ตรวจพบเศษสตางค์ในช่อง GrabFood/LineMan — กรุณากรอกยอดขายเต็มตามใบสลิปเครื่อง POS (ก่อนหัก GP) ห้ามนำยอดโอนสุทธิจากแอปเดลิเวอรีมากรอกในช่องนี้</p> : null}
-      <section className="space-y-2">
+      <section ref={menuSectionRef} className="space-y-2">
         <h3 className="font-semibold">🍹 ส่วนที่ 2: รายการเมนูและสินค้าขายตามสลิป</h3>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={`rounded-full px-3 py-2 text-sm font-semibold ${reviewMode === "slip" ? "bg-slate-900 text-white" : "bg-white ring-1 ring-slate-200"}`} onClick={() => setReviewMode("slip")}>🧾 โหมดตรวจตามใบสลิป OCR</button>

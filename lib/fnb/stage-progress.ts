@@ -45,13 +45,14 @@ export function nicknameFromStaff(name: string, staff: { name: string; fullName?
   return raw;
 }
 
-export function progressSummary(stage: "OPENING" | "CLOSING", rows: FnbStageConfirmation[], staff: { name: string; fullName?: string }[] = []): { done: number; total: number; badges: string[] } {
-  const total = stage === "OPENING" ? OPENING_SECTIONS.length : CLOSING_SECTIONS.length;
+export function progressSummary(stage: "OPENING" | "CLOSING", rows: FnbStageConfirmation[], staff: { name: string; fullName?: string }[] = [], requiredSections?: number[]): { done: number; total: number; badges: string[] } {
+  const activeNos = requiredSections && requiredSections.length > 0 ? requiredSections : (stage === "OPENING" ? OPENING_SECTIONS : CLOSING_SECTIONS);
+  const allowedSet = new Set(activeNos);
   const byStaff = new Map<string, number[]>();
   const done = new Set<number>();
   for (const row of rows) {
     const number = sectionNumber(stage, row.sectionKey);
-    if (!number) continue;
+    if (!number || !allowedSet.has(number)) continue;
     done.add(number);
     const name = nicknameFromStaff(row.confirmedByName, staff);
     const list = byStaff.get(name) ?? [];
@@ -59,7 +60,7 @@ export function progressSummary(stage: "OPENING" | "CLOSING", rows: FnbStageConf
     byStaff.set(name, list);
   }
   const badges = [...byStaff.entries()].map(([name, numbers]) => `👤 ${name}: หมวด ${formatSectionList(numbers)}`);
-  return { done: done.size, total, badges };
+  return { done: done.size, total: activeNos.length, badges };
 }
 
 export function bangkokWeekday(iso: string): number {

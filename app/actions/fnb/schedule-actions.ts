@@ -333,13 +333,15 @@ function lockedBrand(ctx: UserAccessContext, requested: string): FnbBrandCode {
 }
 
 async function loadPeople(brand: FnbBrandCode, seeRate = false): Promise<{ employees: WfmRosterEmployee[]; error: string | null }> {
+  try { await enforceDueResignations(); } catch { /* ignore */ }
+  const todayIso = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
   const listed = await schemaAdmin().schema("fnb").from("employees").select("id, emp_code, user_id, full_name_th, nickname, username, brand_code, primary_branch_code, allowed_branch_codes, employment_type, employment_status, line_user_id, scheduled_last_work_date").eq("brand_code", brand);
   const baseColumns = "employee_id, is_rostered, can_manage_schedule, can_approve_requests, badge_color_hex, comp_off_balance, sort_order, notes, pastel_code, pastel_bg_hex, pastel_text_hex, pastel_border_hex, holds_active_color";
   let settings = await schemaAdmin().schema("fnb").from("wfm_employee_settings").select(`${baseColumns}, weekly_availability_json, availability_note, double_shift_hourly_rate`);
   if (settings.error) settings = await schemaAdmin().schema("fnb").from("wfm_employee_settings").select(baseColumns);
   if (listed.error) return { employees: [], error: listed.error.message || "อ่านทะเบียนพนักงานไม่สำเร็จ" };
   const settingRows = rows(settings.data);
-  const employees = rows(listed.data).filter((row) => text(row.employment_status) === "ACTIVE" || text(row.scheduled_last_work_date)).map((row) => mapEmployee(row, settingRows.find((item) => text(item.employee_id) === text(row.id)), seeRate));
+  const employees = rows(listed.data).filter((row) => { if (text(row.employment_status) !== "ACTIVE") return false; const lastDay = text(row.scheduled_last_work_date).slice(0, 10); return !lastDay || lastDay >= todayIso; }).map((row) => mapEmployee(row, settingRows.find((item) => text(item.employee_id) === text(row.id)), seeRate));
   return { employees, error: settings.error?.message ?? null };
 }
 
@@ -1263,7 +1265,7 @@ export async function syncWfmLineTargetsAction(input: { brand: string }): Promis
     const access = await requireManager(ctx, brand);
     if (!access.ok) return { ok: false, error: access.error };
     const db = schemaAdmin();
-    const people = rows((await db.schema("fnb").from("employees").select("id, nickname").eq("brand_code", brand).limit(400)).data);
+    const people = rows((await db.schema("fnb").from("employees").select("id, nickname").eq("brand_code", brand).eq("employment_status", "ACTIVE").limit(400)).data);
     const now = new Date().toISOString();
     let syncedUsers = 0;
     let syncedGroups = 0;

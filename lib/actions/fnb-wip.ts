@@ -208,7 +208,7 @@ export async function listWipBoardAction(input: {
     const db = schemaAdmin().schema("fnb");
     const [bases, items, todayBatches, activeBatches, rules] = await Promise.all([
       db.from("prep_bases").select("base_code, base_name_th, yield_qty_ml, brand_code, is_active, sort_order, availability_mode, shortage_pause_note").eq("is_active", true).limit(40),
-      db.from("items").select("id, short_code, alias_codes, external_code, name_th, count_uom, allow_decimal_count_qty, brand_scope, item_category, is_catch_weight_produce, piece_uom_label, avg_gross_grams_per_piece, prep_yield_pct, display_sub_group, display_walk_order, display_shelf_life_days, packs_per_carton, carton_uom_label, recipe_per_count_uom, recipe_per_purchase_uom").eq("is_active", true).order("short_code", { ascending: true }).limit(2000),
+      db.from("items").select("id, short_code, alias_codes, external_code, name_th, count_uom, allow_decimal_count_qty, brand_scope, item_category, is_catch_weight_produce, piece_uom_label, avg_gross_grams_per_piece, prep_yield_pct, display_sub_group, display_walk_order, display_shelf_life_days, packs_per_carton, carton_uom_label, recipe_uom, recipe_per_count_uom, recipe_per_purchase_uom").eq("is_active", true).order("short_code", { ascending: true }).limit(2000),
       db.from("bar_wip_batches").select("*").eq("branch_code", input.branch_code).eq("work_date", input.work_date).order("opened_at", { ascending: true }).limit(150),
       db.from("bar_wip_batches").select("*").eq("branch_code", input.branch_code).eq("batch_status", "ACTIVE").order("opened_at", { ascending: false }).limit(120),
       db.from("item_open_shelf_life_rules").select("item_id").limit(2000),
@@ -273,6 +273,8 @@ export async function listWipBoardAction(input: {
             return ratio >= 2 ? Math.round(ratio * 100) / 100 : stored;
           })(),
           carton_uom_label: text(row.carton_uom_label),
+          recipe_uom: text(row.recipe_uom),
+          recipe_per_count_uom: num(row.recipe_per_count_uom),
         })),
       brews: rows.filter((row) => row.batch.batch_kind === "PREP_BASE" && row.work_date === input.work_date).map((row) => row.batch),
       todayOpenedItems: rows.filter((row) => row.batch.batch_kind === "OPEN_ITEM" && row.work_date === input.work_date).map((row) => row.batch),

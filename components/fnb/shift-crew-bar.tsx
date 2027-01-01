@@ -62,6 +62,7 @@ export function LiveBranchProvider(props: {
   shiftSlot: "SHIFT_1" | "SHIFT_2";
   pinSlot?: "SHIFT_1" | "SHIFT_2" | null;
   showCrewChrome?: boolean;
+  autoArmSupervisorReason?: string;
   children: React.ReactNode;
 }) {
   const simCtx = useContext(FnbLiffSimContext);
@@ -110,6 +111,15 @@ export function LiveBranchProvider(props: {
     };
   }, [refresh]);
   useEffect(() => { setViewSlot(props.shiftSlot); }, [props.shiftSlot]);
+  useEffect(() => {
+    if (props.autoArmSupervisorReason && !assistArmed) {
+      setAssistReason(props.autoArmSupervisorReason);
+      setAssistArmed(true);
+    }
+    if (!props.autoArmSupervisorReason && assistArmed && assistReason === "ผู้บริหารคีย์ข้อมูลแทนพนักงานบน Desktop") {
+      setAssistArmed(false);
+    }
+  }, [props.autoArmSupervisorReason, assistArmed, assistReason]);
   const targetGhostSlot = props.pinSlot || simCtx?.shiftSlot || props.shiftSlot;
   const effectiveSnapshot = useMemo(() => {
     if (!simCtx?.active || !snapshot) return snapshot;

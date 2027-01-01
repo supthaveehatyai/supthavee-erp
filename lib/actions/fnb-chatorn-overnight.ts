@@ -108,7 +108,7 @@ export async function getChatornBaseCarryContextAction(input: {
     if (!actor.ok) return result(blank, actor.error);
     const db = schemaAdmin().schema("fnb");
     const [basesListed, carryRows, batchesListed, openingListed] = await Promise.all([
-      listChatornOvernightCarryBases("base_code,base_name_th,yield_qty_ml,open_shelf_life_value,availability_mode,shortage_pause_note,sort_order,is_active,brand_code", true),
+      listChatornOvernightCarryBases("base_code,base_name_th,yield_qty_ml,open_shelf_life_value,open_shelf_life_mode,availability_mode,shortage_pause_note,sort_order,is_active,brand_code", true),
       loadCarryRows(input.branchCode, input.workDate),
       db.from("bar_wip_batches").select("prep_base_code,actual_usable_qty,source_ref_type,is_voided_duplicate,voided_at,batch_status").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("batch_kind", "PREP_BASE").limit(80),
       db.from("daily_stage_section_confirmations").select("payload_json").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("stage_code", "OPENING").eq("section_key", "SEC_1_PREP").maybeSingle(),
@@ -125,6 +125,7 @@ export async function getChatornBaseCarryContextAction(input: {
     const bases: ChatornBaseCarryItemContext[] = [];
     for (const base of asRows(basesListed.data)) {
       const baseCode = text(base.base_code);
+      if (baseCode === "PL" || text(base.open_shelf_life_mode) === "DAILY_EOD") continue;
       const shelfLifeDays = Math.max(1, num(base.open_shelf_life_value) || 3);
       const prior = priorCarry(carryRows, baseCode, input.workDate, shelfLifeDays);
       const tonight = todayCarry(carryRows, baseCode, input.workDate);
@@ -208,9 +209,9 @@ export async function confirmChatornMorningBaseCarryAction(input: {
     });
     if (blocked) return result(blank, blocked);
     const db = schemaAdmin().schema("fnb");
-    const basesListed = await listChatornOvernightCarryBases("base_code,base_name_th,yield_qty_ml,open_shelf_life_value", false);
+    const basesListed = await listChatornOvernightCarryBases("base_code,base_name_th,yield_qty_ml,open_shelf_life_value,open_shelf_life_mode", false);
     if (basesListed.error) return fail(blank, basesListed.error, "อ่านเบสชาทรไม่สำเร็จ");
-    const bases = asRows(basesListed.data);
+    const bases = asRows(basesListed.data).filter((row) => text(row.base_code) !== "PL" && text(row.open_shelf_life_mode) !== "DAILY_EOD");
     const carryRows = await loadCarryRows(input.branchCode, input.workDate);
     if (input.isEdit) {
       const listed = await db.from("bar_wip_batches").select("id,source_ref_type,is_voided_duplicate,voided_at,batch_status").eq("branch_code", input.branchCode).eq("work_date", input.workDate).eq("shift_instance", "SHIFT_1").limit(80);

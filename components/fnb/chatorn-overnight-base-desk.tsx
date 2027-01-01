@@ -17,8 +17,13 @@ const MAROON = "#6B0F1A";
 
 type FruitLine = { itemId: string; code: string; name: string; label: string; usablePerPiece: number; pieces: number; grams: number };
 
-function mlText(value: number): string {
-  return `${Math.round(value).toLocaleString("th-TH")} ml`;
+function mlText(value: number, baseCode?: string): string {
+  const unit = baseCode === "SJ" ? "g" : "ml";
+  return `${Math.round(value).toLocaleString("th-TH")} ${unit}`;
+}
+
+function uomWord(baseCode?: string): string {
+  return baseCode === "SJ" ? "กรัม (g)" : "ml";
 }
 
 function morningSummary(row: FnbStageConfirmation): string {
@@ -31,8 +36,8 @@ function morningSummary(row: FnbStageConfirmation): string {
     const carry = Number(rec.carryFromNightMl) || 0;
     const added = Number(rec.morningAddedMl) || 0;
     const ready = Number(rec.ml) || carry + added;
-    const extra = added > 0 ? ` + ทำเสริมเช้า ${mlText(added)}` : "";
-    return [`${code} · ${name} -> พร้อมขาย ${mlText(ready)} (ยกมา ${mlText(carry)}${extra})`];
+    const extra = added > 0 ? ` + ทำเสริมเช้า ${mlText(added, code)}` : "";
+    return [`${code} · ${name} -> พร้อมขาย ${mlText(ready, code)} (ยกมา ${mlText(carry, code)}${extra})`];
   }).join("\n") || "ตรวจรับเบสเปิดร้านแล้ว";
 }
 
@@ -103,23 +108,23 @@ export function ChatornOpeningBaseCarryCard(props: {
             >
               <p className="font-bold" style={{ color: MAROON }}>{base.baseCode} · {base.baseNameTh}</p>
               <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-[#6B0F1A] ring-1 ring-[#6B0F1A]/20">
-                พร้อมขาย {mlText((Math.max(0, Math.round(Number(confirmed[base.baseCode]) || 0)) + morningAddMl))} · {isOpen ? "พับ ⌃" : "กาง ⌄"}
+                พร้อมขาย {mlText((Math.max(0, Math.round(Number(confirmed[base.baseCode]) || 0)) + morningAddMl), base.baseCode)} · {isOpen ? "พับ ⌃" : "กาง ⌄"}
               </span>
             </button>
             <div className={isOpen ? "space-y-2 pt-2 border-t border-[#6B0F1A]/15" : "hidden"}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               {base.carrySourceDate ? (
                 <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-[#6B0F1A] ring-1 ring-[#6B0F1A]/20">
-                  🌙 ยกยอดจากปิดร้านเมื่อคืน: {mlText(carry)} · เหลือเดิม {mlText(base.lastNightLeftoverMl)} + ต้มบ่มเมื่อคืน {mlText(base.lastNightOvernightBrewedMl)}
+                  🌙 ยกยอดจากปิดร้านเมื่อคืน: {mlText(carry, base.baseCode)} · เหลือเดิม {mlText(base.lastNightLeftoverMl, base.baseCode)} + ต้มบ่มเมื่อคืน {mlText(base.lastNightOvernightBrewedMl, base.baseCode)}
                 </span>
               ) : (
                 <span className="rounded-full bg-white px-2 py-0.5 text-xs text-slate-600 ring-1 ring-slate-200">ยังไม่มีบันทึกยกยอดจากเมื่อคืน</span>
               )}
             </div>
-            <label className="block text-sm">ตรวจรับเบสในตู้เย็นพร้อมขายเช้านี้ (ml)
+            <label className="block text-sm">ตรวจรับเบสในตู้เย็นพร้อมขายเช้านี้ ({uomWord(base.baseCode)})
               <span className="mt-1 flex items-center gap-2">
                 <FnbQtyInput className="h-10 w-28" value={confirmed[base.baseCode] ?? String(carry)} onChange={(value) => setConfirmed((current) => ({ ...current, [base.baseCode]: value }))} />
-                <strong>ml</strong>
+                <strong>{base.baseCode === "SJ" ? "g" : "ml"}</strong>
               </span>
             </label>
             <div>
@@ -270,7 +275,7 @@ export function ChatornClosingOvernightBaseDesk(props: {
           const carryMl = saved?.carryToTomorrowMl ?? leftoverMl + brewedMl;
           return (
             <p key={base.baseCode}>
-              <strong>{base.baseCode} · {base.baseNameTh}</strong> · คงเหลือวันนี้ {mlText(leftoverMl)} + ต้มเพิ่มคืนนี้ {mlText(brewedMl)} = ยกยอดไปพรุ่งนี้ {mlText(carryMl)} · ใช้ขายวันนี้ ~{mlText(saved?.impliedConsumedMl ?? 0)}
+              <strong>{base.baseCode} · {base.baseNameTh}</strong> · คงเหลือวันนี้ {mlText(leftoverMl, base.baseCode)} + ต้มเพิ่มคืนนี้ {mlText(brewedMl, base.baseCode)} = ยกยอดไปพรุ่งนี้ {mlText(carryMl, base.baseCode)} · ใช้ขายวันนี้ ~{mlText(saved?.impliedConsumedMl ?? 0, base.baseCode)}
             </p>
           );
         })}
@@ -324,23 +329,23 @@ export function ChatornClosingOvernightBaseDesk(props: {
             >
               <p className="font-bold" style={{ color: MAROON }}>{base.baseCode} · {base.baseNameTh}</p>
               <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-emerald-900 ring-1 ring-emerald-200">
-                🌅 ยกยอดพรุ่งนี้ {mlText(bal.carryToTomorrowMl)} (เหลือ {mlText(leftoverGoodMl)} + ต้มคืนนี้ {mlText(brewedTonightMl)}) · {isOpen ? "พับ ⌃" : "กาง ⌄"}
+                🌅 ยกยอดพรุ่งนี้ {mlText(bal.carryToTomorrowMl, base.baseCode)} (เหลือ {mlText(leftoverGoodMl, base.baseCode)} + ต้มคืนนี้ {mlText(brewedTonightMl, base.baseCode)}) · {isOpen ? "พับ ⌃" : "กาง ⌄"}
               </span>
             </button>
             <div className={isOpen ? "space-y-2 pt-2 border-t border-[#6B0F1A]/15" : "hidden"}>
-            <p className="rounded-lg bg-white px-2 py-1 text-xs text-slate-700">ยอดต้นวัน {mlText(base.openingAvailableMl)} + ทำเพิ่มระหว่างวัน {mlText(base.middayBrewedMl)} = รวมเบสวันนี้ {mlText(bal.totalPoolTodayMl)}</p>
+            <p className="rounded-lg bg-white px-2 py-1 text-xs text-slate-700">ยอดต้นวัน {mlText(base.openingAvailableMl, base.baseCode)} + ทำเพิ่มระหว่างวัน {mlText(base.middayBrewedMl, base.baseCode)} = รวมเบสวันนี้ {mlText(bal.totalPoolTodayMl, base.baseCode)}</p>
             <div className="space-y-1">
-              <p className="font-semibold">🫙 เบสคงเหลือวันนี้ที่เก็บใช้ต่อพรุ่งนี้ (ml)</p>
+              <p className="font-semibold">🫙 เบสคงเหลือวันนี้ที่เก็บใช้ต่อพรุ่งนี้ ({uomWord(base.baseCode)})</p>
               <div className="flex flex-wrap items-center gap-2">
                 <FnbQtyInput className="h-10 w-28" value={leftover[base.baseCode] ?? "0"} onChange={(value) => setLeftover((current) => ({ ...current, [base.baseCode]: value }))} />
-                <button type="button" className="rounded-full bg-white px-3 py-1 text-xs ring-1 ring-slate-200" onClick={() => setLeftover((current) => ({ ...current, [base.baseCode]: "0" }))}>✨ ขายหมดเกลี้ยง (0 ml)</button>
+                <button type="button" className="rounded-full bg-white px-3 py-1 text-xs ring-1 ring-slate-200" onClick={() => setLeftover((current) => ({ ...current, [base.baseCode]: "0" }))}>✨ ขายหมดเกลี้ยง (0 {base.baseCode === "SJ" ? "g" : "ml"})</button>
               </div>
               <button type="button" className="text-xs font-semibold underline" onClick={() => setShowDiscard((current) => ({ ...current, [base.baseCode]: !current[base.baseCode] }))}>[+ มีเททิ้งเนื่องจากเสื่อม/ครบอายุ]</button>
               {showDiscard[base.baseCode] ? (
-                <label className="block text-xs">เททิ้งเนื่องจากเสื่อม/ครบอายุ (ml)
+                <label className="block text-xs">เททิ้งเนื่องจากเสื่อม/ครบอายุ ({uomWord(base.baseCode)})
                   <span className="mt-1 flex items-center gap-2">
                     <FnbQtyInput className="h-10 w-28" value={discarded[base.baseCode] ?? "0"} onChange={(value) => setDiscarded((current) => ({ ...current, [base.baseCode]: value }))} />
-                    <strong>ml</strong>
+                    <strong>{base.baseCode === "SJ" ? "g" : "ml"}</strong>
                   </span>
                 </label>
               ) : null}
@@ -354,15 +359,15 @@ export function ChatornClosingOvernightBaseDesk(props: {
                   </button>
                 ))}
               </div>
-              <label className="block text-xs">หรือกรอกเอง (ml)
+              <label className="block text-xs">หรือกรอกเอง ({uomWord(base.baseCode)})
                 <FnbQtyInput className="mt-1 h-10 w-28" value={customBrew[base.baseCode] ?? ""} onChange={(value) => { setCustomBrew((current) => ({ ...current, [base.baseCode]: value })); setBrewed((current) => ({ ...current, [base.baseCode]: Math.max(0, Math.round(Number(value) || 0)) })); }} />
               </label>
             </div>
             <p className="rounded-lg bg-white px-2 py-1 text-xs font-semibold text-emerald-900">
-              🌅 ยกยอดพร้อมขายพรุ่งนี้รวม: {mlText(bal.carryToTomorrowMl)} (คงเหลือ {mlText(leftoverGoodMl)} + ทำเพิ่มคืนนี้ {mlText(brewedTonightMl)}) · ใช้ขายวันนี้ ~{mlText(bal.impliedConsumedMl)}
+              🌅 ยกยอดพร้อมขายพรุ่งนี้รวม: {mlText(bal.carryToTomorrowMl, base.baseCode)} (คงเหลือ {mlText(leftoverGoodMl, base.baseCode)} + ทำเพิ่มคืนนี้ {mlText(brewedTonightMl, base.baseCode)}) · ใช้ขายวันนี้ ~{mlText(bal.impliedConsumedMl, base.baseCode)}
             </p>
             {bal.needsFefoSplit ? (
-              <p className="rounded-lg bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-950">🏷️ แยกขวดเดิม ({mlText(leftoverGoodMl)}) ไว้ด้านหน้าเพื่อใช้ก่อนขวดที่ต้มใหม่คืนนี้ ({mlText(brewedTonightMl)})</p>
+              <p className="rounded-lg bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-950">🏷️ แยกขวดเดิม ({mlText(leftoverGoodMl, base.baseCode)}) ไว้ด้านหน้าเพื่อใช้ก่อนขวดที่ต้มใหม่คืนนี้ ({mlText(brewedTonightMl, base.baseCode)})</p>
             ) : null}
             </div>
           </article>

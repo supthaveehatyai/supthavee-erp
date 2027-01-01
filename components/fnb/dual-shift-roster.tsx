@@ -21,8 +21,13 @@ export function DualShiftRoster({ interactive }: { interactive: boolean }) {
   const morningRoster = live.snapshot?.rosters.find((item) => item.shiftSlot === "SHIFT_1");
   const afternoonRoster = live.snapshot?.rosters.find((item) => item.shiftSlot === "SHIFT_2");
   const staff = live.snapshot?.staffOptions ?? [];
-  const opening = progressSummary("OPENING", (live.snapshot?.confirmations ?? []).filter((row) => row.stageCode === "OPENING"), staff);
-  const closing = progressSummary("CLOSING", (live.snapshot?.confirmations ?? []).filter((row) => row.stageCode === "CLOSING"), staff);
+  const brandCode = live.snapshot?.brandCode || "";
+  const hasSec4 = (live.snapshot?.zoneStockCounts ?? []).some((row) => ["BAKERY_FROZEN", "ICE_CREAM", "CONE"].includes(row.itemCategory)) || (live.snapshot?.displayLots.length ?? 0) > 0 || brandCode !== "CHATORN";
+  const hasSec5 = (live.snapshot?.zoneStockCounts ?? []).some((row) => row.itemCategory === "MERCHANDISE") || brandCode !== "CHATORN";
+  const openNos = [1, 2, 3, ...(hasSec4 ? [4] : []), ...(hasSec5 ? [5] : []), 6, 7];
+  const closeNos = [1, 2, ...((hasSec4 || hasSec5) ? [3] : []), 4];
+  const opening = progressSummary("OPENING", (live.snapshot?.confirmations ?? []).filter((row) => row.stageCode === "OPENING"), staff, openNos);
+  const closing = progressSummary("CLOSING", (live.snapshot?.confirmations ?? []).filter((row) => row.stageCode === "CLOSING"), staff, closeNos);
   const morningClose = live.snapshot?.closings.find((row) => row.shiftType === "MORNING");
   const afternoonClose = live.snapshot?.closings.find((row) => row.shiftType === "AFTERNOON");
   const viewer = live.snapshot?.viewer;
@@ -39,7 +44,7 @@ export function DualShiftRoster({ interactive }: { interactive: boolean }) {
           ))}
         </div>
         <div className="mt-2 flex flex-wrap gap-2 text-xs">
-          <span className="rounded-full bg-white px-2 py-1">เปิดร้าน {opening.done}/7</span>
+          <span className="rounded-full bg-white px-2 py-1">เปิดร้าน {opening.done}/{opening.total}</span>
           <span className="rounded-full bg-white px-2 py-1">{morningCashLabel(morningClose)}</span>
         </div>
         {interactive && viewer && !viewer.isSuperAdmin && !(morningRoster?.members.some((member) => member.userId === viewer.userId)) && (morningRoster?.members.length ?? 0) < (morningRoster?.maxSeats ?? 2) ? (
