@@ -8,6 +8,7 @@ import { isConeTempCupActive } from "@/lib/fnb/pos-sold";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { notifyManagerRealtimeShiftChange } from "@/lib/line/fnb-wfm-line";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbBrandCode } from "@/types/fnb";
@@ -435,8 +436,8 @@ export async function submitPosShiftAction(input: {
     const daysLate = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${workDate.slice(0, 10)}T00:00:00Z`)) / 86_400_000);
     const monthLocked = await fnbMonthLockMessage(input.branchCode, workDate, input.brandCode);
     if (monthLocked) return result({ ok: false }, monthLocked);
-    if (daysLate > 3 && !access.ctx.isSuperAdmin) return result({ ok: false }, "เกินกรอบเวลาลงข้อมูลปิดกะย้อนหลัง 3 วัน กรุณาแจ้งพี่มะเส็งตรวจสอบและเปิดโหมดช่วยเหลือ");
-    if (daysLate > 0 && !access.ctx.isSuperAdmin && (input.lateReasonText || "").trim().length < 6) return result({ ok: false }, "กรุณาระบุเหตุผลที่ส่งข้อมูลปิดกะย้อนหลังอย่างน้อย 6 ตัวอักษร");
+    if (daysLate > 3 && !isFnbExecutive(access.ctx, input.brandCode)) return result({ ok: false }, "เกินกรอบเวลาลงข้อมูลปิดกะย้อนหลัง 3 วัน กรุณาแจ้งพี่มะเส็งตรวจสอบและเปิดโหมดช่วยเหลือ");
+    if (daysLate > 0 && !isFnbExecutive(access.ctx, input.brandCode) && (input.lateReasonText || "").trim().length < 6) return result({ ok: false }, "กรุณาระบุเหตุผลที่ส่งข้อมูลปิดกะย้อนหลังอย่างน้อย 6 ตัวอักษร");
     const blocked = await verifyShiftWriteAccess({
       branchCode: input.branchCode,
       workDate,
@@ -532,7 +533,7 @@ export async function submitPosShiftAction(input: {
       ...(preExistingId ? {
         p_is_edit: true,
         p_edit_reason: input.cashReason?.trim() || "บันทึกปรับปรุงข้อมูลปิดกะก่อนยืนยัน",
-        p_is_super_admin: reopenEdit ? true : (text(preExisting?.verification_status) !== "VERIFIED_BY_CO_WORKER" ? true : access.ctx.isSuperAdmin),
+        p_is_super_admin: reopenEdit ? true : (text(preExisting?.verification_status) !== "VERIFIED_BY_CO_WORKER" ? true : isFnbExecutive(access.ctx, input.brandCode)),
         p_actor_user_id: access.userId,
       } : {}),
     });
@@ -674,8 +675,8 @@ export async function submitPosShiftAction(input: {
         late_backfill_hours: lateHours,
         late_reason_category: input.lateReasonCategory || "OTHER",
         late_reason_text: (input.lateReasonText || "ผู้บริหารบันทึกย้อนหลัง").trim(),
-        late_exec_ack_status: access.ctx.isSuperAdmin ? "EXEC_ACKNOWLEDGED" : "PENDING_EXEC_ACK",
-        ...(access.ctx.isSuperAdmin ? {
+        late_exec_ack_status: isFnbExecutive(access.ctx, input.brandCode) ? "EXEC_ACKNOWLEDGED" : "PENDING_EXEC_ACK",
+        ...(isFnbExecutive(access.ctx, input.brandCode) ? {
           late_exec_ack_by_user_id: access.userId,
           late_exec_ack_by_name: access.displayActorName,
           late_exec_ack_at: new Date().toISOString(),
@@ -685,7 +686,7 @@ export async function submitPosShiftAction(input: {
       if (lateSaved.error && !/is_late_backfill|late_/i.test(lateSaved.error.message || "")) {
         return fail({ ok: false }, lateSaved.error, "บันทึกเหตุผลส่งข้อมูลย้อนหลังไม่สำเร็จ");
       }
-      if (!access.ctx.isSuperAdmin) {
+      if (!isFnbExecutive(access.ctx, input.brandCode)) {
         const brand = (input.brandCode === "CHATORN" ? "CHATORN" : "LUCKY_CUP") as FnbBrandCode;
         void notifyManagerRealtimeShiftChange({
           brand,
@@ -944,7 +945,7 @@ export async function withdrawShiftToDraftAction(input: { branchCode: string; wo
     const status = text(row.verification_status);
     if (status !== "PENDING_CO_WORKER" && status !== "PENDING_MANAGER_SOLO") return result({ ok: false }, "ดึงกลับได้เฉพาะยอดที่ยังรอตรวจทาน");
     const me = asRows((await db.from("employees").select("id").eq("user_id", access.userId).limit(1)).data)[0];
-    const manager = access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER";
+    const manager = isFnbExecutive(access.ctx) || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER";
     const maker = text(me?.id) === text(row.maker_employee_id) || access.userId === text(row.submitted_by_user_id);
     if (!manager && !maker) return result({ ok: false }, "เฉพาะผู้คีย์กะนี้หรือผู้จัดการดึงกลับมาแก้ไขได้");
     const reason = (input.reason || "").trim();

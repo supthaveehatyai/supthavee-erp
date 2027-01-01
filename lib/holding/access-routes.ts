@@ -1,3 +1,4 @@
+import { allowedFnbBrandsOf, isFnbExecutive } from "@/lib/fnb/active-brand";
 import { normalizePathname } from "@/lib/auth/module-access";
 import {
   fnbGuardrailPermissionsFrom,
@@ -22,6 +23,7 @@ const ROLES: WorkspaceRole[] = [
   "FNB_ACCOUNTANT",
   "FNB_HR",
   "FNB_HR_ACCOUNTANT",
+  "FNB_EXECUTIVE",
   "PROP_MANAGER",
   "AGRI_MANAGER",
 ];
@@ -88,6 +90,7 @@ export function safeInternalPath(value: string | null | undefined): string | nul
 }
 
 export function fnbStaffHome(ctx: UserAccessContext): string {
+  if (ctx.workspaceRole === "FNB_EXECUTIVE") return "/fnb";
   const brandHome = ctx.assignedBrandCode === "CHATORN" ? "/liff/chatorn" : "/liff/luckycup";
   if (ctx.workspaceRole === "FNB_HR" || ctx.workspaceRole === "FNB_HR_ACCOUNTANT") return "/fnb/people";
   if (ctx.workspaceRole === "FNB_ACCOUNTANT") return "/fnb/procurement";
@@ -110,7 +113,8 @@ export function homeAfterLogin(ctx: UserAccessContext): string {
     ctx.workspaceRole === "FNB_BRANCH_MANAGER" ||
     ctx.workspaceRole === "FNB_ACCOUNTANT" ||
     ctx.workspaceRole === "FNB_HR" ||
-    ctx.workspaceRole === "FNB_HR_ACCOUNTANT"
+    ctx.workspaceRole === "FNB_HR_ACCOUNTANT" ||
+    ctx.workspaceRole === "FNB_EXECUTIVE"
   ) {
     return fnbStaffHome(ctx);
   }
@@ -193,6 +197,7 @@ export function accessRedirect(pathname: string, ctx: UserAccessContext): string
       return allowed ? null : home;
     } else if (path === "/fnb/approvals" || path.startsWith("/fnb/approvals/")) {
       const allowed = ctx.workspaceRole === "FNB_BRANCH_MANAGER"
+        || isFnbExecutive(ctx)
         || ctx.fnbGuardrailPermissions.can_approve_financial_edits
         || perms.master_items_bom
         || perms.own_branch_menu_sales;
@@ -209,8 +214,9 @@ export function accessRedirect(pathname: string, ctx: UserAccessContext): string
     }
   }
 
-  if (path.startsWith("/liff/luckycup") && ctx.assignedBrandCode === "CHATORN") return "/liff/chatorn";
-  if (path.startsWith("/liff/chatorn") && ctx.assignedBrandCode === "LUCKY_CUP") return "/liff/luckycup";
+  const myBrands = allowedFnbBrandsOf(ctx);
+  if (path.startsWith("/liff/luckycup") && !myBrands.includes("LUCKY_CUP")) return "/liff/chatorn";
+  if (path.startsWith("/liff/chatorn") && !myBrands.includes("CHATORN")) return "/liff/luckycup";
   if (
     (path === "/liff" || path.startsWith("/liff/fnb")) &&
     (ctx.workspaceRole === "FNB_STORE_STAFF" || ctx.workspaceRole === "FNB_BRANCH_MANAGER")

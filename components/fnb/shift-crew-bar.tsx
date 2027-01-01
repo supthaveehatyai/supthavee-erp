@@ -28,6 +28,8 @@ export function crewAssist(live: LiveValue): { assistReason?: string; isEdit?: t
 
 const LiveBranchContext = createContext<LiveValue | null>(null);
 
+export const FnbLiffSimContext = createContext<{ active: boolean; role: "FNB_STORE_STAFF" | "FNB_BRANCH_MANAGER"; shiftSlot: "SHIFT_1" | "SHIFT_2" | null; safeReadOnly: boolean } | null>(null);
+
 export function CrewLockedFieldset({ monthLocked, children }: { monthLocked: boolean; children: React.ReactNode }) {
   const live = useLiveBranch();
   const inCrew = Boolean(live.snapshot?.rosters.some((item) => item.members.some((member) => member.userId === live.snapshot?.viewer.userId)));
@@ -62,6 +64,7 @@ export function LiveBranchProvider(props: {
   showCrewChrome?: boolean;
   children: React.ReactNode;
 }) {
+  const simCtx = useContext(FnbLiffSimContext);
   const [snapshot, setSnapshot] = useState<FnbLiveSnapshot | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [assistReason, setAssistReason] = useState("");
@@ -107,16 +110,37 @@ export function LiveBranchProvider(props: {
     };
   }, [refresh]);
   useEffect(() => { setViewSlot(props.shiftSlot); }, [props.shiftSlot]);
+  const effectiveSnapshot = useMemo(() => {
+    if (!simCtx?.active || !snapshot) return snapshot;
+    const viewerId = snapshot.viewer.userId;
+    return {
+      ...snapshot,
+      viewer: {
+        ...snapshot.viewer,
+        isSuperAdmin: false,
+        isSupervisor: simCtx.role === "FNB_BRANCH_MANAGER",
+        workspaceRole: simCtx.role,
+        canViewCostPrice: false,
+      },
+      rosters: snapshot.rosters.map((item) => {
+        if (simCtx.shiftSlot !== "SHIFT_1" && simCtx.shiftSlot !== "SHIFT_2") return item;
+        if (item.shiftSlot !== simCtx.shiftSlot) return item;
+        if (item.members.some((member) => member.userId === viewerId)) return item;
+        const members = [...item.members, { userId: viewerId, staffName: `${snapshot.viewer.name} (จำลอง)`, role: simCtx.role, checkedInAt: new Date().toISOString() }];
+        return { ...item, members, maxSeats: members.length > item.maxSeats ? members.length : item.maxSeats };
+      }),
+    };
+  }, [simCtx, snapshot]);
   const seatSlot = props.pinSlot || props.shiftSlot;
-  const roster = snapshot?.rosters.find((item) => item.shiftSlot === seatSlot) ?? snapshot?.rosters[0];
-  const viewerId = snapshot?.viewer.userId ?? "";
+  const roster = effectiveSnapshot?.rosters.find((item) => item.shiftSlot === seatSlot) ?? effectiveSnapshot?.rosters[0];
+  const viewerId = effectiveSnapshot?.viewer.userId ?? "";
   const inCrew = Boolean(roster?.members.some((member) => member.userId === viewerId));
   const full = Boolean(roster && roster.members.length >= roster.maxSeats);
-  const inputsLocked = full && !inCrew && snapshot?.viewer.isSuperAdmin !== true && !assistArmed;
+  const inputsLocked = full && !inCrew && effectiveSnapshot?.viewer.isSuperAdmin !== true && !assistArmed;
   const names = roster?.members.map((member) => member.staffName).filter(Boolean).join(", ") || "";
   const lockMessage = inputsLocked ? `🔒 กะนี้มีผู้ปฏิบัติงานครบ ${roster?.maxSeats ?? 2} คนแล้ว (${names}) — ระบบล็อกป้องกันพนักงานท่านอื่นคีย์ข้อมูลซ้ำทับ` : "";
   const value = useMemo<LiveValue>(() => ({
-    snapshot,
+    snapshot: effectiveSnapshot,
     refresh,
     lastSyncedAt,
     shiftSlot: seatSlot,
@@ -131,7 +155,7 @@ export function LiveBranchProvider(props: {
     },
     inputsLocked,
     lockMessage,
-  }), [assistArmed, assistReason, inputsLocked, lastSyncedAt, lockMessage, refresh, seatSlot, snapshot]);
+  }), [assistArmed, assistReason, effectiveSnapshot, inputsLocked, lastSyncedAt, lockMessage, refresh, seatSlot]);
   return (
     <LiveBranchContext.Provider value={value}>
       <CrewChromeGate show={props.showCrewChrome !== false} viewSlot={props.pinSlot || viewSlot} setViewSlot={setViewSlot} askAssist={askAssist} setAskAssist={setAskAssist} pinned={Boolean(props.pinSlot)} />

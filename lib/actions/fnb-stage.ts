@@ -6,6 +6,7 @@ import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { signFnbOperationsPhotos } from "@/lib/fnb/sign-operations-photo";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult, FnbBrandCode, FnbStageConfirmation } from "@/types/fnb";
@@ -42,9 +43,9 @@ export async function confirmStageSectionAction(input: {
     if (!gate.ok) return result({ ok: false }, gate.error);
     const manager = gate.ctx.workspaceRole === "FNB_BRANCH_MANAGER";
     const assistReason = (input.assistReason || "").trim();
-    const override = assistReason.length >= 3 && (gate.ctx.isSuperAdmin || manager);
-    if (gate.ctx.isSuperAdmin && !override) return result({ ok: false }, "ระบุเหตุผลการเข้าช่วยเหลือ/แก้ไข (อย่างน้อย 3 ตัวอักษร)");
-    if ((gate.ctx.isSuperAdmin || manager) && assistReason.length > 0 && assistReason.length < 3) {
+    const override = assistReason.length >= 3 && (isFnbExecutive(gate.ctx) || manager);
+    if (isFnbExecutive(gate.ctx) && !override) return result({ ok: false }, "ระบุเหตุผลการเข้าช่วยเหลือ/แก้ไข (อย่างน้อย 3 ตัวอักษร)");
+    if ((isFnbExecutive(gate.ctx) || manager) && assistReason.length > 0 && assistReason.length < 3) {
       return result({ ok: false }, "ระบุเหตุผลการเข้าช่วยเหลือ/แก้ไข (อย่างน้อย 3 ตัวอักษร)");
     }
     const locked = await fnbMonthLockMessage(input.branchCode, input.workDate, input.brandLock);
@@ -274,7 +275,7 @@ export async function listBranchWriteOffBreakdownAction(input: { branchCode: str
     if (!actor.ok) return result(blank, actor.error);
     const gate = await requireFnbStoreOperationAccess(input.branchCode);
     if (!gate.ok) return result(blank, gate.error);
-    const hideCost = input.actorSource === "liff" || (!gate.ctx.isSuperAdmin && gate.ctx.fnbGuardrailPermissions.can_view_cost_price !== true);
+    const hideCost = input.actorSource === "liff" || (!isFnbExecutive(gate.ctx) && gate.ctx.fnbGuardrailPermissions.can_view_cost_price !== true);
     const db = schemaAdmin().schema("fnb");
     const rich = await db.from("item_write_offs").select(`${WRITE_OFF_BASE},status,edit_reason,updated_by_name`).eq("branch_code", input.branchCode).eq("work_date", input.workDate).order("created_at", { ascending: false }).limit(300);
     const listed = rich.error ? await db.from("item_write_offs").select(WRITE_OFF_BASE).eq("branch_code", input.branchCode).eq("work_date", input.workDate).order("created_at", { ascending: false }).limit(300) : rich;

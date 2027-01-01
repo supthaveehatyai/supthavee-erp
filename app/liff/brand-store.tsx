@@ -20,6 +20,7 @@ import { StaffUomInspector } from "@/components/fnb/staff-uom-inspector";
 import { MySchedulePanel } from "@/components/fnb/schedule/my-schedule-panel";
 import { StaffScheduleStrip } from "@/components/fnb/schedule/staff-schedule-strip";
 import { LiffShiftSession } from "@/components/fnb/shift-start-gate";
+import { FnbLiffSimContext } from "@/components/fnb/shift-crew-bar";
 import type { FnbBranchOption, FnbBrandCode, FnbExpiryLotRow, FnbItemRow, FnbUnpackLine } from "@/types/fnb";
 
 export function BrandStore({
@@ -39,6 +40,7 @@ export function BrandStore({
   showGoodsReceipt = true,
   showMenuSales = false,
   isBranchManager = false,
+  simulation,
 }: {
   brand: FnbBrandCode;
   title: string;
@@ -56,6 +58,7 @@ export function BrandStore({
   showGoodsReceipt?: boolean;
   showMenuSales?: boolean;
   isBranchManager?: boolean;
+  simulation?: { role: "FNB_STORE_STAFF" | "FNB_BRANCH_MANAGER"; stage: "GATE" | "SHIFT_1" | "SHIFT_2"; safeReadOnly: boolean };
 }) {
   const [tab, setTab] = useState<"ops" | "receive" | "lots" | "count" | "sales" | "reimburse" | "loan" | "schedule" | "menus" | "stock" | "uom">("ops");
   const [loanUrgent, setLoanUrgent] = useState(0);
@@ -69,12 +72,28 @@ export function BrandStore({
     window.addEventListener("unhandledrejection", onReject);
     return () => window.removeEventListener("unhandledrejection", onReject);
   }, []);
-  return (
-    <main className={`min-h-screen px-3 py-4 ${brand === "CHATORN" ? "fnb-chatorn bg-[#FDF2F4]" : "fnb-lucky bg-red-50"}`}>
+  const screen = (
+    <main
+      className={`min-h-screen px-3 py-4 ${brand === "CHATORN" ? "fnb-chatorn bg-[#FDF2F4]" : "fnb-lucky bg-red-50"}`}
+      onSubmitCapture={simulation?.safeReadOnly ? (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        toast.info("🛡️ โหมดจำลองหน้าจอมือถือ (ปลอดภัย) — บล็อกการบันทึกทับข้อมูลจริงไว้");
+      } : undefined}
+      onClickCapture={simulation?.safeReadOnly ? (event) => {
+        const btn = (event.target as HTMLElement | null)?.closest("button");
+        if (btn && !btn.hasAttribute("data-nav") && !btn.hasAttribute("data-sim-allow") && (btn.getAttribute("type") === "submit" || /บันทึก|ยืนยันส่ง|ส่งให้คู่กะ|อนุมัติ|ลบ|ระงับ|เททิ้ง|เบิกขึ้นบาร์|ส่งคำขอ|ส่งให้คุณจวง|ตีกลับ|ยืนยัน PIN|ยืนยันตรวจนับ/.test(btn.textContent || ""))) {
+          event.preventDefault();
+          event.stopPropagation();
+          toast.info("🛡️ โหมดจำลองหน้าจอมือถือ (ปลอดภัย) — บล็อกการบันทึกทับข้อมูลจริงไว้");
+        }
+      } : undefined}
+    >
+      {simulation ? <p className="sticky top-0 z-30 mb-3 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white">🛡️ โหมดจำลองหน้าจอมือถือ ({simulation.role === "FNB_BRANCH_MANAGER" ? "หัวหน้ากะ/ผู้จัดการ" : "พนักงานบาริสต้า"}) · สำรวจได้ทุกเมนูโดยไม่กระทบข้อมูลจริง</p> : null}
       <LineBrowserTip />
       <p className="sr-only">{title} {actorName} {branchLabel}</p>
       {schemaMessage ? <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{schemaMessage}</p> : null}
-      <LiffShiftSession userId={userId} actorName={actorName} branches={branches} brand={brand} preferredBranch={initialBranch} isBranchManager={isBranchManager}>
+      <LiffShiftSession userId={userId} actorName={actorName} branches={branches} brand={brand} preferredBranch={initialBranch} isBranchManager={isBranchManager} simulation={simulation}>
         {(lock) => (
           <>
             <AssignedMenuCard brand={brand} branch={lock.branchCode} />
@@ -82,17 +101,17 @@ export function BrandStore({
             <PinnedLoanBanner brand={brand} branchCode={lock.branchCode} actorSource="liff" isManagerOrAdmin={false} onOpenLoanTab={() => setTab("loan")} onUrgentCount={setLoanUrgent} />
             <FnbApprovalBanner brand={brand} />
             <div className="mb-4 flex flex-wrap gap-2">
-              <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "ops" || lock.isBackfillMode ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("ops")}>ปฏิบัติการร้าน</button>
-              <button type="button" className={`rounded-full px-3 py-2 text-sm font-semibold ${tab === "stock" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-2 ring-red-400"}`} onClick={() => setTab("stock")}>📦 สต็อกคลัง & ล็อตหมดอายุ</button>
+              <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "ops" || lock.isBackfillMode ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("ops")}>ปฏิบัติการร้าน</button>
+              <button type="button" data-nav="1" className={`rounded-full px-3 py-2 text-sm font-semibold ${tab === "stock" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-2 ring-red-400"}`} onClick={() => setTab("stock")}>📦 สต็อกคลัง & ล็อตหมดอายุ</button>
               <LiffRecipeTab brand={brand} branch={lock.branchCode} active={tab === "menus"} onOpen={() => setTab("menus")} />
-              <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "schedule" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("schedule")}>📅 ตารางงาน</button>
-              {showGoodsReceipt ? <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "receive" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("receive")}>🚛 รับของมาส่งใหม่</button> : null}
-              {showGoodsReceipt ? <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "lots" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("lots")}>แกะล็อตหมดอายุ</button> : null}
-              <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "count" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("count")}>นับสต็อก</button>
-              {showMenuSales ? <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "sales" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("sales")}>ยอดขายรายเมนูสาขา</button> : null}
-              <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "reimburse" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("reimburse")}>💸 ขอโอนคืน / จ่ายตรง</button>
-              <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "loan" ? "bg-[var(--fnb-brand)] text-white" : loanUrgent > 0 ? "bg-amber-100 font-semibold text-amber-950 ring-2 ring-amber-500" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("loan")}>{loanUrgent > 0 ? `🤝 ยืม–โอนสาขา (งานด่วน ${loanUrgent})` : "🤝 ยืม–โอนสาขา"}</button>
-              <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${tab === "uom" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("uom")}>📐 หน่วยนับ 3 ระดับ</button>
+              <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "schedule" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("schedule")}>📅 ตารางงาน</button>
+              {showGoodsReceipt ? <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "receive" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("receive")}>🚛 รับของมาส่งใหม่</button> : null}
+              {showGoodsReceipt ? <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "lots" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("lots")}>แกะล็อตหมดอายุ</button> : null}
+              <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "count" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("count")}>นับสต็อก</button>
+              {showMenuSales ? <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "sales" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("sales")}>ยอดขายรายเมนูสาขา</button> : null}
+              <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "reimburse" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("reimburse")}>💸 ขอโอนคืน / จ่ายตรง</button>
+              <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "loan" ? "bg-[var(--fnb-brand)] text-white" : loanUrgent > 0 ? "bg-amber-100 font-semibold text-amber-950 ring-2 ring-amber-500" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("loan")}>{loanUrgent > 0 ? `🤝 ยืม–โอนสาขา (งานด่วน ${loanUrgent})` : "🤝 ยืม–โอนสาขา"}</button>
+              <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${tab === "uom" ? "bg-[var(--fnb-brand)] text-white" : "bg-white ring-1 ring-red-200"}`} onClick={() => setTab("uom")}>📐 หน่วยนับ 3 ระดับ</button>
             </div>
             {tab === "ops" || lock.isBackfillMode ? <OperationsWorkspace branches={branches} shelfItems={shelfItems} brandLock={brand} activeBrand={brand} superAdmin={false} actorName={actorName} actorSource="liff" initialBranch={lock.branchCode} lockedShift={lock.shiftSlot} forcedWorkDate={lock.backfillWorkDate} initialStage={lock.backfillStage} /> : null}
             {tab === "menus" && !lock.isBackfillMode ? <LiffRecipeBook brand={brand} branch={lock.branchCode} /> : null}
@@ -114,6 +133,12 @@ export function BrandStore({
       </LiffShiftSession>
     </main>
   );
+  if (!simulation) return screen;
+  return (
+    <FnbLiffSimContext.Provider value={{ active: true, role: simulation.role, shiftSlot: simulation.stage === "GATE" ? null : simulation.stage, safeReadOnly: simulation.safeReadOnly }}>
+      {screen}
+    </FnbLiffSimContext.Provider>
+  );
 }
 
 function LiffRecipeTab(props: { brand: FnbBrandCode; branch: string; active: boolean; onOpen: () => void }) {
@@ -125,7 +150,7 @@ function LiffRecipeTab(props: { brand: FnbBrandCode; branch: string; active: boo
     });
   }, [props.brand, props.branch]);
   const label = count > 0 ? `🍹 เมนู · สูตรชง & เบส (รอผูกสูตร ${count})` : "🍹 เมนู · สูตรชง & เบส";
-  return <button type="button" className={`rounded-full px-3 py-1.5 text-sm ${props.active ? "bg-[var(--fnb-brand)] text-white" : count > 0 ? "bg-amber-100 text-amber-950 ring-1 ring-amber-400" : "bg-white ring-1 ring-red-200"}`} onClick={props.onOpen}>{label}</button>;
+  return <button type="button" data-nav="1" className={`rounded-full px-3 py-1.5 text-sm ${props.active ? "bg-[var(--fnb-brand)] text-white" : count > 0 ? "bg-amber-100 text-amber-950 ring-1 ring-amber-400" : "bg-white ring-1 ring-red-200"}`} onClick={props.onOpen}>{label}</button>;
 }
 
 function LiffRecipeBook(props: { brand: FnbBrandCode; branch: string }) {

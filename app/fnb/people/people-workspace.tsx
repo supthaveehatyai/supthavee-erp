@@ -62,9 +62,11 @@ function PeopleTab({ payload, activeBrand, scopeBranch }: { payload: FnbPeoplePa
   const [link, setLink] = useState<{ mode: FnbOnboardingMode; employee: FnbEmployeeCard | null } | null>(null);
   const [resigning, setResigning] = useState<FnbEmployeeCard | null>(null);
   const [preview, setPreview] = useState<HrKycVaultPreview | null>(null);
+  const [confirmPinTarget, setConfirmPinTarget] = useState<FnbEmployeeCard | null>(null);
+  const [resettingPin, setResettingPin] = useState(false);
   const brand = activeBrand;
   useEffect(() => {
-    if (editing && editing.brandCode !== brand) {
+    if (editing && editing.brandCode !== brand && !(editing.systemRole === "FNB_EXECUTIVE" && (editing.execAllowedBrands ?? []).includes(brand))) {
       setEditing(null);
       setOpen(false);
     }
@@ -90,11 +92,7 @@ function PeopleTab({ payload, activeBrand, scopeBranch }: { payload: FnbPeoplePa
                 <td className="px-3 py-2">
                   <div className="flex flex-wrap gap-2">
                     <button type="button" className="text-xs text-blue-700" onClick={() => { setEditing(row); setOpen(true); }}>แก้ไข</button>
-                    {row.userId ? <button type="button" className="text-xs" onClick={async () => {
-                      const saved = await resetFnbEmployeePinAction(row.id);
-                      if (!saved.success) toast.error(saved.error ?? "รีเซ็ตไม่สำเร็จ");
-                      else toast.success("รีเซ็ต PIN เป็น 555555 แล้ว");
-                    }}>รีเซ็ต PIN เป็น 555555</button> : null}
+                    {row.userId ? <button type="button" className="text-xs text-amber-800 hover:underline" onClick={() => setConfirmPinTarget(row)}>รีเซ็ต PIN เป็น 555555</button> : null}
                     <button type="button" className="text-xs text-red-700" onClick={() => setResigning(row)}>📋 แจ้งลาออกล่วงหน้า / พ้นสภาพ</button>
                     {row.scheduledLastWorkDate ? <button type="button" className="text-xs text-amber-800" onClick={async () => {
                       const { scheduleOrExecuteResignationAction } = await import("@/lib/actions/fnb-people");
@@ -116,6 +114,35 @@ function PeopleTab({ payload, activeBrand, scopeBranch }: { payload: FnbPeoplePa
       {link ? <LinkDialog brand={brand} mode={link.mode} employee={link.employee} branches={payload.branches.filter((item) => item.brand === brand)} defaultBranch={scopeBranch !== "ALL" ? scopeBranch : ""} onClose={() => setLink(null)} /> : null}
       {resigning ? <ResignDialog employee={resigning} onClose={() => setResigning(null)} /> : null}
       {preview ? <VaultOverlay preview={preview} onClose={() => setPreview(null)} /> : null}
+      {confirmPinTarget ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-4">
+            <h3 className="text-lg font-bold">🔐 ยืนยันการรีเซ็ตรหัส PIN เป็น 555555</h3>
+            <div className="space-y-1 rounded-xl bg-slate-50 p-3 text-sm">
+              <p>พนักงาน: <strong>{confirmPinTarget.nickname} · {confirmPinTarget.fullNameTh}</strong></p>
+              <p>Username: <strong>{confirmPinTarget.username || "—"}</strong></p>
+              <p>สาขา: {confirmPinTarget.brandCode} · {confirmPinTarget.allowedBranchCodes.join(", ")}</p>
+            </div>
+            <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-950">⚠️ รหัส PIN 6 หลักเดิมของพนักงานจะถูกเปลี่ยนเป็น 555555 ทันที และระบบจะบังคับให้ตั้งรหัส PIN ใหม่เมื่อล็อกอินครั้งถัดไป</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="rounded-xl border px-4 py-2 text-sm font-semibold" onClick={() => setConfirmPinTarget(null)}>ยกเลิก</button>
+              <button type="button" className="rounded-xl bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={resettingPin} onClick={() => {
+                void (async () => {
+                  setResettingPin(true);
+                  const saved = await resetFnbEmployeePinAction(confirmPinTarget.id);
+                  setResettingPin(false);
+                  if (!saved.success) toast.error(saved.error ?? "รีเซ็ตไม่สำเร็จ");
+                  else {
+                    toast.success("รีเซ็ต PIN เป็น 555555 แล้ว");
+                    setConfirmPinTarget(null);
+                    router.refresh();
+                  }
+                })();
+              }}>{resettingPin ? "กำลังรีเซ็ต..." : "🔐 ยืนยันรีเซ็ต PIN เป็น 555555"}</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

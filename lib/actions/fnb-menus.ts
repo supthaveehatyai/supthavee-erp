@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { uploadFnbMenuMediaJpeg } from "@/lib/fnb/menu-media-jpeg";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult, FnbBomCatalogItem, FnbBomVarianceRow, FnbMenuBomLineRow, FnbMenuPhotoVisibility, FnbMenuRow, FnbPosCategoryOption, FnbPrepBaseCost, FnbPrepBaseRow } from "@/types/fnb";
@@ -53,7 +54,7 @@ function effectiveRecipeUnitCost(row: Record<string, unknown>): number {
 export async function listFnbMenusAction(): Promise<FnbActionResult<{ bases: FnbPrepBaseRow[]; menus: FnbMenuRow[]; lines: FnbMenuBomLineRow[]; catalog: FnbBomCatalogItem[]; prepCosts: FnbPrepBaseCost[]; posCategories: FnbPosCategoryOption[]; brandMenuPosterUrlsByBrand: Record<string, string[]> }>> {
   try {
     const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "own_branch_menu_sales"]);
-    const canCost = ctx.isSuperAdmin;
+    const canCost = isFnbExecutive(ctx);
     const db = schemaAdmin().schema("fnb");
     const [bases, menus, lines, items, prepLines, categories, policies] = await Promise.all([
       db.from("prep_bases").select("*").order("base_code", { ascending: true }).limit(50),
@@ -220,7 +221,7 @@ export async function savePrepBaseAction(input: {
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกเบสถาวรได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกเบสถาวรได้");
     if (input.brand_code !== "LUCKY_CUP" && input.brand_code !== "CHATORN") return result({ ok: false }, "เบสต้องสังกัดแบรนด์เดียว");
     const existing = await schemaAdmin().schema("fnb").from("prep_bases").select("base_code").eq("base_code", input.base_code.trim().toUpperCase()).eq("brand_code", input.brand_code).maybeSingle();
     if (existing.error) return fail({ ok: false }, existing.error, "บันทึกเบสไม่สำเร็จ");
@@ -245,7 +246,7 @@ export async function savePrepBaseAction(input: {
 export async function archivePrepBaseAction(input: { brand_code: string; base_code: string; reason: string }): Promise<FnbActionResult<{ ok: boolean; mode: string }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false, mode: "" }, "เฉพาะผู้บริหารระงับเบสถาวรได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false, mode: "" }, "เฉพาะผู้บริหารระงับเบสถาวรได้");
     const reason = input.reason.trim();
     if (reason.length < 3) return result({ ok: false, mode: "" }, "กรอกสาเหตุการลบ/ระงับการใช้งาน");
     const code = input.base_code.trim().toUpperCase();
@@ -302,7 +303,7 @@ export async function archivePrepBaseAction(input: { brand_code: string; base_co
 export async function restorePrepBaseAction(input: { brand_code: string; base_code: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารเปิดใช้เบสถาวรได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะผู้บริหารเปิดใช้เบสถาวรได้");
     const restored = await schemaAdmin().schema("fnb").from("prep_bases").update({
       is_active: true,
       archived_at: null,
@@ -342,7 +343,7 @@ export async function saveMenuAction(input: {
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกเมนูถาวรได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกเมนูถาวรได้");
     if (input.brand_code !== "LUCKY_CUP" && input.brand_code !== "CHATORN") return result({ ok: false }, "เมนูต้องสังกัดแบรนด์เดียว");
     const db = schemaAdmin().schema("fnb");
     const payload = {
@@ -391,7 +392,7 @@ export async function saveMenuAction(input: {
 export async function updateMenuChannelPricesAction(menuId: string, retailPrice: number, linemanPrice: number | null, grabPrice: number | null): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารแก้ราคาถาวรได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะผู้บริหารแก้ราคาถาวรได้");
     const channel = (value: number | null) => value == null || !Number.isFinite(Number(value)) ? null : Math.round(Number(value) * 100) / 100;
     const saved = await schemaAdmin().schema("fnb").from("menus").update({
       retail_price: Math.round((Number(retailPrice) || 0) * 100) / 100,
@@ -539,7 +540,7 @@ async function copyIsolatedBomLines(sourceMenuId: string, targetMenuId: string, 
 export async function copyMenuToChatornAction(menuId: string): Promise<FnbActionResult<{ menu_code: string }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ menu_code: "" }, "เฉพาะผู้บริหารคัดลอกเมนูข้ามแบรนด์ได้");
+    if (!(isFnbExecutive(ctx, "LUCKY_CUP") && isFnbExecutive(ctx, "CHATORN"))) return result({ menu_code: "" }, "เฉพาะผู้บริหารคัดลอกเมนูข้ามแบรนด์ได้");
     const db = schemaAdmin().schema("fnb");
     const menu = await db.from("menus").select("*").eq("id", menuId).maybeSingle();
     if (menu.error || !menu.data) return fail({ menu_code: "" }, menu.error, "ไม่พบเมนูต้นทาง");
@@ -584,7 +585,7 @@ export async function copyMenuToChatornAction(menuId: string): Promise<FnbAction
 export async function copyBrandStarterAction(fromBrand: string, toBrand: string): Promise<FnbActionResult<{ bases: number; menus: number }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ bases: 0, menus: 0 }, "เฉพาะ Super Admin คัดลอกชุดข้อมูลข้ามแบรนด์ได้");
+    if (!(isFnbExecutive(ctx, "LUCKY_CUP") && isFnbExecutive(ctx, "CHATORN"))) return result({ bases: 0, menus: 0 }, "เฉพาะ Super Admin คัดลอกชุดข้อมูลข้ามแบรนด์ได้");
     if ((fromBrand !== "LUCKY_CUP" && fromBrand !== "CHATORN") || (toBrand !== "LUCKY_CUP" && toBrand !== "CHATORN") || fromBrand === toBrand) {
       return result({ bases: 0, menus: 0 }, "เลือกแบรนด์ต้นทางและปลายทางคนละแบรนด์");
     }
@@ -652,7 +653,7 @@ export async function saveMenuBomAction(input: {
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารเขียนทับสูตรถาวรได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะผู้บริหารเขียนทับสูตรถาวรได้");
     const db = schemaAdmin().schema("fnb");
     const menu = await db.from("menus").select("id,brand_code").eq("id", input.menu_id).maybeSingle();
     if (menu.error || !menu.data) return fail({ ok: false }, menu.error, "ไม่พบเมนู");
@@ -699,7 +700,7 @@ export async function getBomUsageForecastAction(input: {
   try {
     const access = await requireFnbStoreOperationAccess(input.branch_code);
     if (!access.ok) return result(empty, access.error);
-    const canCost = access.ctx.isSuperAdmin || access.ctx.fnbGuardrailPermissions.can_view_cost_price;
+    const canCost = isFnbExecutive(access.ctx) || access.ctx.fnbGuardrailPermissions.can_view_cost_price;
     const saved = await callFnbRpc("get_bom_usage_variance_and_forecast", {
       p_branch_code: input.branch_code,
       p_from_date: input.from_date || todayBangkok(),
@@ -741,7 +742,7 @@ export async function getBomUsageForecastAction(input: {
 export async function updateMenuCoreAttributesAction(input: { menuId: string; menuNameTh: string; temperature: "ICE" | "HOT" | "FRAPPE" | "READY"; cupSize: "R" | "L" | "16A" | "SINGLE"; posCatCode?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารแก้ไขคุณสมบัติเมนูได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะผู้บริหารแก้ไขคุณสมบัติเมนูได้");
     const name = input.menuNameTh.trim();
     if (name.length < 2) return result({ ok: false }, "กรอกชื่อเมนู");
     const db = schemaAdmin().schema("fnb");
@@ -771,7 +772,7 @@ export async function updateMenuCoreAttributesAction(input: { menuId: string; me
 export async function setFnbMenuActiveStatusAction(input: { menuId: string; isActive: boolean; reason?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารพักหรือเปิดขายเมนูได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะผู้บริหารพักหรือเปิดขายเมนูได้");
     const db = schemaAdmin().schema("fnb");
     const current = await db.from("menus").select("id,brand_code,menu_code,menu_name_th").eq("id", input.menuId).maybeSingle();
     if (current.error) return fail({ ok: false }, current.error, "อ่านเมนูไม่สำเร็จ");
@@ -809,7 +810,7 @@ export async function deleteFnbMenuPermanentlyAction(input: { menuId: string }):
   const blank = { ok: false, blockedReason: undefined as string | undefined };
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result(blank, "เฉพาะผู้บริหารลบเมนูถาวรได้");
+    if (!isFnbExecutive(ctx)) return result(blank, "เฉพาะผู้บริหารลบเมนูถาวรได้");
     const db = schemaAdmin().schema("fnb");
     const current = await db.from("menus").select("id,brand_code,menu_code,menu_name_th").eq("id", input.menuId).maybeSingle();
     if (current.error) return fail(blank, current.error, "อ่านเมนูไม่สำเร็จ");
@@ -854,7 +855,7 @@ export async function uploadFnbMenuAlbumPhotoAction(
 ): Promise<FnbActionResult<{ url: string }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ url: "" }, "เฉพาะผู้บริหารอัปโหลดรูปเมนูได้");
+    if (!isFnbExecutive(ctx)) return result({ url: "" }, "เฉพาะผู้บริหารอัปโหลดรูปเมนูได้");
     const file = formData.get("file");
     if (!(file instanceof File) || file.size === 0) return result({ url: "" }, "ไม่พบไฟล์รูปสำหรับอัปโหลด");
     if (file.size > 10 * 1024 * 1024) return result({ url: "" }, "ไฟล์ใหญ่เกิน 10MB");
@@ -888,7 +889,7 @@ export async function saveFnbMenuAlbumAndStepsAction(input: {
   const blank = { ok: false, updatedCount: 0 };
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result(blank, "เฉพาะผู้บริหารบันทึกอัลบั้มเมนูได้");
+    if (!isFnbExecutive(ctx)) return result(blank, "เฉพาะผู้บริหารบันทึกอัลบั้มเมนูได้");
     const urls = input.imageUrls.map((item) => item.trim()).filter(Boolean).slice(0, 12);
     const captions = urls.map((_, index) => text(input.imageCaptions[index]));
     const visibilities = urls.map((_, index) => (input.imageVisibilities[index] === "INTERNAL_SOP" ? "INTERNAL_SOP" : "PUBLIC_CUSTOMER"));
@@ -950,7 +951,7 @@ export async function saveFnbCategoryPosterAlbumAction(input: {
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกใบเมนูหมวดได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกใบเมนูหมวดได้");
     const urls = input.posterImageUrls.map((item) => item.trim()).filter(Boolean).slice(0, 12);
     const captions = urls.map((_, index) => text(input.posterCaptions[index]));
     const keywords = [...new Set(input.lineSearchKeywords.map((item) => item.trim()).filter(Boolean))].slice(0, 24);
@@ -978,7 +979,7 @@ export async function saveFnbBrandMenuPostersAction(input: {
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกป้ายเมนูทั้งร้านได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกป้ายเมนูทั้งร้านได้");
     if (input.brandCode !== "LUCKY_CUP" && input.brandCode !== "CHATORN") return result({ ok: false }, "แบรนด์ไม่ถูกต้อง");
     const urls = input.posterUrls.map((item) => item.trim()).filter((item) => item.startsWith("https://")).slice(0, 4);
     const saved = await schemaAdmin()
@@ -1008,7 +1009,7 @@ export async function saveFnbPrepBaseSopAlbumAction(input: {
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกภาพวิธีต้มเบสได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะผู้บริหารบันทึกภาพวิธีต้มเบสได้");
     const urls = input.sopImageUrls.map((item) => item.trim()).filter(Boolean).slice(0, 12);
     const captions = urls.map((_, index) => text(input.sopImageCaptions[index]));
     const payload: Record<string, unknown> = { sop_image_urls: urls, sop_image_captions: captions };
@@ -1073,7 +1074,7 @@ export async function stagePausedPrelaunchMenuFromSopAction(input: {
   const blank = { ok: false, menu: null as FnbMenuRow | null };
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result(blank, "เฉพาะผู้บริหารพักเก็บเมนูเตรียมเปิดขายได้");
+    if (!isFnbExecutive(ctx)) return result(blank, "เฉพาะผู้บริหารพักเก็บเมนูเตรียมเปิดขายได้");
     if (input.brandCode !== "LUCKY_CUP" && input.brandCode !== "CHATORN") return result(blank, "แบรนด์ไม่ถูกต้อง");
     const name = input.menuNameTh.trim();
     if (name.length < 2) return result(blank, "ชื่อเมนูสั้นเกินไป");
@@ -1135,7 +1136,7 @@ export async function bulkAttachFnbInternalSopSlidesAction(input: {
   const blank = { ok: false, updatedMenus: 0, updatedBases: 0 };
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result(blank, "เฉพาะผู้บริหารผูกสไลด์ SOP ได้");
+    if (!isFnbExecutive(ctx)) return result(blank, "เฉพาะผู้บริหารผูกสไลด์ SOP ได้");
     if (input.brandCode !== "LUCKY_CUP" && input.brandCode !== "CHATORN") return result(blank, "แบรนด์ไม่ถูกต้อง");
     const grouped = new Map<string, { targetKind: "MENU" | "PREP_BASE"; targetId: string; imageUrls: string[]; captions: string[] }>();
     for (const assignment of input.assignments) {

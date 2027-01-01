@@ -1,17 +1,20 @@
 import { redirect } from "next/navigation";
 import { listFnbBranchOptionsAction, listFrontBackItemsAction } from "@/lib/actions/fnb-operations";
 import { listExpiryWorkspaceAction, listReceiveItemsAction } from "@/lib/actions/fnb-procurement";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { listedBranch } from "@/lib/fnb/brand-branch";
 import { requireWorkspacePageAccess } from "@/lib/holding/workspace-access";
 import { BrandStore } from "@/app/liff/brand-store";
 
 export const dynamic = "force-dynamic";
 
-export default async function ChatornLiffPage({ searchParams }: { searchParams: Promise<{ branch?: string }> }) {
+const BRAND = "CHATORN" as const;
+
+export default async function ChatornLiffPage({ searchParams }: { searchParams: Promise<{ branch?: string; sim?: string; simRole?: string; simStage?: string; simSafe?: string }> }) {
   const params = await searchParams;
   const requestedBranch = params.branch;
   const ctx = await requireWorkspacePageAccess("fnb");
-  if (!ctx.isSuperAdmin && ctx.assignedBrandCode !== "CHATORN") {
+  if (!isFnbExecutive(ctx, BRAND) && ctx.assignedBrandCode !== BRAND) {
     redirect(ctx.assignedBrandCode === "LUCKY_CUP" ? "/liff/luckycup" : "/forbidden");
   }
   const [branches, shelf, items, expiry] = await Promise.all([
@@ -20,7 +23,10 @@ export default async function ChatornLiffPage({ searchParams }: { searchParams: 
     listReceiveItemsAction("CHATORN"),
     listExpiryWorkspaceAction("CHATORN"),
   ]);
-  const visible = ctx.isSuperAdmin
+  const simulating = isFnbExecutive(ctx, BRAND) && params.sim === "1";
+  const simRole = params.simRole === "FNB_BRANCH_MANAGER" ? "FNB_BRANCH_MANAGER" : "FNB_STORE_STAFF";
+  const simStage = params.simStage === "SHIFT_1" || params.simStage === "SHIFT_2" ? params.simStage : "GATE";
+  const visible = isFnbExecutive(ctx, BRAND)
     ? branches.data
     : branches.data.filter((item) => ctx.allowedBranchCodes.includes(item.branch_code));
   const peerBranches = branches.data.filter((item) => item.brand_code === "CHATORN" && item.branch_status !== "INACTIVE" && item.branch_status !== "PIPELINE");
@@ -42,9 +48,10 @@ export default async function ChatornLiffPage({ searchParams }: { searchParams: 
       userId={ctx.userId}
       branchLabel={branchLabel}
       initialBranch={listedBranch(visible, requestedBranch)}
-      showGoodsReceipt={ctx.isSuperAdmin || ctx.fnbModulePermissions.goods_receipt_expiry}
-      showMenuSales={ctx.isSuperAdmin || ctx.fnbModulePermissions.own_branch_menu_sales}
-      isBranchManager={ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER"}
+      showGoodsReceipt={simulating ? true : ctx.isSuperAdmin || ctx.fnbModulePermissions.goods_receipt_expiry}
+      showMenuSales={simulating ? simRole === "FNB_BRANCH_MANAGER" : ctx.isSuperAdmin || ctx.fnbModulePermissions.own_branch_menu_sales}
+      isBranchManager={simulating ? simRole === "FNB_BRANCH_MANAGER" : ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER"}
+      simulation={simulating ? { role: simRole, stage: simStage, safeReadOnly: params.simSafe !== "0" } : undefined}
     />
   );
 }

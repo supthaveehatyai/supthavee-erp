@@ -11,6 +11,7 @@ import { bangkokHour } from "@/lib/fnb/stage-progress";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { verifyShiftWriteAccess } from "@/lib/fnb/shift-guard";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import {
@@ -103,7 +104,7 @@ export async function saveStorageZoneAction(input: {
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("sop_shift_settings");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะ Super Admin แก้ไขจุดจัดเก็บได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะ Super Admin แก้ไขจุดจัดเก็บได้");
     const zoneSort: Record<string, number> = { FRONT_DISPLAY: 10, SUB_STOCK: 15, BACKROOM: 20, WAREHOUSE: 30 };
     const openPack = input.zoneType === "FRONT_DISPLAY" || input.zoneType === "SUB_STOCK";
     let previousLocationCode = "";
@@ -188,7 +189,7 @@ export async function saveCleaningSpotAction(input: {
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("sop_shift_settings");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะ Super Admin แก้ไขจุดความสะอาดได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะ Super Admin แก้ไขจุดความสะอาดได้");
     const payload: Record<string, unknown> = {
       branch_code: input.branchCode,
       stage_code: input.stageCode,
@@ -213,7 +214,7 @@ export async function saveCleaningSpotAction(input: {
 export async function copyCleaningSpotsAction(input: { fromBranch: string; toBranch: string; stageCode: "OPENING" | "CLOSING" }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("sop_shift_settings");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะ Super Admin คัดลอกจุดตรวจได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะ Super Admin คัดลอกจุดตรวจได้");
     if (input.fromBranch === input.toBranch) return result({ ok: false }, "เลือกสาขาต้นทางคนละสาขากับสาขาปัจจุบัน");
     const db = schemaAdmin().schema("fnb");
     const [fromBranch, toBranch] = await Promise.all([
@@ -225,6 +226,7 @@ export async function copyCleaningSpotsAction(input: { fromBranch: string; toBra
     const fromBrand = text(fromBranch.data && typeof fromBranch.data === "object" ? (fromBranch.data as Record<string, unknown>).brand_code : "");
     const toBrand = text(toBranch.data && typeof toBranch.data === "object" ? (toBranch.data as Record<string, unknown>).brand_code : "");
     if (!fromBrand || fromBrand !== toBrand) return result({ ok: false }, "คัดลอกได้เฉพาะสาขาในแบรนด์เดียวกัน");
+    if (!isFnbExecutive(ctx, fromBrand)) return result({ ok: false }, "เฉพาะ Super Admin คัดลอกจุดตรวจได้");
     const listed = await db.from("branch_cleaning_spots").select("spot_name_th,sort_order,schedule_type,schedule_weekdays,branch_code,stage_code,is_active").eq("stage_code", input.stageCode).eq("is_active", true).limit(200);
     if (listed.error) return fail({ ok: false }, listed.error, "อ่านจุดตรวจไม่สำเร็จ");
     const all = asRows(listed.data);
@@ -609,8 +611,8 @@ export async function saveDisplaySectionCountsAction(input: {
     if (locked) return result({ ok: false }, locked);
     const reason = (input.editReason || "").trim();
     const manager = gate.ctx.workspaceRole === "FNB_BRANCH_MANAGER";
-    const supervisor = (gate.ctx.isSuperAdmin || manager) && reason.length >= 3;
-    if (gate.ctx.isSuperAdmin && reason.length < 3) return result({ ok: false }, "ระบุเหตุผลการเข้าช่วยเหลือ/แก้ไข (อย่างน้อย 3 ตัวอักษร)");
+    const supervisor = (isFnbExecutive(gate.ctx) || manager) && reason.length >= 3;
+    if (isFnbExecutive(gate.ctx) && reason.length < 3) return result({ ok: false }, "ระบุเหตุผลการเข้าช่วยเหลือ/แก้ไข (อย่างน้อย 3 ตัวอักษร)");
     if (input.isEdit && reason.length < 3) return result({ ok: false }, "ระบุเหตุผลการแก้ไขอย่างน้อย 3 ตัวอักษร");
     if (input.items.length === 0) return result({ ok: false }, "ไม่พบรายการสินค้าที่จะบันทึกยอดนับ");
     const blocked = await verifyShiftWriteAccess({

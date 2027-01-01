@@ -90,6 +90,7 @@ export type FnbEmployeeCard = {
   birthDate?: string;
   idCardExpiryDate?: string;
   isLifetimeIdCard?: boolean;
+  execAllowedBrands?: Array<"LUCKY_CUP" | "CHATORN">;
   bankBookPending: boolean;
   scheduledLastWorkDate: string | null;
   exitUniformReturned: boolean;

@@ -182,9 +182,22 @@ export async function getFnbPeoplePayloadAction(activeBrand?: string): Promise<{
     let employees = await schemaAdmin().schema("fnb").from("employees").select(fullColumns).eq("employment_status", "ACTIVE").order("emp_code", { ascending: true });
     if (employees.error) employees = await schemaAdmin().schema("fnb").from("employees").select(basicColumns).eq("employment_status", "ACTIVE").order("emp_code", { ascending: true });
     if (employees.error) return { data: null, error: employees.error.message || "อ่านทะเบียนพนักงานไม่สำเร็จ" };
+    const employeeRows = Array.isArray(employees.data) ? employees.data as Record<string, unknown>[] : [];
+    const userIds = employeeRows.map((row) => text(row.user_id)).filter(Boolean);
+    const grants = userIds.length > 0
+      ? await schemaAdmin().schema("holding").from("user_workspace_grants").select("user_id,workspace_role,hr_allowed_brand_codes").in("user_id", userIds).limit(500)
+      : { data: [], error: null };
+    const grantBrandsByUser = new Map<string, Array<"LUCKY_CUP" | "CHATORN">>();
+    const grantRoleByUser = new Map<string, string>();
+    for (const row of Array.isArray(grants.data) ? grants.data as Record<string, unknown>[] : []) {
+      const userId = text(row.user_id);
+      grantRoleByUser.set(userId, text(row.workspace_role));
+      const brands = Array.isArray(row.hr_allowed_brand_codes) ? row.hr_allowed_brand_codes.map((item) => text(item)).filter((item): item is "LUCKY_CUP" | "CHATORN" => item === "LUCKY_CUP" || item === "CHATORN") : [];
+      grantBrandsByUser.set(userId, brands);
+    }
     const seePrivate = canSeePrivatePay(ctx);
-    const cards: FnbEmployeeCard[] = (Array.isArray(employees.data) ? employees.data as Record<string, unknown>[] : [])
-      .filter((row) => text(row.brand_code) === picked)
+    const cards: FnbEmployeeCard[] = employeeRows
+      .filter((row) => text(row.brand_code) === picked || ((text(row.system_role) === "FNB_EXECUTIVE" || grantRoleByUser.get(text(row.user_id)) === "FNB_EXECUTIVE") && (grantBrandsByUser.get(text(row.user_id)) ?? []).includes(picked)))
       .filter((row) => seePrivate || !PRIVATE_TIERS.has(text(row.compensation_tier)) || text(row.user_id) === ctx.userId)
       .map((row) => {
         const hidePay = !seePrivate && (PRIVATE_TIERS.has(text(row.compensation_tier)) || text(row.user_id) === ctx.userId && PRIVATE_TIERS.has(text(row.compensation_tier)));
@@ -234,6 +247,7 @@ export async function getFnbPeoplePayloadAction(activeBrand?: string): Promise<{
           scheduledLastWorkDate: text(row.scheduled_last_work_date) || null,
           exitUniformReturned: row.exit_uniform_returned === true,
           exitHandoverNote: text(row.exit_handover_note),
+          execAllowedBrands: grantBrandsByUser.get(text(row.user_id)) ?? (text(row.brand_code) === "CHATORN" || text(row.brand_code) === "LUCKY_CUP" ? [text(row.brand_code) as "LUCKY_CUP" | "CHATORN"] : []),
         };
       });
     const roles = (await readFnbRoles()).filter((row) => !row.brandCode || allowed.includes(row.brandCode as "LUCKY_CUP" | "CHATORN"));
@@ -268,14 +282,30 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
   try {
     const ctx = await requireFnbPeopleAccess();
     const brands = brandsOf(ctx);
-    const brand = text(formData.get("brand_code"));
+    let brand = text(formData.get("brand_code"));
     if (brand !== "LUCKY_CUP" && brand !== "CHATORN") return { success: false, error: "เลือกแบรนด์ไม่ถูกต้อง" };
     if (!brands.includes(brand)) return { success: false, error: "ไม่มีสิทธิ์ข้ามแบรนด์ร้านน้ำ" };
     const fullName = text(formData.get("full_name_th"));
     const nickname = text(formData.get("nickname"));
     const first = stripEnglishHonorific(text(formData.get("first_name_en")));
     const last = stripEnglishHonorific(text(formData.get("last_name_en")));
-    const primary = text(formData.get("primary_branch_code"));
+    let primary = text(formData.get("primary_branch_code"));
+    const existingId = text(formData.get("id"));
+    let existingUserId = "";
+    let existingUsername = "";
+    let existingBrand = "";
+    if (existingId) {
+      const prior = await schemaAdmin().schema("fnb").from("employees").select("id, user_id, username, brand_code, primary_branch_code, system_role").eq("id", existingId).maybeSingle();
+      const priorRow = prior.data as { user_id?: string; username?: string; brand_code?: string; primary_branch_code?: string; system_role?: string } | null;
+      existingUserId = text(priorRow?.user_id);
+      existingUsername = sanitizeStaffUsername(text(priorRow?.username));
+      existingBrand = text(priorRow?.brand_code);
+      if ((text(priorRow?.system_role) === "FNB_EXECUTIVE" || text(formData.get("system_role")).toUpperCase() === "FNB_EXECUTIVE") && existingBrand && existingBrand !== brand) {
+        brand = existingBrand;
+        if (text(priorRow?.primary_branch_code)) primary = text(priorRow?.primary_branch_code);
+      }
+    }
+    if (brand !== "LUCKY_CUP" && brand !== "CHATORN") return { success: false, error: "เลือกแบรนด์ไม่ถูกต้อง" };
     if (!fullName || !nickname || !first || !last || !primary) return { success: false, error: "กรอกชื่อ ชื่อเล่น ชื่ออังกฤษ และสาขาให้ครบ" };
     const branchRows = await schemaAdmin().schema("fnb").from("branches").select("branch_code").eq("brand_code", brand).neq("branch_status", "INACTIVE");
     const brandBranches = new Set((Array.isArray(branchRows.data) ? branchRows.data as Record<string, unknown>[] : []).map((row) => text(row.branch_code)));
@@ -284,17 +314,6 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
     if (!allowed.includes(primary)) allowed.unshift(primary);
     const entityId = await resolveEntityIdForBranchAndBrand(brand, primary);
     if (!entityId) return { success: false, error: "ไม่พบข้อมูลนิติบุคคลของสาขาที่เลือก" };
-    const existingId = text(formData.get("id"));
-    let existingUserId = "";
-    let existingUsername = "";
-    let existingBrand = "";
-    if (existingId) {
-      const prior = await schemaAdmin().schema("fnb").from("employees").select("id, user_id, username, brand_code").eq("id", existingId).maybeSingle();
-      const priorRow = prior.data as { user_id?: string; username?: string; brand_code?: string } | null;
-      existingUserId = text(priorRow?.user_id);
-      existingUsername = sanitizeStaffUsername(text(priorRow?.username));
-      existingBrand = text(priorRow?.brand_code);
-    }
     const nationalId = text(formData.get("national_id")).replace(/\D/g, "");
     const identity = await findFnbIdentityMatches({ brand, nationalId, fullNameTh: fullName, excludeEmployeeId: existingId || null });
     if (identity.same_brand_active) return { success: false, error: `เลขบัตรหรือชื่อนี้เป็นพนักงานที่ยังทำงานอยู่: ${identity.same_brand_active.full_name}` };
@@ -314,6 +333,14 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
     }
     const systemRole = text(formData.get("system_role")).toUpperCase() || "FNB_STORE_STAFF";
     if (!/^FNB_[A-Z0-9_]+$/.test(systemRole)) return { success: false, error: "บทบาทต้องขึ้นต้นด้วย FNB_" };
+    const requestedExecBrands = formData.getAll("exec_allowed_brands").map((item) => text(item)).filter((item): item is "LUCKY_CUP" | "CHATORN" => (item === "LUCKY_CUP" || item === "CHATORN") && brands.includes(item));
+    const effectiveExecBrands: Array<"LUCKY_CUP" | "CHATORN"> = systemRole === "FNB_EXECUTIVE" ? Array.from(new Set([brand, ...requestedExecBrands])) : [brand];
+    let allExecBranches = Array.from(new Set([...allowed, primary]));
+    if (systemRole === "FNB_EXECUTIVE") {
+      const execBranchRows = await schemaAdmin().schema("fnb").from("branches").select("branch_code,brand_code").in("brand_code", effectiveExecBrands).neq("branch_status", "INACTIVE").limit(40);
+      allExecBranches = Array.from(new Set((Array.isArray(execBranchRows.data) ? execBranchRows.data as Record<string, unknown>[] : []).map((row) => text(row.branch_code)).filter(Boolean)));
+      if (!allExecBranches.includes(primary)) allExecBranches.unshift(primary);
+    }
     const roles = await readFnbRoles(brand);
     const chosen = roles.find((role) => role.roleCode === systemRole && role.isActive);
     if (roles.length > 0 && !chosen) return { success: false, error: "บทบาทนี้ยังไม่เปิดใช้งาน" };
@@ -330,7 +357,7 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
       username,
       brand_code: brand,
       primary_branch_code: primary,
-      allowed_branch_codes: Array.from(new Set([...allowed, primary])),
+      allowed_branch_codes: systemRole === "FNB_EXECUTIVE" ? allExecBranches : Array.from(new Set([...allowed, primary])),
       legal_entity_id: entityId,
       hire_date: text(formData.get("hire_date")) || new Date().toISOString().slice(0, 10),
       employment_type: employmentType,
@@ -398,9 +425,9 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
     await storePrivateFile(employeeId, "idcard", formData.get("id_card"));
     await storePrivateFile(employeeId, "bankbook", formData.get("bank_book"));
     const linkedUser = linkedUserId;
-    const branchCodes = Array.from(new Set([...allowed, primary]));
+    const branchCodes = systemRole === "FNB_EXECUTIVE" ? allExecBranches : Array.from(new Set([...allowed, primary]));
     if (linkedUser) {
-      await syncWorkspaceGrant(linkedUser, username, nickname, brand, systemRole, branchCodes);
+      await syncWorkspaceGrant(linkedUser, username, nickname, brand, systemRole, branchCodes, effectiveExecBrands);
       const admin = createClient();
       const profilePatch: { role_code: string; updated_at: string; email?: string } = { role_code: chosen?.appRoleCode || systemRole.toLowerCase(), updated_at: new Date().toISOString() };
       const brandChanged = Boolean(existingBrand) && existingBrand !== brand;
@@ -419,7 +446,7 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
       await admin.from("user_profiles").update(profilePatch).eq("id", linkedUser);
     }
     if (formData.get("open_login") === "true") {
-      const opened = await ensureLogin(ctx, employeeId, username, fullName, nickname, brand, primary, branchCodes, text(payload.hire_date), systemRole, chosen?.appRoleCode || systemRole.toLowerCase());
+      const opened = await ensureLogin(ctx, employeeId, username, fullName, nickname, brand, primary, branchCodes, text(payload.hire_date), systemRole, chosen?.appRoleCode || systemRole.toLowerCase(), effectiveExecBrands);
       if (!opened.success) return opened;
     }
     await audit(ctx, "EMPLOYEE_SAVED", fullName, { employeeId, username, brand });
@@ -431,14 +458,24 @@ export async function saveFnbEmployeeAction(formData: FormData): Promise<{ succe
   }
 }
 
-async function syncWorkspaceGrant(userId: string, username: string, nickname: string, brand: string, role: string, branches: string[]) {
+async function syncWorkspaceGrant(userId: string, username: string, nickname: string, brand: string, role: string, branches: string[], execBrands?: Array<"LUCKY_CUP" | "CHATORN">) {
   const codes = Array.from(new Set(branches.filter(Boolean)));
+  const executive = role === "FNB_EXECUTIVE";
   const patch = {
     username,
     allowed_branch_codes: codes,
     assigned_brand_code: brand,
     staff_nickname: nickname,
     workspace_role: role,
+    ...(executive ? {
+      allowed_workspaces: ["fnb"],
+      hr_allowed_brand_codes: execBrands && execBrands.length > 0 ? execBrands : [brand],
+      is_hr_manager: true,
+      hr_allowed_workspaces: ["fnb"],
+      hr_can_prepare_payroll: true,
+      can_view_fnb_reports: true,
+      can_view_cost_price: true,
+    } : {}),
   };
   const existing = await schemaAdmin().schema("holding").from("user_workspace_grants").select("user_id").eq("user_id", userId).maybeSingle();
   if (existing.data) {
@@ -452,8 +489,8 @@ async function syncWorkspaceGrant(userId: string, username: string, nickname: st
     primary_workspace: "fnb",
     allowed_workspaces: ["fnb"],
     is_active: true,
-    can_view_fnb_reports: false,
-    can_view_cost_price: false,
+    can_view_fnb_reports: executive,
+    can_view_cost_price: executive,
     hr_can_view_exec_private_pay: false,
     ...patch,
   });
@@ -489,6 +526,7 @@ async function ensureLogin(
   hireDate: string,
   systemRole: string,
   appRoleCode: string,
+  execBrands?: Array<"LUCKY_CUP" | "CHATORN">,
 ): Promise<{ success: boolean; error?: string }> {
   const existing = await schemaAdmin().schema("fnb").from("employees").select("user_id").eq("id", employeeId).maybeSingle();
   if (text((existing.data as { user_id?: string } | null)?.user_id)) return { success: true };
@@ -512,6 +550,7 @@ async function ensureLogin(
     return { success: false, error: provisioned.error ?? "เปิดรหัสล็อกอินไม่สำเร็จ" };
   }
   await schemaAdmin().schema("fnb").from("employees").update({ user_id: provisioned.userId, has_system_login: true, username }).eq("id", employeeId);
+  await syncWorkspaceGrant(provisioned.userId, username, nickname, brand, systemRole, Array.from(new Set([...allowed, primary])), execBrands);
   await audit(ctx, "PROVISION_LOGIN", fullName, { username, employeeId });
   return { success: true };
 }

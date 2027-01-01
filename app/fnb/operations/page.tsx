@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { FnbBrandBar } from "@/components/fnb/fnb-brand-bar";
 import { listFnbBranchOptionsAction, listFrontBackItemsAction, listPendingShiftApprovalsAction } from "@/lib/actions/fnb-operations";
-import { resolveActiveBrand, fnbToneClass } from "@/lib/fnb/active-brand";
+import { allowedFnbBrandsOf, fnbToneClass, isFnbExecutive, resolveActiveBrand } from "@/lib/fnb/active-brand";
 import { listedBranch } from "@/lib/fnb/brand-branch";
 import { requireFnbDeskAccess } from "@/lib/holding/workspace-access";
 import { OperationsWorkspace } from "@/app/fnb/operations/operations-workspace";
@@ -12,22 +12,24 @@ export default async function FnbOperationsPage({ searchParams }: { searchParams
   const ctx = await requireFnbDeskAccess();
   const params = await searchParams;
   const requestedBranch = params.branch;
-  const brand = resolveActiveBrand(ctx.isSuperAdmin, ctx.assignedBrandCode, params.brand);
+  const allowedBrands = allowedFnbBrandsOf(ctx);
+  const brand = resolveActiveBrand(ctx.isSuperAdmin || allowedBrands.length > 1, ctx.assignedBrandCode, params.brand, allowedBrands);
+  const isExec = isFnbExecutive(ctx, brand);
   const [branches, shelf, approvals] = await Promise.all([
     listFnbBranchOptionsAction(),
     listFrontBackItemsAction(brand),
-    ctx.isSuperAdmin ? listPendingShiftApprovalsAction() : Promise.resolve({ data: [], error: null, schemaReady: true }),
+    isExec ? listPendingShiftApprovalsAction() : Promise.resolve({ data: [], error: null, schemaReady: true }),
   ]);
-  const visible = branches.data.filter((item) => item.brand_code === brand && (ctx.isSuperAdmin || ctx.allowedBranchCodes.includes(item.branch_code)));
+  const visible = branches.data.filter((item) => item.brand_code === brand && (isExec || ctx.allowedBranchCodes.includes(item.branch_code)));
   return (
     <div className={`space-y-4 ${fnbToneClass(brand)}`}>
-      <Suspense fallback={null}><FnbBrandBar isSuperAdmin={ctx.isSuperAdmin} brand={brand} branches={visible} /></Suspense>
+      <Suspense fallback={null}><FnbBrandBar isSuperAdmin={isExec} allowedBrands={allowedBrands} brand={brand} branches={visible} /></Suspense>
       <OperationsWorkspace
         branches={visible}
         shelfItems={shelf.data.filter((item) => item.brand_scope === brand)}
         brandLock={null}
-        superAdmin={ctx.isSuperAdmin}
-        canApproveLoans={ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER"}
+        superAdmin={isExec}
+        canApproveLoans={isExec || ctx.workspaceRole === "FNB_BRANCH_MANAGER"}
         actorName={ctx.displayActorName}
         actorSource="desktop"
         initialApprovals={approvals.data}

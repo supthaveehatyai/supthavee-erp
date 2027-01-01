@@ -2,6 +2,7 @@
 
 import { fnbOperationsStoragePath } from "@/lib/fnb/sign-operations-photo";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult } from "@/types/fnb";
@@ -71,11 +72,11 @@ async function actorFor(branchCode: string): Promise<{ ok: true; ctx: ItemContex
     return {
       ok: true,
       ctx: {
-        isSuperAdmin: access.ctx.isSuperAdmin,
+        isSuperAdmin: isFnbExecutive(access.ctx),
         workspaceRole: access.ctx.workspaceRole,
         userId: access.userId,
         displayActorName: access.displayActorName,
-        canApprove: access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits,
+        canApprove: isFnbExecutive(access.ctx) || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits,
         allowedBranchCodes: access.ctx.allowedBranchCodes,
       },
     };
@@ -84,11 +85,11 @@ async function actorFor(branchCode: string): Promise<{ ok: true; ctx: ItemContex
   return {
     ok: true,
     ctx: {
-      isSuperAdmin: ctx.isSuperAdmin,
+      isSuperAdmin: isFnbExecutive(ctx),
       workspaceRole: ctx.workspaceRole,
       userId: ctx.userId,
       displayActorName: ctx.displayActorName,
-      canApprove: ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits,
+      canApprove: isFnbExecutive(ctx) || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits,
       allowedBranchCodes: ctx.allowedBranchCodes,
     },
   };
@@ -634,7 +635,7 @@ export async function reviewStoreItemProposalAction(input: {
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer", "own_branch_menu_sales"]);
-    const exec = ctx.isSuperAdmin;
+    const exec = isFnbExecutive(ctx);
     const manager = exec || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits;
     if (!manager) return result({ ok: false }, "เฉพาะผู้จัดการกะหรือพี่มะเส็งพิจารณาคำขอวัตถุดิบได้");
     const db = schemaAdmin().schema("fnb");

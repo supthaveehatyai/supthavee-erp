@@ -13,6 +13,7 @@ import {
   type FnbModulePermissionKey,
 } from "@/types/fnb";
 import { SUPER_ADMIN_EMAIL, SUPER_ADMIN_FULL_NAME, type UserAccessContext, type WorkspaceKey } from "@/types/holding";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { accessRedirect, allowsFnbModule, fnbStaffHome, parseAccessPayload } from "@/lib/holding/access-routes";
 import { isSchemaUnavailable, schemaAdmin } from "@/lib/holding/schema-db";
 
@@ -217,7 +218,7 @@ export async function readFnbFinancialApprover(): Promise<UserAccessContext | nu
   if (!owner.ok) return null;
   const ctx = await getUserAccessContext(owner.userId);
   if (!ctx?.isActive) return null;
-  if (ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_approve_financial_edits) return ctx;
+  if (ctx.isSuperAdmin || isFnbExecutive(ctx) || ctx.fnbGuardrailPermissions.can_approve_financial_edits) return ctx;
   return null;
 }
 
@@ -233,13 +234,14 @@ export async function requireFnbStoreOperationAccess(branchCode?: string): Promi
     return { ok: false, error: "ไม่มีสิทธิ์เข้าธุรกิจร้านน้ำ" };
   }
   const code = String(branchCode ?? "").trim();
+  const exec = isFnbExecutive(ctx);
   const silo = !ctx.isSuperAdmin && (ctx.workspaceRole === "FNB_STORE_STAFF" || ctx.workspaceRole === "FNB_BRANCH_MANAGER");
-  if (!ctx.isSuperAdmin && code && ctx.allowedBranchCodes.length > 0 && !ctx.allowedBranchCodes.includes(code)) {
+  if (!ctx.isSuperAdmin && !exec && code && ctx.allowedBranchCodes.length > 0 && !ctx.allowedBranchCodes.includes(code)) {
     return { ok: false, error: "ไม่มีสิทธิ์บันทึกข้อมูลของสาขานี้" };
   }
   const brandLimit = new Set(ctx.hrAllowedBrandCodes);
   if (ctx.assignedBrandCode) brandLimit.add(ctx.assignedBrandCode);
-  if (!ctx.isSuperAdmin && code && (silo || brandLimit.size > 0)) {
+  if (code && !ctx.isSuperAdmin) {
     const branch = await schemaAdmin()
       .schema("fnb")
       .from("branches")
@@ -247,8 +249,12 @@ export async function requireFnbStoreOperationAccess(branchCode?: string): Promi
       .eq("branch_code", code)
       .maybeSingle();
     const brand = (branch.data as { brand_code?: string } | null)?.brand_code ?? "";
-    if (brandLimit.size > 0 && !brandLimit.has(brand as "LUCKY_CUP" | "CHATORN")) {
-      return { ok: false, error: "ไม่มีสิทธิ์ข้ามแบรนด์ร้านน้ำ" };
+    if (exec) {
+      if (!isFnbExecutive(ctx, brand)) return { ok: false, error: "ไม่มีสิทธิ์ข้ามแบรนด์ร้านน้ำ" };
+    } else if (silo || brandLimit.size > 0) {
+      if (brandLimit.size > 0 && !brandLimit.has(brand as "LUCKY_CUP" | "CHATORN")) {
+        return { ok: false, error: "ไม่มีสิทธิ์ข้ามแบรนด์ร้านน้ำ" };
+      }
     }
   }
   return { ok: true, userId: ctx.userId, displayActorName: ctx.displayActorName, ctx };

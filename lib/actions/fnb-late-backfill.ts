@@ -5,6 +5,7 @@ import { fnbMonthLockMessage } from "@/lib/fnb/period-lock";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { sectionNumber } from "@/lib/fnb/stage-progress";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult, FnbBrandCode, FnbOverdueShiftTask } from "@/types/fnb";
@@ -54,12 +55,12 @@ export async function listPendingOverdueShiftsAction(input: { brand: FnbBrandCod
       listAll((from, to) => db.from("items").select("id,item_category,brand_scope,is_active").eq("is_active", true).in("item_category", ["BAKERY_FROZEN", "ICE_CREAM", "CONE", "MERCHANDISE"]).order("id", { ascending: true }).range(from, to)),
     ]);
     if (branchListed.error) return result([], branchListed.error.message || "อ่านสาขาไม่สำเร็จ");
-    const allowed = new Set(ctx.isSuperAdmin ? [] : ctx.allowedBranchCodes);
+    const allowed = new Set(isFnbExecutive(ctx, input.brand) ? [] : ctx.allowedBranchCodes);
     const branches = asRows(branchListed.data).filter((row) => {
       const code = text(row.branch_code);
       if (!code) return false;
       if (branchFilter && code !== branchFilter) return false;
-      if (!ctx.isSuperAdmin && allowed.size > 0 && !allowed.has(code)) return false;
+      if (!isFnbExecutive(ctx, input.brand) && allowed.size > 0 && !allowed.has(code)) return false;
       return true;
     });
     const lockedMonths = new Set(asRows(periodListed.data).map((row) => `${num(row.period_year)}-${num(row.period_month)}`));
@@ -69,7 +70,7 @@ export async function listPendingOverdueShiftsAction(input: { brand: FnbBrandCod
       return !scope || scope === input.brand || scope === "ALL";
     }).length;
     const requiredClosingNos = showcaseCount > 0 ? [1, 2, 3, 4] : [1, 2, 4];
-    const isSupervisor = ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER";
+    const isSupervisor = isFnbExecutive(ctx, input.brand) || ctx.workspaceRole === "FNB_BRANCH_MANAGER";
     const tasks: FnbOverdueShiftTask[] = [];
     const dates: string[] = [];
     for (let cursor = maxDate; cursor >= minDate; cursor = addFnbCalendarDays(cursor, -1)) dates.push(cursor);
@@ -214,7 +215,7 @@ export async function enterOverdueShiftBackfillSeatAction(input: { branchCode: s
     if (!gate.ok) return result({ ok: false }, gate.error);
     const today = todayBangkok();
     const workDate = input.workDate.slice(0, 10);
-    if (!gate.ctx.isSuperAdmin) {
+    if (!isFnbExecutive(gate.ctx)) {
       if (!(workDate < today && workDate >= addFnbCalendarDays(today, -3))) {
         return result({ ok: false }, "เปิดให้ส่งข้อมูลย้อนหลังได้ไม่เกิน 3 วัน");
       }
@@ -223,7 +224,7 @@ export async function enterOverdueShiftBackfillSeatAction(input: { branchCode: s
     }
     const locked = await fnbMonthLockMessage(input.branchCode, workDate);
     if (locked) return result({ ok: false }, locked);
-    if (!gate.ctx.isSuperAdmin) {
+    if (!isFnbExecutive(gate.ctx)) {
       const db = schemaAdmin().schema("fnb");
       const listed = await db.from("shift_crew_rosters").select("id,max_crew_seats,crew_members_json").eq("branch_code", input.branchCode).eq("work_date", workDate).eq("shift_slot", input.shiftSlot).limit(1);
       const roster = asRows(listed.data)[0];
@@ -275,7 +276,7 @@ export async function enterOverdueShiftBackfillSeatAction(input: { branchCode: s
 export async function reviewLateShiftBackfillAckAction(input: { closingId: string; decision: "ACK" | "RETURN"; note?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireAnyFnbModule(["all_branch_analytics", "store_portal", "master_items_bom"]);
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะพี่มะเส็งกดรับทราบการส่งข้อมูลย้อนหลังได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะพี่มะเส็งกดรับทราบการส่งข้อมูลย้อนหลังได้");
     const db = schemaAdmin().schema("fnb");
     const listed = await db.from("shift_closings").select("id,is_late_backfill,late_exec_ack_status").eq("id", input.closingId).limit(1);
     const row = asRows(listed.data)[0];

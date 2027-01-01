@@ -10,6 +10,7 @@ import { reviewLateShiftBackfillAckAction } from "@/lib/actions/fnb-late-backfil
 import { addFnbCalendarDays } from "@/lib/fnb/date-format";
 import { asRows, caught, num, result, text } from "@/lib/fnb/rows";
 import { formatFnbDateTH, formatFnbDateTimeTH, formatTimeHHMM } from "@/lib/utils/fnb-format";
+import { allowedFnbBrandsOf, isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
 import type { FnbActionResult } from "@/types/fnb";
@@ -341,7 +342,8 @@ async function readDomain(label: string, run: () => Promise<{ data: unknown; err
 export async function getFnbApprovalBannerAction(brand: string): Promise<FnbActionResult<{ show: boolean; count: number }>> {
   try {
     const ctx = await requireAnyFnbModule(["store_portal", "master_items_bom", "own_branch_menu_sales", "branch_inventory_transfer"]);
-    const show = ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits;
+    const exec = isFnbExecutive(ctx, brand);
+    const show = exec || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits;
     if (!show) return result({ show: false, count: 0 });
     const db = schemaAdmin().schema("fnb");
     const [menus, items, uom, shifts, loans, voids, brandBranches, lateBackfills] = await Promise.all([
@@ -352,16 +354,16 @@ export async function getFnbApprovalBannerAction(brand: string): Promise<FnbActi
       db.from("branch_stock_requests").select("id,status,governance_status,brand_code").eq("brand_code", brand).eq("status", "REQUESTED").limit(200),
       db.from("stock_void_requests").select("id,status,brand_code").eq("brand_code", brand).eq("status", "PENDING_APPROVAL").limit(200),
       db.from("branches").select("branch_code").eq("brand_code", brand).limit(20),
-      ctx.isSuperAdmin ? db.from("shift_closings").select("id,branch_code,late_exec_ack_status").eq("late_exec_ack_status", "PENDING_EXEC_ACK").limit(200) : Promise.resolve({ data: [], error: null }),
+      exec ? db.from("shift_closings").select("id,branch_code,late_exec_ack_status").eq("late_exec_ack_status", "PENDING_EXEC_ACK").limit(200) : Promise.resolve({ data: [], error: null }),
     ]);
     const brandBranchCodes = new Set(asRows(brandBranches.data).map((row) => text(row.branch_code)));
     const count = asRows(menus.data).filter((row) => MANAGER_OPEN.has(text(row.status))).length
       + asRows(items.data).filter((row) => MANAGER_OPEN.has(text(row.status))).length
       + asRows(uom.data).filter((row) => text(row.review_status) === "PENDING_MANAGER_REVIEW").length
-      + asRows(shifts.data).filter((row) => MANAGER_OPEN.has(text(row.status)) || (ctx.isSuperAdmin && EXEC_OPEN.has(text(row.status)))).length
+      + asRows(shifts.data).filter((row) => MANAGER_OPEN.has(text(row.status)) || (exec && EXEC_OPEN.has(text(row.status)))).length
       + asRows(loans.data).filter((row) => ["PENDING_LENDER", "PENDING_QUORUM"].includes(text(row.governance_status))).length
       + (voids.error ? 0 : asRows(voids.data).length)
-      + (ctx.isSuperAdmin && !lateBackfills.error ? asRows(lateBackfills.data).filter((row) => brandBranchCodes.has(text(row.branch_code))).length : 0);
+      + (exec && !lateBackfills.error ? asRows(lateBackfills.data).filter((row) => brandBranchCodes.has(text(row.branch_code))).length : 0);
     return result({ show: true, count });
   } catch (error) {
     return caught({ show: false, count: 0 }, error, "อ่านคิวอนุมัติไม่สำเร็จ");
@@ -372,7 +374,7 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
   const empty = { role: "viewer" as const, canViewCost: false, warning: "", cards: [] as ApprovalCard[] };
   try {
     const ctx = await requireAnyFnbModule(["master_items_bom", "own_branch_menu_sales", "branch_inventory_transfer", "store_portal"]);
-    const exec = ctx.isSuperAdmin;
+    const exec = isFnbExecutive(ctx, brand === "ALL" ? null : brand);
     const manager = exec || ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits || ctx.fnbModulePermissions.master_items_bom;
     if (!manager) return result(empty, "ไม่มีสิทธิ์ศูนย์อนุมัติร้านน้ำ");
     const db = schemaAdmin().schema("fnb");
@@ -607,7 +609,11 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
         reviewedBy: text(row.reviewed_by_name),
       }))),
     ]);
-    const cards = domains.flatMap((domain) => domain.cards).filter((card) => !brand || brand === "ALL" || !card.brand || card.brand === brand);
+    const allowedBrands = new Set(allowedFnbBrandsOf(ctx));
+    const cards = domains.flatMap((domain) => domain.cards).filter((card) => {
+      if (!ctx.isSuperAdmin && card.brand && !allowedBrands.has(card.brand as "LUCKY_CUP" | "CHATORN")) return false;
+      return !brand || brand === "ALL" || !card.brand || card.brand === brand;
+    });
     cards.sort((left, right) => (right.requestedAt || "").localeCompare(left.requestedAt || ""));
     return result({
       role: exec ? "exec" : ctx.workspaceRole === "FNB_BRANCH_MANAGER" || ctx.fnbGuardrailPermissions.can_approve_financial_edits ? "manager" : "viewer",
@@ -623,7 +629,7 @@ export async function listFnbApprovalCenterAction(brand: string): Promise<FnbAct
 export async function resolvePosUnmappedQueueAction(id: string): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireAnyFnbModule(["master_items_bom", "own_branch_menu_sales", "branch_inventory_transfer", "store_portal"]);
-    if (!ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER" && !ctx.fnbGuardrailPermissions.can_approve_financial_edits) {
+    if (!isFnbExecutive(ctx) && ctx.workspaceRole !== "FNB_BRANCH_MANAGER" && !ctx.fnbGuardrailPermissions.can_approve_financial_edits) {
       return result({ ok: false }, "ไม่มีสิทธิ์ปิดคิวสลิป");
     }
     const saved = await schemaAdmin().schema("fnb").from("pos_unmapped_menu_queue").update({ status: "RESOLVED" }).eq("id", id);
@@ -652,7 +658,7 @@ export async function decideFnbApprovalAction(input: {
 }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireAnyFnbModule(["master_items_bom", "own_branch_menu_sales", "branch_inventory_transfer", "store_portal"]);
-    const exec = ctx.isSuperAdmin;
+    const exec = isFnbExecutive(ctx, input.brand);
     if (!exec && ctx.workspaceRole !== "FNB_BRANCH_MANAGER" && !ctx.fnbGuardrailPermissions.can_approve_financial_edits && !ctx.fnbModulePermissions.master_items_bom) {
       return result({ ok: false }, "ไม่มีสิทธิ์พิจารณาคำขอร้านน้ำ");
     }

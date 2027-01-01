@@ -3,13 +3,14 @@
 import { resolveFnbActor } from "@/lib/fnb/actor";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { UserAccessContext } from "@/types/holding";
 import type { FnbActionResult, FnbExecutiveInventory, FnbExecutiveInventoryItem, FnbStockBalanceRow, FnbStockCard, FnbStockCardLot, FnbStockCardMovement } from "@/types/fnb";
 
 function branchAllowed(ctx: UserAccessContext, branchCode: string): boolean {
-  if (ctx.isSuperAdmin) return true;
+  if (isFnbExecutive(ctx)) return true;
   return ctx.allowedBranchCodes.includes(branchCode);
 }
 
@@ -65,7 +66,7 @@ export async function listFnbStockAction(): Promise<FnbActionResult<FnbStockBala
       const item = catalog.get(itemId);
       if (!item || (Math.abs(qty) < 0.0001 && Math.abs(pieceQty) < 0.0001)) continue;
       if (!branchAllowed(ctx, branch)) continue;
-      const hideQty = !ctx.isSuperAdmin && ctx.fnbGuardrailPermissions.enforce_blind_count;
+      const hideQty = !isFnbExecutive(ctx) && ctx.fnbGuardrailPermissions.enforce_blind_count;
       balances.push({
         branch_code: branch,
         item_id: itemId,
@@ -231,8 +232,8 @@ export async function submitBlindCountAction(input: {
         variance_cost_thb: cost,
       });
       if (inserted.error) return fail({ count_no: countNo, lines: report }, inserted.error, "บันทึกบรรทัดนับไม่สำเร็จ");
-      const showSystem = ctx.isSuperAdmin || !ctx.fnbGuardrailPermissions.enforce_blind_count;
-      const showCost = ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price;
+      const showSystem = isFnbExecutive(ctx) || !ctx.fnbGuardrailPermissions.enforce_blind_count;
+      const showCost = isFnbExecutive(ctx) || ctx.fnbGuardrailPermissions.can_view_cost_price;
       report.push({
         short_code: text(item.short_code),
         counted,
@@ -810,7 +811,7 @@ export async function getExecutiveInventoryOverviewAction(branchCode: string): P
     if (saved.error) return fail(null, saved.error, "อ่านภาพรวมสต็อกไม่สำเร็จ");
     const body = saved.data && typeof saved.data === "object" ? saved.data as Record<string, unknown> : {};
     if (body.ok !== true) return result(null, text(body.error) || "อ่านภาพรวมสต็อกไม่สำเร็จ");
-    const canView = access.ctx.isSuperAdmin || access.ctx.fnbGuardrailPermissions.can_view_cost_price;
+    const canView = isFnbExecutive(access.ctx) || access.ctx.fnbGuardrailPermissions.can_view_cost_price;
     const zoneRows = await schemaAdmin().schema("fnb").from("storage_locations").select("location_code,location_name_th,short_label,zone_type,sort_order").eq("branch_code", branchCode).eq("is_active", true).order("sort_order", { ascending: true }).limit(40);
     const zoneRecords = asRows(zoneRows.error ? [] : zoneRows.data);
     const zoneShort = new Map(zoneRecords.map((row) => [text(row.location_code), text(row.short_label)]));
@@ -970,7 +971,7 @@ export async function listZoneCountBoardAction(branchCode: string, countDate: st
 export async function submitManagerZoneAuditAction(input: { zoneCountId: string; auditedQty: number; auditedOpenWeight: number; note: string; adjust: boolean }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("branch_inventory_transfer");
-    const allowed = ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER";
+    const allowed = isFnbExecutive(ctx) || ctx.workspaceRole === "FNB_BRANCH_MANAGER";
     if (!allowed) return result({ ok: false }, "เฉพาะผู้จัดการหรือผู้บริหารสุ่มตรวจสต็อกได้");
     const qty = Number(input.auditedQty);
     if (!Number.isFinite(qty) || qty < 0) return result({ ok: false }, "กรอกยอดที่ผู้จัดการนับซ้ำ");
@@ -1213,7 +1214,7 @@ export async function saveWarehouseExpiryLotsOnlyAction(input: { branchCode: str
 export async function saveItemCartonPackAction(itemId: string, packsPerCarton: number): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "กรุณาส่งเป็นคำขออนุมัติแก้ไขหน่วยนับ 3 ระดับ");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "กรุณาส่งเป็นคำขออนุมัติแก้ไขหน่วยนับ 3 ระดับ");
     const packs = Math.max(1, Math.round(packsPerCarton));
     const saved = await schemaAdmin().schema("fnb").from("items").update({ has_carton_uom: packs > 1, packs_per_carton: packs, carton_uom_label: "ลัง" }).eq("id", itemId);
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกจำนวนต่อลังไม่สำเร็จ");

@@ -4,6 +4,7 @@ import { parseLuckyCupPriceWorkbook } from "@/lib/fnb/excel";
 import { fnbOperationsStoragePath, signFnbOperationsPhoto } from "@/lib/fnb/sign-operations-photo";
 import { shelfLifeLabel, shelfLifeUnit, dateStampMode } from "@/lib/utils/fnb-expiry";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
+import { allowedFnbBrandsOf, isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbModuleAccess } from "@/lib/holding/workspace-access";
 import { FNB_DISPLAY_SUB_GROUPS, FNB_FRONT_DISPLAY_CATEGORIES, type FnbActionResult, type FnbExcelPriceRow, type FnbItemRow, type FnbMasterUomRow, type FnbVendorPackRow } from "@/types/fnb";
@@ -105,8 +106,8 @@ function mapItem(row: Record<string, unknown>): FnbItemRow {
   };
 }
 
-function canActorViewCost(ctx: { isSuperAdmin: boolean; canViewCostPrice?: boolean; fnbGuardrailPermissions: { can_view_cost_price?: boolean } }): boolean {
-  return ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price === true || ctx.canViewCostPrice === true;
+function canActorViewCost(ctx: { isSuperAdmin: boolean; workspaceRole?: string | null; assignedBrandCode?: string | null; hrAllowedBrandCodes?: readonly string[] | null; canViewCostPrice?: boolean; fnbGuardrailPermissions: { can_view_cost_price?: boolean } }): boolean {
+  return isFnbExecutive(ctx) || ctx.fnbGuardrailPermissions.can_view_cost_price === true || ctx.canViewCostPrice === true;
 }
 
 function normalizePersistedUomPair(countUomRaw: string, perCountRaw: number, purchaseUomRaw: string, perPurchaseRaw: number, isCatchWeight: boolean) {
@@ -194,9 +195,9 @@ export async function listFnbMasterUomsAction(): Promise<FnbActionResult<{ uoms:
   try {
     const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal", "branch_inventory_transfer", "goods_receipt_expiry", "sop_shift_settings"]);
     const listed = await schemaAdmin().schema("fnb").from("mst_uoms").select("id,uom_code,uom_name_th,uom_group,allow_as_count_uom,allow_as_purchase_uom,allow_as_base_uom,compatible_recipe_uoms,default_one_to_one_pcs,is_discrete,sort_order").eq("is_active", true).order("sort_order", { ascending: true }).limit(200);
-    if (listed.error) return fail({ uoms: [], isSuperAdmin: ctx.isSuperAdmin }, listed.error, "อ่านหน่วยนับมาตรฐานไม่สำเร็จ");
+    if (listed.error) return fail({ uoms: [], isSuperAdmin: isFnbExecutive(ctx) }, listed.error, "อ่านหน่วยนับมาตรฐานไม่สำเร็จ");
     const uoms = asRows(listed.data).map(mapMasterUom).sort((left, right) => left.sortOrder - right.sortOrder || left.uomNameTh.localeCompare(right.uomNameTh, "th"));
-    return result({ uoms, isSuperAdmin: ctx.isSuperAdmin });
+    return result({ uoms, isSuperAdmin: isFnbExecutive(ctx) });
   } catch (error) {
     return caught({ uoms: [], isSuperAdmin: false }, error, "อ่านหน่วยนับมาตรฐานไม่สำเร็จ");
   }
@@ -205,7 +206,7 @@ export async function listFnbMasterUomsAction(): Promise<FnbActionResult<{ uoms:
 export async function createFnbMasterUomAction(input: { uomNameTh: string; tierMode: "COUNT_AND_BUY" | "PURCHASE_ONLY" | "BASE_AND_COUNT"; compatibleRecipeUoms: string[]; defaultOneToOnePcs?: boolean }): Promise<FnbActionResult<{ ok: boolean; uom: FnbMasterUomRow | null }>> {
   try {
     const ctx = await requireAnyFnbModule(["master_items_bom", "store_portal"]);
-    if (!ctx.isSuperAdmin) return result({ ok: false, uom: null }, "เฉพาะผู้บริหารเพิ่มหน่วยนับมาตรฐานได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false, uom: null }, "เฉพาะผู้บริหารเพิ่มหน่วยนับมาตรฐานได้");
     const name = input.uomNameTh.trim();
     if (name.length < 1) return result({ ok: false, uom: null }, "กรอกชื่อหน่วยนับภาษาไทย");
     const db = schemaAdmin().schema("fnb");
@@ -241,8 +242,9 @@ export async function listFnbItemsAction(): Promise<FnbActionResult<{ items: Fnb
     const canViewCost = canActorViewCost(ctx);
     const db = schemaAdmin().schema("fnb");
     let itemQuery = db.from("items").select("*");
-    if (!ctx.isSuperAdmin && (ctx.assignedBrandCode === "LUCKY_CUP" || ctx.assignedBrandCode === "CHATORN")) {
-      itemQuery = itemQuery.eq("brand_scope", ctx.assignedBrandCode);
+    if (!ctx.isSuperAdmin) {
+      const brands = allowedFnbBrandsOf(ctx);
+      if (brands.length === 1) itemQuery = itemQuery.eq("brand_scope", brands[0]);
     }
     const items = await itemQuery.order("short_code", { ascending: true }).limit(500);
     const packs = canViewCost
@@ -307,7 +309,7 @@ export async function saveFnbItemAction(input: {
 }): Promise<FnbActionResult<{ ok: boolean; image_urls?: string[]; image_preview_urls?: string[]; image_captions?: string[] }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "พนักงานและผู้จัดการสาขากรุณากดส่งคำขออนุมัติแก้ไขหน่วยนับแทนการบันทึกตรง");
+    if (!isFnbExecutive(ctx, input.brand_scope)) return result({ ok: false }, "พนักงานและผู้จัดการสาขากรุณากดส่งคำขออนุมัติแก้ไขหน่วยนับแทนการบันทึกตรง");
     if (input.brand_scope !== "LUCKY_CUP" && input.brand_scope !== "CHATORN") return result({ ok: false }, "วัตถุดิบต้องสังกัด Lucky Cup หรือชาทรตะโหมด");
     const shortCode = input.short_code.trim().toUpperCase();
     if (!shortCode) return result({ ok: false }, "กรอกรหัสย่อตามคู่มือ");
@@ -558,7 +560,7 @@ async function pagedItemRows(columns: string, brand: string, activeOnly: boolean
 export async function listCopyableStarterItemsAction(targetBrand: "LUCKY_CUP" | "CHATORN"): Promise<FnbActionResult<{ id: string; short_code: string; name_th: string; clean_name_th: string; item_category: string; count_uom: string; default_purchase_uom: string; recipe_uom: string; base_uom_label: string }[]>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result([], "เฉพาะผู้บริหารคัดลอกวัตถุดิบข้ามแบรนด์ได้");
+    if (!(isFnbExecutive(ctx, "LUCKY_CUP") && isFnbExecutive(ctx, "CHATORN"))) return result([], "เฉพาะผู้บริหารคัดลอกวัตถุดิบข้ามแบรนด์ได้");
     const sourceBrand = targetBrand === "CHATORN" ? "LUCKY_CUP" : "CHATORN";
     const [source, target] = await Promise.all([
       pagedItemRows("id,short_code,name_th,item_category,count_uom,default_purchase_uom,recipe_uom,base_uom_label", sourceBrand, true),
@@ -590,7 +592,7 @@ export async function copySelectedItemsToBrandAction(input: { targetBrand: "LUCK
   const empty = { copied: 0, skipped: 0 };
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result(empty, "เฉพาะผู้บริหารคัดลอกวัตถุดิบข้ามแบรนด์ได้");
+    if (!(isFnbExecutive(ctx, "LUCKY_CUP") && isFnbExecutive(ctx, "CHATORN"))) return result(empty, "เฉพาะผู้บริหารคัดลอกวัตถุดิบข้ามแบรนด์ได้");
     const ids = [...new Set(input.itemIds.map((id) => id.trim()).filter(Boolean))];
     if (ids.length === 0) return result(empty, "ยังไม่ได้เลือกรายการ");
     const target = await pagedItemRows("short_code", input.targetBrand, false);
@@ -704,7 +706,7 @@ export async function inspectFnbItemLifecycleImpactAction(itemId: string): Promi
   const empty = { branchBalances: [], activeMenus: [], activeBases: [], ledgerTxCount: 0, canHardDelete: false };
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result(empty, "เฉพาะผู้บริหารดำเนินการระงับหรือลบวัตถุดิบได้");
+    if (!isFnbExecutive(ctx)) return result(empty, "เฉพาะผู้บริหารดำเนินการระงับหรือลบวัตถุดิบได้");
     if (!itemId) return result(empty, "ไม่พบวัตถุดิบ");
     const impact = await itemLifecycle(itemId);
     if (!impact.item) return result(empty, "ไม่พบวัตถุดิบ");
@@ -717,7 +719,7 @@ export async function inspectFnbItemLifecycleImpactAction(itemId: string): Promi
 export async function setFnbItemActiveStatusAction(input: { itemId: string; isActive: boolean; reason?: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารดำเนินการระงับหรือลบวัตถุดิบได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะผู้บริหารดำเนินการระงับหรือลบวัตถุดิบได้");
     const saved = await schemaAdmin().schema("fnb").from("items").update({
       is_active: input.isActive,
       archived_at: input.isActive ? null : new Date().toISOString(),
@@ -736,7 +738,7 @@ export async function deleteFnbItemPermanentlyAction(input: { itemId: string }):
   const blocked = { ok: false, suggestArchive: true };
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะผู้บริหารดำเนินการระงับหรือลบวัตถุดิบได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะผู้บริหารดำเนินการระงับหรือลบวัตถุดิบได้");
     const impact = await itemLifecycle(input.itemId);
     if (!impact.item) return result({ ok: false }, "ไม่พบวัตถุดิบ");
     const stock = impact.branchBalances[0];
@@ -775,7 +777,7 @@ export async function deleteFnbItemPermanentlyAction(input: { itemId: string }):
 export async function toggleDirectFrontReceiveAction(itemId: string, allow: boolean): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireFnbModuleAccess("master_items_bom");
-    const allowed = ctx.isSuperAdmin || ctx.workspaceRole === "FNB_BRANCH_MANAGER";
+    const allowed = isFnbExecutive(ctx) || ctx.workspaceRole === "FNB_BRANCH_MANAGER";
     if (!allowed) return result({ ok: false }, "เฉพาะผู้จัดการหรือผู้บริหารเปิดรับเข้าหน้าบาร์ได้");
     const saved = await schemaAdmin().schema("fnb").from("items").update({ allow_direct_front_receive: allow }).eq("id", itemId);
     if (saved.error) return fail({ ok: false }, saved.error, "บันทึกสิทธิ์รับเข้าหน้าบาร์ไม่สำเร็จ");

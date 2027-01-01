@@ -2,6 +2,7 @@
 
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbModuleAccess, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult } from "@/types/fnb";
@@ -398,12 +399,12 @@ export async function saveItemUomLadderAction(input: {
     const item = await db.from("items").select("id,is_uom_locked,short_code,name_th").eq("id", input.itemId).limit(1);
     const row = asRows(item.data)[0];
     if (!row) return result({ ok: false }, "ไม่พบสินค้า");
-    if (row.is_uom_locked === true && !ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result({ ok: false }, "หน่วยนับนี้ถูกล็อกแล้ว");
+    if (row.is_uom_locked === true && !isFnbExecutive(ctx) && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result({ ok: false }, "หน่วยนับนี้ถูกล็อกแล้ว");
     const before = await db.from("item_uom_conversions").select("unit_short_name,uom_label,multiplier_to_count_uom,is_active").eq("item_id", input.itemId).limit(40);
     const firstSetup = asRows(before.data).length === 0;
     const reason = input.reason.trim() || (firstSetup ? "พนักงานกำหนดหน่วยนับหลังร้านครั้งแรก" : "");
     if (reason.length < 3) return result({ ok: false }, "กรอกเหตุผลการตั้งค่าหน่วยนับ");
-    const reviewStatus = ctx.isSuperAdmin ? "REVIEWED_LOCKED" : ctx.workspaceRole === "FNB_BRANCH_MANAGER" ? "PENDING_ADMIN_REVIEW" : "PENDING_MANAGER_REVIEW";
+    const reviewStatus = isFnbExecutive(ctx) ? "REVIEWED_LOCKED" : ctx.workspaceRole === "FNB_BRANCH_MANAGER" ? "PENDING_ADMIN_REVIEW" : "PENDING_MANAGER_REVIEW";
     const next = input.rows.filter((line) => line.name.trim() && line.qty > 0).map((line, index) => ({
       item_id: input.itemId,
       uom_code: `${text(row.short_code)}-${index + 1}`.slice(0, 40),
@@ -416,7 +417,7 @@ export async function saveItemUomLadderAction(input: {
       sort_order: index + 1,
       is_active: true,
       default_zone_codes: ["ZONE_2_BACKROOM", "ZONE_3_FLOOR2_WAREHOUSE"],
-      approval_status: ctx.isSuperAdmin ? "APPROVED" : "PENDING_APPROVAL",
+      approval_status: isFnbExecutive(ctx) ? "APPROVED" : "PENDING_APPROVAL",
       created_by_name: actorName,
       updated_by_name: actorName,
     }));
@@ -439,7 +440,7 @@ export async function saveItemUomLadderAction(input: {
       actor_name: actorName,
       review_status: reviewStatus,
     });
-    if (ctx.isSuperAdmin) {
+    if (isFnbExecutive(ctx)) {
       await db.from("items").update({ is_uom_locked: true, uom_locked_by: actorId, uom_locked_by_name: actorName, uom_locked_at: new Date().toISOString() }).eq("id", input.itemId);
     }
     if (logged.error) return fail({ ok: false }, logged.error, "บันทึกประวัติหน่วยนับไม่สำเร็จ");
@@ -452,7 +453,7 @@ export async function saveItemUomLadderAction(input: {
 export async function listUomReviewQueueAction(brand: string): Promise<FnbActionResult<{ id: string; itemId: string; itemLabel: string; summary: string; reason: string; actor: string; branch: string; status: string; createdAt: string }[]>> {
   try {
     const ctx = await requireAnyFnbModule(["store_portal", "master_items_bom", "branch_inventory_transfer"]);
-    if (!ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result([]);
+    if (!isFnbExecutive(ctx) && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result([]);
     const db = schemaAdmin().schema("fnb");
     const listed = await db.from("item_uom_conversion_logs").select("id,item_id,change_summary_th,reason,actor_name,branch_code,review_status,brand_code,created_at").eq("brand_code", brand).order("created_at", { ascending: false }).limit(40);
     if (listed.error) return fail([], listed.error, "อ่านประวัติหน่วยนับไม่สำเร็จ");
@@ -479,9 +480,9 @@ export async function listUomReviewQueueAction(brand: string): Promise<FnbAction
 export async function lockItemUomAction(input: { itemId: string; lock: boolean }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireAnyFnbModule(["store_portal", "master_items_bom", "branch_inventory_transfer"]);
-    if (!ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result({ ok: false }, "เฉพาะผู้จัดการสาขาหรือผู้บริหารล็อกหน่วยนับได้");
+    if (!isFnbExecutive(ctx) && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result({ ok: false }, "เฉพาะผู้จัดการสาขาหรือผู้บริหารล็อกหน่วยนับได้");
     const db = schemaAdmin().schema("fnb");
-    if (!ctx.isSuperAdmin) {
+    if (!isFnbExecutive(ctx)) {
       const forwarded = await db.from("item_uom_conversion_logs").update({
         review_status: "PENDING_ADMIN_REVIEW",
         reviewed_by: ctx.userId,

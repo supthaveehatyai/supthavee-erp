@@ -4,6 +4,7 @@ import { BOM_ITEM_CATEGORIES, isPackagingCode, sortCodeName, standardPackCodes, 
 import { approverStillCoversNewWork } from "@/lib/fnb/due-resignations";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { callFnbRpc } from "@/lib/fnb/rpc";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult } from "@/types/fnb";
@@ -263,7 +264,7 @@ export async function submitStoreMenuProposalAction(input: {
       approverName = text(approver.nickname) || text(approver.full_name_th);
       approverEmployeeId = text(approver.id);
     }
-    const queue = access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" ? "PENDING_EXEC" : "PENDING_MANAGER";
+    const queue = isFnbExecutive(access.ctx) || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" ? "PENDING_EXEC" : "PENDING_MANAGER";
     const requesterName = text(me?.nickname) || text(me?.full_name_th) || access.displayActorName;
     if (input.mode === "REMOVE_NONEXISTENT" || input.mode === "DEACTIVATE_DISCONTINUED") {
       const source = input.sourceMenuId ? asRows((await db.from("menus").select("id,menu_code,menu_name_th,pos_cat_code,menu_category,cup_size,temperature,retail_price,linked_item_id").eq("id", input.sourceMenuId).limit(1)).data)[0] : undefined;
@@ -306,7 +307,7 @@ export async function submitStoreMenuProposalAction(input: {
         status: queue,
       });
       if (proposal.error) return fail({ ok: false, menuCode: "" }, proposal.error, "ส่งคำขอยกเลิกเมนูไม่สำเร็จ");
-      if (access.ctx.isSuperAdmin) {
+      if (isFnbExecutive(access.ctx)) {
         const problem = await applyApprovedMenu(db, { id: proposalId, proposal_type: input.mode, target_menu_id: menuId, brand_code: input.brand, proposed_bom_json: [], retail_price: num(source?.retail_price) }, requesterName, requesterId);
         if (problem) return result({ ok: false, menuCode: text(source?.menu_code) }, problem);
         await db.from("store_menu_proposals").update({ status: "APPROVED", approved_by_user_id: access.userId, approved_by_name: requesterName, approved_at: new Date().toISOString() }).eq("id", proposalId);
@@ -397,7 +398,7 @@ export async function submitStoreMenuProposalAction(input: {
       });
       if (proposal.error) return fail({ ok: false, menuCode }, proposal.error, "ส่งคำขอไม่สำเร็จ");
       await db.from("menus").update({ retail_price: Number(input.price) || 0 }).eq("id", menuId);
-      if (access.ctx.isSuperAdmin) {
+      if (isFnbExecutive(access.ctx)) {
         const problem = await applyApprovedMenu(db, { id: proposalId, proposal_type: "EDIT_BOM", target_menu_id: menuId, brand_code: input.brand, proposed_bom_json: lines, retail_price: Number(input.price) || 0 }, requesterName, requesterId);
         if (problem) return result({ ok: false, menuCode }, problem);
         await db.from("store_menu_proposals").update({ status: "APPROVED", approved_by_user_id: access.userId, approved_by_name: requesterName, approved_at: new Date().toISOString() }).eq("id", proposalId);
@@ -455,7 +456,7 @@ export async function submitStoreMenuProposalAction(input: {
       status: queue,
     });
     if (proposal.error) return fail({ ok: false, menuCode }, proposal.error, "ส่งคำขอไม่สำเร็จ");
-    if (access.ctx.isSuperAdmin) {
+    if (isFnbExecutive(access.ctx)) {
       const problem = await applyApprovedMenu(db, { id: proposalId, proposal_type: input.mode, target_menu_id: menuId, brand_code: input.brand, proposed_bom_json: lines, retail_price: Number(input.price) || 0 }, requesterName, requesterId);
       if (problem) return result({ ok: false, menuCode }, problem);
       await db.from("store_menu_proposals").update({ status: "APPROVED", approved_by_user_id: access.userId, approved_by_name: requesterName, approved_at: new Date().toISOString() }).eq("id", proposalId);
@@ -609,7 +610,7 @@ export async function reviewStoreMenuProposalAction(input: {
     const branchCode = text(input.branchCode) || text(proposal?.branch_code);
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
-    const exec = access.ctx.isSuperAdmin;
+    const exec = isFnbExecutive(access.ctx);
     const manager = exec || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits;
     if (!manager) return result({ ok: false }, "เฉพาะผู้จัดการกะหรือพี่มะเส็งปฏิเสธคำขอได้");
     if (!exec && text(proposal?.branch_code) && text(proposal?.branch_code) !== branchCode && !(access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" && await sameBrandBranches(branchCode, text(proposal?.branch_code)))) return result({ ok: false }, "คำขอนี้ไม่ได้อยู่ในสาขานี้");
@@ -665,8 +666,8 @@ export async function approveMenuProposalAction(input: {
     if (!access.ok) return result({ ok: false }, access.error);
     const proposalBranch = text(proposal.branch_code);
     const crossBrand = proposalBranch && proposalBranch !== branchCode && await sameBrandBranches(branchCode, proposalBranch);
-    if (!access.ctx.isSuperAdmin && proposalBranch !== branchCode && !(access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" && crossBrand) && input.method !== "PIN") return result({ ok: false }, "คำขอนี้ไม่ได้อยู่ในสาขานี้");
-    if (!access.ctx.isSuperAdmin && input.method === "PIN" && proposalBranch !== branchCode && !crossBrand) return result({ ok: false }, "คำขอนี้ไม่ได้อยู่ในแบรนด์นี้");
+    if (!isFnbExecutive(access.ctx) && proposalBranch !== branchCode && !(access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" && crossBrand) && input.method !== "PIN") return result({ ok: false }, "คำขอนี้ไม่ได้อยู่ในสาขานี้");
+    if (!isFnbExecutive(access.ctx) && input.method === "PIN" && proposalBranch !== branchCode && !crossBrand) return result({ ok: false }, "คำขอนี้ไม่ได้อยู่ในแบรนด์นี้");
     const me = await employeeOf(access.userId);
     let approverEmployeeId = text(me?.id);
     let approverName = text(me?.nickname) || access.displayActorName;
@@ -680,10 +681,10 @@ export async function approveMenuProposalAction(input: {
       approverName = checked.name;
       approverUserId = checked.userId;
       method = "SAME_DEVICE_PIN";
-    } else if (!access.ctx.isSuperAdmin && access.ctx.workspaceRole !== "FNB_BRANCH_MANAGER" && approverEmployeeId !== text(proposal.assigned_approver_employee_id)) {
+    } else if (!isFnbExecutive(access.ctx) && access.ctx.workspaceRole !== "FNB_BRANCH_MANAGER" && approverEmployeeId !== text(proposal.assigned_approver_employee_id)) {
       return result({ ok: false }, "เฉพาะผู้จัดการสาขา ผู้บริหาร หรือผู้อนุมัติที่ถูกระบุกดอนุมัติได้");
     }
-    const exec = access.ctx.isSuperAdmin;
+    const exec = isFnbExecutive(access.ctx);
     if (!exec) {
       if (approverUserId && approverUserId === text(proposal.requested_by_user_id)) return result({ ok: false }, "ผู้ขอสร้างคำขออนุมัติสูตรของตัวเองไม่ได้");
       if (approverEmployeeId && approverEmployeeId === text(proposal.requested_by_employee_id)) return result({ ok: false }, "ผู้ขอสร้างคำขออนุมัติสูตรของตัวเองไม่ได้");
@@ -777,7 +778,7 @@ export async function packagingPresetAction(branchCode: string, size: string, te
 export async function listAssignableBrandStaffAction(brand: string): Promise<FnbActionResult<{ id: string; name: string; branchCode: string; userId: string }[]>> {
   try {
     const ctx = await requireAnyFnbModule(["store_portal", "master_items_bom"]);
-    if (!ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result([], "เฉพาะผู้จัดการสาขาหรือผู้บริหารมอบหมายงานได้");
+    if (!isFnbExecutive(ctx) && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result([], "เฉพาะผู้จัดการสาขาหรือผู้บริหารมอบหมายงานได้");
     const db = schemaAdmin().schema("fnb");
     const [branches, employees] = await Promise.all([
       db.from("branches").select("branch_code,brand_code").eq("brand_code", brand).limit(20),
@@ -801,7 +802,7 @@ export async function listAssignableBrandStaffAction(brand: string): Promise<Fnb
 export async function assignOrReturnMenuProposalAction(input: { brand: string; proposalId?: string; menuId?: string; targetEmployeeId: string; note: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await requireAnyFnbModule(["store_portal", "master_items_bom"]);
-    if (!ctx.isSuperAdmin && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result({ ok: false }, "เฉพาะผู้จัดการสาขาหรือผู้บริหารมอบหมายงานได้");
+    if (!isFnbExecutive(ctx) && ctx.workspaceRole !== "FNB_BRANCH_MANAGER") return result({ ok: false }, "เฉพาะผู้จัดการสาขาหรือผู้บริหารมอบหมายงานได้");
     const note = input.note.trim();
     if (note.length < 3) return result({ ok: false }, "กรอกเหตุผลอย่างน้อย 3 ตัวอักษร");
     const db = schemaAdmin().schema("fnb");

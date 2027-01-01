@@ -7,6 +7,7 @@ import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text } from "@/lib/fnb/rows";
 import { verifyShiftWriteAccess } from "@/lib/fnb/shift-guard";
 import { signFnbOperationsPhotos } from "@/lib/fnb/sign-operations-photo";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
@@ -41,7 +42,7 @@ async function assistOverride(branchCode: string, assistReason?: string): Promis
   if (!gate.ok) return false;
   const reason = (assistReason || "").trim();
   const manager = gate.ctx.workspaceRole === "FNB_BRANCH_MANAGER";
-  return reason.length >= 3 && (gate.ctx.isSuperAdmin || manager);
+  return reason.length >= 3 && (isFnbExecutive(gate.ctx, "CHATORN") || manager);
 }
 
 async function loadCarryRows(branchCode: string, workDate: string): Promise<Record<string, unknown>[]> {

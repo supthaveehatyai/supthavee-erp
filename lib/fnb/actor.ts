@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { requireSessionUserId } from "@/lib/auth/current-user";
 import { createClient } from "@/lib/supabase/server-admin";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { FNB_LIFF_SUSPENDED_MESSAGE, type FnbActor, type FnbBrandCode } from "@/types/fnb";
@@ -76,7 +77,7 @@ export async function resolveFnbActor(input: {
   const gate = await requireFnbStoreOperationAccess(input.branchCode || undefined);
   if (!gate.ok) return { ok: false, error: gate.error };
   const expected = brandOf(input.brandLock);
-  if (expected && !gate.ctx.isSuperAdmin && gate.ctx.assignedBrandCode && gate.ctx.assignedBrandCode !== expected) {
+  if (expected && !isFnbExecutive(gate.ctx, expected) && gate.ctx.assignedBrandCode && gate.ctx.assignedBrandCode !== expected) {
     return { ok: false, error: "บัญชีนี้ไม่ได้รับสิทธิ์แบรนด์นี้" };
   }
   const nick = await lookupFnbStaffNickname(gate.userId);

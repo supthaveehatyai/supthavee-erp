@@ -1491,6 +1491,7 @@ export const FNB_BUILTIN_ROLE_DEFAULTS: Record<string, { modules: unknown; guard
     modules: { people_payroll: true, goods_receipt_expiry: true, hq_tax_reimburse: true, master_items_bom: true, tax_accounting_reports: true },
     guards: { can_view_cost_price: true, enforce_blind_count: false, can_approve_financial_edits: false },
   },
+  FNB_EXECUTIVE: { modules: allFnbModulePermissions(true), guards: FNB_SUPER_ADMIN_GUARDRAILS },
 };
 
 export type FnbCrewMember = {

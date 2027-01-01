@@ -7,6 +7,7 @@ import { verifyShiftWriteAccess } from "@/lib/fnb/shift-guard";
 import { confirmStageSectionAction } from "@/lib/actions/fnb-stage";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
 import type { FnbActionResult, FnbEquipmentHead, FnbEquipmentReading } from "@/types/fnb";
@@ -211,7 +212,7 @@ export async function syncEquipmentHeadsToBrandBranchesAction(input: { brandCode
   const blank = { ok: false, branchCount: 0 };
   try {
     const ctx = await requireAnyFnbModule(["sop_shift_settings", "master_items_bom"]);
-    if (!ctx.isSuperAdmin) return result(blank, "เฉพาะผู้บริหารคัดลอกมาตรฐานไปทุกสาขาได้");
+    if (!isFnbExecutive(ctx, input.brandCode)) return result(blank, "เฉพาะผู้บริหารคัดลอกมาตรฐานไปทุกสาขาได้");
     if (!input.sourceBranchCode) return result(blank, "ระบุสาขาต้นทาง");
     const db = schemaAdmin().schema("fnb");
     const sourceHeads = await db.from("equipment_head_configs").select("*").eq("brand_code", input.brandCode).eq("branch_code", input.sourceBranchCode).limit(80);

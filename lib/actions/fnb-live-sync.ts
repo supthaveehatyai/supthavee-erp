@@ -7,6 +7,7 @@ import { signFnbOperationsPhoto, signFnbOperationsPhotos } from "@/lib/fnb/sign-
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { notifyManagerRealtimeShiftChange } from "@/lib/line/fnb-wfm-line";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule, requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import { detectGpsTelemetryAnomaly, evaluateBranchGeofence, type BranchCheckinSecurityConfig } from "@/lib/system/pure/branch-geofence";
@@ -103,6 +104,7 @@ export async function getLiveBranchShiftSnapshotAction(input: { branchCode: stri
     const branch = branchRow.data && typeof branchRow.data === "object" ? branchRow.data as Record<string, unknown> : null;
     if (!branch) return result(blank, "ไม่พบสาขา");
     const brand = text(branch.brand_code);
+    const isExecObserver = isFnbExecutive(gate.ctx, brand);
     const maxSeats = Math.max(1, num(branch.max_staff_per_shift) || 2);
     const [rosters, confirmations, bases, prepBatches, openBatches, calibration, zones, lots, closings, shiftMenus, waste, writeOffs, menuSales, lemons, people, cleaningLogs, catalog] = await Promise.all([
       db.from("shift_crew_rosters").select("shift_slot,max_crew_seats,crew_members_json").eq("branch_code", input.branchCode).eq("work_date", workDate).limit(4),
@@ -164,10 +166,10 @@ export async function getLiveBranchShiftSnapshotAction(input: { branchCode: stri
       viewer: {
         userId: gate.userId,
         name: gate.displayActorName,
-        isSupervisor: gate.ctx.isSuperAdmin || gate.ctx.workspaceRole === "FNB_BRANCH_MANAGER",
-        isSuperAdmin: gate.ctx.isSuperAdmin,
+        isSupervisor: isExecObserver || gate.ctx.workspaceRole === "FNB_BRANCH_MANAGER",
+        isSuperAdmin: isExecObserver,
         workspaceRole: gate.ctx.workspaceRole,
-        canViewCostPrice: gate.ctx.isSuperAdmin || gate.ctx.fnbGuardrailPermissions.can_view_cost_price,
+        canViewCostPrice: isExecObserver || gate.ctx.fnbGuardrailPermissions.can_view_cost_price,
       },
       rosters: slots,
       confirmations: await Promise.all(asRows(confirmations.data).map((row) => signConfirmation(confirmationOf(row)))),
@@ -713,7 +715,7 @@ export async function checkInShiftCrewAction(input: {
   try {
     const gate = await requireFnbStoreOperationAccess(input.branchCode);
     if (!gate.ok) return result(blank, gate.error);
-    if (gate.ctx.isSuperAdmin) {
+    if (isFnbExecutive(gate.ctx)) {
       return result(blank, "ผู้บริหารไม่ใช้ที่นั่งพนักงาน — ใช้โหมดช่วยเหลือพร้อมระบุเหตุผล");
     }
     const presence = await verifyCheckinPresence(input, gate.userId);
@@ -857,7 +859,7 @@ export async function swapShiftCrewSeatAction(input: {
   try {
     const gate = await requireFnbStoreOperationAccess(input.branchCode);
     if (!gate.ok) return result({ ok: false }, gate.error);
-    const supervisor = gate.ctx.isSuperAdmin || gate.ctx.workspaceRole === "FNB_BRANCH_MANAGER";
+    const supervisor = isFnbExecutive(gate.ctx) || gate.ctx.workspaceRole === "FNB_BRANCH_MANAGER";
     if (input.reason.trim().length < 4) return result({ ok: false }, "ระบุสาเหตุการเปลี่ยนตัวอย่างน้อย 4 ตัวอักษร");
     const saved = await callFnbRpc("swap_shift_crew_seat", {
       p_actor_user_id: gate.userId,

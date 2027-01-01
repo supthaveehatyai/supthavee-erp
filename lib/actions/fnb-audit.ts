@@ -10,6 +10,7 @@ import { addFnbCalendarDays, formatFnbDateYYMMDD, correctOpenedExpiry, positiveS
 import { compareDisplayFamily, resolveDisplayFamily } from "@/lib/fnb/display-order";
 import { bangkokWeekday, sectionNumber } from "@/lib/fnb/stage-progress";
 import { formatFnbQty, formatPrepPortionPct } from "@/lib/utils/fnb-format";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireAnyFnbModule } from "@/lib/holding/workspace-access";
 import type {
@@ -167,7 +168,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
   const empty = { matrix: [] as FnbInspectorMatrixRow[], anomalies: [] as FnbAuditAnomaly[], showCost: false, detail: { sections: [], openingCards: [] as FnbInspectorOpeningCard[], wip: [], prepRows: [], openRows: [], replenishments: [], writeOffs: [], voidedWip: [], remakes: [], shiftCards: [], menus: [], closingCash: null, closingSpots: [], closingSpotTotal: 0, closingSpotDone: 0, shrinkage: [], wasteLogs: [], eodWaste: null, shifts: [], photos: [] } };
   try {
     const ctx = await desk();
-    const showCost = ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price;
+    const showCost = isFnbExecutive(ctx) || ctx.fnbGuardrailPermissions.can_view_cost_price;
     const scope = brandOf(brand);
     const db = schemaAdmin().schema("fnb");
     const [branches, confirms, batches, transfers, shifts, sales, equipment, writeOffs, counts, items, rosters, bases, cleaningLogs, cleaningSpots, menuSales, wasteLogs, remakeLogs, headConfigs] = await Promise.all([
@@ -856,7 +857,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
 export async function getEodWasteBreakdownAction(branchCode: string, workDate: string): Promise<FnbActionResult<{ breakdown: FnbEodWasteBreakdown | null; showCost: boolean }>> {
   try {
     const ctx = await desk();
-    const showCost = ctx.isSuperAdmin || ctx.fnbGuardrailPermissions.can_view_cost_price;
+    const showCost = isFnbExecutive(ctx) || ctx.fnbGuardrailPermissions.can_view_cost_price;
     const loaded = await loadEodWasteBreakdown(branchCode, workDate);
     if (!loaded || showCost) return result({ breakdown: loaded, showCost });
     return result({
@@ -892,7 +893,7 @@ export async function voidBarWipBatchAction(input: { batchId: string; reason: st
 export async function flagInspectionRetakeAction(confirmationId: string): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await desk();
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะ Super Admin สั่งถ่ายซ่อมได้");
+    if (!isFnbExecutive(ctx)) return result({ ok: false }, "เฉพาะ Super Admin สั่งถ่ายซ่อมได้");
     const updated = await schemaAdmin().schema("fnb").from("daily_stage_section_confirmations").update({ last_edit_reason: "สั่งถ่ายซ่อม" }).eq("id", confirmationId);
     if (updated.error) return fail({ ok: false }, updated.error, "สั่งถ่ายซ่อมไม่สำเร็จ");
     return result({ ok: true });
@@ -1191,10 +1192,12 @@ export async function listAuditPeriodsAction(brand: string, year: number): Promi
 export async function setAuditPeriodLockAction(input: { brand: string; year: number; month: number; lock: boolean; reason: string }): Promise<FnbActionResult<{ ok: boolean }>> {
   try {
     const ctx = await desk();
-    if (!ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะ Super Admin ล็อกหรือปลดล็อกงวดได้");
+    const scope = brandOf(input.brand);
+    if (!isFnbExecutive(ctx, scope)) return result({ ok: false }, "เฉพาะผู้บริหารสูงสุด หรือผู้บริหารร้านเครื่องดื่มของแบรนด์นี้เท่านั้นที่ล็อกหรือปลดล็อกงวดได้");
+    if (!input.lock && input.reason.trim().length < 3) return result({ ok: false }, "กรุณาระบุสาเหตุการปลดล็อกงวดอย่างน้อย 3 ตัวอักษรเพื่อบันทึกใน Tracing Audit");
     const saved = await callFnbRpc("set_fnb_monthly_period_lock", {
       p_actor_user_id: ctx.userId,
-      p_brand_code: brandOf(input.brand),
+      p_brand_code: scope,
       p_period_year: input.year,
       p_period_month: input.month,
       p_lock: input.lock,

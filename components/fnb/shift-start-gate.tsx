@@ -102,6 +102,7 @@ export function LiffShiftSession(props: {
   brand: FnbBrandCode;
   preferredBranch?: string;
   isBranchManager?: boolean;
+  simulation?: { role: "FNB_STORE_STAFF" | "FNB_BRANCH_MANAGER"; stage: "GATE" | "SHIFT_1" | "SHIFT_2"; safeReadOnly: boolean };
   children: (lock: FnbShiftLock) => React.ReactNode;
 }) {
   const router = useRouter();
@@ -123,7 +124,7 @@ export function LiffShiftSession(props: {
   }
 
   function remember(next: FnbShiftLock) {
-    if (props.userId) localStorage.setItem(storageKey(props.userId, workDate), JSON.stringify(next));
+    if (!props.simulation && props.userId) localStorage.setItem(storageKey(props.userId, workDate), JSON.stringify(next));
     const params = new URLSearchParams(window.location.search);
     params.set("branch", next.branchCode);
     params.set("shift", next.shiftSlot);
@@ -134,6 +135,14 @@ export function LiffShiftSession(props: {
   }
 
   useEffect(() => {
+    if (props.simulation) {
+      const targetBranch = props.preferredBranch && props.branches.some((branch) => branch.branch_code === props.preferredBranch)
+        ? props.preferredBranch
+        : props.branches[0]?.branch_code || "";
+      setLock(props.simulation.stage === "GATE" || !targetBranch ? null : { branchCode: targetBranch, shiftSlot: props.simulation.stage, confirmedAt: new Date().toISOString() });
+      setReady(true);
+      return;
+    }
     let active = true;
     void (async () => {
       const stored = readLock(props.userId, workDate);
@@ -156,7 +165,7 @@ export function LiffShiftSession(props: {
     return () => { active = false; };
     // Resume once per user/day. Branch list identity is the permitted set for this page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.userId, workDate, props.branches.map((branch) => branch.branch_code).join("|")]);
+  }, [props.userId, workDate, props.branches.map((branch) => branch.branch_code).join("|"), props.simulation?.stage, props.preferredBranch, props.simulation]);
 
   if (!ready) return <p className="rounded-xl bg-white px-3 py-4 text-sm text-slate-600">กำลังเปิดกะที่ล็อกไว้...</p>;
   if (backfillLock) {
@@ -175,8 +184,9 @@ export function LiffShiftSession(props: {
             workDate={workDate}
             onLock={remember}
             onEnterBackfill={enterBackfill}
+            simulation={props.simulation}
             onClear={() => {
-              if (props.userId) localStorage.removeItem(storageKey(props.userId, workDate));
+              if (!props.simulation && props.userId) localStorage.removeItem(storageKey(props.userId, workDate));
               setLock(null);
             }}
           />
@@ -194,6 +204,7 @@ export function LiffShiftSession(props: {
         preferredBranch={props.preferredBranch}
         workDate={workDate}
         isBranchManager={props.isBranchManager}
+        simulation={props.simulation}
         onLock={remember}
         onEnterBackfill={enterBackfill}
       />
@@ -209,8 +220,9 @@ export function LiffShiftSession(props: {
         workDate={workDate}
         onLock={remember}
         onEnterBackfill={enterBackfill}
+        simulation={props.simulation}
         onClear={() => {
-          if (props.userId) localStorage.removeItem(storageKey(props.userId, workDate));
+          if (!props.simulation && props.userId) localStorage.removeItem(storageKey(props.userId, workDate));
           setLock(null);
         }}
       />
@@ -226,6 +238,7 @@ function StartGate(props: {
   preferredBranch?: string;
   workDate: string;
   isBranchManager?: boolean;
+  simulation?: { role: "FNB_STORE_STAFF" | "FNB_BRANCH_MANAGER"; stage: "GATE" | "SHIFT_1" | "SHIFT_2"; safeReadOnly: boolean };
   onLock: (lock: FnbShiftLock) => void;
   onEnterBackfill: (task: FnbOverdueShiftTask) => void;
 }) {
@@ -300,6 +313,14 @@ function StartGate(props: {
     }
     setBusy(true);
     let provisional = false;
+    if (props.simulation) {
+      setBusy(false);
+      setAsk(false);
+      setDeviation(false);
+      props.onLock({ branchCode: selected.branch_code, shiftSlot: autoSlot, confirmedAt: new Date().toISOString() });
+      toast.success("ล็อกสาขาและกะในโหมดจำลองแล้ว");
+      return;
+    }
     if (!preview?.viewer.isSuperAdmin) {
       const saved = await checkInShiftCrewAction({
         branchCode: selected.branch_code,
@@ -398,7 +419,7 @@ function StartGate(props: {
       </div>
       <button type="button" className="w-full rounded-xl bg-slate-900 px-4 py-3 text-base font-bold text-white" onClick={() => {
         const needsPresence = selected?.gps_checkin_enabled === true || selected?.require_checkin_photo === true;
-        setPresence({ ...EMPTY_PRESENCE, ready: !needsPresence || preview?.viewer.isSuperAdmin === true });
+        setPresence({ ...EMPTY_PRESENCE, ready: !needsPresence || (!props.simulation && preview?.viewer.isSuperAdmin === true) });
         setAsk(true);
       }}>ถัดไป — ตรวจสอบและยืนยันเข้ากะ</button>
       {ask ? (
@@ -414,7 +435,7 @@ function StartGate(props: {
                 branchCode={selected.branch_code}
                 shiftSlot={autoSlot}
                 actorName={props.actorName}
-                isSuperAdmin={preview?.viewer.isSuperAdmin === true}
+                isSuperAdmin={props.simulation ? false : preview?.viewer.isSuperAdmin === true}
                 gpsEnabled={selected.gps_checkin_enabled === true}
                 branchLat={selected.gps_latitude ?? null}
                 branchLng={selected.gps_longitude ?? null}
@@ -425,7 +446,7 @@ function StartGate(props: {
             ) : null}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <button type="button" className="rounded-xl border px-3 py-3 text-sm font-semibold" onClick={() => setAsk(false)}>↩️ ย้อนกลับไปเลือกใหม่</button>
-              <button type="button" className={`rounded-xl px-3 py-3 text-sm font-bold ${accent}`} disabled={busy || !presence.ready} onClick={() => { void confirm(); }}>{busy ? "กำลังล็อก..." : "✅ ยืนยันเข้าสาขานี้และล็อกหน้าจอ"}</button>
+              <button type="button" data-sim-allow="1" className={`rounded-xl px-3 py-3 text-sm font-bold ${accent}`} disabled={busy || !presence.ready} onClick={() => { void confirm(); }}>{busy ? "กำลังล็อก..." : "✅ ยืนยันเข้าสาขานี้และล็อกหน้าจอ"}</button>
             </div>
           </div>
         </div>
@@ -444,6 +465,7 @@ function PinnedShiftCard(props: {
   onLock: (lock: FnbShiftLock) => void;
   onEnterBackfill: (task: FnbOverdueShiftTask) => void;
   onClear: () => void;
+  simulation?: { role: "FNB_STORE_STAFF" | "FNB_BRANCH_MANAGER"; stage: "GATE" | "SHIFT_1" | "SHIFT_2"; safeReadOnly: boolean };
 }) {
   const [snapshot, setSnapshot] = useState<FnbLiveSnapshot | null>(null);
   const [dialog, setDialog] = useState<"closed" | "menu" | "switch" | "switch-confirm" | "deviation">("closed");
@@ -476,6 +498,12 @@ function PinnedShiftCard(props: {
   const count = `${mine?.members.length ?? 0}/${mine?.maxSeats ?? 2}`;
 
   async function leaveWrongPick() {
+    if (props.simulation) {
+      props.onClear();
+      setDialog("closed");
+      toast.success("ออกจากกะจำลองแล้ว เลือกสาขาและกะใหม่ได้");
+      return;
+    }
     setBusy(true);
     const saved = await leaveUnusedShiftCrewSeatAction({ branchCode: props.lock.branchCode, workDate: props.workDate, shiftSlot: props.lock.shiftSlot });
     setBusy(false);
@@ -489,6 +517,12 @@ function PinnedShiftCard(props: {
   }
 
   async function switchSession(extra?: { deviationType: "SHIFT_SWAP" | "SHIFT_COVER" | "EXTRA_SHIFT_ADD"; replacedEmployeeId: string; swapReturnDate: string; deviationReason: string; takeover?: FnbShiftTakeoverPayload }) {
+    if (props.simulation) {
+      props.onLock({ branchCode: nextBranch, shiftSlot: nextSlot, confirmedAt: new Date().toISOString() });
+      setDialog("closed");
+      toast.success("ล็อกกะใหม่ในโหมดจำลองแล้ว");
+      return;
+    }
     setBusy(true);
     const saved = await checkInShiftCrewAction({
       branchCode: nextBranch,
@@ -540,7 +574,7 @@ function PinnedShiftCard(props: {
       }
       const target = props.branches.find((item) => item.branch_code === props.lock.branchCode);
       const needsPresence = target?.gps_checkin_enabled === true || target?.require_checkin_photo === true;
-      setPresence({ ...EMPTY_PRESENCE, ready: !needsPresence || snapshot?.viewer.isSuperAdmin === true });
+      setPresence({ ...EMPTY_PRESENCE, ready: !needsPresence || (!props.simulation && snapshot?.viewer.isSuperAdmin === true) });
       setNextBranch(props.lock.branchCode);
       setNextSlot("SHIFT_2");
       setDialog("switch-confirm");
@@ -562,7 +596,7 @@ function PinnedShiftCard(props: {
           {showStayOn ? <button type="button" className="rounded-lg bg-amber-500 px-2 py-1 text-xs font-bold text-white" onClick={() => {
             const target = props.branches.find((item) => item.branch_code === props.lock.branchCode);
             const needsPresence = target?.gps_checkin_enabled === true || target?.require_checkin_photo === true;
-            setPresence({ ...EMPTY_PRESENCE, ready: !needsPresence || snapshot?.viewer.isSuperAdmin === true });
+            setPresence({ ...EMPTY_PRESENCE, ready: !needsPresence || (!props.simulation && snapshot?.viewer.isSuperAdmin === true) });
             setNextBranch(props.lock.branchCode);
             setNextSlot("SHIFT_2");
             setDialog("switch-confirm");
@@ -578,7 +612,7 @@ function PinnedShiftCard(props: {
             <h3 className="text-lg font-bold">ยืนยันอีกชั้นก่อนเปลี่ยนกะ</h3>
             {dialog === "menu" ? (
               <>
-                <button type="button" className="block w-full rounded-xl border px-3 py-3 text-left text-sm" disabled={busy} onClick={() => { void leaveWrongPick(); }}>เลือกสาขาหรือกะผิดตั้งแต่แรก — ออกจากที่นั่งนี้ถ้ายังไม่ส่งหมวด</button>
+                <button type="button" data-sim-allow="1" className="block w-full rounded-xl border px-3 py-3 text-left text-sm" disabled={busy} onClick={() => { void leaveWrongPick(); }}>เลือกสาขาหรือกะผิดตั้งแต่แรก — ออกจากที่นั่งนี้ถ้ายังไม่ส่งหมวด</button>
                 <button type="button" className="block w-full rounded-xl border px-3 py-3 text-left text-sm" onClick={() => setDialog("switch")}>เข้าทำงานต่อในอีกกะ เช่น ควบกะบ่าย / ย้ายไปช่วยอีกสาขาช่วงบ่าย</button>
               </>
             ) : null}
@@ -600,7 +634,7 @@ function PinnedShiftCard(props: {
                 branchCode={nextSelected.branch_code}
                 shiftSlot={nextSlot}
                 actorName={props.actorName}
-                isSuperAdmin={snapshot?.viewer.isSuperAdmin === true}
+                isSuperAdmin={props.simulation ? false : snapshot?.viewer.isSuperAdmin === true}
                 gpsEnabled={nextSelected.gps_checkin_enabled === true}
                 branchLat={nextSelected.gps_latitude ?? null}
                 branchLng={nextSelected.gps_longitude ?? null}
@@ -613,10 +647,10 @@ function PinnedShiftCard(props: {
               <button type="button" className="rounded-xl border px-3 py-3 text-sm" onClick={() => setDialog("closed")}>↩️ ย้อนกลับ</button>
               {dialog === "switch" ? <button type="button" className="rounded-xl bg-slate-900 px-3 py-3 text-sm font-bold text-white" onClick={() => {
                 const needsPresence = nextSelected?.gps_checkin_enabled === true || nextSelected?.require_checkin_photo === true;
-                setPresence({ ...EMPTY_PRESENCE, ready: !needsPresence || snapshot?.viewer.isSuperAdmin === true });
+                setPresence({ ...EMPTY_PRESENCE, ready: !needsPresence || (!props.simulation && snapshot?.viewer.isSuperAdmin === true) });
                 setDialog("switch-confirm");
               }}>ถัดไป — ยืนยันอีกครั้ง</button> : null}
-              {dialog === "switch-confirm" ? <button type="button" className={`rounded-xl px-3 py-3 text-sm font-bold ${accent}`} disabled={busy || !presence.ready} onClick={() => { void switchSession(); }}>{busy ? "กำลังสลับ..." : "✅ ยืนยันสลับกะและล็อกหน้าจอ"}</button> : null}
+              {dialog === "switch-confirm" ? <button type="button" data-sim-allow="1" className={`rounded-xl px-3 py-3 text-sm font-bold ${accent}`} disabled={busy || !presence.ready} onClick={() => { void switchSession(); }}>{busy ? "กำลังสลับ..." : "✅ ยืนยันสลับกะและล็อกหน้าจอ"}</button> : null}
             </div>
           </div>
         </div>

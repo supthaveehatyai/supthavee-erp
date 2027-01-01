@@ -258,6 +258,10 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
     return startingPrimary && !base.includes(startingPrimary) ? [startingPrimary, ...base] : base;
   });
   const [systemRole, setSystemRole] = useState(editing?.systemRole || roleForBrand(payload, startingBrand));
+  const [execBrands, setExecBrands] = useState<Array<"LUCKY_CUP" | "CHATORN">>(() => {
+    const base = editing?.execAllowedBrands?.length ? editing.execAllowedBrands : [startingBrand];
+    return base.includes(startingBrand) ? base : [startingBrand, ...base];
+  });
   const [pending, setPending] = useState(false);
   const [scanning, setScanning] = useState("");
   const [identity, setIdentity] = useState<FnbIdentityCheck | null>(null);
@@ -332,6 +336,7 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
     setPrimaryBranch(nextPrimary);
     setAllowedBranches(nextPrimary ? [nextPrimary] : []);
     setSystemRole((current) => roleForBrand(payload, next, current));
+    setExecBrands((current) => current.includes(next) ? current : [next, ...current]);
     if (!form.national_id && !form.full_name_th) return;
     void checkFnbIdentityAction({ brand: next, nationalId: form.national_id, fullNameTh: form.full_name_th, excludeEmployeeId: editing?.id }).then((result) => setIdentity(result.data));
   }
@@ -430,6 +435,9 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
     body.set("brand_code", brand);
     body.set("primary_branch_code", primaryBranch);
     body.set("system_role", systemRole);
+    if (systemRole === "FNB_EXECUTIVE") {
+      for (const item of Array.from(new Set([brand, ...execBrands]))) body.append("exec_allowed_brands", item);
+    }
     for (const code of allowedBranches) body.append("allowed_branch_codes", code);
     if (primaryBranch && !allowedBranches.includes(primaryBranch)) body.append("allowed_branch_codes", primaryBranch);
     body.set("id_card_vault_path", idPath);
@@ -625,6 +633,26 @@ export function EmployeeEditor({ payload, editing, onClose, activeBrand, scopeBr
           ))}
         </select>
       </label>
+      {systemRole === "FNB_EXECUTIVE" ? (
+        <div className="rounded-xl border border-red-200 bg-red-50/60 p-3 text-sm md:col-span-2 space-y-2">
+          <p className="font-semibold">👑 ขอบเขตแบรนด์ที่อนุญาตให้บริหารดูแล (เปิดดู · แก้ไข · อนุมัติ · ปิด/ปลดล็อกงวดบัญชี เฉพาะในห้อง FnB)</p>
+          {(["LUCKY_CUP", "CHATORN"] as const).map((item) => (
+            <label key={item} className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={item === brand || execBrands.includes(item)}
+                onChange={() => {
+                  if (item === brand) return;
+                  if (!payload.brands.includes(item)) return;
+                  setExecBrands((current) => current.includes(item) ? current.filter((brandCode) => brandCode !== item) : [...current, item]);
+                }}
+              />
+              {item === "LUCKY_CUP" ? "🔴 Lucky Cup (ดูแลครบทุกสาขาในแบรนด์)" : "🍷 ชาทรตะโหมด (ดูแลครบทุกสาขาในแบรนด์)"}
+            </label>
+          ))}
+          <p className="text-xs text-slate-600">💡 บัญชีนี้จะเห็นเฉพาะธุรกิจเครื่องดื่ม (FnB) ตามแบรนด์ที่ติ๊กเลือกเท่านั้น ไม่สามารถข้ามไปดูข้อมูลทรัพย์ทวี สวนยาง บ้านเช่า หรือศูนย์โฮลดิ้งได้</p>
+        </div>
+      ) : null}
       <label className="text-sm">ประเภทการจ้าง
         <select name="employment_type" defaultValue={editing?.employmentType || "FULL_TIME_MONTHLY"} className="mt-1 w-full rounded-lg border px-3 py-2">
           <option value="FULL_TIME_MONTHLY">ประจำรายเดือน</option>

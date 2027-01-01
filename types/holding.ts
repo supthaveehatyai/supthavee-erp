@@ -15,6 +15,7 @@ export type WorkspaceRole =
   | "FNB_ACCOUNTANT"
   | "FNB_HR"
   | "FNB_HR_ACCOUNTANT"
+  | "FNB_EXECUTIVE"
   | "PROP_MANAGER"
   | "AGRI_MANAGER"
   | `FNB_${string}`;

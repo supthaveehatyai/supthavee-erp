@@ -5,6 +5,7 @@ import { formatFnbDateTimeTH } from "@/lib/utils/fnb-format";
 import { callFnbRpc } from "@/lib/fnb/rpc";
 import { asRows, caught, fail, num, result, text, todayBangkok } from "@/lib/fnb/rows";
 import { pushFnbWfmText, withExternalBrowser } from "@/lib/line/fnb-wfm-line";
+import { isFnbExecutive } from "@/lib/fnb/active-brand";
 import { schemaAdmin } from "@/lib/holding/schema-db";
 import { requireFnbStoreOperationAccess } from "@/lib/holding/workspace-access";
 import type { FnbActionResult, FnbBrandCode } from "@/types/fnb";
@@ -192,7 +193,7 @@ export async function listBranchLoanDeskAction(brand: string, branchCode: string
     const access = await requireFnbStoreOperationAccess(branchCode);
     if (!access.ok) return result([], access.error);
     if (brand !== "LUCKY_CUP" && brand !== "CHATORN") return result([], "แบรนด์ไม่ถูกต้อง");
-    if (!access.ctx.isSuperAdmin && access.ctx.assignedBrandCode && access.ctx.assignedBrandCode !== brand) return result([], "ไม่สามารถดูรายการยืม-โอนข้ามแบรนด์ได้");
+    if (!isFnbExecutive(access.ctx, brand) && access.ctx.assignedBrandCode && access.ctx.assignedBrandCode !== brand) return result([], "ไม่สามารถดูรายการยืม-โอนข้ามแบรนด์ได้");
     const db = schemaAdmin().schema("fnb");
     if (branchCode) {
       const branchRow = asRows((await db.from("branches").select("branch_code,brand_code").eq("branch_code", branchCode).limit(1)).data)[0];
@@ -270,7 +271,7 @@ export async function createBranchStockRequestAction(input: { brand: string; fro
     const access = await requireFnbStoreOperationAccess(input.toBranch);
     if (!access.ok) return result({ requestNo: "" }, access.error);
     if (input.brand !== "LUCKY_CUP" && input.brand !== "CHATORN") return result({ requestNo: "" }, "แบรนด์ไม่ถูกต้อง");
-    if (!access.ctx.isSuperAdmin && access.ctx.assignedBrandCode && access.ctx.assignedBrandCode !== input.brand) return result({ requestNo: "" }, "ไม่สามารถสร้างคำขอยืม-โอนข้ามแบรนด์ได้");
+    if (!isFnbExecutive(access.ctx, input.brand) && access.ctx.assignedBrandCode && access.ctx.assignedBrandCode !== input.brand) return result({ requestNo: "" }, "ไม่สามารถสร้างคำขอยืม-โอนข้ามแบรนด์ได้");
     if (input.fromBranch === input.toBranch) return result({ requestNo: "" }, "เลือกคนละสาขา");
     if (!Number.isFinite(input.qty) || input.qty <= 0) return result({ requestNo: "" }, "กรอกจำนวน");
     const db = schemaAdmin().schema("fnb");
@@ -332,7 +333,7 @@ export async function cancelBranchStockRequestAction(input: { requestId: string;
     const row = asRows((await db.from("branch_stock_requests").select("id,status,to_branch_code").eq("id", input.requestId).limit(1)).data)[0];
     if (!row) return result({ ok: false }, "ไม่พบคำขอ");
     if (text(row.status) !== "REQUESTED") return result({ ok: false }, "ยกเลิกได้เฉพาะคำขอที่ยังไม่ได้ส่งของ");
-    const manager = access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER";
+    const manager = isFnbExecutive(access.ctx) || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER";
     if (text(row.to_branch_code) !== input.branchCode && !manager) return result({ ok: false }, "เฉพาะสาขาผู้ขอยืมหรือผู้จัดการยกเลิกคำขอนี้ได้");
     const updated = await db.from("branch_stock_requests").update({
       status: "CANCELLED",
@@ -373,7 +374,7 @@ export async function approveOrAgreeBranchRequestAction(input: { requestId: stri
       userId = profileId;
       name = text(employee.nickname) || text(employee.full_name_th) || text((profile.data as { full_name?: string } | null)?.full_name) || "คู่กะ";
     }
-    const manager = access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits;
+    const manager = isFnbExecutive(access.ctx) || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits;
     const roster = asRows((await db.from("shift_crew_rosters").select("crew_members_json").eq("branch_code", text(request.from_branch_code)).eq("work_date", todayBangkok()).limit(4)).data);
     const onShift = roster.some((row) => JSON.stringify(row.crew_members_json ?? "").includes(userId));
     if (!manager && !onShift) return result(blank, "เฉพาะพนักงานที่เข้ากะสาขาต้นทางหรือผู้จัดการกดตกลงได้");
@@ -398,7 +399,7 @@ export async function lenderDecideBranchRequestAction(input: { requestId: string
     const db = schemaAdmin().schema("fnb");
     const row = asRows((await db.from("branch_stock_requests").select("id,from_branch_code,status,governance_status,requested_qty,original_requested_qty").eq("id", input.requestId).limit(1)).data)[0];
     if (!row) return result({ ok: false }, "ไม่พบคำขอ");
-    if (text(row.from_branch_code) !== input.branchCode && !access.ctx.isSuperAdmin) return result({ ok: false }, "เฉพาะสาขาต้นทางตัดสินคำขอนี้");
+    if (text(row.from_branch_code) !== input.branchCode && !isFnbExecutive(access.ctx)) return result({ ok: false }, "เฉพาะสาขาต้นทางตัดสินคำขอนี้");
     if (text(row.status) !== "REQUESTED") return result({ ok: false }, "รายการนี้ดำเนินการต่อแล้ว");
     const governance = text(row.governance_status);
     if (governance !== "PENDING_LENDER" && governance !== "PENDING_QUORUM") return result({ ok: false }, "สาขาต้นทางตัดสินรายการนี้ไปแล้ว");
@@ -437,7 +438,7 @@ export async function acknowledgeBranchLoanAction(input: { requestId: string; no
   try {
     const access = await requireFnbStoreOperationAccess("");
     if (!access.ok) return result({ ok: false }, access.error);
-    if (!access.ctx.isSuperAdmin) return result({ ok: false }, "ขั้นรับทราบเป็นของพี่มะเส็ง");
+    if (!isFnbExecutive(access.ctx)) return result({ ok: false }, "ขั้นรับทราบเป็นของพี่มะเส็ง");
     const updated = await schemaAdmin().schema("fnb").from("branch_stock_requests").update({
       governance_status: "EXEC_ACKNOWLEDGED",
       exec_ack_by_user_id: access.userId,
@@ -615,7 +616,7 @@ export async function convertLoanToPermanentTransferAction(input: { requestId: s
   try {
     const access = await requireFnbStoreOperationAccess(input.branchCode);
     if (!access.ok) return result({ ok: false }, access.error);
-    const manager = access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits;
+    const manager = isFnbExecutive(access.ctx) || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits;
     if (!manager) return result({ ok: false }, "เฉพาะผู้จัดการเปลี่ยนเป็นโอนขาดได้");
     if (input.reason.trim().length < 4) return result({ ok: false }, "ระบุเหตุผลอย่างน้อย 4 ตัวอักษร");
     const updated = await schemaAdmin().schema("fnb").from("branch_stock_requests").update({
@@ -637,7 +638,7 @@ export async function nudgePendingBranchTransfersLineAction(input: { brand: stri
   try {
     const access = await requireFnbStoreOperationAccess(input.branchCode || "");
     if (!access.ok) return result(blank, access.error);
-    const manager = access.ctx.isSuperAdmin || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits;
+    const manager = isFnbExecutive(access.ctx) || access.ctx.workspaceRole === "FNB_BRANCH_MANAGER" || access.ctx.fnbGuardrailPermissions.can_approve_financial_edits;
     if (!manager) return result(blank, "เฉพาะผู้จัดการหรือผู้บริหารส่งตามงานได้");
     const brand: FnbBrandCode = input.brand === "CHATORN" ? "CHATORN" : "LUCKY_CUP";
     const db = schemaAdmin().schema("fnb");
