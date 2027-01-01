@@ -824,6 +824,38 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
     const monthStart = `${monthKey}-01`;
     const monthEnd = `${monthKey}-${String(new Date(Date.UTC(year, month, 0)).getUTCDate()).padStart(2, "0")}`;
     const inMonth = (iso: string) => iso.slice(0, 7) === monthKey;
+    let closedHolidayRows: Record<string, unknown>[] = [];
+    let checkinRows: Record<string, unknown>[] = [];
+    try {
+      const [calendarListed, checkinListed] = await Promise.all([
+        schemaAdmin().schema("holding").from("enterprise_calendar_days").select("calendar_date,title_th,operating_mode,branch_codes,daily_wage_paid_when_closed,is_active").eq("scope_code", brandCode).eq("is_active", true).eq("operating_mode", "STORE_CLOSED").gte("calendar_date", monthStart).lte("calendar_date", monthEnd).limit(80),
+        (async () => {
+          const rows: Record<string, unknown>[] = [];
+          for (let from = 0; from < 8000; from += 1000) {
+            const page = await schemaAdmin().schema("fnb").from("wfm_attendance_checkins").select("employee_id,work_date").gte("work_date", monthStart).lte("work_date", monthEnd).range(from, from + 999);
+            if (page.error) return page;
+            const chunk = Array.isArray(page.data) ? page.data as Record<string, unknown>[] : [];
+            rows.push(...chunk);
+            if (chunk.length < 1000) return { data: rows, error: null };
+          }
+          return { data: rows, error: null };
+        })(),
+      ]);
+      if (!calendarListed.error) closedHolidayRows = Array.isArray(calendarListed.data) ? calendarListed.data as Record<string, unknown>[] : [];
+      if (!checkinListed.error) checkinRows = Array.isArray(checkinListed.data) ? checkinListed.data as Record<string, unknown>[] : [];
+    } catch {
+      closedHolidayRows = [];
+      checkinRows = [];
+    }
+    const checkinsByEmployee = new Map<string, Set<string>>();
+    for (const row of checkinRows) {
+      const employeeId = text(row.employee_id);
+      const workDate = text(row.work_date).slice(0, 10);
+      if (!employeeId || !workDate) continue;
+      const current = checkinsByEmployee.get(employeeId) ?? new Set<string>();
+      current.add(workDate);
+      checkinsByEmployee.set(employeeId, current);
+    }
     const [employees, period, policy, assignments, covers] = await Promise.all([
       schemaAdmin().schema("fnb").from("employees").select("id, full_name_th, nickname, employment_type, compensation_tier, base_pay_rate, diligence_allowance_default, position_allowance, is_sso_enrolled, primary_branch_code, employment_status, brand_code, hire_date, resigned_date, scheduled_last_work_date").eq("brand_code", brandCode).limit(400),
       schemaAdmin().schema("fnb").from("payroll_periods").select("id, status").eq("brand_code", brandCode).eq("period_year", year).eq("period_month", month).maybeSingle(),
@@ -926,7 +958,17 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
       let ptMinutes = 0;
       let doubleMinutes = 0;
       const doubleParts: string[] = [];
+      const staffBranchForHoliday = text(row.primary_branch_code) || (brandCode === "CHATORN" ? "CT-KLN" : "LC-HDY");
+      const hireDate = text(row.hire_date).slice(0, 10);
+      const holidayApplies = (date: string, branchCodeForStaff: string) => closedHolidayRows.find((item) => {
+        if (text(item.calendar_date).slice(0, 10) !== date) return false;
+        const codes = Array.isArray(item.branch_codes) ? item.branch_codes.map((code) => text(code)).filter(Boolean) : [];
+        return codes.length === 0 || codes.includes(branchCodeForStaff);
+      });
+      const employeeCheckins = checkinsByEmployee.get(id) ?? new Set<string>();
       for (const [date, slices] of worked.dates) {
+        const closed = holidayApplies(date, staffBranchForHoliday);
+        if (daily && closed && closed.daily_wage_paid_when_closed !== true && !employeeCheckins.has(date)) continue;
         assignmentCount += slices.length;
         ptMinutes += dayNetMinutes(slices);
         if (fullTime && slices.length > 1) {
@@ -939,7 +981,6 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
       }
       const workedDays = worked.dates.size;
       const ratio = Number((workedDays / standard).toFixed(4));
-      const hoursOrDays = prior ? num(prior.hours_or_days_worked) : fullTime ? (partial ? ratio : 1) : hourly ? Math.round((ptMinutes / 60) * 100) / 100 : daily ? assignmentCount : assignmentCount;
       const adjust = adjustments.get(id) ?? { deduct: 0, otShifts: 0, notes: [] };
       const rule = extraRule.get(id);
       const flatRate = num(rule?.extra_shift_flat_rate);
@@ -958,7 +999,22 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
         : partial ? `📌 เริ่มงานกลางงวด · เข้ากะจริง ${workedDays} / ${standard} กะ` : "";
       const extraNote = payableExtra > 0 ? `⚡ ค่ากะพิเศษ ${payableExtra} กะจากแทนกะ/เสริมกะที่อนุมัติแล้ว` : "";
       const doubleNote = doubleParts.length > 0 ? `⚡ ควบกะ ${doubleParts.length} ครั้ง รวม ${hourText(doubleMinutes)} ชม. (${doubleParts.join(", ")}) × ${hourlyRate.toFixed(2)} บ./ชม. = ${doubleShiftPay.toFixed(2)} บ.` : "";
-      const payNote = [baseNote, ...adjust.notes, extraNote, doubleNote].filter(Boolean).join("\n");
+      const paidHolidayLabels: string[] = [];
+      if (daily) {
+        for (const item of closedHolidayRows) {
+          if (item.daily_wage_paid_when_closed !== true) continue;
+          const date = text(item.calendar_date).slice(0, 10);
+          const codes = Array.isArray(item.branch_codes) ? item.branch_codes.map((code) => text(code)).filter(Boolean) : [];
+          if (codes.length > 0 && !codes.includes(staffBranchForHoliday)) continue;
+          if ((hireDate && hireDate > date) || (exitDate && exitDate < date)) continue;
+          if (worked.dates.has(date)) continue;
+          assignmentCount += 1;
+          paidHolidayLabels.push(`${Number(date.slice(8, 10))}/${Number(date.slice(5, 7))} ${text(item.title_th)}`);
+        }
+      }
+      const holidayNote = paidHolidayLabels.length > 0 ? `🏖️ บวกค่าแรงวันหยุดประเพณี (ปิดร้านจ่ายค่าจ้าง) ${paidHolidayLabels.length} วัน (${paidHolidayLabels.join(", ")})` : "";
+      const hoursOrDaysAdjusted = prior ? num(prior.hours_or_days_worked) : fullTime ? (partial ? ratio : 1) : hourly ? Math.round((ptMinutes / 60) * 100) / 100 : daily ? assignmentCount : assignmentCount;
+      const payNote = [baseNote, ...adjust.notes, extraNote, doubleNote, holidayNote].filter(Boolean).join("\n");
       const staffBranch = text(row.primary_branch_code) || (brandCode === "CHATORN" ? "CT-KLN" : "LC-HDY");
       const paying = bankByBranch.get(staffBranch);
       const paidFromBankLabel = paying ? `${staffBranch} · ${text(paying.bank_name) || text(paying.account_name)} ${text(paying.account_no)}` : staffBranch;
@@ -968,7 +1024,7 @@ export async function loadFnbPayrollAction(year: number, month: number, brandCod
         employmentType: text(row.employment_type),
         baseRate: num(row.base_pay_rate),
         isSso: row.is_sso_enrolled !== false,
-        hoursOrDays,
+        hoursOrDays: hoursOrDaysAdjusted,
         otPay: prior ? num(prior.ot_pay) : Math.round((payableExtra * extraUnit + doubleShiftPay) * 100) / 100,
         salesCommission: prior ? num(prior.sales_commission) : 0,
         diligenceBonus: prior ? num(prior.diligence_bonus) : num(row.diligence_allowance_default),

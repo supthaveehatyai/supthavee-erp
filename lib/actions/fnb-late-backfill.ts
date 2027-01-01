@@ -82,6 +82,20 @@ export async function listPendingOverdueShiftsAction(input: { brand: FnbBrandCod
       db.from("employees").select("id,user_id").eq("user_id", ctx.userId).limit(4),
       listAll((from, to) => db.from("items").select("id,item_category,brand_scope,is_active").eq("is_active", true).in("item_category", ["BAKERY_FROZEN", "ICE_CREAM", "CONE", "MERCHANDISE"]).order("id", { ascending: true }).range(from, to)),
     ]);
+    let closedHolidayRows: Record<string, unknown>[] = [];
+    try {
+      const calendarListed = await schemaAdmin().schema("holding").from("enterprise_calendar_days")
+        .select("scope_code,calendar_date,operating_mode,branch_codes,is_active")
+        .eq("scope_code", input.brand)
+        .eq("is_active", true)
+        .eq("operating_mode", "STORE_CLOSED")
+        .gte("calendar_date", minDate)
+        .lte("calendar_date", maxDate)
+        .limit(80);
+      if (!calendarListed.error) closedHolidayRows = asRows(calendarListed.data);
+    } catch {
+      closedHolidayRows = [];
+    }
     if (branchListed.error) return result([], branchListed.error.message || "อ่านสาขาไม่สำเร็จ");
     const allowed = new Set(isFnbExecutive(ctx, input.brand) ? [] : ctx.allowedBranchCodes);
     const branches = asRows(branchListed.data).filter((row) => {
@@ -112,6 +126,11 @@ export async function listPendingOverdueShiftsAction(input: { brand: FnbBrandCod
         const targetOpen = text(branch.target_open_date).slice(0, 10);
         if (text(branch.branch_status) === "PIPELINE") continue;
         if (targetOpen && workDate < targetOpen) continue;
+        const closedHoliday = closedHolidayRows.find((item) => {
+          if (text(item.calendar_date).slice(0, 10) !== workDate) return false;
+          const codes = Array.isArray(item.branch_codes) ? item.branch_codes.map((code) => text(code)).filter(Boolean) : [];
+          return codes.length === 0 || codes.includes(branchCode);
+        });
         const s1Roster = rosterPages.rows.find((row) => text(row.branch_code) === branchCode && text(row.work_date).slice(0, 10) === workDate && text(row.shift_slot) === "SHIFT_1");
         const s2Roster = rosterPages.rows.find((row) => text(row.branch_code) === branchCode && text(row.work_date).slice(0, 10) === workDate && text(row.shift_slot) === "SHIFT_2");
         const s1Members = membersOf(s1Roster?.crew_members_json);
@@ -120,6 +139,7 @@ export async function listPendingOverdueShiftsAction(input: { brand: FnbBrandCod
         const closingConfirms = confirmPages.rows.filter((row) => text(row.branch_code) === branchCode && text(row.work_date).slice(0, 10) === workDate && text(row.stage_code) === "CLOSING");
         const morningClosing = closingPages.rows.find((row) => text(row.branch_code) === branchCode && text(row.work_date).slice(0, 10) === workDate && text(row.shift_type) === "MORNING");
         const afternoonClosing = closingPages.rows.find((row) => text(row.branch_code) === branchCode && text(row.work_date).slice(0, 10) === workDate && text(row.shift_type) === "AFTERNOON");
+        if (closedHoliday && !morningClosing && !afternoonClosing) continue;
         if (s1Members.length === 0 && s2Members.length === 0 && openingConfirms.length === 0 && !morningClosing && !afternoonClosing) continue;
         const inS1 = s1Members.some((member) => member.userId === ctx.userId);
         const inS2 = s2Members.some((member) => member.userId === ctx.userId);

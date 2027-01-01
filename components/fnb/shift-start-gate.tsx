@@ -9,6 +9,7 @@ import { BranchPresenceGate, type BranchPresenceState } from "@/components/fnb/b
 import { suggestRosterFreeShiftSlot } from "@/lib/system/pure/branch-geofence";
 import { OffDutyPortal } from "@/components/fnb/schedule/off-duty-portal";
 import { getScheduleManageFlagAction } from "@/app/actions/fnb/schedule-actions";
+import { getTodayBranchCalendarStatusAction } from "@/lib/actions/enterprise-calendar";
 import { RosterDeviationSheet } from "@/components/fnb/roster-checkin-dialog";
 import { shouldSkipFnbBackgroundSync } from "@/lib/fnb/camera-guard";
 import { OverdueShiftBackfillBanner } from "@/components/fnb/overdue-shift-backfill-banner";
@@ -264,6 +265,7 @@ function StartGate(props: {
   const [flags, setFlags] = useState<{ canManage: boolean; canApprove: boolean; pendingCount?: number }>({ canManage: false, canApprove: false, pendingCount: 0 });
   const [slotTouched, setSlotTouched] = useState(false);
   const [presence, setPresence] = useState<BranchPresenceState>(EMPTY_PRESENCE);
+  const [calStatus, setCalStatus] = useState<{ closed: boolean; customHours: boolean; titleTh: string; openTime: string | null; closeTime: string | null } | null>(null);
   const selected = props.branches.find((branch) => branch.branch_code === branchCode) ?? null;
   const isRosterFree = rosterFreeOf(selected, props.brand);
   const accent = brandAccent(props.brand);
@@ -304,6 +306,18 @@ function StartGate(props: {
     }, window.location.pathname.includes("/liff") ? 20000 : 10000);
     return () => { active = false; window.clearInterval(timer); };
   }, [branchCode, props.workDate]);
+
+  useEffect(() => {
+    if (!branchCode) {
+      setCalStatus(null);
+      return;
+    }
+    let active = true;
+    void getTodayBranchCalendarStatusAction({ scope: props.brand, branchCode, workDate: props.workDate }).then((loaded) => {
+      if (active) setCalStatus(loaded);
+    });
+    return () => { active = false; };
+  }, [branchCode, props.workDate, props.brand]);
 
   const autoSlot = isRosterFree && preview && !slotTouched
     ? suggestRosterFreeShiftSlot({
@@ -395,6 +409,8 @@ function StartGate(props: {
         <button type="button" className="shrink-0 rounded-lg border px-2 py-1 text-xs" onClick={() => { void signOut(); }}>ออกจากระบบ</button>
       </div>
       <OverdueShiftBackfillBanner brand={props.brand} onSelectTask={props.onEnterBackfill} />
+      {calStatus?.closed ? <div className="rounded-2xl border-2 border-rose-300 bg-rose-50 p-3 text-sm text-rose-950">🏖️ วันนี้สาขา {branchCode} ปิดทำการวันหยุด ({calStatus.titleTh}) — พนักงานไม่ต้องกดลงชื่อเข้ากะหน้าร้าน</div> : null}
+      {calStatus?.customHours ? <p className="rounded-full bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-950">🕒 วันนี้เปิดทำการเวลาพิเศษ {calStatus.openTime || ""}–{calStatus.closeTime || ""} น. ({calStatus.titleTh})</p> : null}
       <div className="space-y-2 rounded-2xl border border-slate-200 bg-slate-50 p-3">
         <p className="text-sm font-semibold">🏠 วันหยุด / นอกเวลางาน — เข้าดูข้อมูลโดยไม่ต้องกดเข้ากะ</p>
         <button type="button" className="block w-full rounded-xl bg-white px-3 py-3 text-left text-sm font-semibold ring-1 ring-slate-200" onClick={() => setOffDutyTab("schedule")}>[ 📅 ดูตารางกะ · แจ้งลา / ขอสลับกะ ]</button>

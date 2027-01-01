@@ -296,13 +296,109 @@ async function selectTable(schema: "holding" | "fnb", table: string, full: strin
   return run(base);
 }
 
+type CalendarDayRow = {
+  scope_code?: string;
+  calendar_date?: string;
+  title_th?: string;
+  operating_mode?: string;
+  branch_codes?: unknown;
+  custom_open_time?: string | null;
+  custom_close_time?: string | null;
+  is_active?: boolean;
+};
+
+function addDaysIso(iso: string, days: number): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!match) return iso;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + days));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}-${String(date.getUTCDate()).padStart(2, "0")}`;
+}
+
+function bangkokToday(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date());
+}
+
+function branchCodesOf(value: unknown): string[] {
+  return Array.isArray(value) ? value.map((item) => text(item)).filter(Boolean) : [];
+}
+
+function holidayActiveOn(holiday: HolidayOverrideConfig, todayIso: string): boolean {
+  return Boolean(holiday.mode && holiday.start && holiday.end && holiday.start <= todayIso && holiday.end >= todayIso);
+}
+
+function resolveCalendarHolidayOverride(
+  entries: CalendarDayRow[],
+  scopeCode: string,
+  branchCode: string | null,
+  todayIso: string,
+): HolidayOverrideConfig | null {
+  const applicable = entries
+    .filter((row) => text(row.scope_code) === scopeCode && row.is_active !== false)
+    .filter((row) => {
+      const codes = branchCodesOf(row.branch_codes);
+      return codes.length === 0 || !branchCode || codes.includes(branchCode);
+    })
+    .map((row) => ({
+      date: text(row.calendar_date).slice(0, 10),
+      mode: text(row.operating_mode) === "CUSTOM_HOURS" ? "CUSTOM_HOURS" as const : "CLOSED" as const,
+      title: text(row.title_th),
+      open: text(row.custom_open_time) || null,
+      close: text(row.custom_close_time) || null,
+    }))
+    .filter((row) => row.date && (text(row.mode) === "CLOSED" || text(row.mode) === "CUSTOM_HOURS"))
+    .sort((left, right) => left.date.localeCompare(right.date));
+  if (applicable.length === 0) return null;
+  const ranges: { start: string; end: string; mode: "CLOSED" | "CUSTOM_HOURS"; open: string | null; close: string | null; note: string }[] = [];
+  for (const item of applicable) {
+    const last = ranges[ranges.length - 1];
+    if (last && last.mode === item.mode && last.note === item.title && addDaysIso(last.end, 1) === item.date) {
+      last.end = item.date;
+      continue;
+    }
+    ranges.push({ start: item.date, end: item.date, mode: item.mode, open: item.open, close: item.close, note: item.title });
+  }
+  const active = ranges.find((range) => range.start <= todayIso && range.end >= todayIso);
+  const upcoming = ranges
+    .filter((range) => range.start > todayIso)
+    .sort((left, right) => left.start.localeCompare(right.start))
+    .find((range) => {
+      const days = Math.round((Date.parse(`${range.start}T00:00:00+07:00`) - Date.parse(`${todayIso}T00:00:00+07:00`)) / 86400000);
+      return days >= 0 && days <= 7;
+    });
+  const chosen = active || upcoming;
+  if (!chosen) return null;
+  return { start: chosen.start, end: chosen.end, mode: chosen.mode, open: chosen.open, close: chosen.close, note: chosen.note || null };
+}
+
 async function loadDirectory(): Promise<{ entities: EntityInfo[]; branches: BranchInfo[] }> {
+  const todayIso = bangkokToday();
+  const minIso = addDaysIso(todayIso, -3);
+  const maxIso = addDaysIso(todayIso, 14);
   const [entityRows, branchRows] = await Promise.all([
     selectTable("holding", "legal_entities", `${ENTITY_BASE},${FRONT_COLUMNS}`, ENTITY_BASE, true),
     selectTable("fnb", "branches", `${BRANCH_BASE},${FRONT_COLUMNS},target_open_date`, BRANCH_BASE, false),
   ]);
-  const entities = rows(entityRows.data).map((row) => ({
-    ...frontOf(row),
+  let calendarRows: CalendarDayRow[] = [];
+  try {
+    const listed = await schemaAdmin().schema("holding").from("enterprise_calendar_days")
+      .select("scope_code,calendar_date,title_th,operating_mode,branch_codes,custom_open_time,custom_close_time,is_active")
+      .eq("is_active", true)
+      .in("operating_mode", ["STORE_CLOSED", "CUSTOM_HOURS"])
+      .gte("calendar_date", minIso)
+      .lte("calendar_date", maxIso)
+      .limit(400);
+    if (!listed.error) calendarRows = rows(listed.data) as CalendarDayRow[];
+  } catch {
+    calendarRows = [];
+  }
+  const entities = rows(entityRows.data).map((row) => {
+    const front = frontOf(row);
+    if (text(row.entity_code) === "SUPTHAVEE" && !holidayActiveOn(front.holiday, todayIso)) {
+      const resolved = resolveCalendarHolidayOverride(calendarRows, "SUPTHAVEE", null, todayIso);
+      if (resolved) front.holiday = resolved;
+    }
+    return {
+    ...front,
     id: text(row.id),
     code: text(row.entity_code),
     name: text(row.entity_name_th),
@@ -314,9 +410,17 @@ async function loadDirectory(): Promise<{ entities: EntityInfo[]; branches: Bran
     maps: https(text(row.google_maps_url)),
     image: https(text(row.map_image_url)),
     aliases: aliasesOf(row.line_aliases),
-  }));
-  const branches = rows(branchRows.data).filter((row) => row.is_active !== false && text(row.branch_status) !== "INACTIVE").map((row) => ({
-    ...frontOf(row),
+    };
+  });
+  const branches = rows(branchRows.data).filter((row) => row.is_active !== false && text(row.branch_status) !== "INACTIVE").map((row) => {
+    const front = frontOf(row);
+    const brand = text(row.brand_code);
+    if ((brand === "LUCKY_CUP" || brand === "CHATORN") && !holidayActiveOn(front.holiday, todayIso)) {
+      const resolved = resolveCalendarHolidayOverride(calendarRows, brand, text(row.branch_code), todayIso);
+      if (resolved) front.holiday = resolved;
+    }
+    return {
+    ...front,
     code: text(row.branch_code),
     brand: text(row.brand_code),
     name: text(row.branch_name_th),
@@ -333,7 +437,8 @@ async function loadDirectory(): Promise<{ entities: EntityInfo[]; branches: Bran
     status: text(row.branch_status),
     targetOpen: text(row.target_open_date).slice(0, 10),
     groupId: text(row.branch_line_group_id),
-  }));
+    };
+  });
   return { entities, branches };
 }
 

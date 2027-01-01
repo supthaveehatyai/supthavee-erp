@@ -1123,6 +1123,7 @@ export type FnbInspectorMatrixRow = {
   shift2At: string | null;
   closingDone: boolean;
   closingAt: string | null;
+  holidayClosedLabel?: string | null;
 };
 
 export type FnbAuditAnomaly = { branchCode: string; kind: string; detail: string };

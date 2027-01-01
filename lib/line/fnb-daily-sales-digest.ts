@@ -58,6 +58,8 @@ type DigestBranch = {
   depositAmount: number;
   mtdNetSales: number;
   pendingLabel: string;
+  holidayNote: string;
+  calendarCustomClose: string;
   branchLineGroupId: string;
   branchLineChannelCode: string;
   holidayOverrideMode: string;
@@ -201,6 +203,7 @@ function closingTimeOf(branch: DigestBranch, workDate: string): string {
     && branch.holidayOverrideEnd
     && branch.holidayOverrideStart <= workDate
     && branch.holidayOverrideEnd >= workDate;
+  if (branch.calendarCustomClose) return clockOf(branch.calendarCustomClose, "20:30");
   if (overrideActive && branch.holidayOverrideClose) return clockOf(branch.holidayOverrideClose, "20:30");
   if (branch.isHoursPublished) {
     const hours = normalizeStorefrontHours(branch.storefrontHoursJson);
@@ -214,7 +217,7 @@ function closingTimeOf(branch: DigestBranch, workDate: string): string {
 
 function pendingLabelOf(branch: DigestBranch): string {
   if (branch.isPreOpening) return "⚪ ยังไม่เปิดสาขา";
-  if (branch.isHolidayClosed) return "⚪ ปิดวันหยุด";
+  if (branch.isHolidayClosed) return branch.holidayNote ? `🏖️ ปิดร้านวันหยุด (${branch.holidayNote})` : "⚪ ปิดวันหยุด";
   if (branch.isBrandTrialPaused) return "⚪ พักทดลองแบรนด์";
   if (branch.isVerifiedClosed) return "✅ ปิดยอดครบ";
   const afternoonStatus = text(branch.afternoon?.verification_status);
@@ -228,6 +231,18 @@ export async function buildFnbDailySalesDigestSnapshot(workDate: string, brandFi
   const date = workDate.slice(0, 10);
   const db = schemaAdmin().schema("fnb");
   const monthStart = `${date.slice(0, 7)}-01`;
+  let calendarRows: Record<string, unknown>[] = [];
+  try {
+    const calendarListed = await schemaAdmin().schema("holding").from("enterprise_calendar_days")
+      .select("scope_code,calendar_date,title_th,operating_mode,branch_codes,custom_close_time,is_active")
+      .eq("calendar_date", date)
+      .eq("is_active", true)
+      .in("scope_code", ["LUCKY_CUP", "CHATORN"])
+      .limit(40);
+    if (!calendarListed.error) calendarRows = asRows(calendarListed.data);
+  } catch {
+    calendarRows = [];
+  }
   const [branchRows, policyListed, closingRows, menuRows, rosterRows, mtdRows] = await Promise.all([
     listAll((from, to) => db.from("branches").select("branch_code, brand_code, branch_name_th, branch_status, is_active, target_open_date, closing_time, shift_2_end, is_hours_published, storefront_hours_json, holiday_override_start, holiday_override_end, holiday_override_mode, holiday_override_close, branch_line_group_id, branch_line_channel_code, sort_order").order("sort_order", { ascending: true }).range(from, to)),
     db.from("store_ops_policies").select("brand_code, pause_overdue_backfill_alert").limit(20),
@@ -253,7 +268,16 @@ export async function buildFnbDailySalesDigestSnapshot(workDate: string, brandFi
     const holidayMode = text(row.holiday_override_mode);
     const hours = normalizeStorefrontHours(row.storefront_hours_json);
     const isPreOpening = text(row.branch_status) === "PIPELINE" || text(row.branch_status) === "PRE_OPENING" || Boolean(targetOpen && targetOpen > date);
-    const isHolidayClosed = (holidayMode === "CLOSED" && Boolean(holidayStart) && Boolean(holidayEnd) && holidayStart <= date && holidayEnd >= date)
+    const calendarHit = calendarRows.find((item) => {
+      if (text(item.scope_code) !== brandCode) return false;
+      const codes = Array.isArray(item.branch_codes) ? item.branch_codes.map((code) => text(code)).filter(Boolean) : [];
+      return codes.length === 0 || codes.includes(branchCode);
+    });
+    const calendarClosed = text(calendarHit?.operating_mode) === "STORE_CLOSED";
+    const calendarCustomClose = text(calendarHit?.operating_mode) === "CUSTOM_HOURS" ? text(calendarHit?.custom_close_time) : "";
+    const holidayNote = calendarClosed ? text(calendarHit?.title_th) : "";
+    const isHolidayClosed = calendarClosed
+      || (holidayMode === "CLOSED" && Boolean(holidayStart) && Boolean(holidayEnd) && holidayStart <= date && holidayEnd >= date)
       || (row.is_hours_published === true && hours.days[String(weekday)]?.closed === true);
     const isOpenOnDate = !isPreOpening && !isHolidayClosed && text(row.branch_status) === "ACTIVE";
     const isBrandTrialPaused = policyMap.get(brandCode) === true;
@@ -311,6 +335,8 @@ export async function buildFnbDailySalesDigestSnapshot(workDate: string, brandFi
       depositAmount: deposit.amount,
       mtdNetSales: round2(mtdNetSales),
       pendingLabel: "",
+      holidayNote,
+      calendarCustomClose,
       branchLineGroupId: text(row.branch_line_group_id),
       branchLineChannelCode: text(row.branch_line_channel_code),
       holidayOverrideMode: holidayMode,

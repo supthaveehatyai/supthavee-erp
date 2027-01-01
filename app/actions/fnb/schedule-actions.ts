@@ -1029,7 +1029,7 @@ export async function upsertWfmHolidayAction(input: {
   id?: string | null;
   holidayDate: string;
   holidayNameTh: string;
-  compensationPolicy: "MULTIPLIER" | "COMP_OFF";
+  compensationPolicy: "MULTIPLIER" | "COMP_OFF" | "EXTRA_PAY" | "COMP_OFF_ONLY" | "EXTRA_PAY_OR_COMP_OFF";
   ftExtraPayMultiplier: number;
   ptPayMultiplier: number;
   ptFlatBonusThb: number;
@@ -1045,7 +1045,11 @@ export async function upsertWfmHolidayAction(input: {
       brand_code: brand,
       holiday_date: input.holidayDate,
       holiday_name_th: input.holidayNameTh,
-      compensation_policy: input.compensationPolicy,
+      compensation_policy: input.compensationPolicy === "COMP_OFF" || input.compensationPolicy === "COMP_OFF_ONLY"
+        ? "COMP_OFF_ONLY"
+        : input.compensationPolicy === "EXTRA_PAY_OR_COMP_OFF"
+          ? "EXTRA_PAY_OR_COMP_OFF"
+          : "EXTRA_PAY",
       ft_extra_pay_multiplier: input.ftExtraPayMultiplier,
       pt_pay_multiplier: input.ptPayMultiplier,
       pt_flat_bonus_thb: input.ptFlatBonusThb,

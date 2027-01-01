@@ -172,7 +172,7 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
     const scope = brandOf(brand);
     const db = schemaAdmin().schema("fnb");
     const [branches, confirms, batches, transfers, shifts, sales, equipment, writeOffs, counts, items, rosters, bases, cleaningLogs, cleaningSpots, menuSales, wasteLogs, remakeLogs, headConfigs] = await Promise.all([
-      db.from("branches").select("branch_code,branch_name_th,brand_code,branch_status,target_open_date,coffee_dose_min_g,coffee_dose_max_g,espresso_time_min_s,espresso_time_max_s,espresso_yield_min_g,espresso_yield_max_g").eq("brand_code", scope).neq("branch_status", "INACTIVE").limit(20),
+      db.from("branches").select("branch_code,branch_name_th,brand_code,branch_status,target_open_date,holiday_override_start,holiday_override_end,holiday_override_mode,coffee_dose_min_g,coffee_dose_max_g,espresso_time_min_s,espresso_time_max_s,espresso_yield_min_g,espresso_yield_max_g").eq("brand_code", scope).neq("branch_status", "INACTIVE").limit(20),
       db.from("daily_stage_section_confirmations").select("id,branch_code,stage_code,section_key,section_title_th,status_flag,numeric_amount,expected_amount,confirmed_by_name,confirmed_at,photo_urls,payload_json").eq("work_date", workDate).limit(2000),
       db.from("bar_wip_batches").select("id,branch_code,batch_kind,prep_base_code,item_id,brew_portion_mode,packs_deducted,pack_uom,opened_at,opened_by_name,expires_at,sticker_label_text,open_photo_urls,batch_status,notes,is_voided_duplicate,sliced_piece_count,actual_usable_qty,is_estimated_net_weight,source_ref_type,shift_instance,voided_at,voided_by_name,void_reason,stock_reversed_summary").eq("work_date", workDate).limit(1000),
       db.from("internal_zone_transfers").select("id,branch_code,item_id,qty_in_count_uom,created_at,staff_name,photo_url,from_location_code,to_location_code,notes").eq("work_date", workDate).limit(1000),
@@ -192,6 +192,19 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
       db.from("equipment_head_configs").select("*").eq("brand_code", scope).eq("is_active", true).limit(200),
     ]);
     if (branches.error) return fail(empty, branches.error, "อ่านสาขาไม่สำเร็จ");
+    let calendarClosedRows: Record<string, unknown>[] = [];
+    try {
+      const calendarListed = await schemaAdmin().schema("holding").from("enterprise_calendar_days")
+        .select("scope_code,calendar_date,title_th,operating_mode,branch_codes,is_active")
+        .eq("scope_code", scope)
+        .eq("calendar_date", workDate)
+        .eq("is_active", true)
+        .eq("operating_mode", "STORE_CLOSED")
+        .limit(20);
+      if (!calendarListed.error) calendarClosedRows = asRows(calendarListed.data);
+    } catch {
+      calendarClosedRows = [];
+    }
     const shiftListed = shifts.error
       ? await db.from("shift_closings").select("branch_code,shift_type,staff_name,closed_by_name,status,cash_variance,created_at,order_count,gross_sales,net_sales_inc_vat,cash_pos_amount,qr_amount,kshop_app_amount,lineman_gross_amount,lineman_app_amount,grab_gross_amount,grab_gp_amount,grab_net_payout_amount,webapp_amount,opening_float_amount,drawer_total_cash_counted,cash_handover_to_next_shift,handover_status,handover_accepted_by_name,handover_accepted_at,handover_counted_drawer_cash,handover_ack_note,deposit_channel,seven_eleven_deposit_amount,seven_eleven_fee_thb,seven_eleven_slip_url,total_cash_for_eod_deposit,slip_image_urls,menu_slip_image_urls,app_screen_image_urls,handover_ack_photo_url,report_attachments_json,pos_promo_coupon_discount,delivery_price_diff_discount,pos_store_manual_discount,maker_name,checker_name,checker_method,full_day_pos_slip_urls,full_day_menu_slip_urls,full_day_audit_status,full_day_audit_result_json,full_day_audited_by_name,full_day_audited_at,full_day_raw_snapshot_json,pos_slip_footer_total_qty,keyed_menu_total_qty").eq("work_date", workDate).limit(200)
       : shifts;
@@ -309,6 +322,19 @@ export async function getExecutiveInspectorAction(brand: string, workDate: strin
         shift2At: second ? text(second.created_at) : null,
         closingDone: requiredClosingSections.every((n) => closingDoneSet.has(n)) || Boolean(sale),
         closingAt: text(closingRows[0]?.confirmed_at) || text(sale?.created_at) || null,
+        holidayClosedLabel: (() => {
+          const calendarHit = calendarClosedRows.find((item) => {
+            const codes = Array.isArray(item.branch_codes) ? item.branch_codes.map((code) => text(code)).filter(Boolean) : [];
+            return codes.length === 0 || codes.includes(code);
+          });
+          if (calendarHit) return text(calendarHit.title_th) || "วันหยุด";
+          const overrideStart = text(branch.holiday_override_start).slice(0, 10);
+          const overrideEnd = text(branch.holiday_override_end).slice(0, 10);
+          if (text(branch.holiday_override_mode) === "CLOSED" && overrideStart && overrideEnd && overrideStart <= workDate && overrideEnd >= workDate) {
+            return "วันหยุดสาขา";
+          }
+          return null;
+        })(),
       };
     });
     const focus = codes.has(branchCode) ? branchCode : text(branchRows[0]?.branch_code);
