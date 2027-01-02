@@ -45,7 +45,12 @@ export type LandEstateUsageCategory =
   | "RENTAL_PROPERTY"
   | "COMMERCIAL_SHOP"
   | "VACANT_LAND"
-  | "RESIDENTIAL";
+  | "RESIDENTIAL"
+  | "AGRICULTURAL"
+  | "RESIDENTIAL_MAIN"
+  | "RESIDENTIAL_OTHER"
+  | "COMMERCIAL_OR_RENTAL";
+export type WhtBorneMode = "NONE" | "DEDUCTED" | "TENANT_BEAR_ALL";
 export type RentalUnitType = "HOUSE" | "TOWNHOUSE" | "COMMERCIAL" | "LAND";
 export type OccupancyStatus = "OCCUPIED" | "VACANT" | "CARETAKER_FREE" | "MAINTENANCE";
 export type WaterAuthority = "PWA" | "MWA" | "MUNICIPAL" | "WELL" | "NONE";
@@ -161,6 +166,24 @@ export const OCCUPANCY_LABEL: Record<OccupancyStatus, string> = {
   MAINTENANCE: "ซ่อมบำรุง",
 };
 
+export const WHT_BORNE_LABEL: Record<WhtBorneMode, string> = {
+  NONE: "ไม่มีหัก ณ ที่จ่าย",
+  DEDUCTED: "ผู้เช่าหักจากค่าเช่า (โอนสุทธิ 95%)",
+  TENANT_BEAR_ALL: "ผู้เช่าออกภาษีหัก ณ ที่จ่ายแทนทั้งหมด (โอนเต็ม 100%)",
+};
+
+export const LAND_ESTATE_USAGE_LABEL: Record<LandEstateUsageCategory, string> = {
+  RUBBER_PLANTATION: "สวนยางพารา",
+  RENTAL_PROPERTY: "บ้านเช่า/อาคารให้เช่า",
+  COMMERCIAL_SHOP: "ร้านค้า/พาณิชย์",
+  VACANT_LAND: "ที่ดินว่างเปล่า",
+  RESIDENTIAL: "ที่อยู่อาศัย",
+  AGRICULTURAL: "เกษตรกรรม/สวนยาง",
+  RESIDENTIAL_MAIN: "บ้านหลังหลัก",
+  RESIDENTIAL_OTHER: "บ้านหลังอื่น/ที่อยู่อาศัยอื่น",
+  COMMERCIAL_OR_RENTAL: "พาณิชย์หรือให้เช่า",
+};
+
 export const PAYMENT_STATUS_LABEL: Record<RentPaymentStatus, string> = {
   UNPAID: "ยังไม่ชำระ",
   PARTIAL: "ชำระบางส่วน",
@@ -244,10 +267,12 @@ export type PropRentalUnitRow = {
   water_meter_no: string | null;
   water_account_no: string | null;
   last_water_reading: number | null;
+  water_holder_name: string | null;
   electric_authority: ElectricAuthority | string;
   electric_meter_no: string | null;
   electric_ca_no: string | null;
   last_electric_reading: number | null;
+  electric_holder_name: string | null;
   meter_checked_at: string | null;
   notes: string | null;
   sort_order: number;
@@ -331,6 +356,8 @@ export type PropLeaseContractRow = {
   billing_due_day: number;
   vat_mode: LeaseVatMode | string;
   wht_rate_pct: number;
+  wht_borne_mode: WhtBorneMode | string;
+  late_fee_per_month: number;
   agreed_deposit_amount: number | null;
   deposit_months: number | null;
   deposit_holder_type: DepositHolderType | string;
@@ -502,6 +529,7 @@ export type LandEstateUpsertInput = {
   appraised_value_baht?: number | null;
   is_individual_owner?: boolean;
   vacant_consecutive_years?: number | null;
+  expense_target_workspace?: string | null;
 };
 
 export type RentalUnitUpsertInput = {
@@ -526,12 +554,15 @@ export type RentalUnitUpsertInput = {
   water_meter_no?: string | null;
   water_account_no?: string | null;
   last_water_reading?: number | null;
+  water_holder_name?: string | null;
   electric_authority?: string | null;
   electric_meter_no?: string | null;
   electric_ca_no?: string | null;
   last_electric_reading?: number | null;
+  electric_holder_name?: string | null;
   meter_checked_at?: string | null;
   notes?: string | null;
+  sort_order?: number | null;
 };
 
 export type LandTaxAssessmentUpsertInput = {
@@ -575,11 +606,18 @@ export type TenantLeaseUpsertInput = {
   billing_due_day?: number | null;
   vat_mode?: string | null;
   wht_rate_pct?: number | null;
+  wht_borne_mode?: WhtBorneMode | string | null;
+  late_fee_per_month?: number | null;
   agreed_deposit_amount?: number | null;
   deposit_months?: number | null;
   deposit_holder_type?: string | null;
   deposit_verification_status?: string | null;
   deposit_evidence_note?: string | null;
+  receiving_bank_account_id?: string | null;
+  move_in_water_reading?: number | null;
+  move_in_electric_reading?: number | null;
+  is_stamp_duty_affixed?: boolean;
+  tenant_notes?: string | null;
   notes?: string | null;
 };
 

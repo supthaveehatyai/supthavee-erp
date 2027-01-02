@@ -433,10 +433,12 @@ export async function getPropertyWorkspaceAction(
         water_meter_no: textOrNull(row.water_meter_no),
         water_account_no: textOrNull(row.water_account_no),
         last_water_reading: numOrNull(row.last_water_reading),
+        water_holder_name: textOrNull(row.water_holder_name),
         electric_authority: text(row.electric_authority) || "PEA",
         electric_meter_no: textOrNull(row.electric_meter_no),
         electric_ca_no: textOrNull(row.electric_ca_no),
         last_electric_reading: numOrNull(row.last_electric_reading),
+        electric_holder_name: textOrNull(row.electric_holder_name),
         meter_checked_at: textOrNull(row.meter_checked_at),
         notes: textOrNull(row.notes),
         sort_order: num(row.sort_order, 10),
@@ -537,6 +539,8 @@ export async function getPropertyWorkspaceAction(
         billing_due_day: num(row.billing_due_day, 5),
         vat_mode: text(row.vat_mode) || "EXEMPT",
         wht_rate_pct: num(row.wht_rate_pct),
+        wht_borne_mode: text(row.wht_borne_mode) || "DEDUCTED",
+        late_fee_per_month: num(row.late_fee_per_month),
         agreed_deposit_amount: numOrNull(row.agreed_deposit_amount),
         deposit_months: numOrNull(row.deposit_months),
         deposit_holder_type: text(row.deposit_holder_type) || "LEGACY_INDIVIDUAL",
@@ -704,33 +708,40 @@ export async function upsertLandEstateAction(
     const estateCode = text(input.estate_code);
     const estateName = text(input.estate_name_th);
     if (!estateCode || !estateName) return empty({ id: null }, "กรุณาระบุรหัสแปลงและชื่อแปลง");
+    const admin = schemaAdmin();
+    const existingId = text(input.id);
+    let existing: Record<string, unknown> | null = null;
+    if (existingId) {
+      const found = await admin.schema("prop").from("land_estates").select("*").eq("id", existingId).maybeSingle();
+      existing = found.data && typeof found.data === "object" ? found.data as Record<string, unknown> : null;
+    }
+    const workspaceRaw = text(input.expense_target_workspace) || text(existing?.expense_target_workspace) || "prop";
+    const workspace = workspaceRaw === "agri" || workspaceRaw === "fnb" || workspaceRaw === "supthavee" ? workspaceRaw : "prop";
     const payload = {
       estate_code: estateCode,
       estate_name_th: estateName,
-      usage_category: text(input.usage_category) || "RENTAL_PROPERTY",
-      expense_target_workspace: "prop",
-      province: textOrNull(input.province),
-      district: textOrNull(input.district),
-      subdistrict: textOrNull(input.subdistrict),
-      local_tax_authority: textOrNull(input.local_tax_authority),
-      notes: textOrNull(input.notes),
-      title_deed_no: textOrNull(input.title_deed_no),
-      land_no: textOrNull(input.land_no),
-      survey_page_no: textOrNull(input.survey_page_no),
-      cadastral_sheet: textOrNull(input.cadastral_sheet),
-      area_rai: Math.max(0, Math.floor(num(input.area_rai))),
-      area_ngan: Math.max(0, Math.floor(num(input.area_ngan))),
-      area_sq_wah: Math.max(0, num(input.area_sq_wah)),
-      owner_holder_name: textOrNull(input.owner_holder_name),
-      lessor_legal_right_note: textOrNull(input.lessor_legal_right_note),
-      appraised_value_baht: Math.max(0, num(input.appraised_value_baht)),
-      is_individual_owner: input.is_individual_owner === true,
-      vacant_consecutive_years: Math.max(0, Math.floor(num(input.vacant_consecutive_years))),
+      usage_category: text(input.usage_category) || text(existing?.usage_category) || "COMMERCIAL_OR_RENTAL",
+      expense_target_workspace: workspace,
+      province: input.province !== undefined ? textOrNull(input.province) : textOrNull(existing?.province),
+      district: input.district !== undefined ? textOrNull(input.district) : textOrNull(existing?.district),
+      subdistrict: input.subdistrict !== undefined ? textOrNull(input.subdistrict) : textOrNull(existing?.subdistrict),
+      local_tax_authority: input.local_tax_authority !== undefined ? textOrNull(input.local_tax_authority) : textOrNull(existing?.local_tax_authority),
+      notes: input.notes !== undefined ? textOrNull(input.notes) : textOrNull(existing?.notes),
+      title_deed_no: input.title_deed_no !== undefined ? textOrNull(input.title_deed_no) : textOrNull(existing?.title_deed_no),
+      land_no: input.land_no !== undefined ? textOrNull(input.land_no) : textOrNull(existing?.land_no),
+      survey_page_no: input.survey_page_no !== undefined ? textOrNull(input.survey_page_no) : textOrNull(existing?.survey_page_no),
+      cadastral_sheet: input.cadastral_sheet !== undefined ? textOrNull(input.cadastral_sheet) : textOrNull(existing?.cadastral_sheet),
+      area_rai: input.area_rai !== undefined && input.area_rai !== null ? Math.max(0, Math.floor(num(input.area_rai))) : Math.max(0, Math.floor(num(existing?.area_rai))),
+      area_ngan: input.area_ngan !== undefined && input.area_ngan !== null ? Math.max(0, Math.floor(num(input.area_ngan))) : Math.max(0, Math.floor(num(existing?.area_ngan))),
+      area_sq_wah: input.area_sq_wah !== undefined && input.area_sq_wah !== null ? Math.max(0, num(input.area_sq_wah)) : Math.max(0, num(existing?.area_sq_wah)),
+      owner_holder_name: input.owner_holder_name !== undefined ? textOrNull(input.owner_holder_name) : textOrNull(existing?.owner_holder_name),
+      lessor_legal_right_note: input.lessor_legal_right_note !== undefined ? textOrNull(input.lessor_legal_right_note) : textOrNull(existing?.lessor_legal_right_note),
+      appraised_value_baht: input.appraised_value_baht !== undefined && input.appraised_value_baht !== null ? Math.max(0, num(input.appraised_value_baht)) : Math.max(0, num(existing?.appraised_value_baht)),
+      is_individual_owner: input.is_individual_owner !== undefined ? input.is_individual_owner === true : bool(existing?.is_individual_owner),
+      vacant_consecutive_years: input.vacant_consecutive_years !== undefined && input.vacant_consecutive_years !== null ? Math.max(0, Math.floor(num(input.vacant_consecutive_years))) : Math.max(0, Math.floor(num(existing?.vacant_consecutive_years))),
       is_active: true,
       updated_at: nowIso(),
     };
-    const admin = schemaAdmin();
-    const existingId = text(input.id);
     if (existingId) {
       const updated = await admin.schema("prop").from("land_estates").update(payload).eq("id", existingId);
       if (updated.error) return empty({ id: existingId }, schemaErrorMessage(updated.error, "บันทึกโฉนดไม่สำเร็จ"), !isSchemaUnavailable(updated.error));
@@ -755,39 +766,47 @@ export async function upsertRentalUnitAction(
     await requireSuperAdmin();
     const houseNo = text(input.house_no);
     if (!houseNo) return empty({ id: null }, "กรุณาระบุบ้านเลขที่");
-    const unitCode = text(input.unit_code) || `U-${asciiToken(houseNo, "house")}`;
+    const admin = schemaAdmin();
+    const existingId = text(input.id);
+    let existing: Record<string, unknown> | null = null;
+    if (existingId) {
+      const found = await admin.schema("prop").from("rental_units").select("*").eq("id", existingId).maybeSingle();
+      existing = found.data && typeof found.data === "object" ? found.data as Record<string, unknown> : null;
+    }
+    const unitCode = text(input.unit_code) || text(existing?.unit_code) || `U-${asciiToken(houseNo, "house")}`;
     const payload = {
       unit_code: unitCode,
       house_no: houseNo,
-      unit_name_th: text(input.unit_name_th) || `บ้านเลขที่ ${houseNo}`,
-      unit_type: text(input.unit_type) || "HOUSE",
-      estate_id: textOrNull(input.estate_id),
-      zone_label: textOrNull(input.zone_label),
-      address: textOrNull(input.address),
-      house_reg_code_11: textOrNull(input.house_reg_code_11),
-      house_reg_office: textOrNull(input.house_reg_office),
-      house_head_name: textOrNull(input.house_head_name),
-      building_structure_type: text(input.building_structure_type) || "CONCRETE",
-      usable_area_sqm: numOrNull(input.usable_area_sqm),
-      built_year_be: numOrNull(input.built_year_be),
-      standard_monthly_rent: Math.max(0, num(input.standard_monthly_rent)),
-      standard_deposit_months: Math.max(0, num(input.standard_deposit_months, 1)),
-      occupancy_status: text(input.occupancy_status) || "OCCUPIED",
-      water_authority: text(input.water_authority) || "PWA",
-      water_meter_no: textOrNull(input.water_meter_no),
-      water_account_no: textOrNull(input.water_account_no),
-      last_water_reading: numOrNull(input.last_water_reading),
-      electric_authority: text(input.electric_authority) || "PEA",
-      electric_meter_no: textOrNull(input.electric_meter_no),
-      electric_ca_no: textOrNull(input.electric_ca_no),
-      last_electric_reading: numOrNull(input.last_electric_reading),
-      meter_checked_at: textOrNull(input.meter_checked_at),
-      notes: textOrNull(input.notes),
+      unit_name_th: text(input.unit_name_th) || text(existing?.unit_name_th) || `บ้านเลขที่ ${houseNo}`,
+      unit_type: text(input.unit_type) || text(existing?.unit_type) || "HOUSE",
+      estate_id: input.estate_id !== undefined ? textOrNull(input.estate_id) : textOrNull(existing?.estate_id),
+      zone_label: input.zone_label !== undefined ? textOrNull(input.zone_label) : textOrNull(existing?.zone_label),
+      address: input.address !== undefined ? textOrNull(input.address) : textOrNull(existing?.address),
+      house_reg_code_11: input.house_reg_code_11 !== undefined ? textOrNull(input.house_reg_code_11) : textOrNull(existing?.house_reg_code_11),
+      house_reg_office: input.house_reg_office !== undefined ? textOrNull(input.house_reg_office) : textOrNull(existing?.house_reg_office),
+      house_head_name: input.house_head_name !== undefined ? textOrNull(input.house_head_name) : textOrNull(existing?.house_head_name),
+      building_structure_type: text(input.building_structure_type) || text(existing?.building_structure_type) || "CONCRETE",
+      usable_area_sqm: input.usable_area_sqm !== undefined ? numOrNull(input.usable_area_sqm) : numOrNull(existing?.usable_area_sqm),
+      built_year_be: input.built_year_be !== undefined ? numOrNull(input.built_year_be) : numOrNull(existing?.built_year_be),
+      standard_monthly_rent: input.standard_monthly_rent !== undefined && input.standard_monthly_rent !== null ? Math.max(0, num(input.standard_monthly_rent)) : Math.max(0, num(existing?.standard_monthly_rent)),
+      standard_deposit_months: input.standard_deposit_months !== undefined && input.standard_deposit_months !== null ? Math.max(0, num(input.standard_deposit_months, 1)) : Math.max(0, num(existing?.standard_deposit_months, 1)),
+      occupancy_status: text(input.occupancy_status) || text(existing?.occupancy_status) || "OCCUPIED",
+      water_authority: text(input.water_authority) || text(existing?.water_authority) || "PWA",
+      water_meter_no: input.water_meter_no !== undefined ? textOrNull(input.water_meter_no) : textOrNull(existing?.water_meter_no),
+      water_account_no: input.water_account_no !== undefined ? textOrNull(input.water_account_no) : textOrNull(existing?.water_account_no),
+      last_water_reading: input.last_water_reading !== undefined ? numOrNull(input.last_water_reading) : numOrNull(existing?.last_water_reading),
+      water_holder_name: input.water_holder_name !== undefined ? textOrNull(input.water_holder_name) : textOrNull(existing?.water_holder_name),
+      electric_authority: text(input.electric_authority) || text(existing?.electric_authority) || "PEA",
+      electric_meter_no: input.electric_meter_no !== undefined ? textOrNull(input.electric_meter_no) : textOrNull(existing?.electric_meter_no),
+      electric_ca_no: input.electric_ca_no !== undefined ? textOrNull(input.electric_ca_no) : textOrNull(existing?.electric_ca_no),
+      last_electric_reading: input.last_electric_reading !== undefined ? numOrNull(input.last_electric_reading) : numOrNull(existing?.last_electric_reading),
+      electric_holder_name: input.electric_holder_name !== undefined ? textOrNull(input.electric_holder_name) : textOrNull(existing?.electric_holder_name),
+      meter_checked_at: input.meter_checked_at !== undefined ? textOrNull(input.meter_checked_at) : textOrNull(existing?.meter_checked_at),
+      notes: input.notes !== undefined ? textOrNull(input.notes) : textOrNull(existing?.notes),
+      sort_order: input.sort_order !== undefined && input.sort_order !== null ? Math.floor(num(input.sort_order, 10)) : Math.floor(num(existing?.sort_order, 10)),
       is_active: true,
       updated_at: nowIso(),
     };
-    const admin = schemaAdmin();
-    const existingId = text(input.id);
     if (existingId) {
       const updated = await admin.schema("prop").from("rental_units").update(payload).eq("id", existingId);
       if (updated.error) return empty({ id: existingId }, schemaErrorMessage(updated.error, "บันทึกบ้านเช่าไม่สำเร็จ"), !isSchemaUnavailable(updated.error));
@@ -798,7 +817,6 @@ export async function upsertRentalUnitAction(
     const inserted = await admin.schema("prop").from("rental_units").insert({
       id,
       ...payload,
-      sort_order: 10,
       created_at: nowIso(),
     });
     if (inserted.error) return empty({ id: null }, schemaErrorMessage(inserted.error, "บันทึกบ้านเช่าไม่สำเร็จ"), !isSchemaUnavailable(inserted.error));
@@ -1167,17 +1185,22 @@ export async function upsertTenantAndLeaseAction(
     const entity = await loadLimwonwiwat();
     const admin = schemaAdmin();
     let tenantId = text(input.tenant_id);
+    let existingTenant: Record<string, unknown> | null = null;
+    if (tenantId) {
+      const foundTenant = await admin.schema("prop").from("tenants").select("*").eq("id", tenantId).maybeSingle();
+      existingTenant = foundTenant.data && typeof foundTenant.data === "object" ? foundTenant.data as Record<string, unknown> : null;
+    }
     const tenantPayload = {
-      tenant_code: text(input.tenant_code) || `T-${asciiToken(displayName, "tenant")}`,
-      tenant_type: text(input.tenant_type) || "INDIVIDUAL",
+      tenant_code: text(input.tenant_code) || text(existingTenant?.tenant_code) || `T-${asciiToken(displayName, "tenant")}`,
+      tenant_type: text(input.tenant_type) || text(existingTenant?.tenant_type) || "INDIVIDUAL",
       display_name: displayName,
-      legal_full_name: textOrNull(input.legal_full_name),
-      nickname: textOrNull(input.nickname),
-      tax_id_or_citizen_id: textOrNull(input.tax_id_or_citizen_id),
-      phone: textOrNull(input.phone),
-      line_display_name: textOrNull(input.line_display_name),
-      kyc_recovery_status: text(input.kyc_recovery_status) || "PARTIAL_INFO",
-      notes: textOrNull(input.notes),
+      legal_full_name: input.legal_full_name !== undefined ? textOrNull(input.legal_full_name) : textOrNull(existingTenant?.legal_full_name),
+      nickname: input.nickname !== undefined ? textOrNull(input.nickname) : textOrNull(existingTenant?.nickname),
+      tax_id_or_citizen_id: input.tax_id_or_citizen_id !== undefined ? textOrNull(input.tax_id_or_citizen_id) : textOrNull(existingTenant?.tax_id_or_citizen_id),
+      phone: input.phone !== undefined ? textOrNull(input.phone) : textOrNull(existingTenant?.phone),
+      line_display_name: input.line_display_name !== undefined ? textOrNull(input.line_display_name) : textOrNull(existingTenant?.line_display_name),
+      kyc_recovery_status: text(input.kyc_recovery_status) || text(existingTenant?.kyc_recovery_status) || "PARTIAL_INFO",
+      notes: input.tenant_notes !== undefined ? textOrNull(input.tenant_notes) : textOrNull(existingTenant?.notes),
       is_active: true,
       updated_at: nowIso(),
     };
@@ -1197,34 +1220,55 @@ export async function upsertTenantAndLeaseAction(
       if (inserted.error) return empty({ tenantId: null, leaseId: null }, schemaErrorMessage(inserted.error, "บันทึกผู้เช่าไม่สำเร็จ"));
     }
 
-    const monthlyRent = Math.max(0, num(input.monthly_rent));
-    const leaseOrigin = text(input.lease_origin) || "LEGACY_PRE_2570";
+    let leaseId = text(input.lease_id);
+    let existingLease: Record<string, unknown> | null = null;
+    if (leaseId) {
+      const foundLease = await admin.schema("prop").from("lease_contracts").select("*").eq("id", leaseId).maybeSingle();
+      existingLease = foundLease.data && typeof foundLease.data === "object" ? foundLease.data as Record<string, unknown> : null;
+    }
+    const monthlyRent = input.monthly_rent !== undefined && input.monthly_rent !== null
+      ? Math.max(0, num(input.monthly_rent))
+      : Math.max(0, num(existingLease?.monthly_rent));
+    const leaseOrigin = text(input.lease_origin) || text(existingLease?.lease_origin) || "LEGACY_PRE_2570";
+    const contractStatus = text(input.contract_status) || text(existingLease?.contract_status) || "ACTIVE";
+    const whtBorneRaw = (text(input.wht_borne_mode) || text(existingLease?.wht_borne_mode) || "DEDUCTED").toUpperCase();
+    const whtBorneMode = whtBorneRaw === "NONE" || whtBorneRaw === "TENANT_BEAR_ALL" ? whtBorneRaw : "DEDUCTED";
     const leasePayload = {
       unit_id: unitId,
       tenant_id: tenantId,
-      legal_entity_id: entity?.id ?? null,
+      legal_entity_id: entity?.id ?? textOrNull(existingLease?.legal_entity_id),
+      receiving_bank_account_id: input.receiving_bank_account_id !== undefined ? textOrNull(input.receiving_bank_account_id) : textOrNull(existingLease?.receiving_bank_account_id),
       lease_origin: leaseOrigin,
-      lease_usage_purpose: text(input.lease_usage_purpose) || "RESIDENTIAL",
-      land_tax_borne_by: text(input.land_tax_borne_by) || "LANDLORD",
-      contract_status: text(input.contract_status) || "ACTIVE",
-      start_date: textOrNull(input.start_date),
-      end_date: textOrNull(input.end_date),
+      lease_usage_purpose: text(input.lease_usage_purpose) || text(existingLease?.lease_usage_purpose) || "RESIDENTIAL",
+      land_tax_borne_by: text(input.land_tax_borne_by) || text(existingLease?.land_tax_borne_by) || "LANDLORD",
+      contract_status: contractStatus,
+      start_date: input.start_date !== undefined ? textOrNull(input.start_date) : textOrNull(existingLease?.start_date),
+      end_date: input.end_date !== undefined ? textOrNull(input.end_date) : textOrNull(existingLease?.end_date),
       monthly_rent: monthlyRent,
-      billing_due_day: Math.min(31, Math.max(1, Math.floor(num(input.billing_due_day, 5)))),
-      vat_mode: text(input.vat_mode) || "EXEMPT",
-      wht_rate_pct: Math.max(0, num(input.wht_rate_pct)),
-      agreed_deposit_amount: numOrNull(input.agreed_deposit_amount),
-      deposit_months: numOrNull(input.deposit_months),
-      deposit_holder_type: text(input.deposit_holder_type) || (leaseOrigin === "NEW_CORP_2570" ? "COMPANY_LIMWONWIWAT" : "LEGACY_INDIVIDUAL"),
-      deposit_verification_status: text(input.deposit_verification_status) || (leaseOrigin === "NEW_CORP_2570" ? "NEW_CONTRACT_COLLECTED" : "UNVERIFIED_FLOOD_LOSS"),
-      deposit_evidence_note: textOrNull(input.deposit_evidence_note),
+      billing_due_day: input.billing_due_day !== undefined && input.billing_due_day !== null
+        ? Math.min(31, Math.max(1, Math.floor(num(input.billing_due_day, 5))))
+        : Math.min(31, Math.max(1, Math.floor(num(existingLease?.billing_due_day, 5)))),
+      vat_mode: text(input.vat_mode) || text(existingLease?.vat_mode) || "EXEMPT",
+      wht_rate_pct: input.wht_rate_pct !== undefined && input.wht_rate_pct !== null ? Math.max(0, num(input.wht_rate_pct)) : Math.max(0, num(existingLease?.wht_rate_pct)),
+      wht_borne_mode: whtBorneMode,
+      late_fee_per_month: input.late_fee_per_month !== undefined && input.late_fee_per_month !== null ? Math.max(0, num(input.late_fee_per_month)) : Math.max(0, num(existingLease?.late_fee_per_month)),
+      agreed_deposit_amount: input.agreed_deposit_amount !== undefined ? numOrNull(input.agreed_deposit_amount) : numOrNull(existingLease?.agreed_deposit_amount),
+      deposit_months: input.deposit_months !== undefined ? numOrNull(input.deposit_months) : numOrNull(existingLease?.deposit_months),
+      deposit_holder_type: text(input.deposit_holder_type) || text(existingLease?.deposit_holder_type) || (leaseOrigin === "NEW_CORP_2570" ? "COMPANY_LIMWONWIWAT" : "LEGACY_INDIVIDUAL"),
+      deposit_verification_status: text(input.deposit_verification_status) || text(existingLease?.deposit_verification_status) || (leaseOrigin === "NEW_CORP_2570" ? "NEW_CONTRACT_COLLECTED" : "UNVERIFIED_FLOOD_LOSS"),
+      deposit_evidence_note: input.deposit_evidence_note !== undefined ? textOrNull(input.deposit_evidence_note) : textOrNull(existingLease?.deposit_evidence_note),
+      move_in_water_reading: input.move_in_water_reading !== undefined ? numOrNull(input.move_in_water_reading) : numOrNull(existingLease?.move_in_water_reading),
+      move_in_electric_reading: input.move_in_electric_reading !== undefined ? numOrNull(input.move_in_electric_reading) : numOrNull(existingLease?.move_in_electric_reading),
       stamp_duty_amount: calculateLeaseStampDuty(monthlyRent, 12),
-      notes: textOrNull(input.notes),
+      is_stamp_duty_affixed: input.is_stamp_duty_affixed !== undefined ? input.is_stamp_duty_affixed === true : bool(existingLease?.is_stamp_duty_affixed),
+      notes: input.notes !== undefined ? textOrNull(input.notes) : textOrNull(existingLease?.notes),
       updated_at: nowIso(),
     };
-    let leaseId = text(input.lease_id);
     if (leaseId) {
-      const updated = await admin.schema("prop").from("lease_contracts").update(leasePayload).eq("id", leaseId);
+      const updated = await admin.schema("prop").from("lease_contracts").update({
+        ...leasePayload,
+        ...(text(input.contract_no) ? { contract_no: text(input.contract_no) } : {}),
+      }).eq("id", leaseId);
       if (updated.error) return empty({ tenantId, leaseId }, schemaErrorMessage(updated.error, "บันทึกสัญญาไม่สำเร็จ"));
     } else {
       leaseId = crypto.randomUUID();
@@ -1235,13 +1279,21 @@ export async function upsertTenantAndLeaseAction(
         corporate_cutover_date: "2027-01-01",
         deposit_deducted_amount: 0,
         deposit_refunded_amount: 0,
-        is_stamp_duty_affixed: false,
         created_at: nowIso(),
       });
       if (inserted.error) return empty({ tenantId, leaseId: null }, schemaErrorMessage(inserted.error, "บันทึกสัญญาไม่สำเร็จ"));
     }
+    const unitFound = await admin.schema("prop").from("rental_units").select("occupancy_status").eq("id", unitId).maybeSingle();
+    const unitRow = unitFound.data && typeof unitFound.data === "object" ? unitFound.data as Record<string, unknown> : null;
+    const currentOccupancy = text(unitRow?.occupancy_status) || "VACANT";
+    let nextOccupancy = currentOccupancy;
+    if (contractStatus === "ACTIVE" && monthlyRent > 0) {
+      nextOccupancy = "OCCUPIED";
+    } else if (monthlyRent <= 0 && currentOccupancy === "CARETAKER_FREE") {
+      nextOccupancy = "CARETAKER_FREE";
+    }
     await admin.schema("prop").from("rental_units").update({
-      occupancy_status: "OCCUPIED",
+      occupancy_status: nextOccupancy,
       standard_monthly_rent: monthlyRent,
       updated_at: nowIso(),
     }).eq("id", unitId);
@@ -1303,21 +1355,26 @@ export async function generateMonthlyRentRollAction(
     if (!/^\d{4}-\d{2}$/.test(period)) return empty({ created: 0 }, "งวดเดือนไม่ถูกต้อง");
     const entity = await loadLimwonwiwat();
     const admin = schemaAdmin();
-    const [leases, invoices] = await Promise.all([
+    const [leases, invoices, units] = await Promise.all([
       admin.schema("prop").from("lease_contracts").select("*").eq("contract_status", "ACTIVE").limit(500),
       admin.schema("prop").from("rent_invoices").select("id, lease_id, period_ym").eq("period_ym", period).limit(500),
+      admin.schema("prop").from("rental_units").select("id, occupancy_status").limit(500),
     ]);
     if (leases.error) return empty({ created: 0 }, schemaErrorMessage(leases.error, "อ่านสัญญาไม่สำเร็จ"), !isSchemaUnavailable(leases.error));
     const existing = new Set(asRows(invoices.data).map((row) => text(row.lease_id)));
+    const occupancyByUnit = new Map(asRows(units.data).map((row) => [text(row.id), text(row.occupancy_status)]));
     let created = 0;
     const invoiceDate = `${period}-01`;
     for (const lease of asRows(leases.data)) {
       const leaseId = text(lease.id);
       if (!leaseId || existing.has(leaseId)) continue;
+      const occupancy = occupancyByUnit.get(text(lease.unit_id)) || "";
+      if (num(lease.monthly_rent) <= 0 || occupancy === "CARETAKER_FREE" || occupancy === "VACANT") continue;
       const amounts = calculateRentInvoiceAmounts({
         baseRentAmount: num(lease.monthly_rent),
         vatMode: text(lease.vat_mode),
         whtRatePct: num(lease.wht_rate_pct),
+        whtBorneMode: text(lease.wht_borne_mode),
       });
       const invoiceNo = await nextHoldingDocumentNo("prop", "RIV", invoiceDate, entity?.id ?? null);
       const id = crypto.randomUUID();
@@ -1363,7 +1420,7 @@ export async function updateRentInvoiceAdjustmentAction(
     const found = await schemaAdmin().schema("prop").from("rent_invoices").select("*").eq("id", invoiceId).maybeSingle();
     const invoice = found.data && typeof found.data === "object" ? found.data as Record<string, unknown> : null;
     if (!invoice) return empty({ id: null }, "ไม่พบบิล");
-    const lease = await schemaAdmin().schema("prop").from("lease_contracts").select("vat_mode, wht_rate_pct").eq("id", text(invoice.lease_id)).maybeSingle();
+    const lease = await schemaAdmin().schema("prop").from("lease_contracts").select("vat_mode, wht_rate_pct, wht_borne_mode").eq("id", text(invoice.lease_id)).maybeSingle();
     const leaseRow = lease.data && typeof lease.data === "object" ? lease.data as Record<string, unknown> : {};
     const amounts = calculateRentInvoiceAmounts({
       baseRentAmount: num(invoice.base_rent_amount),
@@ -1371,6 +1428,7 @@ export async function updateRentInvoiceAdjustmentAction(
       discountAmount: num(input.discount_amount, num(invoice.discount_amount)),
       vatMode: text(leaseRow.vat_mode) || "EXEMPT",
       whtRatePct: num(leaseRow.wht_rate_pct, num(invoice.wht_rate_pct)),
+      whtBorneMode: text(leaseRow.wht_borne_mode) || "DEDUCTED",
     });
     const updated = await schemaAdmin().schema("prop").from("rent_invoices").update({
       extra_charge_amount: Math.max(0, num(input.extra_charge_amount, num(invoice.extra_charge_amount))),
@@ -1389,6 +1447,31 @@ export async function updateRentInvoiceAdjustmentAction(
   } catch (error) {
     rethrowNavigation(error);
     return empty({ id: null }, error instanceof Error ? error.message : "ปรับบิลไม่สำเร็จ", false);
+  }
+}
+
+export async function voidOrDeleteUnpaidRentInvoiceAction(
+  invoiceId: string,
+): Promise<PropertyActionResult<{ id: string | null }>> {
+  try {
+    await requireSuperAdmin();
+    const target = text(invoiceId);
+    if (!target) return empty({ id: null }, "ไม่พบบิล");
+    const found = await schemaAdmin().schema("prop").from("rent_invoices").select("*").eq("id", target).maybeSingle();
+    const invoice = found.data && typeof found.data === "object" ? found.data as Record<string, unknown> : null;
+    if (!invoice) return empty({ id: null }, "ไม่พบบิล");
+    if (text(invoice.payment_status) !== "UNPAID" || num(invoice.paid_amount) !== 0) {
+      return empty({ id: target }, "ลบได้เฉพาะบิลที่ยังไม่ชำระและยังไม่มียอดรับ");
+    }
+    const payments = await schemaAdmin().schema("prop").from("rent_payments").select("id").eq("invoice_id", target).limit(1);
+    if (asRows(payments.data).length > 0) return empty({ id: target }, "บิลนี้มีรายการรับชำระแล้ว ลบไม่ได้");
+    const deleted = await schemaAdmin().schema("prop").from("rent_invoices").delete().eq("id", target);
+    if (deleted.error) return empty({ id: target }, schemaErrorMessage(deleted.error, "ลบบิลไม่สำเร็จ"));
+    revalidateProperty();
+    return empty({ id: target });
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty({ id: null }, error instanceof Error ? error.message : "ลบบิลไม่สำเร็จ", false);
   }
 }
 

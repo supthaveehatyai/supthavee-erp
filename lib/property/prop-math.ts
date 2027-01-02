@@ -139,6 +139,7 @@ export function calculateRentInvoiceAmounts(input: {
   discountAmount?: number;
   vatMode?: LeaseVatMode | string | null;
   whtRatePct?: number | null;
+  whtBorneMode?: "NONE" | "DEDUCTED" | "TENANT_BEAR_ALL" | string | null;
 }): {
   grossAmount: number;
   vatAmount: number;
@@ -165,8 +166,20 @@ export function calculateRentInvoiceAmounts(input: {
     payableAmount = grossAmount;
   }
   const whtRate = Math.max(0, Number(input.whtRatePct) || 0);
-  const expectedWhtAmount = money((preVatBase * whtRate) / 100);
-  const expectedNetTransfer = money(Math.max(0, payableAmount - expectedWhtAmount));
+  const whtBorneMode = String(input.whtBorneMode ?? "DEDUCTED").toUpperCase();
+  let expectedWhtAmount = 0;
+  let expectedNetTransfer = payableAmount;
+  if (whtRate <= 0 || whtBorneMode === "NONE") {
+    expectedWhtAmount = 0;
+    expectedNetTransfer = payableAmount;
+  } else if (whtBorneMode === "TENANT_BEAR_ALL") {
+    const denom = 1 - whtRate / 100;
+    expectedWhtAmount = denom > 0 ? money((preVatBase / denom) * (whtRate / 100)) : 0;
+    expectedNetTransfer = payableAmount;
+  } else {
+    expectedWhtAmount = money((preVatBase * whtRate) / 100);
+    expectedNetTransfer = money(Math.max(0, payableAmount - expectedWhtAmount));
+  }
   return { grossAmount, vatAmount, expectedWhtAmount, expectedNetTransfer, payableAmount, preVatBase };
 }
 
