@@ -72,6 +72,19 @@ function fromKit(kit: BundleKit): DraftKit {
   };
 }
 
+function cloneKit(kit: BundleKit): DraftKit {
+  const copied = fromKit(kit);
+  const suffix = "-COPY";
+  const nextCode = `${kit.kit_code}${suffix}`.slice(0, 50);
+  return {
+    ...copied,
+    id: null,
+    kit_code: nextCode,
+    kit_name: `${kit.kit_name} (สำเนา)`.slice(0, 200),
+    short_name: kit.short_name ? `${kit.short_name} (สำเนา)`.slice(0, 120) : copied.short_name,
+  };
+}
+
 export function BundleKitsManager({ onClose }: { onClose: () => void }) {
   const [kits, setKits] = useState<BundleKit[]>([]);
   const [draft, setDraft] = useState<DraftKit>(emptyDraft);
@@ -194,17 +207,25 @@ export function BundleKitsManager({ onClose }: { onClose: () => void }) {
             + สร้างชุดใหม่
           </Button>
           {kits.map((kit) => (
-            <button
-              key={kit.id}
-              type="button"
-              onClick={() => setDraft(fromKit(kit))}
-              className="block w-full rounded-xl border border-slate-200 px-3 py-2 text-left hover:bg-slate-50"
-            >
-              <span className="block font-mono text-xs font-semibold text-slate-800">{kit.kit_code}</span>
-              <span className="block text-xs text-slate-500">
-                {kit.short_name || kit.kit_name} · {kit.base_price.toLocaleString("th-TH")} ฿
-              </span>
-            </button>
+            <div key={kit.id} className="rounded-xl border border-slate-200 px-3 py-2">
+              <button
+                type="button"
+                onClick={() => setDraft(fromKit(kit))}
+                className="block w-full text-left hover:bg-slate-50"
+              >
+                <span className="block font-mono text-xs font-semibold text-slate-800">{kit.kit_code}</span>
+                <span className="block text-xs text-slate-500">
+                  {kit.short_name || kit.kit_name} · {kit.base_price.toLocaleString("th-TH")} ฿
+                </span>
+              </button>
+              <button
+                type="button"
+                className="mt-2 text-[11px] font-semibold text-blue-700"
+                onClick={() => setDraft(cloneKit(kit))}
+              >
+                คัดลอกชุดนี้ (Clone)
+              </button>
+            </div>
           ))}
           {kits.length === 0 && !pending ? (
             <p className="text-xs text-slate-400">ยังไม่มีชุดเซ็ต</p>
@@ -232,6 +253,9 @@ export function BundleKitsManager({ onClose }: { onClose: () => void }) {
                 className="mt-1"
                 placeholder="160.00"
               />
+              <span className="mt-1 block text-[11px] font-normal text-slate-500">
+                ราคาโปรโมชั่นเมื่อซื้อประกบคู่ไซส์ปกติ (เมื่อลูกค้าซื้อแยกชิ้น ระบบจะดึงราคาขายเดี่ยวจาก SKU ของสินค้ารุ่นนั้นอัตโนมัติ)
+              </span>
             </label>
             <label className="text-xs font-medium text-slate-600">
               ชื่อชุด
@@ -325,6 +349,24 @@ export function BundleKitsManager({ onClose }: { onClose: () => void }) {
               </ul>
               <div className="mt-3 space-y-2">
                 <p className="text-xs font-medium text-slate-600">ราคาบวกเพิ่มสำหรับไซส์ใหญ่</p>
+                <p className="text-[11px] text-slate-500">
+                  💡 ระบบบวกรวมทุกช่องเข้าด้วยกัน — หากชุดไซส์ 2XL บวกเพิ่มรวม +20 หรือ +50 บาท ให้ใส่ที่ช่องเสื้อช่องเดียว (ไม่ต้องใส่ซ้ำที่ช่องกางเกง)
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {["2XL", "3XL", "4XL"].map((sizeCode) => (
+                    <button
+                      key={`${slot.slot_name}-${sizeCode}`}
+                      type="button"
+                      className="rounded-full bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-700"
+                      onClick={() => {
+                        if (slot.rules.some((rule) => rule.size_code.trim().toUpperCase() === sizeCode)) return;
+                        updateSlot(index, { rules: [...slot.rules, { size_code: sizeCode, amount: "" }] });
+                      }}
+                    >
+                      + {sizeCode}
+                    </button>
+                  ))}
+                </div>
                 {slot.rules.map((rule, ruleIndex) => (
                   <div key={`${rule.size_code}-${ruleIndex}`} className="flex gap-2">
                     <Input
