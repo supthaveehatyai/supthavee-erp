@@ -58,7 +58,14 @@ function mapBatch(row: Record<string, unknown>, label: string, hideCost: boolean
     shelf_life_mode: text(row.shelf_life_mode),
     opened_at: text(row.opened_at),
     expires_at: text(row.expires_at),
-    sticker_label_text: row.sticker_label_text == null ? null : text(row.sticker_label_text),
+    sticker_label_text: (() => {
+      const sticker = row.sticker_label_text == null ? null : text(row.sticker_label_text);
+      const source = text(row.source_ref_type);
+      if (source !== "WIP_EVENING_OVERNIGHT_PREP" && source !== "CLOSING_OVERNIGHT_PREP") return sticker;
+      const note = "🌙 ต้มบ่มไว้ขายพรุ่งนี้";
+      if (!sticker) return note;
+      return sticker.includes("บ่ม") ? sticker : `${sticker} · ${note}`;
+    })(),
     opened_by_name: text(row.opened_by_name),
     batch_status: text(row.batch_status),
     theoretical_full_qty: num(row.theoretical_full_qty),
@@ -307,6 +314,13 @@ export async function issueWipBatchAction(formData: FormData): Promise<FnbAction
     const prepCode = text(formData.get("prep_base_code"));
     const itemId = text(formData.get("item_id"));
     const packs = Number(formData.get("pack_qty") ?? 1) || 1;
+    const brewPurpose = text(formData.get("brew_purpose"));
+    const overnightTomorrow = batchKind === "PREP_BASE" && brewPurpose === "OVERNIGHT_TOMORROW";
+    const sourceRefType = overnightTomorrow ? "WIP_EVENING_OVERNIGHT_PREP" : "MANUAL_BAR_ISSUE";
+    const existingNotes = text(formData.get("notes"));
+    const issueNotes = overnightTomorrow
+      ? ["ต้มช่วงเย็นบ่มข้ามคืนไว้ใช้พรุ่งนี้", existingNotes].filter(Boolean).join(" · ")
+      : (existingNotes || null);
     const since = new Date(Date.now() - 15_000).toISOString();
     const recent = await schemaAdmin().schema("fnb").from("bar_wip_batches")
       .select("sticker_label_text, packs_deducted, prep_base_code, item_id")
@@ -334,8 +348,8 @@ export async function issueWipBatchAction(formData: FormData): Promise<FnbAction
       p_staff_name: actor.actor.name,
       p_line_user_id: actor.actor.lineUserId,
       p_photo_urls: text(formData.get("photo_urls")).split("|").filter(Boolean),
-      p_notes: text(formData.get("notes")) || null,
-      p_source_ref_type: "MANUAL_BAR_ISSUE",
+      p_notes: issueNotes,
+      p_source_ref_type: sourceRefType,
       p_source_ref_id: null,
       p_from_location_code: text(formData.get("from_location_code")) || null,
     });
@@ -372,7 +386,8 @@ export async function issueWipBatchAction(formData: FormData): Promise<FnbAction
     } catch {
       // Side-effect LINE or shortage cleanup must not roll back a successful bar issue.
     }
-    const sticker = sauceExpiry ? `หมดอายุ ${formatFnbDateYYMMDD(sauceExpiry)}` : text(body.sticker_label_text) || null;
+    let sticker = sauceExpiry ? `หมดอายุ ${formatFnbDateYYMMDD(sauceExpiry)}` : text(body.sticker_label_text) || null;
+    if (overnightTomorrow && sticker && !sticker.includes("(บ่มข้ามคืน)")) sticker = `${sticker} · บ่มใช้พรุ่งนี้`;
     return result({ ok: true, sticker, message: null });
   } catch (error) {
     return caught(blank, error, "เบิกขึ้นบาร์ไม่สำเร็จ");
@@ -470,11 +485,12 @@ export async function getClosingWipContextAction(branchCode: string, workDate: s
       const id = text(row.id);
       if (id && !merged.has(id)) merged.set(id, row);
     }
-    const rows = [...merged.values()].filter(aliveBatch).map((row) => ({ work_date: text(row.work_date), batch: mapBatch(row, text(row.prep_base_code) || "วัตถุดิบ", false) }));
+    const rows = [...merged.values()].filter(aliveBatch).map((row) => ({ work_date: text(row.work_date), source: text(row.source_ref_type), batch: mapBatch(row, text(row.prep_base_code) || "วัตถุดิบ", false) }));
     const grouped = new Map<string, FnbClosingWipContext["brews"][number]>();
     for (const entry of rows) {
       const row = entry.batch;
       if (row.batch_kind !== "PREP_BASE" || entry.work_date !== workDate) continue;
+      if (entry.source === "CLOSING_OVERNIGHT_PREP") continue;
       const code = row.prep_base_code || row.item_label;
       const found = grouped.get(code) ?? { code, usable: 0, full_qty: 0, half_qty: 0, packs: 0, cost: 0 };
       found.usable += row.actual_usable_qty;

@@ -163,6 +163,7 @@ function brewPortionLabel(row: FnbWipBatchRow): string {
     if (Math.abs(r - 2 / 6) < 0.01) return "2 กระป๋อง";
     if (Math.abs(r - 0.5) < 0.01) return "ครึ่งหม้อ";
     if (Math.abs(r - 1) < 0.01) return "เต็มหม้อ";
+    if (r > 1) return `ใบชา ${Number(r.toFixed(2))} กก. (${Math.round(row.actual_usable_qty).toLocaleString("th-TH")} ml)`;
   }
   if (code === "MT") {
     if (Math.abs(r - 0.5) < 0.01) return "ครึ่งกระป๋อง";
@@ -190,7 +191,13 @@ function brewPortionLabel(row: FnbWipBatchRow): string {
 function chatornBrewDeductionSummary(baseCode: string, ratio: number, yieldQty: number): string {
   const uom = prepBaseUnit(baseCode);
   const outQty = Math.round(yieldQty * ratio).toLocaleString("th-TH");
-  if (baseCode === "BT") return `ได้เบสชาไทย ${outQty} ml · ระบบตัดใบชาไทย (BT-LEAF) ${Math.round(1000 * ratio).toLocaleString("th-TH")} g`;
+  if (baseCode === "BT") {
+    const ml = Math.round(yieldQty * ratio);
+    const grams = Math.round(1000 * ratio);
+    const liters = (ml / 1000).toFixed(1);
+    const kg = (grams / 1000).toFixed(1);
+    return `ได้เบสชาไทย ${ml.toLocaleString("th-TH")} ml (${liters} ลิตร) · ระบบตัดใบชาไทย (BT-LEAF) ${grams.toLocaleString("th-TH")} g (${kg} กก.)`;
+  }
   if (baseCode === "MT") return `ได้เบสชานมไต้หวัน ${outQty} ml · ระบบตัดใบชาไต้หวัน (MT-LEAF) ${Math.round(100 * ratio).toLocaleString("th-TH")} g`;
   if (baseCode === "CM") return `ได้นมสดสูตรชาทร ${outQty} ml · ระบบตัดนมข้นหวาน ${Math.round(470 * ratio)} ml + ครีมเทียม ${Math.round(200 * ratio)} g + น้ำตาล ${Math.round(200 * ratio)} g + น้ำแดง ${Math.round(10 * ratio)} ml`;
   if (baseCode === "CS") return `ได้น้ำหวานสูตรชาทร ${outQty} ml · ระบบตัดน้ำตาลทราย ${Math.round(2000 * ratio).toLocaleString("th-TH")} g`;
@@ -200,9 +207,20 @@ function chatornBrewDeductionSummary(baseCode: string, ratio: number, yieldQty: 
 }
 
 function chatornMiddayPresets(baseCode: string, yieldQty: number): { ratio: number; label: string }[] {
-  if (baseCode === "BT") return [{ ratio: Number((1000 / Math.max(yieldQty, 1)).toFixed(6)), label: "1 กระป๋อง (1,000 ml)" }, { ratio: Number((2000 / Math.max(yieldQty, 1)).toFixed(6)), label: "2 กระป๋อง (2,000 ml)" }, { ratio: 0.5, label: "ครึ่งหม้อ (3,000 ml)" }, { ratio: 1, label: "เต็มหม้อ (6,000 ml)" }];
-  if (baseCode === "MT") return [{ ratio: 0.5, label: "ครึ่งกระป๋อง (500 ml)" }, { ratio: 1, label: "1 กระป๋อง (1,000 ml)" }, { ratio: 2, label: "2 กระป๋อง (2,000 ml)" }];
-  if (baseCode === "CM") return [{ ratio: 0.5, label: "ครึ่งสูตร (1,500 ml)" }, { ratio: 1, label: "1 สูตร (3,000 ml)" }, { ratio: 2, label: "2 สูตร (6,000 ml)" }];
+  if (baseCode === "BT") return [
+    { ratio: Number((1000 / Math.max(yieldQty, 1)).toFixed(6)), label: "1 กระป๋อง (1,000 ml)" },
+    { ratio: Number((2000 / Math.max(yieldQty, 1)).toFixed(6)), label: "2 กระป๋อง (2,000 ml)" },
+    { ratio: 0.5, label: "ครึ่งหม้อ · ใบชา 0.5 กก. (3,000 ml)" },
+    { ratio: 1, label: "เต็มหม้อ · ใบชา 1 กก. (6,000 ml)" },
+    { ratio: 1.5, label: "ใบชา 1.5 กก. (9,000 ml)" },
+    { ratio: 2, label: "ใบชา 2 กก. (12,000 ml)" },
+    { ratio: 2.5, label: "ใบชา 2.5 กก. (15,000 ml)" },
+    { ratio: 3, label: "ใบชา 3 กก. (18,000 ml)" },
+    { ratio: 3.5, label: "ใบชา 3.5 กก. (21,000 ml)" },
+    { ratio: 4, label: "ใบชา 4 กก. (24,000 ml)" },
+  ];
+  if (baseCode === "MT") return [{ ratio: 0.5, label: "ครึ่งกระป๋อง (500 ml)" }, { ratio: 1, label: "1 กระป๋อง (1,000 ml)" }, { ratio: 2, label: "2 กระป๋อง (2,000 ml)" }, { ratio: 3, label: "3 กระป๋อง (3,000 ml)" }, { ratio: 4, label: "4 กระป๋อง (4,000 ml)" }];
+  if (baseCode === "CM") return [{ ratio: 0.5, label: "ครึ่งสูตร (1,500 ml)" }, { ratio: 1, label: "1 สูตร (3,000 ml)" }, { ratio: 2, label: "2 สูตร (6,000 ml)" }, { ratio: 3, label: "3 สูตร (9,000 ml)" }];
   if (baseCode === "CS") return [{ ratio: 0.5, label: "น้ำตาล 1 กก. (1,400 ml)" }, { ratio: 1, label: "น้ำตาล 2 กก. (2,800 ml)" }, { ratio: 2, label: "น้ำตาล 4 กก. (5,600 ml)" }];
   if (baseCode === "SJ") return [{ ratio: 1, label: "กวน 1 กก. (~1,450 g)" }, { ratio: 2, label: "กวน 2 กก. (~2,900 g)" }];
   if (baseCode === "PL") return [{ ratio: 0.5, label: "ต้มครึ่งถุง 500g (~1,000 g)" }, { ratio: 1, label: "ต้มเต็มถุง 1 กก. (~2,000 g)" }];
@@ -232,7 +250,16 @@ function BrewForm(props: {
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [portion, setPortion] = useState<"FULL_RECIPE" | "HALF_LIQUID_FULL_PACK">("FULL_RECIPE");
   const [pct, setPct] = useState(1);
+  const [customLeafKg, setCustomLeafKg] = useState("");
+  const [brewPurpose, setBrewPurpose] = useState<"TODAY_USE" | "OVERNIGHT_TOMORROW">("TODAY_USE");
+  const [purposeTouched, setPurposeTouched] = useState(false);
   const [baseCode, setBaseCode] = useState(props.bases[0]?.base_code ?? "BT");
+  const bangkokHour = Number(new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone: "Asia/Bangkok" }).format(new Date()));
+  const overnightCarryBase = ["BT", "MT", "CM", "CS"].includes(baseCode);
+  useEffect(() => {
+    if (purposeTouched) return;
+    setBrewPurpose(bangkokHour >= 14 || pct > 1 ? "OVERNIGHT_TOMORROW" : "TODAY_USE");
+  }, [bangkokHour, pct, purposeTouched]);
   useEffect(() => {
     if (props.bases.length > 0 && !props.bases.some((base) => base.base_code === baseCode)) setBaseCode(props.bases[0].base_code);
   }, [props.bases, baseCode]);
@@ -252,6 +279,7 @@ function BrewForm(props: {
       body.set("brew_portion_mode", portion);
       body.set("pack_qty", portion === "FULL_RECIPE" ? String(pct) : "1");
       body.set("photo_urls", urls.join("|"));
+      if (props.brand === "CHATORN" && overnightCarryBase) body.set("brew_purpose", brewPurpose);
       setSubmitting(true);
       void issueWipBatchAction(body).then((saved) => {
         if (saved.error || !saved.data.ok) props.onError(saved.error || saved.data.message || "ต้มเบสไม่สำเร็จ");
@@ -268,12 +296,36 @@ function BrewForm(props: {
           const nextBase = props.bases.find((base) => base.base_code === next);
           const presets = chatornMiddayPresets(next, nextBase?.yield_qty_ml ?? 0);
           setPct(presets.some((item) => item.ratio === 1) ? 1 : (presets[0]?.ratio ?? 1));
+          setCustomLeafKg("");
+          setPurposeTouched(false);
           setPortion("FULL_RECIPE");
         }
       }}>{[...props.bases].sort((left, right) => left.sort_order - right.sort_order || left.base_code.localeCompare(right.base_code)).map((base) => <option key={base.base_code} value={base.base_code}>{prepBaseLabel(base)}</option>)}</select>
       {selected?.availability_mode === "FRANCHISE_SHORTAGE_PAUSED" ? <FranchisePauseBanner note={selected.shortage_pause_note} /> : null}
       {selected ? <ShortagePicker branch={props.branch} brand={props.brand} workDate={props.workDate} actorSource={props.actorSource} section="MIDDAY" targetKey={selected.base_code} code={selected.base_code} name={selected.base_name_th || selected.base_code} label="🚫 วัตถุดิบเบสหมดคลังสาขา" /> : null}
-      {portion === "FULL_RECIPE" ? <div className="flex flex-wrap gap-2">{props.brand === "CHATORN" ? chatornMiddayPresets(selected?.base_code ?? baseCode, selected?.yield_qty_ml ?? 0).map((preset) => <button key={`${preset.ratio}-${preset.label}`} type="button" className={`rounded-full px-3 py-1 text-sm ${pct === preset.ratio ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setPct(preset.ratio)}>{preset.label}</button>) : [0.25, 0.5, 0.75, 1].map((part) => <button key={part} type="button" className={`rounded-full px-3 py-1 text-sm ${pct === part ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setPct(part)}>{Math.round(part * 100)}% ({Math.round((selected?.yield_qty_ml ?? 0) * part)} ml)</button>)}</div> : null}
+      {portion === "FULL_RECIPE" ? <div className="flex flex-wrap gap-2">{props.brand === "CHATORN" ? chatornMiddayPresets(selected?.base_code ?? baseCode, selected?.yield_qty_ml ?? 0).map((preset) => <button key={`${preset.ratio}-${preset.label}`} type="button" className={`rounded-full px-3 py-1 text-sm ${pct === preset.ratio ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => { setPct(preset.ratio); setCustomLeafKg(""); }}>{preset.label}</button>) : [0.25, 0.5, 0.75, 1].map((part) => <button key={part} type="button" className={`rounded-full px-3 py-1 text-sm ${pct === part ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => setPct(part)}>{Math.round(part * 100)}% ({Math.round((selected?.yield_qty_ml ?? 0) * part)} ml)</button>)}</div> : null}
+      {props.brand === "CHATORN" && (selected?.base_code ?? baseCode) === "BT" && portion === "FULL_RECIPE" ? (
+        <label className="block text-sm">ระบุน้ำหนักใบชาไทยที่ใช้ต้มเอง (กิโลกรัม):
+          <span className="mt-1 flex items-center gap-2">
+            <input className="h-10 w-28 rounded-md border px-3 text-sm" type="number" step="0.1" min="0.1" max="15" value={customLeafKg} onChange={(event) => {
+              const next = event.target.value;
+              setCustomLeafKg(next);
+              const kg = Number(next);
+              if (kg > 0) setPct(kg);
+            }} />
+            <span>กก.</span>
+          </span>
+        </label>
+      ) : null}
+      {props.brand === "CHATORN" && overnightCarryBase ? (
+        <div className="space-y-1">
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={`rounded-full px-3 py-1 text-sm ${brewPurpose === "TODAY_USE" ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => { setPurposeTouched(true); setBrewPurpose("TODAY_USE"); }}>☀️ ต้มเติมใช้ขายวันนี้</button>
+            <button type="button" className={`rounded-full px-3 py-1 text-sm ${brewPurpose === "OVERNIGHT_TOMORROW" ? "bg-[var(--fnb-brand)] text-white" : "bg-white"}`} onClick={() => { setPurposeTouched(true); setBrewPurpose("OVERNIGHT_TOMORROW"); }}>🌙 ต้มช่วงเย็นบ่มไว้ขายพรุ่งนี้</button>
+          </div>
+          {brewPurpose === "OVERNIGHT_TOMORROW" ? <p className="rounded-lg bg-white px-3 py-2 text-xs text-slate-700">🌙 ระบบจะตัดสต็อกใบชาในรอบนี้ทันที และส่งยอดน้ำเบสไปรอในหน้า &quot;ปิดร้าน — ยกยอดเบสไปพรุ่งนี้&quot; ให้อัตโนมัติ (ตอนปิดร้านไม่ต้องกดต้มซ้ำ)</p> : null}
+        </div>
+      ) : null}
       <ShiftSlotSelect enableShift3={props.enableShift3} />
       {props.brand === "CHATORN" ? <p className="rounded-lg bg-white px-3 py-2 text-sm font-medium text-slate-800">✅ {chatornBrewDeductionSummary(selected?.base_code ?? baseCode, pct, selected?.yield_qty_ml ?? 0)}</p> : <label className="flex gap-2 text-sm"><input type="radio" checked={portion === "FULL_RECIPE"} onChange={() => setPortion("FULL_RECIPE")} />ต้มตามสัดส่วน % ที่เลือก ({Math.round(pct * 100)}% · ได้น้ำเบส {Math.round((selected?.yield_qty_ml ?? 0) * pct)} ml · ระบบตัดวัตถุดิบ {Math.round(pct * 100)}% ตามจริง)</label>}
       <p className="text-xs text-slate-600">💡 หากนำวัตถุดิบที่เหลือจากซอง/กล่องเดิมที่แกะค้างไว้มาต้มต่อ ระบบจะหักเฉพาะ % ที่ต้มเพิ่มในรอบนี้เท่านั้น (ไม่ต้องกด &quot;เบิกเปิดของขึ้นบาร์&quot; ซ้ำ)</p>

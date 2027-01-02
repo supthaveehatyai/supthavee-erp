@@ -3,7 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { confirmChatornMorningBaseCarryAction, getChatornBaseCarryContextAction, saveChatornClosingBaseCarryAction } from "@/lib/actions/fnb-chatorn-overnight";
-import { chatornBrewPresetsForBase, computeChatornBaseBalance, type ChatornBaseCarryItemContext } from "@/lib/system/pure/chatorn-base-carry";
+import { chatornBrewPresetsForBase, computeChatornBaseBalance, formatChatornVolumeWithLiters, type ChatornBaseCarryItemContext } from "@/lib/system/pure/chatorn-base-carry";
 import { LiveWatermarkCamera } from "@/components/fnb/live-watermark-camera";
 import { FnbQtyInput } from "@/components/fnb/fnb-qty-input";
 import { ProduceSliceFields } from "@/components/fnb/produce-slice-form";
@@ -18,8 +18,10 @@ const MAROON = "#6B0F1A";
 type FruitLine = { itemId: string; code: string; name: string; label: string; usablePerPiece: number; pieces: number; grams: number };
 
 function mlText(value: number, baseCode?: string): string {
+  const rounded = Math.round(value);
+  if (rounded >= 6000 || baseCode === "SJ" || baseCode === "PL") return formatChatornVolumeWithLiters(rounded, baseCode);
   const unit = baseCode === "SJ" ? "g" : "ml";
-  return `${Math.round(value).toLocaleString("th-TH")} ${unit}`;
+  return `${rounded.toLocaleString("th-TH")} ${unit}`;
 }
 
 function uomWord(baseCode?: string): string {
@@ -235,6 +237,7 @@ export function ChatornClosingOvernightBaseDesk(props: {
   const [discarded, setDiscarded] = useState<Record<string, string>>({});
   const [brewed, setBrewed] = useState<Record<string, number>>({});
   const [customBrew, setCustomBrew] = useState<Record<string, string>>({});
+  const [customLeafKg, setCustomLeafKg] = useState<Record<string, string>>({});
   const [showDiscard, setShowDiscard] = useState<Record<string, boolean>>({});
   const [photoUrl, setPhotoUrl] = useState("");
   const [notes, setNotes] = useState("");
@@ -253,7 +256,7 @@ export function ChatornClosingOvernightBaseDesk(props: {
       for (const base of loaded.data.bases) {
         nextLeftover[base.baseCode] = String(base.savedTonight?.leftoverGoodMl ?? 0);
         nextDiscarded[base.baseCode] = String(base.savedTonight?.discardedExpiredMl ?? 0);
-        nextBrewed[base.baseCode] = base.savedTonight?.brewedTonightMl ?? 0;
+        nextBrewed[base.baseCode] = Math.max(0, (base.savedTonight?.brewedTonightMl ?? 0) - (base.preLoggedEveningSteepMl || 0));
       }
       setLeftover(nextLeftover);
       setDiscarded(nextDiscarded);
@@ -306,13 +309,16 @@ export function ChatornClosingOvernightBaseDesk(props: {
       {bases.map((base) => {
         const leftoverGoodMl = Math.max(0, Math.round(Number(leftover[base.baseCode]) || 0));
         const discardedExpiredMl = Math.max(0, Math.round(Number(discarded[base.baseCode]) || 0));
-        const brewedTonightMl = Math.max(0, Math.round(brewed[base.baseCode] || Number(customBrew[base.baseCode]) || 0));
+        const additionalClosingBrewMl = Math.max(0, Math.round(brewed[base.baseCode] || Number(customBrew[base.baseCode]) || 0));
+        const preLoggedEveningSteepMl = Math.max(0, Math.round(base.preLoggedEveningSteepMl || 0));
+        const totalOvernightBrewMl = preLoggedEveningSteepMl + additionalClosingBrewMl;
         const bal = computeChatornBaseBalance({
           openingAvailableMl: base.openingAvailableMl,
           middayBrewedMl: base.middayBrewedMl,
           leftoverGoodMl,
           discardedExpiredMl,
-          brewedTonightMl,
+          preLoggedEveningSteepMl,
+          brewedTonightMl: additionalClosingBrewMl,
         });
         const isOpen = openBases.has(base.baseCode);
         return (
@@ -328,12 +334,22 @@ export function ChatornClosingOvernightBaseDesk(props: {
               })}
             >
               <p className="font-bold" style={{ color: MAROON }}>{base.baseCode} · {base.baseNameTh}</p>
-              <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-emerald-900 ring-1 ring-emerald-200">
-                🌅 ยกยอดพรุ่งนี้ {mlText(bal.carryToTomorrowMl, base.baseCode)} (เหลือ {mlText(leftoverGoodMl, base.baseCode)} + ต้มคืนนี้ {mlText(brewedTonightMl, base.baseCode)}) · {isOpen ? "พับ ⌃" : "กาง ⌄"}
+              <span className="flex flex-wrap items-center justify-end gap-1">
+                {preLoggedEveningSteepMl > 0 ? (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-950 ring-1 ring-emerald-200">
+                    ✅ ต้มบ่มล่วงหน้า {formatChatornVolumeWithLiters(preLoggedEveningSteepMl, base.baseCode)}
+                  </span>
+                ) : null}
+                <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-emerald-900 ring-1 ring-emerald-200">
+                  🌅 ยกยอดพรุ่งนี้ {mlText(bal.carryToTomorrowMl, base.baseCode)} (เหลือ {mlText(leftoverGoodMl, base.baseCode)} + ต้มบ่ม {mlText(totalOvernightBrewMl, base.baseCode)}) · {isOpen ? "พับ ⌃" : "กาง ⌄"}
+                </span>
               </span>
             </button>
             <div className={isOpen ? "space-y-2 pt-2 border-t border-[#6B0F1A]/15" : "hidden"}>
             <p className="rounded-lg bg-white px-2 py-1 text-xs text-slate-700">ยอดต้นวัน {mlText(base.openingAvailableMl, base.baseCode)} + ทำเพิ่มระหว่างวัน {mlText(base.middayBrewedMl, base.baseCode)} = รวมเบสวันนี้ {mlText(bal.totalPoolTodayMl, base.baseCode)}</p>
+            {preLoggedEveningSteepMl > 0 ? (
+              <p className="rounded-lg bg-emerald-100 px-2 py-1 text-xs font-semibold text-emerald-950">✅ บันทึกต้มบ่มล่วงหน้าไว้แล้วจากหน้าต้มเบส: {formatChatornVolumeWithLiters(preLoggedEveningSteepMl, base.baseCode)} (ตัดสต็อกใบชาแล้ว — ไม่ต้องกดซ้ำด้านล่าง เว้นแต่มีต้มเพิ่มอีกรอบ)</p>
+            ) : null}
             <div className="space-y-1">
               <p className="font-semibold">🫙 เบสคงเหลือวันนี้ที่เก็บใช้ต่อพรุ่งนี้ ({uomWord(base.baseCode)})</p>
               <div className="flex flex-wrap items-center gap-2">
@@ -351,23 +367,38 @@ export function ChatornClosingOvernightBaseDesk(props: {
               ) : null}
             </div>
             <div className="space-y-1">
-              <p className="font-semibold">🫖 ต้ม/ชงเพิ่มรอบปิดร้านคืนนี้ (แช่เย็นบ่มไว้ขายพรุ่งนี้)</p>
+              <p className="font-semibold">{preLoggedEveningSteepMl > 0 ? "🫖 ต้มบ่มเพิ่มอีกรอบตอนปิดร้าน (เฉพาะส่วนที่ยังไม่ได้กดในหน้าต้มเบส)" : "🫖 ต้ม/ชงเพิ่มรอบปิดร้านคืนนี้ (แช่เย็นบ่มไว้ขายพรุ่งนี้ — รองรับใบชา 1–4 กก.)"}</p>
               <div className="flex flex-wrap gap-1">
                 {chatornBrewPresetsForBase(base.baseCode, base.yieldQtyMl).map((preset) => (
-                  <button key={`${base.baseCode}-night-${preset.ml}`} type="button" className={`rounded-full px-3 py-1 text-xs ${brewedTonightMl === preset.ml && !customBrew[base.baseCode] ? "text-white" : "bg-white ring-1 ring-slate-200"}`} style={brewedTonightMl === preset.ml && !customBrew[base.baseCode] ? { backgroundColor: MAROON } : undefined} onClick={() => { setBrewed((current) => ({ ...current, [base.baseCode]: preset.ml })); setCustomBrew((current) => ({ ...current, [base.baseCode]: "" })); }}>
+                  <button key={`${base.baseCode}-night-${preset.ml}`} type="button" className={`rounded-full px-3 py-1 text-xs ${additionalClosingBrewMl === preset.ml && !customBrew[base.baseCode] ? "text-white" : "bg-white ring-1 ring-slate-200"}`} style={additionalClosingBrewMl === preset.ml && !customBrew[base.baseCode] ? { backgroundColor: MAROON } : undefined} onClick={() => { setBrewed((current) => ({ ...current, [base.baseCode]: preset.ml })); setCustomBrew((current) => ({ ...current, [base.baseCode]: "" })); setCustomLeafKg((current) => ({ ...current, [base.baseCode]: "" })); }}>
                     {preset.label}
                   </button>
                 ))}
               </div>
               <label className="block text-xs">หรือกรอกเอง ({uomWord(base.baseCode)})
-                <FnbQtyInput className="mt-1 h-10 w-28" value={customBrew[base.baseCode] ?? ""} onChange={(value) => { setCustomBrew((current) => ({ ...current, [base.baseCode]: value })); setBrewed((current) => ({ ...current, [base.baseCode]: Math.max(0, Math.round(Number(value) || 0)) })); }} />
+                <FnbQtyInput className="mt-1 h-10 w-28" value={customBrew[base.baseCode] ?? ""} onChange={(value) => { setCustomBrew((current) => ({ ...current, [base.baseCode]: value })); setBrewed((current) => ({ ...current, [base.baseCode]: Math.max(0, Math.round(Number(value) || 0)) })); setCustomLeafKg((current) => ({ ...current, [base.baseCode]: "" })); }} />
               </label>
+              {base.baseCode === "BT" ? (
+                <label className="block text-xs">หรือระบุ กก. ใบชาไทย:
+                  <span className="mt-1 flex items-center gap-2">
+                    <input className="h-10 w-28 rounded-md border px-2" type="number" step="0.1" min="0.1" max="15" value={customLeafKg[base.baseCode] ?? ""} onChange={(event) => {
+                      const kgText = event.target.value;
+                      const kg = Number(kgText);
+                      const ml = kg > 0 ? Math.round(kg * Math.max(base.yieldQtyMl, 1)) : 0;
+                      setCustomLeafKg((current) => ({ ...current, [base.baseCode]: kgText }));
+                      setCustomBrew((current) => ({ ...current, [base.baseCode]: ml > 0 ? String(ml) : "" }));
+                      setBrewed((current) => ({ ...current, [base.baseCode]: ml }));
+                    }} />
+                    <span>กก. = {Math.max(0, Math.round(Number(customLeafKg[base.baseCode]) * Math.max(base.yieldQtyMl, 1) || 0)).toLocaleString("th-TH")} ml</span>
+                  </span>
+                </label>
+              ) : null}
             </div>
             <p className="rounded-lg bg-white px-2 py-1 text-xs font-semibold text-emerald-900">
-              🌅 ยกยอดพร้อมขายพรุ่งนี้รวม: {mlText(bal.carryToTomorrowMl, base.baseCode)} (คงเหลือ {mlText(leftoverGoodMl, base.baseCode)} + ทำเพิ่มคืนนี้ {mlText(brewedTonightMl, base.baseCode)}) · ใช้ขายวันนี้ ~{mlText(bal.impliedConsumedMl, base.baseCode)}
+              🌅 ยกยอดพร้อมขายพรุ่งนี้รวม: {mlText(bal.carryToTomorrowMl, base.baseCode)} [คงเหลือวันนี้ {mlText(leftoverGoodMl, base.baseCode)} + ต้มบ่มเย็นนี้ {mlText(totalOvernightBrewMl, base.baseCode)}] · ใช้ขายวันนี้ ~{mlText(bal.impliedConsumedMl, base.baseCode)}
             </p>
             {bal.needsFefoSplit ? (
-              <p className="rounded-lg bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-950">🏷️ แยกขวดเดิม ({mlText(leftoverGoodMl, base.baseCode)}) ไว้ด้านหน้าเพื่อใช้ก่อนขวดที่ต้มใหม่คืนนี้ ({mlText(brewedTonightMl, base.baseCode)})</p>
+              <p className="rounded-lg bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-950">🏷️ แยกขวดเดิม ({mlText(leftoverGoodMl, base.baseCode)}) ไว้ด้านหน้าเพื่อใช้ก่อนขวดที่ต้มใหม่คืนนี้ ({mlText(totalOvernightBrewMl, base.baseCode)})</p>
             ) : null}
             </div>
           </article>

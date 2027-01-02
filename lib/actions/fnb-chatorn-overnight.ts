@@ -140,8 +140,11 @@ export async function getChatornBaseCarryContextAction(input: {
         .filter((row) => text(row.prep_base_code) === baseCode)
         .filter((row) => {
           const source = text(row.source_ref_type);
-          return source !== "CLOSING_OVERNIGHT_PREP" && source !== "OPENING_MORNING_ADD";
+          return source !== "CLOSING_OVERNIGHT_PREP" && source !== "OPENING_MORNING_ADD" && source !== "WIP_EVENING_OVERNIGHT_PREP";
         })
+        .reduce((sum, row) => sum + num(row.actual_usable_qty), 0);
+      const preLoggedEveningSteepMl = todayBatches
+        .filter((row) => text(row.prep_base_code) === baseCode && text(row.source_ref_type) === "WIP_EVENING_OVERNIGHT_PREP")
         .reduce((sum, row) => sum + num(row.actual_usable_qty), 0);
       const tonightPhotos = tonight ? await signFnbOperationsPhotos(photoList(tonight.photo_urls)) : [];
       bases.push({
@@ -159,6 +162,7 @@ export async function getChatornBaseCarryContextAction(input: {
         morningAddedMl,
         openingAvailableMl,
         middayBrewedMl,
+        preLoggedEveningSteepMl,
         savedTonight: tonight ? {
           leftoverGoodMl: num(tonight.leftover_good_ml),
           discardedExpiredMl: num(tonight.discarded_expired_ml),
@@ -380,10 +384,21 @@ export async function saveChatornClosingBaseCarryAction(input: {
       if (!base) return result(blank, `ไม่พบเบส ${line.baseCode}`);
       const leftoverGoodMl = Math.max(0, Math.round(num(line.leftoverGoodMl)));
       const discardedExpiredMl = Math.max(0, Math.round(num(line.discardedExpiredMl)));
-      const brewedTonightMl = Math.max(0, Math.round(num(line.brewedTonightMl)));
+      const additionalClosingBrewMl = Math.max(0, Math.round(num(line.brewedTonightMl)));
+      const preLoggedEveningSteepMl = Math.max(0, Math.round(num(base.preLoggedEveningSteepMl)));
       const existing = existingRows.find((row) => text(row.base_code) === line.baseCode) ?? null;
       let linkedBatchId = text(existing?.linked_wip_batch_id) || null;
-      if (existing && linkedBatchId && Math.abs(num(existing.brewed_tonight_ml) - brewedTonightMl) > 0.5) {
+      let linkedBatchQty = 0;
+      if (linkedBatchId) {
+        const linked = await db.from("bar_wip_batches").select("actual_usable_qty,source_ref_type,is_voided_duplicate,voided_at,batch_status").eq("id", linkedBatchId).maybeSingle();
+        const linkedRow = linked.data && typeof linked.data === "object" ? linked.data as Record<string, unknown> : null;
+        if (linkedRow && aliveBatch(linkedRow) && text(linkedRow.source_ref_type) === "CLOSING_OVERNIGHT_PREP") {
+          linkedBatchQty = num(linkedRow.actual_usable_qty);
+        } else {
+          linkedBatchId = null;
+        }
+      }
+      if (linkedBatchId && Math.abs(linkedBatchQty - additionalClosingBrewMl) > 0.5) {
         const voided = await callFnbRpc("void_bar_wip_batch_with_reversal", {
           p_batch_id: linkedBatchId,
           p_void_reason: (input.editReason || "").trim() || "แก้ไขยอดต้มเบสบ่มข้ามคืนตอนปิดร้าน",
@@ -395,8 +410,8 @@ export async function saveChatornClosingBaseCarryAction(input: {
         if (body.ok !== true) return result(blank, text(body.error) || "คืนสต็อกชุดต้มเมื่อคืนไม่สำเร็จ");
         linkedBatchId = null;
       }
-      const ratio = Number((brewedTonightMl / Math.max(base.yieldQtyMl, 1)).toFixed(6));
-      if (brewedTonightMl > 0 && !linkedBatchId) {
+      const ratio = Number((additionalClosingBrewMl / Math.max(base.yieldQtyMl, 1)).toFixed(6));
+      if (additionalClosingBrewMl > 0 && !linkedBatchId) {
         const issued = await callFnbRpc("issue_bar_wip_batch", {
           p_branch_code: input.branchCode,
           p_work_date: input.workDate,
@@ -422,8 +437,11 @@ export async function saveChatornClosingBaseCarryAction(input: {
         middayBrewedMl: base.middayBrewedMl,
         leftoverGoodMl,
         discardedExpiredMl,
-        brewedTonightMl,
+        preLoggedEveningSteepMl,
+        brewedTonightMl: additionalClosingBrewMl,
       });
+      const totalBrewedTonightMl = preLoggedEveningSteepMl + additionalClosingBrewMl;
+      const totalRatio = Number((totalBrewedTonightMl / Math.max(base.yieldQtyMl, 1)).toFixed(6));
       const saved = await db.from("prep_base_carry_logs").upsert({
         brand_code: "CHATORN",
         branch_code: input.branchCode,
@@ -436,8 +454,8 @@ export async function saveChatornClosingBaseCarryAction(input: {
         leftover_good_ml: leftoverGoodMl,
         discarded_expired_ml: discardedExpiredMl,
         implied_consumed_ml: bal.impliedConsumedMl,
-        brewed_tonight_ml: brewedTonightMl,
-        brewed_pack_ratio: brewedTonightMl > 0 ? ratio : 0,
+        brewed_tonight_ml: totalBrewedTonightMl,
+        brewed_pack_ratio: totalBrewedTonightMl > 0 ? totalRatio : 0,
         linked_wip_batch_id: linkedBatchId,
         carry_to_tomorrow_ml: bal.carryToTomorrowMl,
         photo_urls: [photoUrl],
@@ -452,7 +470,7 @@ export async function saveChatornClosingBaseCarryAction(input: {
         name: base.baseNameTh,
         leftoverGoodMl,
         discardedExpiredMl,
-        brewedTonightMl,
+        brewedTonightMl: totalBrewedTonightMl,
         carryToTomorrowMl: bal.carryToTomorrowMl,
         impliedConsumedMl: bal.impliedConsumedMl,
       });
