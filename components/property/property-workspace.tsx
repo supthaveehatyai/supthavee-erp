@@ -154,6 +154,151 @@ function Pill({
   );
 }
 
+function UploadActionButton({
+  label,
+  accept,
+  disabled,
+  onFile,
+}: {
+  label: string;
+  accept: string;
+  disabled?: boolean;
+  onFile: (file: File) => void;
+}) {
+  return (
+    <label
+      className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50/70 px-3 text-xs font-medium text-amber-950 transition hover:bg-amber-100 ${
+        disabled ? "pointer-events-none opacity-50" : ""
+      }`}
+    >
+      <span>{label}</span>
+      <input
+        type="file"
+        accept={accept}
+        disabled={disabled}
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.currentTarget.value = "";
+          if (file) onFile(file);
+        }}
+      />
+    </label>
+  );
+}
+
+function CollapsiblePanel({
+  title,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="space-y-2">
+      <button
+        type="button"
+        onClick={onToggle}
+        className="flex w-full items-center justify-between rounded-xl border border-amber-200 bg-white px-4 py-2.5 text-sm font-semibold text-amber-950 hover:bg-amber-50/60"
+      >
+        <span>{title}</span>
+        <span>{open ? "▾ หุบเก็บ" : "▸ คลิกเพื่อกาง"}</span>
+      </button>
+      {open ? children : null}
+    </div>
+  );
+}
+
+function ListViewControls({
+  groupByZone,
+  onGroupByZone,
+  groupLabel,
+  filteredCount,
+  onExpandAll,
+  onCollapseAll,
+}: {
+  groupByZone: boolean;
+  onGroupByZone: (next: boolean) => void;
+  groupLabel: string;
+  filteredCount: number;
+  onExpandAll: () => void;
+  onCollapseAll: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Pill active={groupByZone} onClick={() => onGroupByZone(true)}>{groupLabel}</Pill>
+      <Pill active={!groupByZone} onClick={() => onGroupByZone(false)}>📋 เรียงลำดับทั้งหมด</Pill>
+      <button type="button" className="rounded-full bg-amber-50 px-3 py-1.5 text-sm text-amber-950" onClick={onExpandAll}>{`▾ กางทั้งหมด (${filteredCount})`}</button>
+      <button type="button" className="rounded-full bg-amber-50 px-3 py-1.5 text-sm text-amber-950" onClick={onCollapseAll}>▴ หุบทั้งหมด</button>
+    </div>
+  );
+}
+
+function toggleSetId(setter: (updater: (prev: Set<string>) => Set<string>) => void, id: string) {
+  setter((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+}
+
+function isAccordionExpanded(id: string, expandedIds: Set<string>, forceOpen: boolean, searchQuery: string, filteredCount: number) {
+  return expandedIds.has(id) || forceOpen || (searchQuery.trim() !== "" && filteredCount === 1);
+}
+
+function copyIfPresent(value: string | null | undefined, successMessage: string) {
+  const text = String(value ?? "").trim();
+  if (!text) return;
+  void navigator.clipboard.writeText(text);
+  toast.success(successMessage);
+}
+
+function groupItemsByKey<T>(items: T[], keyOf: (item: T) => string): Array<{ key: string; items: T[] }> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const bucket = groups.get(key);
+    if (bucket) bucket.push(item);
+    else groups.set(key, [item]);
+  }
+  return Array.from(groups.entries()).map(([key, grouped]) => ({ key, items: grouped }));
+}
+
+function formatGroupedEstateArea(estates: PropLandEstateRow[]): string {
+  const totalWah = estates.reduce((sum, estate) => sum + totalSqWahFromRaiNganWah(estate.area_rai, estate.area_ngan, estate.area_sq_wah), 0);
+  const rai = Math.floor(totalWah / 400);
+  const remainder = totalWah - rai * 400;
+  const ngan = Math.floor(remainder / 100);
+  const wah = Math.round((remainder - ngan * 100) * 100) / 100;
+  return `${rai}-${ngan}-${wah} ไร่`;
+}
+
+function ZoneGroupHeader({
+  label,
+  collapsed,
+  onToggle,
+}: {
+  label: string;
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      className="flex w-full items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm font-semibold text-amber-950 hover:bg-amber-100"
+    >
+      <span>{label}</span>
+      <span>{collapsed ? "▸" : "▾"}</span>
+    </button>
+  );
+}
+
 type UnitDraft = {
   unit_code: string;
   house_no: string;
@@ -476,6 +621,17 @@ export function PropertyWorkspace({
   const [vacantQuery, setVacantQuery] = useState("");
   const [vacantEditUnitId, setVacantEditUnitId] = useState<string | null>(null);
   const [vacantUtilityDraft, setVacantUtilityDraft] = useState<VacantUtilityDraft | null>(null);
+  const [showBulkImportPanel, setShowBulkImportPanel] = useState(false);
+  const [showNewLeasePanel, setShowNewLeasePanel] = useState(false);
+  const [showNewEstatePanel, setShowNewEstatePanel] = useState(false);
+  const [showNewTaxAssessmentPanel, setShowNewTaxAssessmentPanel] = useState(false);
+  const [showVacantExpenseHistory, setShowVacantExpenseHistory] = useState(false);
+  const [expandedUnitIds, setExpandedUnitIds] = useState<Set<string>>(() => new Set());
+  const [expandedLeaseIds, setExpandedLeaseIds] = useState<Set<string>>(() => new Set());
+  const [expandedVacantIds, setExpandedVacantIds] = useState<Set<string>>(() => new Set());
+  const [expandedEstateIds, setExpandedEstateIds] = useState<Set<string>>(() => new Set());
+  const [collapsedGroupKeys, setCollapsedGroupKeys] = useState<Set<string>>(() => new Set());
+  const [groupByZone, setGroupByZone] = useState(true);
 
   useEffect(() => blockWindowFileDrop(), []);
   useEffect(() => {
@@ -660,6 +816,13 @@ export function PropertyWorkspace({
     if (estateFilter === "prop") return estate.expense_target_workspace === "prop";
     if (estateFilter === "agri") return estate.expense_target_workspace === "agri";
     return true;
+  });
+
+  const filteredVacantUnits = data.units.filter((unit) => {
+    if (vacantFilter === "VACANT" && unit.occupancy_status !== "VACANT") return false;
+    if (vacantFilter === "CARETAKER" && unit.occupancy_status !== "VACANT" && unit.occupancy_status !== "CARETAKER_FREE") return false;
+    const hay = `${unit.house_no} ${unit.electric_ca_no ?? ""} ${unit.water_account_no ?? ""} ${unit.electric_holder_name ?? ""} ${unit.water_holder_name ?? ""} ${unit.electric_meter_no ?? ""} ${unit.water_meter_no ?? ""}`.toLowerCase();
+    return hay.includes(vacantQuery.trim().toLowerCase());
   });
 
   return (
@@ -879,40 +1042,91 @@ export function PropertyWorkspace({
               <Pill key={zone} active={unitZoneFilter === zone} onClick={() => setUnitZoneFilter(zone)}>{zone}</Pill>
             ))}
           </div>
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-            <p className="mb-2 text-sm font-semibold text-amber-950">📥 วางข้อมูลด่วนหลายหลัง (กู้ข้อมูลหลังน้ำท่วม 68)</p>
-            <p className="mb-2 text-xs text-slate-600">บ้านเลขที่ | ชื่อผู้เช่าหรือชื่อไลน์ | ค่าเช่ารายเดือน | เลขมิเตอร์น้ำ | ทะเบียนผู้ใช้น้ำ | เลขมิเตอร์ไฟ | เลขผู้ใช้ไฟ CA | เลขรหัสประจำบ้าน 11 หลัก | โซน</p>
-            <FormField label="วางข้อมูลด่วนหลายหลัง" hint="บ้านเลขที่ | ชื่อผู้เช่าหรือชื่อไลน์ | ค่าเช่า | มิเตอร์น้ำ | ทะเบียนน้ำ | มิเตอร์ไฟ | CA | รหัสประจำบ้าน | โซน">
-              <textarea className="min-h-28 w-full rounded-lg border border-amber-200 p-3 text-sm" value={bulkText} onChange={(event) => setBulkText(event.target.value)} />
-            </FormField>
-            <Button className="mt-2 bg-amber-900 hover:bg-amber-950" disabled={busy} onClick={() => void run(async () => {
-              const result = await bulkQuickCreateLegacyUnitsAndLeasesAction(bulkText);
-              if (result.error) toast.error(result.error);
-              else {
-                toast.success(`นำเข้า ${result.data.created} หลัง`);
-                setBulkText("");
-                await reload();
-              }
-            })}>นำเข้าข้อมูลด่วน</Button>
-          </div>
-          <div className="grid gap-3 lg:grid-cols-2">
-            {filteredUnits.map((unit) => {
+          <CollapsiblePanel title="📥 วางข้อมูลด่วนหลายหลัง (กู้ข้อมูลหลังน้ำท่วม 68)" open={showBulkImportPanel} onToggle={() => setShowBulkImportPanel((open) => !open)}>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+              <p className="mb-2 text-xs text-slate-600">บ้านเลขที่ | ชื่อผู้เช่าหรือชื่อไลน์ | ค่าเช่ารายเดือน | เลขมิเตอร์น้ำ | ทะเบียนผู้ใช้น้ำ | เลขมิเตอร์ไฟ | เลขผู้ใช้ไฟ CA | เลขรหัสประจำบ้าน 11 หลัก | โซน</p>
+              <FormField label="วางข้อมูลด่วนหลายหลัง" hint="บ้านเลขที่ | ชื่อผู้เช่าหรือชื่อไลน์ | ค่าเช่า | มิเตอร์น้ำ | ทะเบียนน้ำ | มิเตอร์ไฟ | CA | รหัสประจำบ้าน | โซน">
+                <textarea className="min-h-28 w-full rounded-lg border border-amber-200 p-3 text-sm" value={bulkText} onChange={(event) => setBulkText(event.target.value)} />
+              </FormField>
+              <Button className="mt-2 bg-amber-900 hover:bg-amber-950" disabled={busy} onClick={() => void run(async () => {
+                const result = await bulkQuickCreateLegacyUnitsAndLeasesAction(bulkText);
+                if (result.error) toast.error(result.error);
+                else {
+                  toast.success(`นำเข้า ${result.data.created} หลัง`);
+                  setBulkText("");
+                  await reload();
+                }
+              })}>นำเข้าข้อมูลด่วน</Button>
+            </div>
+          </CollapsiblePanel>
+          <ListViewControls
+            groupByZone={groupByZone}
+            onGroupByZone={setGroupByZone}
+            groupLabel="🗂️ จัดกลุ่มตามโซนซอย"
+            filteredCount={filteredUnits.length}
+            onExpandAll={() => {
+              setExpandedUnitIds(new Set(filteredUnits.map((unit) => unit.id)));
+              setCollapsedGroupKeys(new Set());
+            }}
+            onCollapseAll={() => {
+              setExpandedUnitIds(new Set());
+              setEditingUnitId(null);
+              setUnitDraft(null);
+            }}
+          />
+          <div className="space-y-2">
+            {(groupByZone ? groupItemsByKey(filteredUnits, (unit) => unit.zone_label || "ไม่ระบุโซน") : [{ key: "__all__", items: filteredUnits }]).map((group) => {
+              const groupKey = `units:${group.key}`;
+              const groupCollapsed = groupByZone && collapsedGroupKeys.has(groupKey);
+              const sumRent = group.items.reduce((sum, unit) => sum + Number(unit.standard_monthly_rent || 0), 0);
+              return (
+                <div key={group.key} className="space-y-2">
+                  {groupByZone ? (
+                    <ZoneGroupHeader
+                      label={`📍 โซน: ${group.key} (${group.items.length} หลัง · ค่าเช่ามาตรฐานรวม ${money(sumRent)})`}
+                      collapsed={groupCollapsed}
+                      onToggle={() => toggleSetId(setCollapsedGroupKeys, groupKey)}
+                    />
+                  ) : null}
+                  {group.items.map((unit) => {
               const age = computeBuildingAgeYearsFromBe(unit.built_year_be);
               const estate = data.estates.find((row) => row.id === unit.estate_id);
+              const unitExpanded = isAccordionExpanded(unit.id, expandedUnitIds, editingUnitId === unit.id, query, filteredUnits.length);
+              if (groupCollapsed && !unitExpanded) return null;
               return (
-                <article key={unit.id} className="space-y-3 rounded-xl border border-amber-200 bg-white p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
+                <article key={unit.id} className="space-y-3 rounded-xl border border-amber-200 bg-white p-3">
+                  <div className="flex cursor-pointer flex-wrap items-start justify-between gap-2" onClick={() => toggleSetId(setExpandedUnitIds, unit.id)}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm text-amber-950">{unitExpanded ? "▾" : "▸"}</span>
                       <h3 className="font-semibold text-slate-900">บ้านเลขที่ {unit.house_no}</h3>
-                      <p className="text-xs text-slate-500">{unit.unit_code} · {unit.house_reg_code_11 || "ยังไม่มีเลขรหัสประจำบ้าน"} · {OCCUPANCY_LABEL[unit.occupancy_status as OccupancyStatus] ?? unit.occupancy_status}</p>
-                      <p className="text-xs text-slate-500">{estate?.estate_name_th || "ยังไม่ผูกโฉนด"} · โซน {unit.zone_label || "-"}</p>
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-950">{OCCUPANCY_LABEL[unit.occupancy_status as OccupancyStatus] ?? unit.occupancy_status}</span>
+                      {!groupByZone ? <span className="text-xs text-slate-500">โซน {unit.zone_label || "-"}</span> : null}
+                      <span className="text-xs text-slate-600">{money(unit.standard_monthly_rent)}</span>
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-950">{BUILDING_STRUCTURE_LABEL[unit.building_structure_type as BuildingStructureType] ?? unit.building_structure_type}</span>
+                      {unit.house_book_front_signed_url || unit.house_book_head_signed_url ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">มีรูป ทร.14</span> : null}
                     </div>
-                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-950">{BUILDING_STRUCTURE_LABEL[unit.building_structure_type as BuildingStructureType] ?? unit.building_structure_type}</span>
+                    <div className="flex flex-wrap gap-2" onClick={(event) => event.stopPropagation()}>
+                      <Button size="sm" variant="outline" onClick={() => copyIfPresent(unit.electric_ca_no, "คัดลอกเลข CA ไฟแล้ว")}>{`⚡ CA: ${unit.electric_ca_no || "-"}`}</Button>
+                      <Button size="sm" variant="outline" onClick={() => copyIfPresent(unit.water_account_no, "คัดลอกทะเบียนผู้ใช้น้ำแล้ว")}>{`💧 น้ำ: ${unit.water_account_no || "-"}`}</Button>
+                      <Button size="sm" className="bg-amber-900 hover:bg-amber-950" onClick={() => {
+                        setExpandedUnitIds((prev) => new Set(prev).add(unit.id));
+                        setEditingUnitId(unit.id);
+                        setUnitDraft(unitToDraft(unit));
+                      }}>✏️ แก้ไข</Button>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {unit.house_book_front_signed_url ? <img src={unit.house_book_front_signed_url} alt="ทร.14 หน้าแรก" className="h-28 w-full rounded-lg object-cover" /> : <div className="flex h-28 items-center justify-center rounded-lg bg-amber-50 text-xs text-slate-500">ยังไม่มีรูป ทร.14 หน้าแรก</div>}
-                    {unit.house_book_head_signed_url ? <img src={unit.house_book_head_signed_url} alt="ทร.14 หน้าเจ้าบ้าน" className="h-28 w-full rounded-lg object-cover" /> : <div className="flex h-28 items-center justify-center rounded-lg bg-amber-50 text-xs text-slate-500">ยังไม่มีรูปหน้าเจ้าบ้าน</div>}
+                  {unitExpanded ? (
+                  <>
+                  <div>
+                    <p className="text-xs text-slate-500">{unit.unit_code} · {unit.house_reg_code_11 || "ยังไม่มีเลขรหัสประจำบ้าน"} · {OCCUPANCY_LABEL[unit.occupancy_status as OccupancyStatus] ?? unit.occupancy_status}</p>
+                    <p className="text-xs text-slate-500">{estate?.estate_name_th || "ยังไม่ผูกโฉนด"} · โซน {unit.zone_label || "-"}</p>
                   </div>
+                  {unit.house_book_front_signed_url || unit.house_book_head_signed_url ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      {unit.house_book_front_signed_url ? <img src={unit.house_book_front_signed_url} alt="ทร.14 หน้าแรก" className="h-28 w-full rounded-lg object-cover" /> : null}
+                      {unit.house_book_head_signed_url ? <img src={unit.house_book_head_signed_url} alt="ทร.14 หน้าเจ้าบ้าน" className="h-28 w-full rounded-lg object-cover" /> : null}
+                    </div>
+                  ) : <p className="text-xs text-slate-500">ยังไม่มีรูป ทร.14 แนบไว้</p>}
                   <p className="text-xs text-slate-600">อายุอาคาร {age ?? "-"} ปี · พื้นที่ใช้สอย {unit.usable_area_sqm ?? "-"} ตร.ม. · ค่าเช่า {money(unit.standard_monthly_rent)}</p>
                   <p className="text-xs text-slate-600">น้ำ {unit.water_meter_no || "-"} / ทะเบียน {unit.water_account_no || "-"} · ผู้ถือมิเตอร์น้ำ {unit.water_holder_name || "-"}</p>
                   <p className="text-xs text-slate-600">ไฟ {unit.electric_meter_no || "-"} / CA {unit.electric_ca_no || "-"} · ผู้ถือมิเตอร์ไฟ {unit.electric_holder_name || "-"}</p>
@@ -921,22 +1135,13 @@ export function PropertyWorkspace({
                       setEditingUnitId(unit.id);
                       setUnitDraft(unitToDraft(unit));
                     }}>✏️ แก้ไขข้อมูลครบทุกช่อง</Button>
-                    <FormField label="อัปโหลด ทร.14 หน้าแรก">
-                      <input type="file" accept="image/*,application/pdf" className="text-sm" onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        if (file) void run(() => uploadVault("HOUSE_BOOK_FRONT", unit.id, file, `ทร.14 หน้าแรก บ้าน ${unit.house_no}`));
-                      }} />
-                    </FormField>
-                    <FormField label="อัปโหลดหน้าเจ้าบ้าน">
-                      <input type="file" accept="image/*,application/pdf" className="text-sm" onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        if (file) void run(() => uploadVault("HOUSE_BOOK_HEAD", unit.id, file, `ทร.14 หน้าเจ้าบ้าน บ้าน ${unit.house_no}`));
-                      }} />
-                    </FormField>
-                    <FormField label="สแกนอ่านเล่มทะเบียนบ้าน OCR">
-                      <input type="file" accept="image/*" className="text-sm" onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        if (!file) return;
+                    <UploadActionButton label="📤 อัปโหลด ทร.14 หน้าแรก" accept="image/*,application/pdf" disabled={busy} onFile={(file) => void run(() => uploadVault("HOUSE_BOOK_FRONT", unit.id, file, `ทร.14 หน้าแรก บ้าน ${unit.house_no}`))} />
+                    <UploadActionButton label="📤 อัปโหลดหน้าเจ้าบ้าน" accept="image/*,application/pdf" disabled={busy} onFile={(file) => void run(() => uploadVault("HOUSE_BOOK_HEAD", unit.id, file, `ทร.14 หน้าเจ้าบ้าน บ้าน ${unit.house_no}`))} />
+                    <UploadActionButton
+                      label="🤖 สแกน ทร.14 OCR"
+                      accept="image/*"
+                      disabled={busy}
+                      onFile={(file) => {
                         void run(async () => {
                           const prepared = await prepareUploadFile(file);
                           const result = await scanPropertyDeedOrHouseBookOcrAction({
@@ -962,8 +1167,8 @@ export function PropertyWorkspace({
                           });
                           await uploadVault("HOUSE_BOOK_FRONT", unit.id, prepared, `ทร.14 บ้าน ${unit.house_no}`);
                         });
-                      }} />
-                    </FormField>
+                      }}
+                    />
                     {unit.house_book_front_document ? <Button size="sm" variant="outline" onClick={() => setVaultDoc(unit.house_book_front_document)}>🖨️ พิมพ์สำเนาขีดคร่อม</Button> : null}
                     {unit.house_book_head_document ? <Button size="sm" variant="outline" onClick={() => setVaultDoc(unit.house_book_head_document)}>พิมพ์หน้าเจ้าบ้าน</Button> : null}
                   </div>
@@ -1092,7 +1297,12 @@ export function PropertyWorkspace({
                       </div>
                     </div>
                   ) : null}
+                  </>
+                  ) : null}
                 </article>
+              );
+                  })}
+                </div>
               );
             })}
           </div>
@@ -1101,8 +1311,8 @@ export function PropertyWorkspace({
 
       {tab === "tenants-deposits" ? (
         <section className="space-y-4">
+          <CollapsiblePanel title="➕ เพิ่มผู้เช่าและสัญญาใหม่" open={showNewLeasePanel} onToggle={() => setShowNewLeasePanel((open) => !open)}>
           <div className="rounded-xl border border-amber-200 bg-white p-4">
-            <h3 className="mb-3 font-semibold">เพิ่มผู้เช่าและสัญญา</h3>
             <div className="grid gap-2 md:grid-cols-3">
               <FormField label="บ้านที่เช่า">
                 <select className={fieldClass()} id="lease-unit" value={newLeaseUnitId} onChange={(event) => {
@@ -1177,6 +1387,7 @@ export function PropertyWorkspace({
               }
             })}>บันทึกผู้เช่า/สัญญา</Button>
           </div>
+          </CollapsiblePanel>
           <FormField label="ค้นหาสัญญาและผู้เช่า">
             <input className={fieldClass()} placeholder="สัญญา / บ้าน / ผู้เช่า / โทร / LINE / เลขบัตร / CA / ทะเบียนน้ำ" value={leaseQuery} onChange={(event) => setLeaseQuery(event.target.value)} />
           </FormField>
@@ -1187,27 +1398,78 @@ export function PropertyWorkspace({
             <Pill active={leaseFilter === "RENT"} onClick={() => setLeaseFilter("RENT")}>มีค่าเช่ารายเดือน</Pill>
             <Pill active={leaseFilter === "FREE"} onClick={() => setLeaseFilter("FREE")}>พักฟรี/ดูแล</Pill>
           </div>
-          <div className="grid gap-3">
-            {filteredLeases.map((lease) => {
+          <ListViewControls
+            groupByZone={groupByZone}
+            onGroupByZone={setGroupByZone}
+            groupLabel="🗂️ จัดกลุ่มตามโซนซอย"
+            filteredCount={filteredLeases.length}
+            onExpandAll={() => {
+              setExpandedLeaseIds(new Set(filteredLeases.map((lease) => lease.id)));
+              setCollapsedGroupKeys(new Set());
+            }}
+            onCollapseAll={() => {
+              setExpandedLeaseIds(new Set());
+              setEditingLeaseId(null);
+              setLeaseDraft(null);
+              setMoveOutLeaseId(null);
+              setMoveOutDraft(null);
+            }}
+          />
+          <div className="space-y-2">
+            {(groupByZone ? groupItemsByKey(filteredLeases, (lease) => unitsById.get(lease.unit_id)?.zone_label || "ไม่ระบุโซน") : [{ key: "__all__", items: filteredLeases }]).map((group) => {
+              const groupKey = `leases:${group.key}`;
+              const groupCollapsed = groupByZone && collapsedGroupKeys.has(groupKey);
+              const sumMonthlyRent = group.items.reduce((sum, lease) => sum + Number(lease.monthly_rent || 0), 0);
+              return (
+                <div key={group.key} className="space-y-2">
+                  {groupByZone ? (
+                    <ZoneGroupHeader
+                      label={`📍 โซน: ${group.key} (${group.items.length} สัญญา · ค่าเช่ารวม ${money(sumMonthlyRent)}/เดือน)`}
+                      collapsed={groupCollapsed}
+                      onToggle={() => toggleSetId(setCollapsedGroupKeys, groupKey)}
+                    />
+                  ) : null}
+                  {group.items.map((lease) => {
               const unit = unitsById.get(lease.unit_id);
               const tenant = tenantsById.get(lease.tenant_id);
               const leaseDocs = (data.tenantDocuments ?? []).filter((doc) => doc.tenant_id === lease.tenant_id || doc.lease_id === lease.id);
               const workflow = (lease.contract_workflow_status || "NONE") as ContractWorkflowStatus;
               const expiryDays = lease.expiry_days_remaining;
+              const leaseExpanded = isAccordionExpanded(lease.id, expandedLeaseIds, editingLeaseId === lease.id || moveOutLeaseId === lease.id, leaseQuery, filteredLeases.length);
+              if (groupCollapsed && !leaseExpanded) return null;
               return (
-                <article key={lease.id} className="rounded-xl border border-amber-200 bg-white p-4">
-                  <div className="flex flex-wrap items-center gap-2">
+                <article key={lease.id} className="rounded-xl border border-amber-200 bg-white p-3">
+                  <div className="flex cursor-pointer flex-wrap items-start justify-between gap-2" onClick={() => toggleSetId(setExpandedLeaseIds, lease.id)}>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm text-amber-950">{leaseExpanded ? "▾" : "▸"}</span>
+                      <h3 className="font-semibold">บ้าน {unit?.house_no ?? "-"} · {tenant?.display_name ?? "-"}</h3>
+                      <span className="text-xs text-slate-600">{money(lease.monthly_rent)}/ด. (วันที่ {lease.billing_due_day})</span>
+                      <span className="text-xs text-slate-600">ประกัน {money(lease.agreed_deposit_amount)}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-xs ${DEPOSIT_VERIFICATION_BADGE[lease.deposit_verification_status as DepositVerificationStatus] ?? "bg-slate-100"}`}>{DEPOSIT_VERIFICATION_LABEL[lease.deposit_verification_status as DepositVerificationStatus] ?? lease.deposit_verification_status}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-xs ${CONTRACT_WORKFLOW_BADGE[workflow] ?? "bg-slate-100"}`}>{CONTRACT_WORKFLOW_LABEL[workflow] ?? lease.contract_workflow_status}</span>
+                      {tenant?.has_id_card_in_vault ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">🪪 มีบัตร</span> : <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">⚠️ ขาดบัตร</span>}
+                      {expiryDays !== null && expiryDays <= 60 ? (
+                        <span className={`rounded-full px-2 py-0.5 text-xs ${expiryDays < 0 ? "bg-rose-100 text-rose-800" : expiryDays <= 30 ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-900"}`}>
+                          {expiryDays < 0 ? "สัญญาครบกำหนดแล้ว" : `เหลืออายุสัญญา ${expiryDays} วัน`}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-wrap gap-2" onClick={(event) => event.stopPropagation()}>
+                      <Button size="sm" variant="outline" onClick={() => copyIfPresent(unit?.electric_ca_no, "คัดลอกเลข CA ไฟแล้ว")}>{`⚡ ${unit?.electric_ca_no || "ไม่มี CA"}`}</Button>
+                      <Button size="sm" variant="outline" onClick={() => copyIfPresent(unit?.water_account_no, "คัดลอกทะเบียนผู้ใช้น้ำแล้ว")}>{`💧 ${unit?.water_account_no || "ไม่มีเลขน้ำ"}`}</Button>
+                      <Button size="sm" className="bg-amber-900 hover:bg-amber-950" onClick={() => {
+                        setExpandedLeaseIds((prev) => new Set(prev).add(lease.id));
+                        setEditingLeaseId(lease.id);
+                        setLeaseDraft(leaseToDraft(lease, tenant, unit));
+                      }}>✏️ แก้ไข</Button>
+                    </div>
+                  </div>
+                  {leaseExpanded ? (
+                  <>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
                     <h3 className="font-semibold">{lease.contract_no} · บ้าน {unit?.house_no}</h3>
                     <span className={`rounded-full px-2 py-0.5 text-xs ${LEASE_ORIGIN_BADGE[lease.lease_origin as LeaseOrigin] ?? "bg-slate-100"}`}>{LEASE_ORIGIN_LABEL[lease.lease_origin as LeaseOrigin] ?? lease.lease_origin}</span>
                     <span className={`rounded-full px-2 py-0.5 text-xs ${DEPOSIT_HOLDER_BADGE[lease.deposit_holder_type as DepositHolderType] ?? "bg-slate-100"}`}>{DEPOSIT_HOLDER_LABEL[lease.deposit_holder_type as DepositHolderType] ?? lease.deposit_holder_type}</span>
-                    <span className={`rounded-full px-2 py-0.5 text-xs ${DEPOSIT_VERIFICATION_BADGE[lease.deposit_verification_status as DepositVerificationStatus] ?? "bg-slate-100"}`}>{DEPOSIT_VERIFICATION_LABEL[lease.deposit_verification_status as DepositVerificationStatus] ?? lease.deposit_verification_status}</span>
-                    <span className={`rounded-full px-2 py-0.5 text-xs ${CONTRACT_WORKFLOW_BADGE[workflow] ?? "bg-slate-100"}`}>{CONTRACT_WORKFLOW_LABEL[workflow] ?? lease.contract_workflow_status}</span>
-                    {tenant?.has_id_card_in_vault ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">🪪 มีรูปบัตร ปชช. ในคลังนิรภัยแล้ว</span> : <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">⚠️ ยังไม่มีรูปบัตร ปชช.</span>}
-                    {expiryDays !== null && expiryDays <= 60 ? (
-                      <span className={`rounded-full px-2 py-0.5 text-xs ${expiryDays < 0 ? "bg-rose-100 text-rose-800" : expiryDays <= 30 ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-900"}`}>
-                        {expiryDays < 0 ? "สัญญาครบกำหนดแล้ว" : `เหลืออายุสัญญา ${expiryDays} วัน`}
-                      </span>
-                    ) : null}
                   </div>
                   <p className="mt-2 text-sm text-slate-600">{tenant?.display_name} · {LEASE_USAGE_LABEL[lease.lease_usage_purpose as keyof typeof LEASE_USAGE_LABEL] ?? lease.lease_usage_purpose} · ค่าเช่า {money(lease.monthly_rent)} · ประกัน {money(lease.agreed_deposit_amount)}</p>
                   <p className="text-xs text-slate-500">โทร {tenant?.phone || "-"} · บัตร/ภาษี {maskId(tenant?.tax_id_or_citizen_id)} · LINE {tenant?.line_display_name || "-"} · ชำระภายในวันที่ {lease.billing_due_day}</p>
@@ -1216,11 +1478,11 @@ export function PropertyWorkspace({
                   <div className="mt-3 space-y-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm">
                     <div className="flex flex-wrap items-center gap-2">
                       <span>⚡ ไฟฟ้า ({unit?.electric_authority || "PEA"}): CA {unit?.electric_ca_no || "ยังไม่ระบุ"}{unit?.electric_meter_no ? ` · มิเตอร์ ${unit.electric_meter_no}` : ""}{unit?.electric_holder_name ? ` · ชื่อบิล: ${unit.electric_holder_name}` : ""}</span>
-                      <Button size="sm" variant="outline" onClick={() => { void navigator.clipboard.writeText(unit?.electric_ca_no || ""); toast.success("คัดลอกเลขไฟแล้ว"); }}>📋 คัดลอกเลขไฟ</Button>
+                      <Button size="sm" variant="outline" onClick={() => copyIfPresent(unit?.electric_ca_no, "คัดลอกเลขไฟแล้ว")}>📋 คัดลอกเลขไฟ</Button>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span>💧 ประปา ({unit?.water_authority || "PWA"}): ทะเบียน {unit?.water_account_no || "ยังไม่ระบุ"}{unit?.water_meter_no ? ` · มิเตอร์ ${unit.water_meter_no}` : ""}{unit?.water_holder_name ? ` · ชื่อบิล: ${unit.water_holder_name}` : ""}</span>
-                      <Button size="sm" variant="outline" onClick={() => { void navigator.clipboard.writeText(unit?.water_account_no || ""); toast.success("คัดลอกเลขน้ำแล้ว"); }}>📋 คัดลอกเลขน้ำ</Button>
+                      <Button size="sm" variant="outline" onClick={() => copyIfPresent(unit?.water_account_no, "คัดลอกเลขน้ำแล้ว")}>📋 คัดลอกเลขน้ำ</Button>
                     </div>
                   </div>
                   <div className="mt-3 flex flex-wrap gap-2">
@@ -1229,12 +1491,7 @@ export function PropertyWorkspace({
                       setLeaseDraft(leaseToDraft(lease, tenant, unit));
                     }}>✏️ แก้ไขผู้เช่า & สัญญา</Button>
                     <Button size="sm" className="bg-amber-900 hover:bg-amber-950" onClick={() => setBuilderLeaseId(lease.id)}>📄 สร้าง/พิมพ์สัญญาเช่าอัตโนมัติ</Button>
-                    <FormField label="อัปโหลด/สแกนบัตร ปชช. (OCR)">
-                      <input type="file" accept="image/*" className="text-sm" onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        if (file) void run(() => uploadTenantIdCard(tenant, file));
-                      }} />
-                    </FormField>
+                    <UploadActionButton label="🪪 อัปโหลด/สแกนบัตร ปชช. (OCR)" accept="image/*" disabled={busy} onFile={(file) => void run(() => uploadTenantIdCard(tenant, file))} />
                     {tenant?.has_id_card_in_vault ? (
                       <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(async () => {
                         const result = await openTenantIdCardPreviewAction(tenant.id);
@@ -1244,12 +1501,7 @@ export function PropertyWorkspace({
                     ) : null}
                     <Button size="sm" variant="outline" onClick={() => { setPrintKind("REPLACEMENT_ADDENDUM"); setPrintLeaseId(lease.id); }}>พิมพ์บันทึกทดแทน 1 หน้า</Button>
                     <Button size="sm" variant="outline" onClick={() => { setPrintKind("DEPOSIT_RECEIPT"); setPrintLeaseId(lease.id); }}>พิมพ์ใบรับเงินประกัน</Button>
-                    <FormField label="อัปโหลดสัญญา PDF">
-                      <input type="file" accept="application/pdf,image/*" className="text-sm" onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        if (file) void run(() => uploadVault("LEASE_CONTRACT", lease.id, file, `สัญญาเช่า ${lease.contract_no}`));
-                      }} />
-                    </FormField>
+                    <UploadActionButton label="📤 อัปโหลดสัญญา PDF" accept="application/pdf,image/*" disabled={busy} onFile={(file) => void run(() => uploadVault("LEASE_CONTRACT", lease.id, file, `สัญญาเช่า ${lease.contract_no}`))} />
                     {lease.contract_document ? <Button size="sm" variant="outline" onClick={() => setVaultDoc(lease.contract_document)}>พิมพ์สำเนาสัญญา</Button> : null}
                     <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(async () => {
                       const result = await upsertTenantAndLeaseAction({
@@ -1284,12 +1536,7 @@ export function PropertyWorkspace({
                       <p className="text-sm font-semibold text-amber-950">1. ข้อมูลผู้เช่า & บัตรประชาชน</p>
                       <div className="flex flex-wrap items-center gap-2">
                         {tenant?.has_id_card_in_vault ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">🪪 มีรูปบัตร ปชช. ในคลังนิรภัยแล้ว</span> : <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">⚠️ ยังไม่มีรูปบัตร ปชช.</span>}
-                        <FormField label="อัปโหลด/สแกนบัตร ปชช. (OCR)">
-                          <input type="file" accept="image/*" className="text-sm" onChange={(event) => {
-                            const file = event.target.files?.[0];
-                            if (file) void run(() => uploadTenantIdCard(tenant, file));
-                          }} />
-                        </FormField>
+                        <UploadActionButton label="🪪 อัปโหลด/สแกนบัตร ปชช. (OCR)" accept="image/*" disabled={busy} onFile={(file) => void run(() => uploadTenantIdCard(tenant, file))} />
                         {tenant?.has_id_card_in_vault ? (
                           <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(async () => {
                             const result = await openTenantIdCardPreviewAction(tenant.id);
@@ -1613,12 +1860,7 @@ export function PropertyWorkspace({
                               <option value="SIGNED_ARCHIVED">เซ็นเก็บเข้าคลังแล้ว</option>
                             </select>
                           </FormField>
-                          <FormField label="+ แนบไฟล์สัญญาเซ็นแล้ว / เอกสารผู้เช่า">
-                            <input type="file" accept="application/pdf,image/*" className="text-sm" onChange={(event) => {
-                              const file = event.target.files?.[0];
-                              if (file) void run(() => attachTenantFolderFile(lease, file));
-                            }} />
-                          </FormField>
+                          <UploadActionButton label="+ แนบไฟล์สัญญาเซ็นแล้ว / เอกสารผู้เช่า" accept="application/pdf,image/*" disabled={busy} onFile={(file) => void run(() => attachTenantFolderFile(lease, file))} />
                         </div>
                         {leaseDocs.length === 0 ? <p className="text-xs text-slate-500">ยังไม่มีไฟล์ในคลังผู้เช่ารายนี้</p> : leaseDocs.map((doc) => (
                           <div key={doc.id} className="rounded-lg border border-amber-100 bg-white p-3 text-sm">
@@ -1653,7 +1895,12 @@ export function PropertyWorkspace({
                       </div>
                     ) : null}
                   </div>
+                  </>
+                  ) : null}
                 </article>
+              );
+                  })}
+                </div>
               );
             })}
           </div>
@@ -1827,24 +2074,58 @@ export function PropertyWorkspace({
           <FormField label="ค้นหาทะเบียนมิเตอร์">
             <input className={fieldClass()} placeholder="บ้านเลขที่ / เลข CA / เลขประปา / ชื่อในบิล" value={vacantQuery} onChange={(event) => setVacantQuery(event.target.value)} />
           </FormField>
-          {data.units.filter((unit) => {
-            if (vacantFilter === "VACANT" && unit.occupancy_status !== "VACANT") return false;
-            if (vacantFilter === "CARETAKER" && unit.occupancy_status !== "VACANT" && unit.occupancy_status !== "CARETAKER_FREE") return false;
-            const hay = `${unit.house_no} ${unit.electric_ca_no ?? ""} ${unit.water_account_no ?? ""} ${unit.electric_holder_name ?? ""} ${unit.water_holder_name ?? ""} ${unit.electric_meter_no ?? ""} ${unit.water_meter_no ?? ""}`.toLowerCase();
-            return hay.includes(vacantQuery.trim().toLowerCase());
-          }).map((unit) => {
-            const recorded = data.holdingExpenses.some((expense) => expense.unit_id === unit.id && expense.period_ym === periodYm);
+          <ListViewControls
+            groupByZone={groupByZone}
+            onGroupByZone={setGroupByZone}
+            groupLabel="🗂️ จัดกลุ่มตามโซนซอย"
+            filteredCount={filteredVacantUnits.length}
+            onExpandAll={() => {
+              setExpandedVacantIds(new Set(filteredVacantUnits.map((unit) => unit.id)));
+              setCollapsedGroupKeys(new Set());
+            }}
+            onCollapseAll={() => {
+              setExpandedVacantIds(new Set());
+              setVacantEditUnitId(null);
+              setVacantUtilityDraft(null);
+            }}
+          />
+          <div className="space-y-2">
+          {(groupByZone ? groupItemsByKey(filteredVacantUnits, (unit) => unit.zone_label || "ไม่ระบุโซน") : [{ key: "__all__", items: filteredVacantUnits }]).map((group) => {
+            const groupKey = `vacant:${group.key}`;
+            const groupCollapsed = groupByZone && collapsedGroupKeys.has(groupKey);
             return (
-            <article key={unit.id} className="rounded-xl border border-amber-200 bg-white p-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-semibold">{unit.occupancy_status === "VACANT" ? "บ้านว่าง" : unit.occupancy_status === "CARETAKER_FREE" ? "บ้านพักดูแล" : "บ้าน"} {unit.house_no}</h3>
-                <span className={`rounded-full px-2 py-0.5 text-xs ${recorded ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"}`}>{recorded ? `✅ บันทึกจ่ายงวด ${periodYm} แล้ว` : `⏳ ยังไม่บันทึกงวด ${periodYm}`}</span>
+              <div key={group.key} className="space-y-2">
+                {groupByZone ? (
+                  <ZoneGroupHeader
+                    label={`📍 โซน: ${group.key} (${group.items.length} หลัง)`}
+                    collapsed={groupCollapsed}
+                    onToggle={() => toggleSetId(setCollapsedGroupKeys, groupKey)}
+                  />
+                ) : null}
+                {group.items.map((unit) => {
+            const recorded = data.holdingExpenses.some((expense) => expense.unit_id === unit.id && expense.period_ym === periodYm);
+            const vacantExpanded = isAccordionExpanded(unit.id, expandedVacantIds, vacantEditUnitId === unit.id, vacantQuery, filteredVacantUnits.length);
+            if (groupCollapsed && !vacantExpanded) return null;
+            return (
+            <article key={unit.id} className="rounded-xl border border-amber-200 bg-white p-3">
+              <div className="flex cursor-pointer flex-wrap items-start justify-between gap-2" onClick={() => toggleSetId(setExpandedVacantIds, unit.id)}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm text-amber-950">{vacantExpanded ? "▾" : "▸"}</span>
+                  <h3 className="font-semibold">{unit.occupancy_status === "VACANT" ? "บ้านว่าง" : unit.occupancy_status === "CARETAKER_FREE" ? "บ้านพักดูแล" : "บ้าน"} {unit.house_no}</h3>
+                  <span className="text-xs text-slate-500">โซน {unit.zone_label || "-"}</span>
+                  <span className="text-xs text-slate-500">ชื่อในบิล {unit.electric_holder_name || unit.water_holder_name || "-"}</span>
+                  <span className={`rounded-full px-2 py-0.5 text-xs ${recorded ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"}`}>{recorded ? `✅ บันทึกจ่ายงวด ${periodYm} แล้ว` : `⏳ ยังไม่บันทึกงวด ${periodYm}`}</span>
+                </div>
+                <div className="flex flex-wrap gap-2" onClick={(event) => event.stopPropagation()}>
+                  <Button size="sm" variant="outline" onClick={() => copyIfPresent(unit.electric_ca_no, "คัดลอกเลข CA แล้ว")}>{`📋 คัดลอก CA ไฟ (${unit.electric_ca_no || "-"})`}</Button>
+                  <Button size="sm" variant="outline" onClick={() => copyIfPresent(unit.water_account_no, "คัดลอกทะเบียนผู้ใช้น้ำแล้ว")}>{`📋 คัดลอกเลขน้ำ (${unit.water_account_no || "-"})`}</Button>
+                </div>
               </div>
-              <p className="mt-2 text-sm text-slate-700">⚡ เลขผู้ใช้ไฟฟ้า (CA): {unit.electric_ca_no || "ยังไม่ระบุ"} (รหัสเครื่อง: {unit.electric_meter_no || "-"} · ชื่อในบิล: {unit.electric_holder_name || "-"})</p>
-              <p className="text-sm text-slate-700">💧 เลขทะเบียนผู้ใช้น้ำ: {unit.water_account_no || "ยังไม่ระบุ"} (มิเตอร์: {unit.water_meter_no || "-"} · ชื่อในบิล: {unit.water_holder_name || "-"})</p>
+              {vacantExpanded ? (
+              <>
+              <p className="mt-2 text-sm text-slate-700">⚡ การไฟฟ้า {unit.electric_authority || "PEA"} · เลขผู้ใช้ไฟฟ้า (CA): {unit.electric_ca_no || "ยังไม่ระบุ"} (รหัสเครื่อง: {unit.electric_meter_no || "-"} · ชื่อในบิล: {unit.electric_holder_name || "-"})</p>
+              <p className="text-sm text-slate-700">💧 การประปา {unit.water_authority || "PWA"} · เลขทะเบียนผู้ใช้น้ำ: {unit.water_account_no || "ยังไม่ระบุ"} (มิเตอร์: {unit.water_meter_no || "-"} · ชื่อในบิล: {unit.water_holder_name || "-"})</p>
               <div className="mt-2 flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" onClick={() => { void navigator.clipboard.writeText(unit.water_account_no || ""); toast.success("คัดลอกทะเบียนผู้ใช้น้ำแล้ว"); }}>คัดลอกทะเบียนน้ำไป K PLUS</Button>
-                <Button size="sm" variant="outline" onClick={() => { void navigator.clipboard.writeText(unit.electric_ca_no || ""); toast.success("คัดลอกเลข CA แล้ว"); }}>คัดลอก CA ไฟไป K PLUS</Button>
                 <Button size="sm" variant="outline" onClick={() => {
                   setVacantEditUnitId(vacantEditUnitId === unit.id ? null : unit.id);
                   setVacantUtilityDraft({
@@ -1935,11 +2216,17 @@ export function PropertyWorkspace({
                   else await reload();
                 })}>บันทึกค่ารักษามิเตอร์</Button>
               </div>
+              </>
+              ) : null}
             </article>
             );
+                })}
+              </div>
+            );
           })}
+          </div>
+          <CollapsiblePanel title="📜 ประวัติค่าใช้จ่ายบ้านว่าง" open={showVacantExpenseHistory} onToggle={() => setShowVacantExpenseHistory((open) => !open)}>
           <div className="rounded-xl border border-amber-200 bg-white p-4">
-            <h3 className="mb-2 font-semibold">ประวัติค่าใช้จ่ายบ้านว่าง</h3>
             {data.holdingExpenses.map((expense) => (
               <div key={expense.id} className="flex items-center justify-between border-t border-amber-50 py-2 text-sm">
                 <span>{unitsById.get(expense.unit_id)?.house_no} · {expense.period_ym} · {money(expense.total_amount)}</span>
@@ -1951,14 +2238,15 @@ export function PropertyWorkspace({
               </div>
             ))}
           </div>
+          </CollapsiblePanel>
         </section>
       ) : null}
 
       {tab === "land-tax" ? (
         <section className="space-y-5">
+          <CollapsiblePanel title="➕ เพิ่มทะเบียนแปลงโฉนดใหม่" open={showNewEstatePanel} onToggle={() => setShowNewEstatePanel((open) => !open)}>
           <div className="rounded-xl border border-amber-200 bg-white p-4">
-            <h3 className="font-semibold">ทะเบียนโฉนดที่ดิน</h3>
-            <div className="mt-3 grid gap-2 md:grid-cols-4">
+            <div className="grid gap-2 md:grid-cols-4">
               <FormField label="รหัสแปลง"><input className={fieldClass()} id="estate-code" /></FormField>
               <FormField label="ชื่อแปลง"><input className={fieldClass()} id="estate-name" /></FormField>
               <FormField label="เลขโฉนด"><input className={fieldClass()} id="estate-deed" /></FormField>
@@ -1977,6 +2265,7 @@ export function PropertyWorkspace({
               else await reload();
             })}>บันทึกแปลงโฉนด</Button>
           </div>
+          </CollapsiblePanel>
           <FormField label="ค้นหาโฉนด">
             <input className={fieldClass()} placeholder="เลขโฉนด / หน้าสำรวจ / ตำบล / จังหวัด" value={estateQuery} onChange={(event) => setEstateQuery(event.target.value)} />
           </FormField>
@@ -1985,39 +2274,82 @@ export function PropertyWorkspace({
             <Pill active={estateFilter === "prop"} onClick={() => setEstateFilter("prop")}>ที่ดินบ้านเช่า/อาคาร (prop)</Pill>
             <Pill active={estateFilter === "agri"} onClick={() => setEstateFilter("agri")}>โฉนดเกษตร/สวนยาง พะตง & สกลนคร (agri)</Pill>
           </div>
-          {filteredEstates.map((estate) => {
+          <ListViewControls
+            groupByZone={groupByZone}
+            onGroupByZone={setGroupByZone}
+            groupLabel="🗂️ จัดกลุ่มตามจังหวัด/อำเภอ"
+            filteredCount={filteredEstates.length}
+            onExpandAll={() => {
+              setExpandedEstateIds(new Set(filteredEstates.map((estate) => estate.id)));
+              setCollapsedGroupKeys(new Set());
+            }}
+            onCollapseAll={() => {
+              setExpandedEstateIds(new Set());
+              setEditingEstateId(null);
+              setEstateDraft(null);
+            }}
+          />
+          <div className="space-y-2">
+          {(groupByZone ? groupItemsByKey(filteredEstates, (estate) => `${estate.province || "ไม่ระบุจังหวัด"} · ${estate.district || "ไม่ระบุอำเภอ"}`) : [{ key: "__all__", items: filteredEstates }]).map((group) => {
+            const groupKey = `estates:${group.key}`;
+            const groupCollapsed = groupByZone && collapsedGroupKeys.has(groupKey);
+            return (
+              <div key={group.key} className="space-y-2">
+                {groupByZone ? (
+                  <ZoneGroupHeader
+                    label={`📍 ${group.key} (${group.items.length} แปลง · เนื้อที่รวม ${formatGroupedEstateArea(group.items)})`}
+                    collapsed={groupCollapsed}
+                    onToggle={() => toggleSetId(setCollapsedGroupKeys, groupKey)}
+                  />
+                ) : null}
+                {group.items.map((estate) => {
             const linked = data.units.filter((unit) => unit.estate_id === estate.id);
             const sqWah = totalSqWahFromRaiNganWah(estate.area_rai, estate.area_ngan, estate.area_sq_wah);
+            const estateExpanded = isAccordionExpanded(estate.id, expandedEstateIds, editingEstateId === estate.id, estateQuery, filteredEstates.length);
+            if (groupCollapsed && !estateExpanded) return null;
             return (
-              <article key={estate.id} className="space-y-3 rounded-xl border border-amber-200 bg-white p-4">
-                <h3 className="font-semibold">{estate.estate_name_th} · โฉนด {estate.title_deed_no || "-"}</h3>
-                <p className="text-sm text-slate-600">{LAND_ESTATE_USAGE_LABEL[estate.usage_category as LandEstateUsageCategory] ?? estate.usage_category} · ปลายทางค่าใช้จ่าย {estate.expense_target_workspace} · เนื้อที่ {estate.area_rai}-{estate.area_ngan}-{estate.area_sq_wah} ({sqWah} ตร.ว.) · ประเมิน {money(estate.appraised_value_baht)}</p>
-                <p className="text-xs text-slate-500">หน้าสำรวจ {estate.survey_page_no || "-"} · {estate.subdistrict || "-"} {estate.district || "-"} {estate.province || "-"}</p>
-                <div className="grid gap-2 md:grid-cols-2">
-                  {estate.deed_front_signed_url ? <img src={estate.deed_front_signed_url} alt="โฉนดด้านหน้า" className="h-36 w-full rounded-lg object-cover" /> : <div className="flex h-36 items-center justify-center rounded-lg bg-amber-50 text-xs">ยังไม่มีรูปโฉนดด้านหน้า</div>}
-                  {estate.deed_back_signed_url ? <img src={estate.deed_back_signed_url} alt="สารบัญจดทะเบียนด้านหลัง" className="h-36 w-full rounded-lg object-cover" /> : <div className="flex h-36 items-center justify-center rounded-lg bg-amber-50 text-xs">ยังไม่มีรูปสารบัญด้านหลัง</div>}
+              <article key={estate.id} className="space-y-3 rounded-xl border border-amber-200 bg-white p-3">
+                <div className="flex cursor-pointer flex-wrap items-start justify-between gap-2" onClick={() => toggleSetId(setExpandedEstateIds, estate.id)}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm text-amber-950">{estateExpanded ? "▾" : "▸"}</span>
+                    <h3 className="font-semibold">{estate.estate_name_th}</h3>
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-950">โฉนด {estate.title_deed_no || "-"}</span>
+                    <span className="text-xs text-slate-500">{estate.subdistrict || "-"} {estate.district || "-"} {estate.province || "-"}</span>
+                    <span className="text-xs text-slate-600">{estate.area_rai}-{estate.area_ngan}-{estate.area_sq_wah} ไร่</span>
+                    <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-950">{estate.expense_target_workspace}</span>
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700">ผูก {linked.length} หลัง</span>
+                    {estate.deed_front_signed_url || estate.deed_back_signed_url ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">มีรูปโฉนด</span> : null}
+                  </div>
+                  <div onClick={(event) => event.stopPropagation()}>
+                    <Button size="sm" className="bg-amber-900 hover:bg-amber-950" onClick={() => {
+                      setExpandedEstateIds((prev) => new Set(prev).add(estate.id));
+                      setEditingEstateId(estate.id);
+                      setEstateDraft(estateToDraft(estate));
+                    }}>✏️ แก้ไข</Button>
+                  </div>
                 </div>
+                {estateExpanded ? (
+                <>
+                <p className="text-sm text-slate-600">{LAND_ESTATE_USAGE_LABEL[estate.usage_category as LandEstateUsageCategory] ?? estate.usage_category} · ปลายทางค่าใช้จ่าย {estate.expense_target_workspace} · เนื้อที่ {estate.area_rai}-{estate.area_ngan}-{estate.area_sq_wah} ({sqWah} ตร.ว.) · ประเมิน {money(estate.appraised_value_baht)}</p>
+                <p className="text-xs text-slate-500">หน้าสำรวจ {estate.survey_page_no || "-"} · เลขที่ดิน {estate.land_no || "-"} · ระวาง {estate.cadastral_sheet || "-"} · ผู้ถือกรรมสิทธิ์ {estate.owner_holder_name || "-"}</p>
+                {estate.deed_front_signed_url || estate.deed_back_signed_url ? (
+                  <div className="grid gap-2 md:grid-cols-2">
+                    {estate.deed_front_signed_url ? <img src={estate.deed_front_signed_url} alt="โฉนดด้านหน้า" className="h-36 w-full rounded-lg object-cover" /> : null}
+                    {estate.deed_back_signed_url ? <img src={estate.deed_back_signed_url} alt="สารบัญจดทะเบียนด้านหลัง" className="h-36 w-full rounded-lg object-cover" /> : null}
+                  </div>
+                ) : <p className="text-xs text-slate-500">ยังไม่มีรูปโฉนดแนบไว้</p>}
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" className="bg-amber-900 hover:bg-amber-950" onClick={() => {
                     setEditingEstateId(estate.id);
                     setEstateDraft(estateToDraft(estate));
                   }}>✏️ แก้ไขแปลงโฉนด</Button>
-                  <FormField label="อัปโหลดโฉนดด้านหน้า">
-                    <input type="file" accept="image/*,application/pdf" className="text-sm" onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      if (file) void run(() => uploadVault("DEED_FRONT", estate.id, file, `โฉนดด้านหน้า ${estate.title_deed_no || estate.estate_code}`));
-                    }} />
-                  </FormField>
-                  <FormField label="อัปโหลดสารบัญด้านหลัง">
-                    <input type="file" accept="image/*,application/pdf" className="text-sm" onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      if (file) void run(() => uploadVault("DEED_BACK", estate.id, file, `สารบัญโฉนด ${estate.title_deed_no || estate.estate_code}`));
-                    }} />
-                  </FormField>
-                  <FormField label="สแกนอ่านโฉนด OCR">
-                    <input type="file" accept="image/*" className="text-sm" onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      if (!file) return;
+                  <UploadActionButton label="📤 อัปโหลดโฉนดด้านหน้า" accept="image/*,application/pdf" disabled={busy} onFile={(file) => void run(() => uploadVault("DEED_FRONT", estate.id, file, `โฉนดด้านหน้า ${estate.title_deed_no || estate.estate_code}`))} />
+                  <UploadActionButton label="📤 อัปโหลดสารบัญด้านหลัง" accept="image/*,application/pdf" disabled={busy} onFile={(file) => void run(() => uploadVault("DEED_BACK", estate.id, file, `สารบัญโฉนด ${estate.title_deed_no || estate.estate_code}`))} />
+                  <UploadActionButton
+                    label="🤖 สแกนอ่านโฉนด OCR"
+                    accept="image/*"
+                    disabled={busy}
+                    onFile={(file) => {
                       void run(async () => {
                         const prepared = await prepareUploadFile(file);
                         const result = await scanPropertyDeedOrHouseBookOcrAction({
@@ -2051,8 +2383,8 @@ export function PropertyWorkspace({
                         });
                         await uploadVault("DEED_FRONT", estate.id, prepared, `โฉนด ${ocr.titleDeedNo || estate.estate_code}`);
                       });
-                    }} />
-                  </FormField>
+                    }}
+                  />
                   {estate.deed_front_document ? <Button size="sm" variant="outline" onClick={() => setVaultDoc(estate.deed_front_document)}>🖨️ พิมพ์สำเนาโฉนดขีดคร่อม</Button> : null}
                   {estate.deed_back_document ? <Button size="sm" variant="outline" onClick={() => setVaultDoc(estate.deed_back_document)}>พิมพ์สารบัญด้านหลัง</Button> : null}
                 </div>
@@ -2138,13 +2470,19 @@ export function PropertyWorkspace({
                     <p key={unit.id} className="text-sm text-slate-600">บ้าน {unit.house_no} · ทร.14 {unit.house_reg_code_11 || "-"} · {LEASE_USAGE_LABEL[(data.leases.find((lease) => lease.unit_id === unit.id && lease.contract_status === "ACTIVE")?.lease_usage_purpose as keyof typeof LEASE_USAGE_LABEL) ?? "RESIDENTIAL"]}</p>
                   ))}
                 </div>
+                </>
+                ) : null}
               </article>
             );
+                })}
+              </div>
+            );
           })}
+          </div>
 
+          <CollapsiblePanel title="➕ บันทึกใบประเมินภาษีที่ดินรายปี (ภ.ด.ส.)" open={showNewTaxAssessmentPanel} onToggle={() => setShowNewTaxAssessmentPanel((open) => !open)}>
           <div className="rounded-xl border border-amber-200 bg-white p-4">
-            <h3 className="font-semibold">ตารางตรวจชนใบประเมินภาษีที่ดินรายปี (ภ.ด.ส.3 / ภ.ด.ส.6)</h3>
-            <div className="mt-3 grid gap-2 md:grid-cols-4">
+            <div className="grid gap-2 md:grid-cols-4">
               <FormField label="แปลงโฉนด">
                 <select className={fieldClass()} id="tax-estate">
                   <option value="">เลือกแปลง</option>
@@ -2172,6 +2510,10 @@ export function PropertyWorkspace({
               if (result.error) toast.error(result.error);
               else await reload();
             })}>บันทึกใบประเมินและคำนวณภาษีระบบ</Button>
+          </div>
+          </CollapsiblePanel>
+          <div className="rounded-xl border border-amber-200 bg-white p-4">
+            <h3 className="font-semibold">ตารางตรวจชนใบประเมินภาษีที่ดินรายปี (ภ.ด.ส.3 / ภ.ด.ส.6)</h3>
             <div className="mt-4 overflow-x-auto">
               <table className="min-w-full text-sm">
                 <thead className="bg-amber-50 text-left">
@@ -2198,18 +2540,8 @@ export function PropertyWorkspace({
                         <td className="px-3 py-2"><span className={`rounded-full px-2 py-0.5 text-xs ${LAND_TAX_AUDIT_BADGE[row.audit_status as LandTaxAuditStatus] ?? ""}`}>{LAND_TAX_AUDIT_LABEL[row.audit_status as LandTaxAuditStatus] ?? row.audit_status}</span>{row.misclassification_alert ? <div className="text-xs text-rose-700">แจ้งเตือนจัดประเภทผิด อาจถูกประเมินสูงกว่าที่ควรราว 15 เท่า</div> : null}</td>
                         <td className="px-3 py-2">
                           <div className="flex flex-wrap gap-1">
-                            <FormField label="แนบ ภ.ด.ส.">
-                              <input type="file" accept="image/*,application/pdf" className="text-xs" onChange={(event) => {
-                                const file = event.target.files?.[0];
-                                if (file) void run(() => uploadVault("PDS_NOTICE", row.id, file, `ภ.ด.ส. ${row.tax_year_be}`));
-                              }} />
-                            </FormField>
-                            <FormField label="แนบใบเสร็จภาษี">
-                              <input type="file" accept="image/*,application/pdf" className="text-xs" onChange={(event) => {
-                                const file = event.target.files?.[0];
-                                if (file) void run(() => uploadVault("LAND_TAX_RECEIPT", row.id, file, `ใบเสร็จภาษีที่ดิน ${row.tax_year_be}`));
-                              }} />
-                            </FormField>
+                            <UploadActionButton label="แนบ ภ.ด.ส." accept="image/*,application/pdf" disabled={busy} onFile={(file) => void run(() => uploadVault("PDS_NOTICE", row.id, file, `ภ.ด.ส. ${row.tax_year_be}`))} />
+                            <UploadActionButton label="แนบใบเสร็จภาษี" accept="image/*,application/pdf" disabled={busy} onFile={(file) => void run(() => uploadVault("LAND_TAX_RECEIPT", row.id, file, `ใบเสร็จภาษีที่ดิน ${row.tax_year_be}`))} />
                             {row.pds_notice_document ? <button type="button" className="text-xs underline" onClick={() => setVaultDoc(row.pds_notice_document)}>พิมพ์สำเนา ภ.ด.ส.</button> : null}
                             <button type="button" className="text-xs text-rose-700 underline" onClick={() => void run(async () => {
                               const result = await deleteLandTaxAssessmentAction(row.id);
