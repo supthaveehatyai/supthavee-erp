@@ -324,6 +324,22 @@ export function dueDateForPeriod(periodYm: string, billingDueDay: number): strin
   return `${match[1]}-${match[2]}-${String(day).padStart(2, "0")}`;
 }
 
+export function normalizeElectricCaNo(raw: string | null | undefined, authority?: string | null): string | null {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed || trimmed === "-") return null;
+  const digits = trimmed.replace(/\D/g, "");
+  if ((authority ?? "PEA").toUpperCase() === "PEA" && digits.length === 11 && digits.startsWith("20")) {
+    return `0${digits}`;
+  }
+  return trimmed;
+}
+
+export function normalizeWaterAccountNo(raw: string | null | undefined): string | null {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed || trimmed === "-") return null;
+  return trimmed;
+}
+
 export function leaseDaysUntilExpiry(endDateIso: string | null | undefined): number | null {
   const raw = String(endDateIso ?? "").trim().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;

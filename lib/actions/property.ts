@@ -15,6 +15,8 @@ import {
   isLandTaxMisclassification,
   leaseDaysUntilExpiry,
   mapLandTaxUsageCategory,
+  normalizeElectricCaNo,
+  normalizeWaterAccountNo,
   parseBulkQuickUnitsText,
   parseKbankStatementRows,
   rankInvoiceCandidatesForSlip,
@@ -844,12 +846,15 @@ export async function upsertRentalUnitAction(
       occupancy_status: text(input.occupancy_status) || text(existing?.occupancy_status) || "OCCUPIED",
       water_authority: text(input.water_authority) || text(existing?.water_authority) || "PWA",
       water_meter_no: input.water_meter_no !== undefined ? textOrNull(input.water_meter_no) : textOrNull(existing?.water_meter_no),
-      water_account_no: input.water_account_no !== undefined ? textOrNull(input.water_account_no) : textOrNull(existing?.water_account_no),
+      water_account_no: normalizeWaterAccountNo(input.water_account_no !== undefined ? input.water_account_no : textOrNull(existing?.water_account_no)),
       last_water_reading: input.last_water_reading !== undefined ? numOrNull(input.last_water_reading) : numOrNull(existing?.last_water_reading),
       water_holder_name: input.water_holder_name !== undefined ? textOrNull(input.water_holder_name) : textOrNull(existing?.water_holder_name),
       electric_authority: text(input.electric_authority) || text(existing?.electric_authority) || "PEA",
       electric_meter_no: input.electric_meter_no !== undefined ? textOrNull(input.electric_meter_no) : textOrNull(existing?.electric_meter_no),
-      electric_ca_no: input.electric_ca_no !== undefined ? textOrNull(input.electric_ca_no) : textOrNull(existing?.electric_ca_no),
+      electric_ca_no: normalizeElectricCaNo(
+        input.electric_ca_no !== undefined ? input.electric_ca_no : textOrNull(existing?.electric_ca_no),
+        text(input.electric_authority) || text(existing?.electric_authority) || "PEA",
+      ),
       last_electric_reading: input.last_electric_reading !== undefined ? numOrNull(input.last_electric_reading) : numOrNull(existing?.last_electric_reading),
       electric_holder_name: input.electric_holder_name !== undefined ? textOrNull(input.electric_holder_name) : textOrNull(existing?.electric_holder_name),
       meter_checked_at: input.meter_checked_at !== undefined ? textOrNull(input.meter_checked_at) : textOrNull(existing?.meter_checked_at),
@@ -1152,10 +1157,10 @@ export async function bulkQuickCreateLegacyUnitsAndLeasesAction(
           occupancy_status: row.tenantOrLineName ? "OCCUPIED" : "VACANT",
           water_authority: "PWA",
           water_meter_no: textOrNull(row.waterMeterNo),
-          water_account_no: textOrNull(row.waterAccountNo),
+          water_account_no: normalizeWaterAccountNo(row.waterAccountNo),
           electric_authority: "PEA",
           electric_meter_no: textOrNull(row.electricMeterNo),
-          electric_ca_no: textOrNull(row.electricCaNo),
+          electric_ca_no: normalizeElectricCaNo(row.electricCaNo, "PEA"),
           sort_order: 10 + created,
           is_active: true,
         });
@@ -1166,9 +1171,9 @@ export async function bulkQuickCreateLegacyUnitsAndLeasesAction(
           house_reg_code_11: textOrNull(row.houseRegCode11),
           standard_monthly_rent: row.monthlyRent,
           water_meter_no: textOrNull(row.waterMeterNo),
-          water_account_no: textOrNull(row.waterAccountNo),
+          water_account_no: normalizeWaterAccountNo(row.waterAccountNo),
           electric_meter_no: textOrNull(row.electricMeterNo),
-          electric_ca_no: textOrNull(row.electricCaNo),
+          electric_ca_no: normalizeElectricCaNo(row.electricCaNo, "PEA"),
           occupancy_status: row.tenantOrLineName ? "OCCUPIED" : "VACANT",
           updated_at: nowIso(),
         }).eq("id", unitId);
@@ -1340,7 +1345,7 @@ export async function upsertTenantAndLeaseAction(
       });
       if (inserted.error) return empty({ tenantId, leaseId: null }, schemaErrorMessage(inserted.error, "บันทึกสัญญาไม่สำเร็จ"));
     }
-    const unitFound = await admin.schema("prop").from("rental_units").select("occupancy_status").eq("id", unitId).maybeSingle();
+    const unitFound = await admin.schema("prop").from("rental_units").select("*").eq("id", unitId).maybeSingle();
     const unitRow = unitFound.data && typeof unitFound.data === "object" ? unitFound.data as Record<string, unknown> : null;
     const currentOccupancy = text(unitRow?.occupancy_status) || "VACANT";
     let nextOccupancy = currentOccupancy;
@@ -1349,11 +1354,23 @@ export async function upsertTenantAndLeaseAction(
     } else if (monthlyRent <= 0 && currentOccupancy === "CARETAKER_FREE") {
       nextOccupancy = "CARETAKER_FREE";
     }
-    await admin.schema("prop").from("rental_units").update({
+    const electricAuthority = input.electric_authority !== undefined
+      ? (text(input.electric_authority) || text(unitRow?.electric_authority) || "PEA")
+      : (text(unitRow?.electric_authority) || "PEA");
+    const unitPatch: Record<string, unknown> = {
       occupancy_status: nextOccupancy,
       standard_monthly_rent: monthlyRent,
       updated_at: nowIso(),
-    }).eq("id", unitId);
+    };
+    if (input.electric_authority !== undefined) unitPatch.electric_authority = electricAuthority;
+    if (input.electric_ca_no !== undefined) unitPatch.electric_ca_no = normalizeElectricCaNo(input.electric_ca_no, electricAuthority);
+    if (input.electric_meter_no !== undefined) unitPatch.electric_meter_no = textOrNull(input.electric_meter_no);
+    if (input.electric_holder_name !== undefined) unitPatch.electric_holder_name = textOrNull(input.electric_holder_name);
+    if (input.water_authority !== undefined) unitPatch.water_authority = text(input.water_authority) || text(unitRow?.water_authority) || "PWA";
+    if (input.water_account_no !== undefined) unitPatch.water_account_no = normalizeWaterAccountNo(input.water_account_no);
+    if (input.water_meter_no !== undefined) unitPatch.water_meter_no = textOrNull(input.water_meter_no);
+    if (input.water_holder_name !== undefined) unitPatch.water_holder_name = textOrNull(input.water_holder_name);
+    await admin.schema("prop").from("rental_units").update(unitPatch).eq("id", unitId);
     revalidateProperty();
     return empty({ tenantId, leaseId });
   } catch (error) {
@@ -1372,9 +1389,13 @@ export async function settleLeaseMoveOutDepositAction(
     const found = await schemaAdmin().schema("prop").from("lease_contracts").select("*").eq("id", leaseId).maybeSingle();
     const lease = found.data && typeof found.data === "object" ? found.data as Record<string, unknown> : null;
     if (!lease) return empty({ refund: 0 }, "ไม่พบสัญญา");
+    const waterAmt = Math.max(0, num(input.unpaid_water_amount));
+    const elecAmt = Math.max(0, num(input.unpaid_electric_amount));
+    const repairAmt = Math.max(0, num(input.repair_deduction_amount));
+    const totalDeductions = (waterAmt + elecAmt + repairAmt) > 0 ? (waterAmt + elecAmt + repairAmt) : Math.max(0, num(input.deductions));
     const settled = calculateSecurityDepositSettlement({
       deposit: num(lease.agreed_deposit_amount),
-      deductions: num(input.deductions),
+      deductions: totalDeductions,
       refunded: num(input.refunded),
     });
     const updated = await schemaAdmin().schema("prop").from("lease_contracts").update({
@@ -1390,10 +1411,31 @@ export async function settleLeaseMoveOutDepositAction(
     if (updated.error) return empty({ refund: 0 }, schemaErrorMessage(updated.error, "เคลียร์เงินประกันไม่สำเร็จ"));
     const unitId = text(lease.unit_id);
     if (unitId) {
-      await schemaAdmin().schema("prop").from("rental_units").update({
+      const unitPatch: Record<string, unknown> = {
         occupancy_status: "VACANT",
         updated_at: nowIso(),
-      }).eq("id", unitId);
+      };
+      if (input.move_out_water_reading != null || input.move_out_electric_reading != null) {
+        if (input.move_out_water_reading != null) unitPatch.last_water_reading = numOrNull(input.move_out_water_reading);
+        if (input.move_out_electric_reading != null) unitPatch.last_electric_reading = numOrNull(input.move_out_electric_reading);
+        unitPatch.meter_checked_at = todayIso();
+      }
+      await schemaAdmin().schema("prop").from("rental_units").update(unitPatch).eq("id", unitId);
+      if (input.record_unpaid_utility_expense !== false && (waterAmt > 0 || elecAmt > 0)) {
+        const expenseDate = todayIso();
+        await schemaAdmin().schema("prop").from("unit_holding_expenses").insert({
+          id: crypto.randomUUID(),
+          unit_id: unitId,
+          expense_date: expenseDate,
+          period_ym: periodOf(expenseDate),
+          expense_category: "UNPAID_TENANT_UTILITY",
+          water_amount: waterAmt,
+          electric_amount: elecAmt,
+          other_amount: 0,
+          total_amount: waterAmt + elecAmt,
+          notes: textOrNull(input.notes) || "หักค่าน้ำ/ค่าไฟค้างชำระจากเงินประกันวันย้ายออก",
+        });
+      }
     }
     revalidateProperty();
     return empty({ refund: settled.refund });

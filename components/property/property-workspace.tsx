@@ -224,6 +224,42 @@ type LeaseDraft = {
   notes: string;
   contract_workflow_status: string;
   handover_items_note: string;
+  electric_authority: string;
+  electric_ca_no: string;
+  electric_meter_no: string;
+  electric_holder_name: string;
+  water_authority: string;
+  water_account_no: string;
+  water_meter_no: string;
+  water_holder_name: string;
+};
+
+type MoveOutDraft = {
+  move_out_water_reading: string;
+  move_out_electric_reading: string;
+  unpaid_water_amount: string;
+  unpaid_electric_amount: string;
+  repair_deduction_amount: string;
+  record_unpaid_utility_expense: boolean;
+  notes: string;
+};
+
+type NewLeaseUtilityDraft = {
+  electric_ca_no: string;
+  electric_meter_no: string;
+  water_account_no: string;
+  water_meter_no: string;
+};
+
+type VacantUtilityDraft = {
+  electric_authority: string;
+  electric_ca_no: string;
+  electric_meter_no: string;
+  electric_holder_name: string;
+  water_authority: string;
+  water_account_no: string;
+  water_meter_no: string;
+  water_holder_name: string;
 };
 
 type EstateDraft = {
@@ -300,7 +336,20 @@ function unitToDraft(unit: PropRentalUnitRow): UnitDraft {
   };
 }
 
-function leaseToDraft(lease: PropLeaseContractRow, tenant: PropTenantRow | undefined): LeaseDraft {
+function utilityFieldsFromUnit(unit: PropRentalUnitRow | undefined) {
+  return {
+    electric_authority: unit?.electric_authority || "PEA",
+    electric_ca_no: unit?.electric_ca_no ?? "",
+    electric_meter_no: unit?.electric_meter_no ?? "",
+    electric_holder_name: unit?.electric_holder_name ?? "",
+    water_authority: unit?.water_authority || "PWA",
+    water_account_no: unit?.water_account_no ?? "",
+    water_meter_no: unit?.water_meter_no ?? "",
+    water_holder_name: unit?.water_holder_name ?? "",
+  };
+}
+
+function leaseToDraft(lease: PropLeaseContractRow, tenant: PropTenantRow | undefined, unit: PropRentalUnitRow | undefined): LeaseDraft {
   return {
     display_name: tenant?.display_name ?? "",
     legal_full_name: tenant?.legal_full_name ?? "",
@@ -341,6 +390,7 @@ function leaseToDraft(lease: PropLeaseContractRow, tenant: PropTenantRow | undef
     notes: lease.notes ?? "",
     contract_workflow_status: lease.contract_workflow_status || "NONE",
     handover_items_note: lease.handover_items_note ?? "",
+    ...utilityFieldsFromUnit(unit),
   };
 }
 
@@ -413,6 +463,19 @@ export function PropertyWorkspace({
   const [folderLeaseId, setFolderLeaseId] = useState<string | null>(null);
   const [attachDocKind, setAttachDocKind] = useState<TenantDocKind>("SIGNED_CONTRACT");
   const [attachDocStatus, setAttachDocStatus] = useState("SIGNED_ARCHIVED");
+  const [newLeaseUnitId, setNewLeaseUnitId] = useState("");
+  const [newLeaseUtilities, setNewLeaseUtilities] = useState<NewLeaseUtilityDraft>({
+    electric_ca_no: "",
+    electric_meter_no: "",
+    water_account_no: "",
+    water_meter_no: "",
+  });
+  const [moveOutLeaseId, setMoveOutLeaseId] = useState<string | null>(null);
+  const [moveOutDraft, setMoveOutDraft] = useState<MoveOutDraft | null>(null);
+  const [vacantFilter, setVacantFilter] = useState<"VACANT" | "CARETAKER" | "ALL">("VACANT");
+  const [vacantQuery, setVacantQuery] = useState("");
+  const [vacantEditUnitId, setVacantEditUnitId] = useState<string | null>(null);
+  const [vacantUtilityDraft, setVacantUtilityDraft] = useState<VacantUtilityDraft | null>(null);
 
   useEffect(() => blockWindowFileDrop(), []);
   useEffect(() => {
@@ -582,7 +645,7 @@ export function PropertyWorkspace({
   const filteredLeases = data.leases.filter((lease) => {
     const unit = unitsById.get(lease.unit_id);
     const tenant = tenantsById.get(lease.tenant_id);
-    const hay = `${lease.contract_no} ${unit?.house_no ?? ""} ${tenant?.display_name ?? ""} ${tenant?.phone ?? ""} ${tenant?.line_display_name ?? ""} ${tenant?.tax_id_or_citizen_id ?? ""}`.toLowerCase();
+    const hay = `${lease.contract_no} ${unit?.house_no ?? ""} ${tenant?.display_name ?? ""} ${tenant?.phone ?? ""} ${tenant?.line_display_name ?? ""} ${tenant?.tax_id_or_citizen_id ?? ""} ${unit?.electric_ca_no ?? ""} ${unit?.water_account_no ?? ""}`.toLowerCase();
     if (!hay.includes(leaseQuery.trim().toLowerCase())) return false;
     if (leaseFilter === "FLOOD") return lease.deposit_verification_status === "UNVERIFIED_FLOOD_LOSS";
     if (leaseFilter === "CONFIRMED") return lease.deposit_verification_status === "MUTUALLY_CONFIRMED" || lease.deposit_verification_status === "NEW_CONTRACT_COLLECTED";
@@ -1042,7 +1105,17 @@ export function PropertyWorkspace({
             <h3 className="mb-3 font-semibold">เพิ่มผู้เช่าและสัญญา</h3>
             <div className="grid gap-2 md:grid-cols-3">
               <FormField label="บ้านที่เช่า">
-                <select className={fieldClass()} id="lease-unit">
+                <select className={fieldClass()} id="lease-unit" value={newLeaseUnitId} onChange={(event) => {
+                  const unitId = event.target.value;
+                  const unit = unitsById.get(unitId);
+                  setNewLeaseUnitId(unitId);
+                  setNewLeaseUtilities({
+                    electric_ca_no: unit?.electric_ca_no ?? "",
+                    electric_meter_no: unit?.electric_meter_no ?? "",
+                    water_account_no: unit?.water_account_no ?? "",
+                    water_meter_no: unit?.water_meter_no ?? "",
+                  });
+                }}>
                   <option value="">เลือกบ้าน</option>
                   {data.units.map((unit) => <option key={unit.id} value={unit.id}>{unit.house_no}</option>)}
                 </select>
@@ -1069,9 +1142,21 @@ export function PropertyWorkspace({
               <FormField label="เงินประกัน">
                 <input className={fieldClass()} id="lease-deposit" />
               </FormField>
+              <FormField label="เลขผู้ใช้ไฟฟ้า (CA 12 หลัก)" hint="ใช้ค้นหาจ่ายค่าไฟใน K PLUS (เติม 0 นำหน้าครบ 12 หลักอัตโนมัติ)">
+                <input className={fieldClass()} value={newLeaseUtilities.electric_ca_no} onChange={(event) => setNewLeaseUtilities({ ...newLeaseUtilities, electric_ca_no: event.target.value })} />
+              </FormField>
+              <FormField label="รหัสเครื่องมิเตอร์ไฟ">
+                <input className={fieldClass()} value={newLeaseUtilities.electric_meter_no} onChange={(event) => setNewLeaseUtilities({ ...newLeaseUtilities, electric_meter_no: event.target.value })} />
+              </FormField>
+              <FormField label="เลขทะเบียนผู้ใช้น้ำประปา" hint="ใช้ค้นหาจ่ายค่าน้ำประปาใน K PLUS / แอป กปภ.">
+                <input className={fieldClass()} value={newLeaseUtilities.water_account_no} onChange={(event) => setNewLeaseUtilities({ ...newLeaseUtilities, water_account_no: event.target.value })} />
+              </FormField>
+              <FormField label="เลขมิเตอร์น้ำ">
+                <input className={fieldClass()} value={newLeaseUtilities.water_meter_no} onChange={(event) => setNewLeaseUtilities({ ...newLeaseUtilities, water_meter_no: event.target.value })} />
+              </FormField>
             </div>
             <Button className="mt-3 bg-amber-900 hover:bg-amber-950" disabled={busy} onClick={() => void run(async () => {
-              const unitId = (document.getElementById("lease-unit") as HTMLSelectElement).value;
+              const unitId = newLeaseUnitId || (document.getElementById("lease-unit") as HTMLSelectElement).value;
               const result = await upsertTenantAndLeaseAction({
                 unit_id: unitId,
                 display_name: (document.getElementById("lease-name") as HTMLInputElement).value,
@@ -1079,13 +1164,21 @@ export function PropertyWorkspace({
                 lease_origin: (document.getElementById("lease-origin") as HTMLSelectElement).value,
                 lease_usage_purpose: (document.getElementById("lease-purpose") as HTMLSelectElement).value,
                 agreed_deposit_amount: Number((document.getElementById("lease-deposit") as HTMLInputElement).value),
+                electric_ca_no: newLeaseUtilities.electric_ca_no,
+                electric_meter_no: newLeaseUtilities.electric_meter_no,
+                water_account_no: newLeaseUtilities.water_account_no,
+                water_meter_no: newLeaseUtilities.water_meter_no,
               });
               if (result.error) toast.error(result.error);
-              else await reload();
+              else {
+                setNewLeaseUnitId("");
+                setNewLeaseUtilities({ electric_ca_no: "", electric_meter_no: "", water_account_no: "", water_meter_no: "" });
+                await reload();
+              }
             })}>บันทึกผู้เช่า/สัญญา</Button>
           </div>
           <FormField label="ค้นหาสัญญาและผู้เช่า">
-            <input className={fieldClass()} placeholder="สัญญา / บ้าน / ผู้เช่า / โทร / LINE / เลขบัตร" value={leaseQuery} onChange={(event) => setLeaseQuery(event.target.value)} />
+            <input className={fieldClass()} placeholder="สัญญา / บ้าน / ผู้เช่า / โทร / LINE / เลขบัตร / CA / ทะเบียนน้ำ" value={leaseQuery} onChange={(event) => setLeaseQuery(event.target.value)} />
           </FormField>
           <div className="flex flex-wrap gap-2">
             <Pill active={leaseFilter === "ALL"} onClick={() => setLeaseFilter("ALL")}>ทั้งหมด</Pill>
@@ -1120,10 +1213,20 @@ export function PropertyWorkspace({
                   <p className="text-xs text-slate-500">โทร {tenant?.phone || "-"} · บัตร/ภาษี {maskId(tenant?.tax_id_or_citizen_id)} · LINE {tenant?.line_display_name || "-"} · ชำระภายในวันที่ {lease.billing_due_day}</p>
                   <p className="text-xs text-slate-500">หัก ณ ที่จ่าย: {WHT_BORNE_LABEL[lease.wht_borne_mode as WhtBorneMode] ?? lease.wht_borne_mode} · อัตรา {lease.wht_rate_pct}% · ค่าปรับ {money(lease.late_fee_per_month)}</p>
                   {lease.notes || tenant?.notes ? <p className="text-xs text-slate-500">หมายเหตุ {lease.notes || tenant?.notes}</p> : null}
+                  <div className="mt-3 space-y-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>⚡ ไฟฟ้า ({unit?.electric_authority || "PEA"}): CA {unit?.electric_ca_no || "ยังไม่ระบุ"}{unit?.electric_meter_no ? ` · มิเตอร์ ${unit.electric_meter_no}` : ""}{unit?.electric_holder_name ? ` · ชื่อบิล: ${unit.electric_holder_name}` : ""}</span>
+                      <Button size="sm" variant="outline" onClick={() => { void navigator.clipboard.writeText(unit?.electric_ca_no || ""); toast.success("คัดลอกเลขไฟแล้ว"); }}>📋 คัดลอกเลขไฟ</Button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span>💧 ประปา ({unit?.water_authority || "PWA"}): ทะเบียน {unit?.water_account_no || "ยังไม่ระบุ"}{unit?.water_meter_no ? ` · มิเตอร์ ${unit.water_meter_no}` : ""}{unit?.water_holder_name ? ` · ชื่อบิล: ${unit.water_holder_name}` : ""}</span>
+                      <Button size="sm" variant="outline" onClick={() => { void navigator.clipboard.writeText(unit?.water_account_no || ""); toast.success("คัดลอกเลขน้ำแล้ว"); }}>📋 คัดลอกเลขน้ำ</Button>
+                    </div>
+                  </div>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <Button size="sm" className="bg-amber-900 hover:bg-amber-950" onClick={() => {
                       setEditingLeaseId(lease.id);
-                      setLeaseDraft(leaseToDraft(lease, tenant));
+                      setLeaseDraft(leaseToDraft(lease, tenant, unit));
                     }}>✏️ แก้ไขผู้เช่า & สัญญา</Button>
                     <Button size="sm" className="bg-amber-900 hover:bg-amber-950" onClick={() => setBuilderLeaseId(lease.id)}>📄 สร้าง/พิมพ์สัญญาเช่าอัตโนมัติ</Button>
                     <FormField label="อัปโหลด/สแกนบัตร ปชช. (OCR)">
@@ -1163,15 +1266,18 @@ export function PropertyWorkspace({
                       if (result.error) toast.error(result.error);
                       else await reload();
                     })}>เลื่อนขั้นยืนยันเงินประกัน</Button>
-                    <Button size="sm" className="bg-amber-900 hover:bg-amber-950" disabled={busy} onClick={() => void run(async () => {
-                      const deductions = Number(window.prompt("ยอดหักเงินประกัน", "0") ?? "0");
-                      const result = await settleLeaseMoveOutDepositAction({ lease_id: lease.id, deductions });
-                      if (result.error) toast.error(result.error);
-                      else {
-                        toast.success(`คืนเงินประกัน ${money(result.data.refund)}`);
-                        await reload();
-                      }
-                    })}>Move-Out เคลียร์เงินประกัน</Button>
+                    <Button size="sm" className="bg-amber-900 hover:bg-amber-950" disabled={busy} onClick={() => {
+                      setMoveOutLeaseId(lease.id);
+                      setMoveOutDraft({
+                        move_out_water_reading: unit?.last_water_reading == null ? "" : String(unit.last_water_reading),
+                        move_out_electric_reading: unit?.last_electric_reading == null ? "" : String(unit.last_electric_reading),
+                        unpaid_water_amount: "",
+                        unpaid_electric_amount: "",
+                        repair_deduction_amount: "",
+                        record_unpaid_utility_expense: true,
+                        notes: "",
+                      });
+                    }}>Move-Out เคลียร์เงินประกัน</Button>
                   </div>
                   {editingLeaseId === lease.id && leaseDraft ? (
                     <div className="mt-3 space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
@@ -1227,7 +1333,10 @@ export function PropertyWorkspace({
                       <div className="grid gap-2 md:grid-cols-3">
                         <FormField label="เลขสัญญา"><input className={fieldClass()} value={leaseDraft.contract_no} onChange={(event) => setLeaseDraft({ ...leaseDraft, contract_no: event.target.value })} /></FormField>
                         <FormField label="บ้านที่เช่า">
-                          <select className={fieldClass()} value={leaseDraft.unit_id} onChange={(event) => setLeaseDraft({ ...leaseDraft, unit_id: event.target.value })}>
+                          <select className={fieldClass()} value={leaseDraft.unit_id} onChange={(event) => {
+                            const nextUnit = unitsById.get(event.target.value);
+                            setLeaseDraft({ ...leaseDraft, unit_id: event.target.value, ...utilityFieldsFromUnit(nextUnit) });
+                          }}>
                             {data.units.map((row) => <option key={row.id} value={row.id}>{row.house_no}</option>)}
                           </select>
                         </FormField>
@@ -1328,6 +1437,35 @@ export function PropertyWorkspace({
                         <FormField label="เลขไฟวันเข้าอยู่"><input className={fieldClass()} value={leaseDraft.move_in_electric_reading} onChange={(event) => setLeaseDraft({ ...leaseDraft, move_in_electric_reading: event.target.value })} /></FormField>
                         <FormField label="รายการกุญแจ/ทรัพย์สินวันส่งมอบ"><input className={fieldClass()} value={leaseDraft.handover_items_note} onChange={(event) => setLeaseDraft({ ...leaseDraft, handover_items_note: event.target.value })} /></FormField>
                       </div>
+                      <p className="text-sm font-semibold text-amber-950">5. ทะเบียนมิเตอร์ไฟฟ้า & ประปาประจำบ้าน (ผูกติดกับบ้าน {unitsById.get(leaseDraft.unit_id)?.house_no || ""} ถาวร ใช้จ่ายบิลตอนย้ายออก/บ้านว่าง)</p>
+                      <div className="grid gap-2 md:grid-cols-3">
+                        <FormField label="การไฟฟ้า">
+                          <select className={fieldClass()} value={leaseDraft.electric_authority} onChange={(event) => setLeaseDraft({ ...leaseDraft, electric_authority: event.target.value })}>
+                            <option value="PEA">กฟภ. (PEA)</option>
+                            <option value="MEA">กฟน. (MEA)</option>
+                            <option value="NONE">ไม่มี</option>
+                          </select>
+                        </FormField>
+                        <FormField label="เลขผู้ใช้ไฟฟ้า / บัญชีแสดงสัญญา (CA 12 หลัก)" hint="ใช้ค้นหาจ่ายค่าไฟใน K PLUS (เติม 0 นำหน้าครบ 12 หลักอัตโนมัติ)">
+                          <input className={fieldClass()} value={leaseDraft.electric_ca_no} onChange={(event) => setLeaseDraft({ ...leaseDraft, electric_ca_no: event.target.value })} />
+                        </FormField>
+                        <FormField label="รหัสเครื่องมิเตอร์ไฟ"><input className={fieldClass()} value={leaseDraft.electric_meter_no} onChange={(event) => setLeaseDraft({ ...leaseDraft, electric_meter_no: event.target.value })} /></FormField>
+                        <FormField label="ชื่อผู้ถือมิเตอร์ไฟ (ตามบิล)"><input className={fieldClass()} value={leaseDraft.electric_holder_name} onChange={(event) => setLeaseDraft({ ...leaseDraft, electric_holder_name: event.target.value })} /></FormField>
+                        <FormField label="การประปา">
+                          <select className={fieldClass()} value={leaseDraft.water_authority} onChange={(event) => setLeaseDraft({ ...leaseDraft, water_authority: event.target.value })}>
+                            <option value="PWA">กปภ. (PWA)</option>
+                            <option value="MWA">กปน. (MWA)</option>
+                            <option value="MUNICIPAL">ประปาเทศบาล-นิติฯ</option>
+                            <option value="WELL">น้ำบาดาล</option>
+                            <option value="NONE">ไม่มี</option>
+                          </select>
+                        </FormField>
+                        <FormField label="เลขทะเบียนผู้ใช้น้ำประปา (11 หลัก)" hint="ใช้ค้นหาจ่ายค่าน้ำประปาใน K PLUS / แอป กปภ.">
+                          <input className={fieldClass()} value={leaseDraft.water_account_no} onChange={(event) => setLeaseDraft({ ...leaseDraft, water_account_no: event.target.value })} />
+                        </FormField>
+                        <FormField label="เลขตัวเรือนมิเตอร์น้ำ"><input className={fieldClass()} value={leaseDraft.water_meter_no} onChange={(event) => setLeaseDraft({ ...leaseDraft, water_meter_no: event.target.value })} /></FormField>
+                        <FormField label="ชื่อผู้ถือมิเตอร์น้ำ (ตามบิล)"><input className={fieldClass()} value={leaseDraft.water_holder_name} onChange={(event) => setLeaseDraft({ ...leaseDraft, water_holder_name: event.target.value })} /></FormField>
+                      </div>
                       <div className="flex gap-2">
                         <Button size="sm" className="bg-amber-900 hover:bg-amber-950" disabled={busy} onClick={() => void run(async () => {
                           const result = await upsertTenantAndLeaseAction({
@@ -1372,6 +1510,14 @@ export function PropertyWorkspace({
                             notes: leaseDraft.notes,
                             contract_workflow_status: leaseDraft.contract_workflow_status,
                             handover_items_note: leaseDraft.handover_items_note,
+                            electric_authority: leaseDraft.electric_authority,
+                            electric_ca_no: leaseDraft.electric_ca_no,
+                            electric_meter_no: leaseDraft.electric_meter_no,
+                            electric_holder_name: leaseDraft.electric_holder_name,
+                            water_authority: leaseDraft.water_authority,
+                            water_account_no: leaseDraft.water_account_no,
+                            water_meter_no: leaseDraft.water_meter_no,
+                            water_holder_name: leaseDraft.water_holder_name,
                           });
                           if (result.error) toast.error(result.error);
                           else {
@@ -1381,6 +1527,70 @@ export function PropertyWorkspace({
                           }
                         })}>บันทึกผู้เช่าและสัญญา</Button>
                         <Button size="sm" variant="outline" onClick={() => { setEditingLeaseId(null); setLeaseDraft(null); }}>ปิด</Button>
+                      </div>
+                    </div>
+                  ) : null}
+                  {moveOutLeaseId === lease.id && moveOutDraft ? (
+                    <div className="mt-3 space-y-3 rounded-lg border border-amber-300 bg-white p-3">
+                      <h4 className="font-semibold text-amber-950">ย้ายออกและเคลียร์เงินประกัน · บ้าน {unit?.house_no}</h4>
+                      <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span>⚡ เลขผู้ใช้ไฟฟ้า CA: {unit?.electric_ca_no || "ยังไม่ระบุ"} (ชื่อในบิล: {unit?.electric_holder_name || "-"})</span>
+                          <Button size="sm" variant="outline" onClick={() => { void navigator.clipboard.writeText(unit?.electric_ca_no || ""); toast.success("คัดลอกเลข CA แล้ว"); }}>คัดลอกไปเช็กยอด K PLUS</Button>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span>💧 เลขทะเบียนผู้ใช้น้ำ: {unit?.water_account_no || "ยังไม่ระบุ"} (ชื่อในบิล: {unit?.water_holder_name || "-"})</span>
+                          <Button size="sm" variant="outline" onClick={() => { void navigator.clipboard.writeText(unit?.water_account_no || ""); toast.success("คัดลอกทะเบียนน้ำแล้ว"); }}>คัดลอกไปเช็กยอด K PLUS</Button>
+                        </div>
+                      </div>
+                      <div className="grid gap-2 md:grid-cols-3">
+                        <FormField label="เลขหน่วยมิเตอร์น้ำวันย้ายออก"><input className={fieldClass()} value={moveOutDraft.move_out_water_reading} onChange={(event) => setMoveOutDraft({ ...moveOutDraft, move_out_water_reading: event.target.value })} /></FormField>
+                        <FormField label="เลขหน่วยมิเตอร์ไฟวันย้ายออก"><input className={fieldClass()} value={moveOutDraft.move_out_electric_reading} onChange={(event) => setMoveOutDraft({ ...moveOutDraft, move_out_electric_reading: event.target.value })} /></FormField>
+                        <FormField label="หักค่าน้ำประปาค้างชำระ (บาท)"><input className={fieldClass()} value={moveOutDraft.unpaid_water_amount} onChange={(event) => setMoveOutDraft({ ...moveOutDraft, unpaid_water_amount: event.target.value })} /></FormField>
+                        <FormField label="หักค่าไฟฟ้าค้างชำระ (บาท)"><input className={fieldClass()} value={moveOutDraft.unpaid_electric_amount} onChange={(event) => setMoveOutDraft({ ...moveOutDraft, unpaid_electric_amount: event.target.value })} /></FormField>
+                        <FormField label="หักค่าซ่อมแซม / ทำความสะอาด (บาท)"><input className={fieldClass()} value={moveOutDraft.repair_deduction_amount} onChange={(event) => setMoveOutDraft({ ...moveOutDraft, repair_deduction_amount: event.target.value })} /></FormField>
+                        <FormField label="หมายเหตุการย้ายออก"><input className={fieldClass()} value={moveOutDraft.notes} onChange={(event) => setMoveOutDraft({ ...moveOutDraft, notes: event.target.value })} /></FormField>
+                        <FormField label="บันทึกค่าน้ำ/ค่าไฟค้าง">
+                          <span className="flex h-10 items-center gap-2 text-sm">
+                            <input type="checkbox" checked={moveOutDraft.record_unpaid_utility_expense} onChange={(event) => setMoveOutDraft({ ...moveOutDraft, record_unpaid_utility_expense: event.target.checked })} />
+                            บันทึกยอดค่าน้ำ/ค่าไฟค้างชำระเข้าประวัติค่าใช้จ่ายบ้านอัตโนมัติ
+                          </span>
+                        </FormField>
+                      </div>
+                      {(() => {
+                        const depositHeld = Number(lease.agreed_deposit_amount) || 0;
+                        const totalDeduct = (Number(moveOutDraft.unpaid_water_amount) || 0) + (Number(moveOutDraft.unpaid_electric_amount) || 0) + (Number(moveOutDraft.repair_deduction_amount) || 0);
+                        const refund = Math.max(0, depositHeld - totalDeduct);
+                        return (
+                          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+                            <p>เงินประกันที่ถือไว้ {money(depositHeld)}</p>
+                            <p>รวมยอดหักทั้งหมด {money(totalDeduct)}</p>
+                            <p className="font-semibold">ยอดเงินประกันสุทธิที่ต้องโอนคืนผู้เช่า {money(refund)}</p>
+                          </div>
+                        );
+                      })()}
+                      <div className="flex flex-wrap gap-2">
+                        <Button size="sm" className="bg-amber-900 hover:bg-amber-950" disabled={busy} onClick={() => void run(async () => {
+                          const result = await settleLeaseMoveOutDepositAction({
+                            lease_id: lease.id,
+                            deductions: (Number(moveOutDraft.unpaid_water_amount) || 0) + (Number(moveOutDraft.unpaid_electric_amount) || 0) + (Number(moveOutDraft.repair_deduction_amount) || 0),
+                            unpaid_water_amount: Number(moveOutDraft.unpaid_water_amount) || 0,
+                            unpaid_electric_amount: Number(moveOutDraft.unpaid_electric_amount) || 0,
+                            repair_deduction_amount: Number(moveOutDraft.repair_deduction_amount) || 0,
+                            record_unpaid_utility_expense: moveOutDraft.record_unpaid_utility_expense,
+                            move_out_water_reading: moveOutDraft.move_out_water_reading === "" ? null : Number(moveOutDraft.move_out_water_reading),
+                            move_out_electric_reading: moveOutDraft.move_out_electric_reading === "" ? null : Number(moveOutDraft.move_out_electric_reading),
+                            notes: moveOutDraft.notes,
+                          });
+                          if (result.error) toast.error(result.error);
+                          else {
+                            toast.success(`คืนเงินประกัน ${money(result.data.refund)}`);
+                            setMoveOutLeaseId(null);
+                            setMoveOutDraft(null);
+                            await reload();
+                          }
+                        })}>✅ ยืนยันย้ายออก & ปรับสถานะเป็นบ้านว่าง</Button>
+                        <Button size="sm" variant="outline" onClick={() => { setMoveOutLeaseId(null); setMoveOutDraft(null); }}>ปิด</Button>
                       </div>
                     </div>
                   ) : null}
@@ -1609,14 +1819,99 @@ export function PropertyWorkspace({
 
       {tab === "vacant-expenses" ? (
         <section className="space-y-3">
-          {data.units.filter((unit) => unit.occupancy_status === "VACANT").map((unit) => (
+          <div className="flex flex-wrap gap-2">
+            <Pill active={vacantFilter === "VACANT"} onClick={() => setVacantFilter("VACANT")}>{`เฉพาะบ้านว่าง (${data.units.filter((unit) => unit.occupancy_status === "VACANT").length})`}</Pill>
+            <Pill active={vacantFilter === "CARETAKER"} onClick={() => setVacantFilter("CARETAKER")}>รวมบ้านพักดูแล/ใช้ในกิจการ</Pill>
+            <Pill active={vacantFilter === "ALL"} onClick={() => setVacantFilter("ALL")}>ดูทะเบียนมิเตอร์ทุกหลังทั้งพอร์ต</Pill>
+          </div>
+          <FormField label="ค้นหาทะเบียนมิเตอร์">
+            <input className={fieldClass()} placeholder="บ้านเลขที่ / เลข CA / เลขประปา / ชื่อในบิล" value={vacantQuery} onChange={(event) => setVacantQuery(event.target.value)} />
+          </FormField>
+          {data.units.filter((unit) => {
+            if (vacantFilter === "VACANT" && unit.occupancy_status !== "VACANT") return false;
+            if (vacantFilter === "CARETAKER" && unit.occupancy_status !== "VACANT" && unit.occupancy_status !== "CARETAKER_FREE") return false;
+            const hay = `${unit.house_no} ${unit.electric_ca_no ?? ""} ${unit.water_account_no ?? ""} ${unit.electric_holder_name ?? ""} ${unit.water_holder_name ?? ""} ${unit.electric_meter_no ?? ""} ${unit.water_meter_no ?? ""}`.toLowerCase();
+            return hay.includes(vacantQuery.trim().toLowerCase());
+          }).map((unit) => {
+            const recorded = data.holdingExpenses.some((expense) => expense.unit_id === unit.id && expense.period_ym === periodYm);
+            return (
             <article key={unit.id} className="rounded-xl border border-amber-200 bg-white p-4">
-              <h3 className="font-semibold">บ้านว่าง {unit.house_no}</h3>
-              <p className="text-sm text-slate-600">ทะเบียนน้ำ {unit.water_account_no || "-"} · CA ไฟ {unit.electric_ca_no || "-"}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-semibold">{unit.occupancy_status === "VACANT" ? "บ้านว่าง" : unit.occupancy_status === "CARETAKER_FREE" ? "บ้านพักดูแล" : "บ้าน"} {unit.house_no}</h3>
+                <span className={`rounded-full px-2 py-0.5 text-xs ${recorded ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"}`}>{recorded ? `✅ บันทึกจ่ายงวด ${periodYm} แล้ว` : `⏳ ยังไม่บันทึกงวด ${periodYm}`}</span>
+              </div>
+              <p className="mt-2 text-sm text-slate-700">⚡ เลขผู้ใช้ไฟฟ้า (CA): {unit.electric_ca_no || "ยังไม่ระบุ"} (รหัสเครื่อง: {unit.electric_meter_no || "-"} · ชื่อในบิล: {unit.electric_holder_name || "-"})</p>
+              <p className="text-sm text-slate-700">💧 เลขทะเบียนผู้ใช้น้ำ: {unit.water_account_no || "ยังไม่ระบุ"} (มิเตอร์: {unit.water_meter_no || "-"} · ชื่อในบิล: {unit.water_holder_name || "-"})</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button size="sm" variant="outline" onClick={() => { void navigator.clipboard.writeText(unit.water_account_no || ""); toast.success("คัดลอกทะเบียนผู้ใช้น้ำแล้ว"); }}>คัดลอกทะเบียนน้ำไป K PLUS</Button>
                 <Button size="sm" variant="outline" onClick={() => { void navigator.clipboard.writeText(unit.electric_ca_no || ""); toast.success("คัดลอกเลข CA แล้ว"); }}>คัดลอก CA ไฟไป K PLUS</Button>
+                <Button size="sm" variant="outline" onClick={() => {
+                  setVacantEditUnitId(vacantEditUnitId === unit.id ? null : unit.id);
+                  setVacantUtilityDraft({
+                    electric_authority: unit.electric_authority || "PEA",
+                    electric_ca_no: unit.electric_ca_no ?? "",
+                    electric_meter_no: unit.electric_meter_no ?? "",
+                    electric_holder_name: unit.electric_holder_name ?? "",
+                    water_authority: unit.water_authority || "PWA",
+                    water_account_no: unit.water_account_no ?? "",
+                    water_meter_no: unit.water_meter_no ?? "",
+                    water_holder_name: unit.water_holder_name ?? "",
+                  });
+                }}>✏️ แก้เลขมิเตอร์ไฟ/น้ำ</Button>
               </div>
+              {vacantEditUnitId === unit.id && vacantUtilityDraft ? (
+                <div className="mt-3 grid gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 md:grid-cols-2">
+                  <FormField label="การไฟฟ้า">
+                    <select className={fieldClass()} value={vacantUtilityDraft.electric_authority} onChange={(event) => setVacantUtilityDraft({ ...vacantUtilityDraft, electric_authority: event.target.value })}>
+                      <option value="PEA">กฟภ. (PEA)</option>
+                      <option value="MEA">กฟน. (MEA)</option>
+                      <option value="NONE">ไม่มี</option>
+                    </select>
+                  </FormField>
+                  <FormField label="เลขผู้ใช้ไฟฟ้า / บัญชีแสดงสัญญา (CA 12 หลัก)" hint="ใช้ค้นหาจ่ายค่าไฟใน K PLUS (เติม 0 นำหน้าครบ 12 หลักอัตโนมัติ)">
+                    <input className={fieldClass()} value={vacantUtilityDraft.electric_ca_no} onChange={(event) => setVacantUtilityDraft({ ...vacantUtilityDraft, electric_ca_no: event.target.value })} />
+                  </FormField>
+                  <FormField label="รหัสเครื่องมิเตอร์ไฟ"><input className={fieldClass()} value={vacantUtilityDraft.electric_meter_no} onChange={(event) => setVacantUtilityDraft({ ...vacantUtilityDraft, electric_meter_no: event.target.value })} /></FormField>
+                  <FormField label="ชื่อผู้ถือมิเตอร์ไฟ (ตามบิล)"><input className={fieldClass()} value={vacantUtilityDraft.electric_holder_name} onChange={(event) => setVacantUtilityDraft({ ...vacantUtilityDraft, electric_holder_name: event.target.value })} /></FormField>
+                  <FormField label="การประปา">
+                    <select className={fieldClass()} value={vacantUtilityDraft.water_authority} onChange={(event) => setVacantUtilityDraft({ ...vacantUtilityDraft, water_authority: event.target.value })}>
+                      <option value="PWA">กปภ. (PWA)</option>
+                      <option value="MWA">กปน. (MWA)</option>
+                      <option value="MUNICIPAL">ประปาเทศบาล-นิติฯ</option>
+                      <option value="WELL">น้ำบาดาล</option>
+                      <option value="NONE">ไม่มี</option>
+                    </select>
+                  </FormField>
+                  <FormField label="เลขทะเบียนผู้ใช้น้ำประปา (11 หลัก)" hint="ใช้ค้นหาจ่ายค่าน้ำประปาใน K PLUS / แอป กปภ.">
+                    <input className={fieldClass()} value={vacantUtilityDraft.water_account_no} onChange={(event) => setVacantUtilityDraft({ ...vacantUtilityDraft, water_account_no: event.target.value })} />
+                  </FormField>
+                  <FormField label="เลขตัวเรือนมิเตอร์น้ำ"><input className={fieldClass()} value={vacantUtilityDraft.water_meter_no} onChange={(event) => setVacantUtilityDraft({ ...vacantUtilityDraft, water_meter_no: event.target.value })} /></FormField>
+                  <FormField label="ชื่อผู้ถือมิเตอร์น้ำ (ตามบิล)"><input className={fieldClass()} value={vacantUtilityDraft.water_holder_name} onChange={(event) => setVacantUtilityDraft({ ...vacantUtilityDraft, water_holder_name: event.target.value })} /></FormField>
+                  <div className="flex gap-2 md:col-span-2">
+                    <Button size="sm" className="bg-amber-900 hover:bg-amber-950" disabled={busy} onClick={() => void run(async () => {
+                      const result = await upsertRentalUnitAction({
+                        id: unit.id,
+                        house_no: unit.house_no,
+                        electric_authority: vacantUtilityDraft.electric_authority,
+                        electric_ca_no: vacantUtilityDraft.electric_ca_no,
+                        electric_meter_no: vacantUtilityDraft.electric_meter_no,
+                        electric_holder_name: vacantUtilityDraft.electric_holder_name,
+                        water_authority: vacantUtilityDraft.water_authority,
+                        water_account_no: vacantUtilityDraft.water_account_no,
+                        water_meter_no: vacantUtilityDraft.water_meter_no,
+                        water_holder_name: vacantUtilityDraft.water_holder_name,
+                      });
+                      if (result.error) toast.error(result.error);
+                      else {
+                        setVacantEditUnitId(null);
+                        setVacantUtilityDraft(null);
+                        await reload();
+                      }
+                    })}>บันทึกเลขมิเตอร์</Button>
+                    <Button size="sm" variant="outline" onClick={() => { setVacantEditUnitId(null); setVacantUtilityDraft(null); }}>ปิด</Button>
+                  </div>
+                </div>
+              ) : null}
               <div className="mt-3 grid gap-2 md:grid-cols-4">
                 <FormField label="ค่าน้ำขั้นต่ำ">
                   <input className={fieldClass()} id={`vac-w-${unit.id}`} />
@@ -1641,7 +1936,8 @@ export function PropertyWorkspace({
                 })}>บันทึกค่ารักษามิเตอร์</Button>
               </div>
             </article>
-          ))}
+            );
+          })}
           <div className="rounded-xl border border-amber-200 bg-white p-4">
             <h3 className="mb-2 font-semibold">ประวัติค่าใช้จ่ายบ้านว่าง</h3>
             {data.holdingExpenses.map((expense) => (

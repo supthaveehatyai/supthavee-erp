@@ -683,6 +683,14 @@ export type TenantLeaseUpsertInput = {
   notes?: string | null;
   contract_workflow_status?: ContractWorkflowStatus | string | null;
   handover_items_note?: string | null;
+  electric_authority?: string | null;
+  electric_ca_no?: string | null;
+  electric_meter_no?: string | null;
+  electric_holder_name?: string | null;
+  water_authority?: string | null;
+  water_account_no?: string | null;
+  water_meter_no?: string | null;
+  water_holder_name?: string | null;
 };
 
 export type LeaseMoveOutSettleInput = {
@@ -692,6 +700,10 @@ export type LeaseMoveOutSettleInput = {
   move_out_water_reading?: number | null;
   move_out_electric_reading?: number | null;
   notes?: string | null;
+  unpaid_water_amount?: number | null;
+  unpaid_electric_amount?: number | null;
+  repair_deduction_amount?: number | null;
+  record_unpaid_utility_expense?: boolean;
 };
 
 export type RentInvoiceAdjustmentInput = {
