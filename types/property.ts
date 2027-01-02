@@ -51,6 +51,15 @@ export type LandEstateUsageCategory =
   | "RESIDENTIAL_OTHER"
   | "COMMERCIAL_OR_RENTAL";
 export type WhtBorneMode = "NONE" | "DEDUCTED" | "TENANT_BEAR_ALL";
+export type ContractWorkflowStatus = "NONE" | "DRAFT_REVIEW" | "SENT_TO_TENANT" | "SIGNED_ARCHIVED";
+export type TenantDocKind =
+  | "DRAFT_CONTRACT"
+  | "SIGNED_CONTRACT"
+  | "REPLACEMENT_ADDENDUM"
+  | "HANDOVER_CHECKLIST"
+  | "OTHER_ATTACHMENT";
+export type TenantDocStatus = "DRAFT_REVIEW" | "SENT_TO_TENANT" | "SIGNED_ARCHIVED";
+export type LeaseTemplateKind = "RESIDENTIAL_1YR" | "COMMERCIAL_LAND_22CL" | "POST_FLOOD_ADDENDUM";
 export type RentalUnitType = "HOUSE" | "TOWNHOUSE" | "COMMERCIAL" | "LAND";
 export type OccupancyStatus = "OCCUPIED" | "VACANT" | "CARETAKER_FREE" | "MAINTENANCE";
 export type WaterAuthority = "PWA" | "MWA" | "MUNICIPAL" | "WELL" | "NONE";
@@ -170,6 +179,27 @@ export const WHT_BORNE_LABEL: Record<WhtBorneMode, string> = {
   NONE: "ไม่มีหัก ณ ที่จ่าย",
   DEDUCTED: "ผู้เช่าหักจากค่าเช่า (โอนสุทธิ 95%)",
   TENANT_BEAR_ALL: "ผู้เช่าออกภาษีหัก ณ ที่จ่ายแทนทั้งหมด (โอนเต็ม 100%)",
+};
+
+export const CONTRACT_WORKFLOW_LABEL: Record<ContractWorkflowStatus, string> = {
+  NONE: "ยังไม่ออกสัญญา",
+  DRAFT_REVIEW: "ร่างสัญญารอตรวจ",
+  SENT_TO_TENANT: "ส่งผู้เช่าตรวจแล้ว",
+  SIGNED_ARCHIVED: "เซ็นเก็บเข้าคลังแล้ว",
+};
+export const CONTRACT_WORKFLOW_BADGE: Record<ContractWorkflowStatus, string> = {
+  NONE: "bg-slate-100 text-slate-700",
+  DRAFT_REVIEW: "bg-amber-100 text-amber-900",
+  SENT_TO_TENANT: "bg-sky-100 text-sky-800",
+  SIGNED_ARCHIVED: "bg-emerald-100 text-emerald-800",
+};
+
+export const TENANT_DOC_KIND_LABEL: Record<TenantDocKind, string> = {
+  DRAFT_CONTRACT: "ร่างสัญญาเช่า",
+  SIGNED_CONTRACT: "สัญญาเช่าที่ลงนามแล้ว",
+  REPLACEMENT_ADDENDUM: "บันทึกยืนยันสัญญาทดแทน",
+  HANDOVER_CHECKLIST: "ใบส่งมอบทรัพย์สิน",
+  OTHER_ATTACHMENT: "เอกสารแนบอื่น",
 };
 
 export const LAND_ESTATE_USAGE_LABEL: Record<LandEstateUsageCategory, string> = {
@@ -336,6 +366,11 @@ export type PropTenantRow = {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+  registered_address: string | null;
+  birth_date: string | null;
+  id_card_expiry_date: string | null;
+  is_lifetime_id_card: boolean;
+  has_id_card_in_vault: boolean;
 };
 
 export type PropLeaseContractRow = {
@@ -380,6 +415,27 @@ export type PropLeaseContractRow = {
   updated_at: string;
   contract_signed_url: string | null;
   contract_document: CorporateDocumentRow | null;
+  contract_workflow_status: ContractWorkflowStatus | string;
+  handover_items_note: string | null;
+  expiry_days_remaining: number | null;
+};
+
+export type PropTenantDocumentRow = {
+  id: string;
+  tenant_id: string;
+  lease_id: string | null;
+  unit_id: string | null;
+  vault_doc_id: string | null;
+  doc_kind: TenantDocKind | string;
+  doc_status: TenantDocStatus | string;
+  title: string;
+  file_storage_path: string;
+  file_mime_type: string;
+  file_size_bytes: number | null;
+  notes: string | null;
+  created_at: string;
+  signed_url: string | null;
+  corporate_document: CorporateDocumentRow | null;
 };
 
 export type PropRentInvoiceRow = {
@@ -504,6 +560,7 @@ export type PropertyWorkspacePayload = {
   payments: PropRentPaymentRow[];
   statementLines: PropStatementLineRow[];
   holdingExpenses: PropUnitHoldingExpenseRow[];
+  tenantDocuments: PropTenantDocumentRow[];
   kpis: PropertyWorkspaceKpis;
 };
 
@@ -595,6 +652,11 @@ export type TenantLeaseUpsertInput = {
   phone?: string | null;
   line_display_name?: string | null;
   kyc_recovery_status?: string | null;
+  registered_address?: string | null;
+  birth_date?: string | null;
+  id_card_expiry_date?: string | null;
+  is_lifetime_id_card?: boolean;
+  has_id_card_in_vault?: boolean;
   contract_no?: string | null;
   lease_origin?: string | null;
   lease_usage_purpose?: string | null;
@@ -619,6 +681,8 @@ export type TenantLeaseUpsertInput = {
   is_stamp_duty_affixed?: boolean;
   tenant_notes?: string | null;
   notes?: string | null;
+  contract_workflow_status?: ContractWorkflowStatus | string | null;
+  handover_items_note?: string | null;
 };
 
 export type LeaseMoveOutSettleInput = {

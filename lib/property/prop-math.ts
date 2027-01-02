@@ -324,6 +324,22 @@ export function dueDateForPeriod(periodYm: string, billingDueDay: number): strin
   return `${match[1]}-${match[2]}-${String(day).padStart(2, "0")}`;
 }
 
+export function leaseDaysUntilExpiry(endDateIso: string | null | undefined): number | null {
+  const raw = String(endDateIso ?? "").trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  const todayParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Bangkok",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const today = `${todayParts.find((part) => part.type === "year")?.value}-${todayParts.find((part) => part.type === "month")?.value}-${todayParts.find((part) => part.type === "day")?.value}`;
+  const endMs = Date.parse(`${raw}T00:00:00+07:00`);
+  const todayMs = Date.parse(`${today}T00:00:00+07:00`);
+  if (!Number.isFinite(endMs) || !Number.isFinite(todayMs)) return null;
+  return Math.round((endMs - todayMs) / 86400000);
+}
+
 export function currentPeriodYm(date = new Date()): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Bangkok",

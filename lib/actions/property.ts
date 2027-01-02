@@ -13,11 +13,21 @@ import {
   currentPeriodYm,
   dueDateForPeriod,
   isLandTaxMisclassification,
+  leaseDaysUntilExpiry,
   mapLandTaxUsageCategory,
   parseBulkQuickUnitsText,
   parseKbankStatementRows,
   rankInvoiceCandidatesForSlip,
 } from "@/lib/property/prop-math";
+import {
+  logUnifiedIamHrAudit,
+  parseJpegOrImageBase64,
+  resolveUnifiedHrKycDocSignedUrl,
+  uploadUnifiedHrKycDoc,
+} from "@/lib/system/iam/hr-kyc-vault";
+import { scanUnifiedThaiIdCardFromBuffer } from "@/lib/system/iam/kyc-ocr";
+import { legalEntityNameThForWorkspace } from "@/types/iam-kyc";
+import type { HrKycVaultPreview, UnifiedKycIdCardOcrResult } from "@/types/iam-kyc";
 import { calculateThaiLandAndBuildingTax } from "@/lib/system/pure/depreciation-and-capex-math";
 import { compactAccountHint } from "@/lib/system/pure/masked-account-match";
 import { buildTransferSlipFingerprint } from "@/lib/system/pure/slip-reconcile-math";
@@ -47,6 +57,7 @@ import type {
   PropRentPaymentRow,
   PropRentalUnitRow,
   PropStatementLineRow,
+  PropTenantDocumentRow,
   PropTenantRow,
   PropUnitHoldingExpenseRow,
   RecordRentOrDepositPaymentInput,
@@ -243,6 +254,7 @@ function emptyWorkspace(periodYm: string): PropertyWorkspacePayload {
     payments: [],
     statementLines: [],
     holdingExpenses: [],
+    tenantDocuments: [],
     kpis: {
       unitCount: 0,
       occupiedCount: 0,
@@ -275,6 +287,7 @@ export async function getPropertyWorkspaceAction(
       payments,
       statements,
       expenses,
+      tenantDocs,
     ] = await Promise.all([
       admin.schema("holding").from("bank_accounts").select("*").eq("workspace_key", "prop").limit(100),
       admin.schema("prop").from("land_estates").select("*").order("estate_code", { ascending: true }).limit(500),
@@ -286,8 +299,9 @@ export async function getPropertyWorkspaceAction(
       admin.schema("prop").from("rent_payments").select("*").order("transfer_date", { ascending: false }).limit(500),
       admin.schema("prop").from("bank_statement_lines").select("*").order("tx_date", { ascending: false }).limit(500),
       admin.schema("prop").from("unit_holding_expenses").select("*").order("expense_date", { ascending: false }).limit(500),
+      admin.schema("prop").from("tenant_documents").select("*").order("created_at", { ascending: false }).limit(500),
     ]);
-    const firstError = [banks, estates, units, assessments, tenants, leases, invoices, payments, statements, expenses]
+    const firstError = [banks, estates, units, assessments, tenants, leases, invoices, payments, statements, expenses, tenantDocs]
       .map((item) => item.error)
       .find(Boolean);
     if (firstError) {
@@ -331,6 +345,12 @@ export async function getPropertyWorkspaceAction(
       const id = text(row.contract_vault_doc_id);
       if (id) vaultIds.add(id);
       const path = text(row.contract_vault_path);
+      if (path) vaultPaths.push(path);
+    }
+    for (const row of asRows(tenantDocs.data)) {
+      const id = text(row.vault_doc_id);
+      if (id) vaultIds.add(id);
+      const path = text(row.file_storage_path);
       if (path) vaultPaths.push(path);
     }
     for (const row of asRows(payments.data)) {
@@ -516,6 +536,11 @@ export async function getPropertyWorkspaceAction(
       is_active: row.is_active !== false,
       created_at: text(row.created_at),
       updated_at: text(row.updated_at),
+      registered_address: textOrNull(row.registered_address),
+      birth_date: textOrNull(row.birth_date),
+      id_card_expiry_date: textOrNull(row.id_card_expiry_date),
+      is_lifetime_id_card: bool(row.is_lifetime_id_card),
+      has_id_card_in_vault: Boolean(textOrNull(row.id_card_vault_path)),
     }));
 
     const leaseRows: PropLeaseContractRow[] = asRows(leases.data).map((row) => {
@@ -563,6 +588,31 @@ export async function getPropertyWorkspaceAction(
         updated_at: text(row.updated_at),
         contract_signed_url: path ? vaultSigned[path] ?? null : null,
         contract_document: docId ? docsById.get(docId) ?? null : null,
+        contract_workflow_status: text(row.contract_workflow_status) || "NONE",
+        handover_items_note: textOrNull(row.handover_items_note),
+        expiry_days_remaining: leaseDaysUntilExpiry(textOrNull(row.end_date)),
+      };
+    });
+
+    const tenantDocumentRows: PropTenantDocumentRow[] = asRows(tenantDocs.data).map((row) => {
+      const docId = textOrNull(row.vault_doc_id);
+      const path = text(row.file_storage_path);
+      return {
+        id: text(row.id),
+        tenant_id: text(row.tenant_id),
+        lease_id: textOrNull(row.lease_id),
+        unit_id: textOrNull(row.unit_id),
+        vault_doc_id: docId,
+        doc_kind: text(row.doc_kind) || "SIGNED_CONTRACT",
+        doc_status: text(row.doc_status) || "DRAFT_REVIEW",
+        title: text(row.title),
+        file_storage_path: path,
+        file_mime_type: text(row.file_mime_type) || "application/pdf",
+        file_size_bytes: numOrNull(row.file_size_bytes),
+        notes: textOrNull(row.notes),
+        created_at: text(row.created_at),
+        signed_url: path ? vaultSigned[path] ?? null : null,
+        corporate_document: docId ? docsById.get(docId) ?? null : null,
       };
     });
 
@@ -682,6 +732,7 @@ export async function getPropertyWorkspaceAction(
       payments: paymentRows,
       statementLines: statementRows,
       holdingExpenses: expenseRows,
+      tenantDocuments: tenantDocumentRows,
       kpis: {
         unitCount: unitRows.filter((row) => row.is_active).length,
         occupiedCount: unitRows.filter((row) => row.occupancy_status === "OCCUPIED").length,
@@ -1200,6 +1251,10 @@ export async function upsertTenantAndLeaseAction(
       phone: input.phone !== undefined ? textOrNull(input.phone) : textOrNull(existingTenant?.phone),
       line_display_name: input.line_display_name !== undefined ? textOrNull(input.line_display_name) : textOrNull(existingTenant?.line_display_name),
       kyc_recovery_status: text(input.kyc_recovery_status) || text(existingTenant?.kyc_recovery_status) || "PARTIAL_INFO",
+      registered_address: input.registered_address !== undefined ? textOrNull(input.registered_address) : textOrNull(existingTenant?.registered_address),
+      birth_date: input.birth_date !== undefined ? textOrNull(input.birth_date) : textOrNull(existingTenant?.birth_date),
+      id_card_expiry_date: input.id_card_expiry_date !== undefined ? textOrNull(input.id_card_expiry_date) : textOrNull(existingTenant?.id_card_expiry_date),
+      is_lifetime_id_card: input.is_lifetime_id_card !== undefined ? input.is_lifetime_id_card === true : bool(existingTenant?.is_lifetime_id_card),
       notes: input.tenant_notes !== undefined ? textOrNull(input.tenant_notes) : textOrNull(existingTenant?.notes),
       is_active: true,
       updated_at: nowIso(),
@@ -1262,6 +1317,8 @@ export async function upsertTenantAndLeaseAction(
       stamp_duty_amount: calculateLeaseStampDuty(monthlyRent, 12),
       is_stamp_duty_affixed: input.is_stamp_duty_affixed !== undefined ? input.is_stamp_duty_affixed === true : bool(existingLease?.is_stamp_duty_affixed),
       notes: input.notes !== undefined ? textOrNull(input.notes) : textOrNull(existingLease?.notes),
+      contract_workflow_status: text(input.contract_workflow_status) || text(existingLease?.contract_workflow_status) || "NONE",
+      handover_items_note: input.handover_items_note !== undefined ? textOrNull(input.handover_items_note) : textOrNull(existingLease?.handover_items_note),
       updated_at: nowIso(),
     };
     if (leaseId) {
@@ -1843,5 +1900,265 @@ export async function deleteUnitHoldingExpenseAction(
   } catch (error) {
     rethrowNavigation(error);
     return empty({ id: null }, error instanceof Error ? error.message : "ลบรายการไม่สำเร็จ", false);
+  }
+}
+
+function workflowStatusOf(value: unknown): string {
+  const raw = text(value).toUpperCase();
+  if (raw === "DRAFT_REVIEW" || raw === "SENT_TO_TENANT" || raw === "SIGNED_ARCHIVED") return raw;
+  return "NONE";
+}
+
+function tenantDocKindOf(value: unknown): string {
+  const raw = text(value).toUpperCase();
+  if (
+    raw === "DRAFT_CONTRACT" ||
+    raw === "SIGNED_CONTRACT" ||
+    raw === "REPLACEMENT_ADDENDUM" ||
+    raw === "HANDOVER_CHECKLIST" ||
+    raw === "OTHER_ATTACHMENT"
+  ) {
+    return raw;
+  }
+  return "OTHER_ATTACHMENT";
+}
+
+function tenantDocStatusOf(value: unknown): string {
+  const raw = text(value).toUpperCase();
+  if (raw === "SENT_TO_TENANT" || raw === "SIGNED_ARCHIVED") return raw;
+  return "DRAFT_REVIEW";
+}
+
+export async function uploadAndScanTenantIdCardAction(input: {
+  tenantId?: string | null;
+  tenantCode?: string | null;
+  imageBase64: string;
+  runOcr?: boolean;
+}): Promise<PropertyActionResult<{ vaultPath: string | null; ocr: UnifiedKycIdCardOcrResult | null }>> {
+  try {
+    const owner = await requireSuperAdmin();
+    const parsed = parseJpegOrImageBase64(input.imageBase64);
+    const tenantId = text(input.tenantId);
+    let tenantName = "ผู้เช่า";
+    let tenantCode = text(input.tenantCode);
+    if (tenantId) {
+      const found = await schemaAdmin().schema("prop").from("tenants").select("display_name, legal_full_name, tenant_code").eq("id", tenantId).maybeSingle();
+      const row = found.data && typeof found.data === "object" ? found.data as Record<string, unknown> : null;
+      tenantName = text(row?.legal_full_name) || text(row?.display_name) || tenantName;
+      tenantCode = tenantCode || text(row?.tenant_code);
+    }
+    const uploaded = await uploadUnifiedHrKycDoc({
+      workspace: "prop",
+      ownerToken: tenantCode || tenantId || "tenant",
+      kind: "idcard",
+      buffer: parsed.buffer,
+      mimeType: parsed.mimeType,
+      ext: parsed.ext,
+      actorUserId: owner.userId,
+      actorName: "Super Admin",
+      targetName: tenantName,
+    });
+    if (uploaded.error || !(uploaded.vaultUri || uploaded.storagePath)) {
+      return empty({ vaultPath: null, ocr: null }, uploaded.error || "อัปโหลดบัตรประชาชนไม่สำเร็จ");
+    }
+    let ocr: UnifiedKycIdCardOcrResult | null = null;
+    if (input.runOcr !== false) {
+      try {
+        ocr = await scanUnifiedThaiIdCardFromBuffer(parsed.buffer, parsed.mimeType);
+      } catch {
+        ocr = null;
+      }
+    }
+    const vaultPath = uploaded.vaultUri || uploaded.storagePath;
+    if (tenantId) {
+      const found = await schemaAdmin().schema("prop").from("tenants").select("*").eq("id", tenantId).maybeSingle();
+      const row = found.data && typeof found.data === "object" ? found.data as Record<string, unknown> : null;
+      const patch: Record<string, unknown> = {
+        id_card_vault_path: vaultPath,
+        updated_at: nowIso(),
+      };
+      if (ocr) {
+        if (ocr.national_id) patch.tax_id_or_citizen_id = ocr.national_id;
+        if (ocr.full_name_th) patch.legal_full_name = ocr.full_name_th;
+        if (ocr.registered_address) patch.registered_address = ocr.registered_address;
+        if (ocr.birth_date) patch.birth_date = ocr.birth_date;
+        patch.is_lifetime_id_card = ocr.is_lifetime_id_card === true;
+        patch.id_card_expiry_date = ocr.is_lifetime_id_card ? null : textOrNull(ocr.id_card_expiry_date);
+        if (ocr.national_id || ocr.full_name_th) patch.kyc_recovery_status = "VERIFIED_COMPLETE";
+        if (!text(row?.display_name) && ocr.full_name_th) patch.display_name = ocr.full_name_th;
+      }
+      const updated = await schemaAdmin().schema("prop").from("tenants").update(patch).eq("id", tenantId);
+      if (updated.error) return empty({ vaultPath, ocr }, schemaErrorMessage(updated.error, "บันทึกบัตรประชาชนผู้เช่าไม่สำเร็จ"));
+    }
+    revalidateProperty();
+    return empty({ vaultPath, ocr });
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty({ vaultPath: null, ocr: null }, error instanceof Error ? error.message : "อัปโหลดบัตรประชาชนไม่สำเร็จ", false);
+  }
+}
+
+export async function openTenantIdCardPreviewAction(
+  tenantId: string,
+): Promise<PropertyActionResult<HrKycVaultPreview | null>> {
+  try {
+    const owner = await requireSuperAdmin();
+    const target = text(tenantId);
+    if (!target) return empty(null, "ไม่พบผู้เช่า");
+    const found = await schemaAdmin().schema("prop").from("tenants").select("display_name, legal_full_name, id_card_vault_path").eq("id", target).maybeSingle();
+    const row = found.data && typeof found.data === "object" ? found.data as Record<string, unknown> : null;
+    if (!row) return empty(null, "ไม่พบผู้เช่า");
+    const resolved = await resolveUnifiedHrKycDocSignedUrl(
+      [{ preferredBucket: "hr_private_docs", pathOrUrl: textOrNull(row.id_card_vault_path) }],
+      180,
+    );
+    if (!resolved.signedUrl) return empty(null, resolved.error || "ยังไม่มีรูปบัตรประชาชนในคลังนิรภัย");
+    const subjectName = text(row.legal_full_name) || text(row.display_name) || "ผู้เช่า";
+    await logUnifiedIamHrAudit({
+      workspace: "prop",
+      actionType: "VIEW_TENANT_ID_CARD",
+      actorUserId: owner.userId,
+      actorName: "Super Admin",
+      targetName: subjectName,
+      details: { tenantId: target, bucket: resolved.bucket, path: resolved.path },
+    });
+    return empty({
+      url: resolved.signedUrl,
+      kind: "idcard",
+      subjectName,
+      legalEntityNameTh: legalEntityNameThForWorkspace("prop"),
+      defaultWatermarkText: "สำเนาถูกต้อง ใช้สำหรับสัญญาเช่าทรัพย์สิน บจก. ลิ่มวรวิวัฒน์ จำกัด เท่านั้น",
+      viewerName: "Super Admin",
+      openedAtLabel: new Date().toLocaleString("th-TH"),
+    });
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty(null, error instanceof Error ? error.message : "เปิดสำเนาบัตรประชาชนไม่สำเร็จ", false);
+  }
+}
+
+export async function uploadTenantFolderDocumentAction(
+  formData: FormData,
+): Promise<PropertyActionResult<{ id: string | null; storagePath: string | null }>> {
+  try {
+    const owner = await requireSuperAdmin();
+    const file = formData.get("file");
+    if (!(file instanceof File)) return empty({ id: null, storagePath: null }, "กรุณาเลือกไฟล์");
+    if (file.size > 20 * 1024 * 1024) return empty({ id: null, storagePath: null }, "ไฟล์ใหญ่เกิน 20MB");
+    const mimeType = file.type || "application/octet-stream";
+    if (!(mimeType === "application/pdf" || mimeType.startsWith("image/"))) {
+      return empty({ id: null, storagePath: null }, "รองรับเฉพาะ PDF หรือรูปภาพ");
+    }
+    const tenantId = text(formData.get("tenantId"));
+    if (!tenantId) return empty({ id: null, storagePath: null }, "กรุณาระบุผู้เช่า");
+    const leaseId = textOrNull(formData.get("leaseId"));
+    const unitId = textOrNull(formData.get("unitId"));
+    const docKind = tenantDocKindOf(formData.get("docKind"));
+    const docStatus = tenantDocStatusOf(formData.get("docStatus"));
+    const title = text(formData.get("title")) || file.name || "เอกสารผู้เช่า";
+    const entity = await loadLimwonwiwat();
+    if (!entity) return empty({ id: null, storagePath: null }, "ไม่พบนิติบุคคล บจก.ลิ่มวรวิวัฒน์");
+    const buffer = Buffer.from(await file.arrayBuffer());
+    const uploaded = await uploadToCorporateVault({
+      buffer,
+      mimeType,
+      workspace: "prop",
+      folder: "tenant-docs",
+      originalName: file.name,
+    });
+    if (!uploaded.storagePath) return empty({ id: null, storagePath: null }, uploaded.error || "อัปโหลดคลังเอกสารไม่สำเร็จ");
+    const vaultDocId = crypto.randomUUID();
+    const insertedDoc = await schemaAdmin().schema("holding").from("corporate_documents").insert({
+      id: vaultDocId,
+      legal_entity_id: entity.id,
+      workspace_key: "prop",
+      doc_category: "CONTRACT_LICENSE",
+      title,
+      file_storage_path: uploaded.storagePath,
+      file_mime_type: mimeType,
+      file_size_bytes: buffer.byteLength,
+      tags: ["prop", "tenant-docs", docKind],
+      notes: textOrNull(formData.get("notes")),
+      uploaded_by: owner.userId,
+      is_archived: false,
+    });
+    if (insertedDoc.error) {
+      return empty({ id: null, storagePath: null }, schemaErrorMessage(insertedDoc.error, "บันทึกคลังเอกสารไม่สำเร็จ"), !isSchemaUnavailable(insertedDoc.error));
+    }
+    const id = crypto.randomUUID();
+    const inserted = await schemaAdmin().schema("prop").from("tenant_documents").insert({
+      id,
+      tenant_id: tenantId,
+      lease_id: leaseId,
+      unit_id: unitId,
+      vault_doc_id: vaultDocId,
+      doc_kind: docKind,
+      doc_status: docStatus,
+      title,
+      file_storage_path: uploaded.storagePath,
+      file_mime_type: mimeType,
+      file_size_bytes: buffer.byteLength,
+      notes: textOrNull(formData.get("notes")),
+      uploaded_by: owner.userId,
+      created_at: nowIso(),
+    });
+    if (inserted.error) return empty({ id: null, storagePath: uploaded.storagePath }, schemaErrorMessage(inserted.error, "บันทึกคลังเอกสารผู้เช่าไม่สำเร็จ"));
+    if (leaseId) {
+      await schemaAdmin().schema("prop").from("lease_contracts").update({
+        contract_vault_doc_id: vaultDocId,
+        contract_vault_path: uploaded.storagePath,
+        contract_workflow_status: docStatus === "DRAFT_REVIEW" || docStatus === "SENT_TO_TENANT" || docStatus === "SIGNED_ARCHIVED" ? docStatus : "DRAFT_REVIEW",
+        updated_at: nowIso(),
+      }).eq("id", leaseId);
+    }
+    revalidateProperty();
+    return empty({ id, storagePath: uploaded.storagePath });
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty({ id: null, storagePath: null }, error instanceof Error ? error.message : "อัปโหลดเอกสารผู้เช่าไม่สำเร็จ", false);
+  }
+}
+
+export async function updateTenantDocumentStatusAction(input: {
+  id: string;
+  docStatus: string;
+  leaseId?: string | null;
+}): Promise<PropertyActionResult<{ id: string | null }>> {
+  try {
+    await requireSuperAdmin();
+    const id = text(input.id);
+    if (!id) return empty({ id: null }, "ไม่พบเอกสาร");
+    const docStatus = tenantDocStatusOf(input.docStatus);
+    const updated = await schemaAdmin().schema("prop").from("tenant_documents").update({ doc_status: docStatus }).eq("id", id);
+    if (updated.error) return empty({ id }, schemaErrorMessage(updated.error, "อัปเดตสถานะเอกสารไม่สำเร็จ"));
+    const leaseId = text(input.leaseId);
+    if (leaseId) {
+      await schemaAdmin().schema("prop").from("lease_contracts").update({
+        contract_workflow_status: workflowStatusOf(docStatus),
+        updated_at: nowIso(),
+      }).eq("id", leaseId);
+    }
+    revalidateProperty();
+    return empty({ id });
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty({ id: null }, error instanceof Error ? error.message : "อัปเดตสถานะเอกสารไม่สำเร็จ", false);
+  }
+}
+
+export async function deleteTenantDocumentAction(
+  id: string,
+): Promise<PropertyActionResult<{ id: string | null }>> {
+  try {
+    await requireSuperAdmin();
+    const target = text(id);
+    if (!target) return empty({ id: null }, "ไม่พบเอกสาร");
+    const deleted = await schemaAdmin().schema("prop").from("tenant_documents").delete().eq("id", target);
+    if (deleted.error) return empty({ id: null }, schemaErrorMessage(deleted.error, "ลบเอกสารผู้เช่าไม่สำเร็จ"));
+    revalidateProperty();
+    return empty({ id: target });
+  } catch (error) {
+    rethrowNavigation(error);
+    return empty({ id: null }, error instanceof Error ? error.message : "ลบเอกสารผู้เช่าไม่สำเร็จ", false);
   }
 }
